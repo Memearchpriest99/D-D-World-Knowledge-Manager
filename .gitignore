@@ -1,0 +1,16 @@
+# Markdown and agent/rule files stay local
+*.md
+CLAUDE.md
+AGENTS.md
+.claude/
+.cursor/
+.cursorrules
+.github/copilot-instructions.md
+.scratch/
+docs/agents/
+
+# Common build/dependency output
+node_modules/
+dist/
+target/
+*.world
