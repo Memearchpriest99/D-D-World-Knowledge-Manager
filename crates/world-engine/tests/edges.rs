@@ -181,6 +181,6 @@ fn a_world_from_schema_version_three_gets_edges_after_it_is_opened() {
     let edge = create_edge(&path, king, hand, "secretly funds", false)
         .expect("a version 3 World should migrate and accept Edges");
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 5);
+    assert_eq!(open_world(&path).unwrap().schema_version, 6);
     assert_eq!(get_edge(&path, edge.id).unwrap(), edge);
 }

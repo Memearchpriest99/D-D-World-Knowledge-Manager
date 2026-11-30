@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Edges } from "./Edges";
 import { DeleteNode } from "./DeleteNode";
+import { MentionEditor } from "./Mentions";
+import { Stubs } from "./Stubs";
 
 export interface LabelData {
   id: number;
@@ -115,6 +117,7 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
           </li>
         ))}
       </ul>
+      <Stubs worldPath={worldPath} refreshKey={nodes} onOpen={(id) => setSelectedId(id)} />
       {selected && (
         <NodeCard
           key={selected.id}
@@ -172,6 +175,10 @@ function NodeCard({
         },
       });
       setNudge(saved.over_trait_nudge);
+      // The engine may have rewritten mention titles; show what it stored.
+      setHook(saved.hook);
+      setTraits(saved.traits.join("\n"));
+      setSecrets(saved.secrets);
       setStatus("Saved.");
       setError("");
       await onSaved();
@@ -188,21 +195,15 @@ function NodeCard({
         Title
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
-      <label>
-        Hook
-        <input value={hook} onChange={(e) => setHook(e.target.value)} />
-      </label>
+      <MentionEditor label="Hook" value={hook} onChange={setHook} worldPath={worldPath} />
       <p aria-live="polite">
         {[...hook.trim()].length}/{HOOK_LIMIT} characters
       </p>
-      <label>
-        Traits (one per line)
-        <textarea value={traits} onChange={(e) => setTraits(e.target.value)} />
-      </label>
+      <MentionEditor label="Traits (one per line)" multiline value={traits} onChange={setTraits} worldPath={worldPath} />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
       <details>
         <summary>DM Secrets</summary>
-        <textarea value={secrets} onChange={(e) => setSecrets(e.target.value)} />
+        <MentionEditor label="Secrets" multiline value={secrets} onChange={setSecrets} worldPath={worldPath} />
       </details>
       <LabelPicker node={node} labels={labels} worldPath={worldPath} onChanged={onSaved} />
       <button onClick={save}>Save</button>

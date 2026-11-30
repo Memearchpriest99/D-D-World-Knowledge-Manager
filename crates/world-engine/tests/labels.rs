@@ -76,7 +76,7 @@ fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_
 
     let info = open_world(&path).expect("a version 3 World should migrate on open");
 
-    assert_eq!(info.schema_version, 5);
+    assert_eq!(info.schema_version, 6);
     assert_eq!(list_labels(&path).unwrap().iter().filter(|l| l.builtin).count(), 15);
     assert_eq!(get_node(&path, node_id).unwrap().title, "The Old Inn");
 }

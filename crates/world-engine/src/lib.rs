@@ -10,12 +10,14 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, Params, Transaction};
 use serde::{Deserialize, Serialize};
 
+mod mentions;
 mod search;
+pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -84,6 +86,8 @@ pub enum EngineError {
     /// An Edge must connect two different Nodes.
     SelfLoop,
     EdgeNotFound(i64),
+    /// A trait bullet position that does not exist on the Node.
+    TraitNotFound(usize),
 }
 
 impl fmt::Display for EngineError {
@@ -121,6 +125,7 @@ impl fmt::Display for EngineError {
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
+            EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
         }
     }
 }
@@ -262,6 +267,7 @@ fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
             2 => upgrade_2_to_3(&tx, path)?,
             3 => upgrade_3_to_4(&tx, path)?,
             4 => upgrade_4_to_5(&tx, path)?,
+            5 => upgrade_5_to_6(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -381,6 +387,15 @@ fn upgrade_4_to_5(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     .map_err(|e| classify(path, e))
 }
 
+/// Marks Edges that were made by a mention, so removing the mention can remove them (ADR 0005).
+/// Existing Edges were all made by hand, so they default to not from a mention.
+fn upgrade_5_to_6(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "ALTER TABLE edges ADD COLUMN from_mention INTEGER NOT NULL DEFAULT 0 CHECK (from_mention IN (0, 1));",
+    )
+    .map_err(|e| classify(path, e))
+}
+
 fn validate_title(title: &str) -> Result<String, EngineError> {
     let trimmed = title.trim();
     if trimmed.is_empty() {
@@ -427,7 +442,8 @@ pub struct NodeContent {
 fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
     let title = validate_title(&content.title)?;
     let hook = content.hook.trim().to_string();
-    let length = hook.chars().count();
+    // A mention counts as the title it shows, not as its stored token.
+    let length = mentions::visible_text(&hook).chars().count();
     if length > HOOK_LIMIT {
         return Err(EngineError::HookTooLong { length, limit: HOOK_LIMIT });
     }
@@ -448,17 +464,28 @@ fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
 pub fn update_node(path: &Path, id: i64, content: NodeContent) -> Result<Node, EngineError> {
     let content = normalize(content)?;
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
-    let conn = connect(path)?;
-    let changed = conn
-        .execute(
-            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
-            params![content.title, content.hook, traits_json, content.secrets, id],
-        )
-        .map_err(|e| classify(path, e))?;
-    if changed == 0 {
-        return Err(EngineError::NodeNotFound(id));
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    let old_title = title_of(&tx, path, id)?;
+    tx.execute(
+        "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
+        params![content.title, content.hook, traits_json, content.secrets, id],
+    )
+    .map_err(|e| classify(path, e))?;
+    if old_title != content.title {
+        mentions::show_new_title(&tx, path, id, &content.title)?;
     }
+    mentions::reconcile(&tx, path, id)?;
+    tx.commit().map_err(|e| classify(path, e))?;
     load_node(&conn, path, id)
+}
+
+fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineError> {
+    match conn.query_row("SELECT title FROM nodes WHERE id = ?1", params![id], |row| row.get(0)) {
+        Ok(title) => Ok(title),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::NodeNotFound(id)),
+        Err(e) => Err(classify(path, e)),
+    }
 }
 
 /// Creates a Node with only a title, which makes it a Stub.
@@ -499,12 +526,18 @@ fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize
 pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     let mut conn = connect(path)?;
     let tx = conn.transaction().map_err(|e| classify(path, e))?;
-    require_node(&tx, path, id)?;
+    let title = title_of(&tx, path, id)?;
     let removed = count_edges_touching(&tx, path, id)?;
+    mentions::show_as_plain_text(&tx, path, id, &title)?;
     tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
         .map_err(|e| classify(path, e))?;
     tx.commit().map_err(|e| classify(path, e))?;
     Ok(removed)
+}
+
+/// Every Node that is still a Stub (title only), oldest first.
+pub fn list_stubs(path: &Path) -> Result<Vec<Node>, EngineError> {
+    Ok(list_nodes(path)?.into_iter().filter(|n| n.stub).collect())
 }
 
 /// Every Node in the World, oldest first, each with its Labels. Duplicate titles are all listed.
@@ -857,7 +890,7 @@ pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, Engine
     let predicate = validate_predicate(predicate)?;
     let conn = connect(path)?;
     let changed = conn
-        .execute("UPDATE edges SET predicate = ?1 WHERE id = ?2", params![predicate, id])
+        .execute("UPDATE edges SET predicate = ?1, from_mention = 0 WHERE id = ?2", params![predicate, id])
         .map_err(|e| classify(path, e))?;
     if changed == 0 {
         return Err(EngineError::EdgeNotFound(id));

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, Label, Node, NodeContent, NodeEdge, RecentWorld, SearchHit, TimeState, WorldInfo,
+    Certainty, Edge, EdgeDirection, Label, Node, NodeContent, NodeEdge, RecentWorld, SearchHit, TextChange, TextField,
+    TimeState, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -125,6 +126,25 @@ impl From<SearchHit> for SearchHitDto {
 }
 
 #[derive(Serialize)]
+struct TextChangeDto {
+    node: NodeDto,
+    mention_edges: Vec<EdgeDto>,
+    created: Vec<EdgeDto>,
+    removed: Vec<i64>,
+}
+
+impl From<TextChange> for TextChangeDto {
+    fn from(c: TextChange) -> Self {
+        TextChangeDto {
+            node: c.node.into(),
+            mention_edges: c.mention_edges.into_iter().map(Into::into).collect(),
+            created: c.created.into_iter().map(Into::into).collect(),
+            removed: c.removed,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct EdgeDto {
     id: i64,
     source: i64,
@@ -236,6 +256,18 @@ fn update_node(world_path: String, id: i64, content: NodeContentDto) -> Result<N
 }
 
 #[tauri::command]
+fn set_node_text(world_path: String, id: i64, field: TextField, text: String) -> Result<TextChangeDto, String> {
+    let change = world_engine::set_node_text(Path::new(&world_path), id, field, &text).map_err(to_message)?;
+    Ok(change.into())
+}
+
+#[tauri::command]
+fn list_stubs(world_path: String) -> Result<Vec<NodeDto>, String> {
+    let list = world_engine::list_stubs(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
 fn list_labels(world_path: String) -> Result<Vec<LabelDto>, String> {
     let list = world_engine::list_labels(Path::new(&world_path)).map_err(to_message)?;
     Ok(list.into_iter().map(Into::into).collect())
@@ -325,7 +357,9 @@ fn main() {
             node_edges,
             search_nodes,
             node_deletion_impact,
-            delete_node
+            delete_node,
+            set_node_text,
+            list_stubs
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
