@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -51,6 +51,11 @@ pub enum EngineError {
     /// The hook is longer than HOOK_LIMIT characters.
     HookTooLong { length: usize, limit: usize },
     NodeNotFound(i64),
+    /// An Edge needs a Predicate.
+    InvalidPredicate,
+    /// An Edge must connect two different Nodes.
+    SelfLoop,
+    EdgeNotFound(i64),
 }
 
 impl fmt::Display for EngineError {
@@ -80,6 +85,9 @@ impl fmt::Display for EngineError {
                 "The hook is {length} characters; the limit is {limit}. Nothing was saved."
             ),
             EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
+            EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
+            EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
+            EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
         }
     }
 }
@@ -219,6 +227,10 @@ fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
         match version {
             1 => upgrade_1_to_2(&tx, path)?,
             2 => upgrade_2_to_3(&tx, path)?,
+            // TEMPORARY no-op placeholder for the Labels ticket's 3 -> 4 step.
+            // On merging integration/phase-1, replace this arm with the real Labels step.
+            3 => upgrade_3_to_4_placeholder(&tx, path)?,
+            4 => upgrade_4_to_5(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -283,8 +295,38 @@ fn upgrade_2_to_3(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
 /// migrated and version-checked before any command touches it.
 fn connect(path: &Path) -> Result<Connection, EngineError> {
     open_world(path)?;
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|e| classify(path, e))
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| classify(path, e))?;
+    // SQLite leaves foreign keys off per connection; Edges rely on ON DELETE CASCADE.
+    conn.pragma_update(None, "foreign_keys", true)
+        .map_err(|e| classify(path, e))?;
+    Ok(conn)
+}
+
+/// TEMPORARY: schema 3 -> 4 is owned by the Labels ticket. This keeps the chain
+/// unbroken until that step merges; it changes nothing in the file.
+fn upgrade_3_to_4_placeholder(_tx: &Transaction, _path: &Path) -> Result<(), EngineError> {
+    Ok(())
+}
+
+/// Adds Edges. Each Edge references its two Nodes with ON DELETE CASCADE, so
+/// removing a Node (ticket 06) removes its Edges with it.
+fn upgrade_4_to_5(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE edges (
+             id INTEGER PRIMARY KEY,
+             source INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             target INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             predicate TEXT NOT NULL,
+             time_state TEXT NOT NULL DEFAULT 'current' CHECK (time_state IN ('current', 'past')),
+             certainty TEXT NOT NULL DEFAULT 'canon' CHECK (certainty IN ('canon', 'rumor')),
+             containment INTEGER NOT NULL DEFAULT 0 CHECK (containment IN (0, 1)),
+             CHECK (source <> target)
+         );
+         CREATE INDEX edges_source ON edges (source);
+         CREATE INDEX edges_target ON edges (target);",
+    )
+    .map_err(|e| classify(path, e))
 }
 
 fn validate_title(title: &str) -> Result<String, EngineError> {
@@ -471,4 +513,194 @@ fn read_recent(list_file: &Path) -> Vec<RecentWorld> {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
+}
+
+/// Whether an Edge is true of the World now or only used to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimeState {
+    Current,
+    Past,
+}
+
+/// Whether an Edge is established lore or unconfirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Certainty {
+    Canon,
+    Rumor,
+}
+
+/// A directed, named link between two Nodes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edge {
+    pub id: i64,
+    pub source: i64,
+    pub target: i64,
+    pub predicate: String,
+    pub time_state: TimeState,
+    pub certainty: Certainty,
+    pub containment: bool,
+}
+
+/// Which way an Edge points relative to the Node whose card lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeDirection {
+    Outgoing,
+    Incoming,
+}
+
+/// An Edge as listed on one Node's card: its direction and the Node at the other end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeEdge {
+    pub edge: Edge,
+    pub direction: EdgeDirection,
+    pub other_id: i64,
+    pub other_title: String,
+}
+
+fn validate_predicate(predicate: &str) -> Result<String, EngineError> {
+    let trimmed = predicate.trim();
+    if trimmed.is_empty() {
+        Err(EngineError::InvalidPredicate)
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+fn require_node(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+    match conn.query_row("SELECT 1 FROM nodes WHERE id = ?1", params![id], |_| Ok(())) {
+        Ok(()) => Ok(()),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::NodeNotFound(id)),
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Connects `source` to `target` with a named, directed Edge. New Edges are
+/// current and canon. Self-loops and missing Nodes are rejected.
+pub fn create_edge(
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+    containment: bool,
+) -> Result<Edge, EngineError> {
+    let predicate = validate_predicate(predicate)?;
+    if source == target {
+        return Err(EngineError::SelfLoop);
+    }
+    let conn = connect(path)?;
+    require_node(&conn, path, source)?;
+    require_node(&conn, path, target)?;
+    conn.execute(
+        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+        params![source, target, predicate, containment],
+    )
+    .map_err(|e| classify(path, e))?;
+    load_edge(&conn, path, conn.last_insert_rowid())
+}
+
+/// Changes the Predicate of an Edge. Returns the saved Edge.
+pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, EngineError> {
+    let predicate = validate_predicate(predicate)?;
+    let conn = connect(path)?;
+    let changed = conn
+        .execute("UPDATE edges SET predicate = ?1 WHERE id = ?2", params![predicate, id])
+        .map_err(|e| classify(path, e))?;
+    if changed == 0 {
+        return Err(EngineError::EdgeNotFound(id));
+    }
+    load_edge(&conn, path, id)
+}
+
+/// Removes one Edge. Its Nodes are untouched.
+pub fn delete_edge(path: &Path, id: i64) -> Result<(), EngineError> {
+    let conn = connect(path)?;
+    let changed = conn
+        .execute("DELETE FROM edges WHERE id = ?1", params![id])
+        .map_err(|e| classify(path, e))?;
+    if changed == 0 {
+        return Err(EngineError::EdgeNotFound(id));
+    }
+    Ok(())
+}
+
+/// The Edge with this id.
+pub fn get_edge(path: &Path, id: i64) -> Result<Edge, EngineError> {
+    let conn = connect(path)?;
+    load_edge(&conn, path, id)
+}
+
+/// Every Edge touching a Node, outgoing and incoming, oldest first, each with the
+/// Node at its other end.
+pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineError> {
+    let conn = connect(path)?;
+    require_node(&conn, path, node_id)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT e.id, e.source, e.target, e.predicate, e.time_state, e.certainty, e.containment,
+                    n.id, n.title
+             FROM edges e
+             JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
+             WHERE e.source = ?1 OR e.target = ?1
+             ORDER BY e.id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![node_id], |row| {
+            let source: i64 = row.get(1)?;
+            Ok(NodeEdge {
+                edge: edge_from_row(row)?,
+                direction: if source == node_id {
+                    EdgeDirection::Outgoing
+                } else {
+                    EdgeDirection::Incoming
+                },
+                other_id: row.get(7)?,
+                other_title: row.get(8)?,
+            })
+        })
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<NodeEdge>>>()
+        .map_err(|e| classify(path, e))
+}
+
+fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
+    match conn.query_row(
+        "SELECT id, source, target, predicate, time_state, certainty, containment
+         FROM edges WHERE id = ?1",
+        params![id],
+        edge_from_row,
+    ) {
+        Ok(edge) => Ok(edge),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::EdgeNotFound(id)),
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Reads the first seven columns of an Edge row. The CHECK constraints in the
+/// schema guarantee the enum text is one of the known values.
+fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
+    let time_text: String = row.get(4)?;
+    let certainty_text: String = row.get(5)?;
+    let time_state = match time_text.as_str() {
+        "current" => TimeState::Current,
+        "past" => TimeState::Past,
+        _ => return Err(rusqlite::Error::InvalidColumnType(4, time_text, rusqlite::types::Type::Text)),
+    };
+    let certainty = match certainty_text.as_str() {
+        "canon" => Certainty::Canon,
+        "rumor" => Certainty::Rumor,
+        _ => return Err(rusqlite::Error::InvalidColumnType(5, certainty_text, rusqlite::types::Type::Text)),
+    };
+    Ok(Edge {
+        id: row.get(0)?,
+        source: row.get(1)?,
+        target: row.get(2)?,
+        predicate: row.get(3)?,
+        time_state,
+        certainty,
+        containment: row.get(6)?,
+    })
 }
