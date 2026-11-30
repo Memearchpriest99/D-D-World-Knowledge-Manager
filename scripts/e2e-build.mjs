@@ -3,7 +3,7 @@
 // app that embeds it, and the seed tool. Output goes to the Cargo target directory (CARGO_TARGET_DIR when set).
 // Usage: npm run e2e:build
 import { spawnSync } from "node:child_process";
-import { utimesSync } from "node:fs";
+import { readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,7 +26,9 @@ run("frontend with VITE_E2E=1", "npm", ["run", "build"], { VITE_E2E: "1" });
 const main = path.join(root, "src-tauri", "src", "main.rs");
 const now = new Date();
 utimesSync(main, now, now);
-run("debug app (custom-protocol, e2e frontend)", "cargo", ["build", "-p", "dm-world-app", "--features", "tauri/custom-protocol"]);
+// TAURI_CONFIG is merged into tauri.conf.json at compile time: it gives the e2e window its debugging port.
+const e2eConfig = JSON.stringify(JSON.parse(readFileSync(path.join(root, "scripts", "e2e-tauri-config.json"), "utf8")));
+run("debug app (custom-protocol, e2e frontend, debugging port)", "cargo", ["build", "-p", "dm-world-app", "--features", "tauri/custom-protocol"], { TAURI_CONFIG: e2eConfig });
 // 3. The seed tool the suite runs before its tests.
 run("seed tool", "cargo", ["build", "-p", "world-engine", "--example", "seed_world"]);
 

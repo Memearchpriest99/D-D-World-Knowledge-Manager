@@ -81,7 +81,6 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
           $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\wv"
           $env:DM_WORLD_DATA_DIR = "$env:RUNNER_TEMP\data"
           New-Item -ItemType Directory -Force "$env:DM_WORLD_DATA_DIR\worlds" | Out-Null
@@ -96,12 +95,10 @@ jobs:
           Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | Select-Object LocalAddress, LocalPort, OwningProcess | Format-Table
           "--- edge and webview2 policies"
           foreach ($k in 'HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2', 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate') { if (Test-Path $k) { "$k"; Get-ItemProperty $k | Format-List } else { "$k : absent" } }
-          "--- environment seen by the runner"
-          "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
-          "--- listening on 9333"
-          netstat -ano | Select-String ':9333'
+          "--- listening on 19222"
+          netstat -ano | Select-String ':19222'
           "--- devtools version"
-          try { (Invoke-WebRequest http://127.0.0.1:9333/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "no answer: $($_.Exception.Message)" }
+          try { (Invoke-WebRequest http://127.0.0.1:19222/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "no answer: $($_.Exception.Message)" }
           "--- windows"
           Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Name, MainWindowTitle | Format-Table
           "--- app output"

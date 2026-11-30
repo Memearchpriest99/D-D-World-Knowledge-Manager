@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { appendFileSync, copyFileSync, createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SCENARIOS, type Scenario } from "./scenarios";
-import { APP_EXE, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
+import { APP_EXE, DEBUG_PORT, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
 import { runFolderFor, slugFor, type FailureRecord } from "./lib/bundle";
 
 export interface AppSession {
@@ -34,11 +34,12 @@ interface Run {
   tracing: boolean;
 }
 
-function freePort(): Promise<number> {
+/** A free local port: the given one when it is free (otherwise another, so the caller can tell), or any free one. */
+function freePort(preferred = 0): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.on("error", () => (preferred ? freePort(0).then(resolve, reject) : reject(new Error("no free port"))));
+    server.listen(preferred, "127.0.0.1", () => {
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
       server.close(() => resolve(port));
@@ -107,7 +108,12 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
     JSON.stringify([{ path: worldPath, name: worldName }], null, 2),
   );
 
-  const port = await freePort();
+  // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
+  // program on this port, would answer instead of this run's app.
+  const port = DEBUG_PORT;
+  if ((await freePort(port)) !== port) {
+    throw new Error(`Port ${port} is in use; the e2e app needs it for its debugging port. Close the program using it.`);
+  }
   const logPath = path.join(runDir, "app.log");
   const log = createWriteStream(logPath);
   const child = spawn(APP_EXE, [], {
@@ -115,7 +121,6 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
       ...process.env,
       DM_WORLD_DATA_DIR: dataDir,
       WEBVIEW2_USER_DATA_FOLDER: path.join(runDir, "webview"),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
