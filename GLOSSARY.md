@@ -45,7 +45,7 @@ A Node recording what happened in one play session, whose bullets can propose ch
 _Avoid_: Recap, journal entry
 
 **Containment Edge**:
-An Edge marked as "contains/belongs to", used to group Nodes under a parent hub when zoomed out.
+An Edge flagged as hierarchy: its source Node is located in or part of its target, the container (ADR 0018). Used to group Nodes under a parent hub when zoomed out.
 _Avoid_: Parent link, hierarchy edge
 
 **Onboarding Mode**:
@@ -57,7 +57,7 @@ A Node or Edge suggested by the AI or by Session Log processing that is not part
 _Avoid_: Suggestion, draft
 
 **Stub**:
-A Node created on the fly (e.g. via `@`) that has only a title so far.
+A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.
 _Avoid_: Placeholder, draft node
 
 **Tier**:
