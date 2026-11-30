@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, Label, Node, NodeContent, NodeEdge, RecentWorld, TimeState, WorldInfo,
+    Certainty, Edge, EdgeDirection, Label, Node, NodeContent, NodeEdge, RecentWorld, SearchHit, TimeState, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -101,6 +101,25 @@ impl From<NodeContentDto> for NodeContent {
             hook: c.hook,
             traits: c.traits,
             secrets: c.secrets,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SearchHitDto {
+    id: i64,
+    title: String,
+    hook: String,
+    labels: Vec<LabelDto>,
+}
+
+impl From<SearchHit> for SearchHitDto {
+    fn from(h: SearchHit) -> Self {
+        SearchHitDto {
+            id: h.id,
+            title: h.title,
+            hook: h.hook,
+            labels: h.labels.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -270,6 +289,12 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, Stri
     Ok(list.into_iter().map(Into::into).collect())
 }
 
+#[tauri::command]
+fn search_nodes(world_path: String, query: String, label_id: Option<i64>) -> Result<Vec<SearchHitDto>, String> {
+    let hits = world_engine::search_nodes(Path::new(&world_path), &query, label_id).map_err(to_message)?;
+    Ok(hits.into_iter().map(Into::into).collect())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -287,7 +312,8 @@ fn main() {
             create_edge,
             rename_edge,
             delete_edge,
-            node_edges
+            node_edges,
+            search_nodes
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

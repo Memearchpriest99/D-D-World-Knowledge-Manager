@@ -24,7 +24,7 @@ const HOOK_LIMIT = 200;
 
 // The Node list and index card editor. All rules (limits, Stub detection, trait
 // nudge) come back from the World Engine; the UI only displays them.
-export function Nodes({ worldPath }: { worldPath: string }) {
+export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId: number } | null }) {
   const [nodes, setNodes] = useState<NodeData[]>([]);
   const [labels, setLabels] = useState<LabelData[]>([]);
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
@@ -44,6 +44,14 @@ export function Nodes({ worldPath }: { worldPath: string }) {
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
   }, [worldPath, filterLabelId]);
+
+  // A jump opens the Node's card, clearing the Label filter so the Node is listed.
+  useEffect(() => {
+    if (jump) {
+      setFilterLabelId(null);
+      setSelectedId(jump.nodeId);
+    }
+  }, [jump]);
 
   async function createNode() {
     try {

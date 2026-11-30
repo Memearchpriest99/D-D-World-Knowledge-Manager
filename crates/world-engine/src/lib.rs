@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, Params, Transaction};
 use serde::{Deserialize, Serialize};
 
+mod search;
+pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
+
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
 pub const CURRENT_SCHEMA_VERSION: u32 = 5;
