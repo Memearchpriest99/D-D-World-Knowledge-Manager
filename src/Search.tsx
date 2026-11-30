@@ -67,12 +67,16 @@ export function Search({ worldPath, onJump }: { worldPath: string; onJump: (node
       {query.trim() !== "" && hits.length === 0 && <p>No Nodes match.</p>}
       <ul>
         {hits.map((h) => (
-          <li key={h.id}>
-            <button onClick={() => onJump(h.id)}>{h.title}</button>
-            {h.labels.map((l) => (
-              <span key={l.id}> [{l.name}]</span>
-            ))}
-            {h.hook && <span> {h.hook}</span>}
+          <li key={h.id} className="node-row">
+            <div className="node-row-title">
+              <button onClick={() => onJump(h.id)}>{h.title}</button>
+              {h.labels.map((l) => (
+                <span key={l.id} className="chip">
+                  {l.name}
+                </span>
+              ))}
+            </div>
+            {h.hook && <div className="node-row-hook">{h.hook}</div>}
           </li>
         ))}
       </ul>

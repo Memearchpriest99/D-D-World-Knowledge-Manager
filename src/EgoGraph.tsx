@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import type { NodeData } from "./Nodes";
+import { graphStyle, watchTheme } from "./theme";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
 // source -> target; the engine has already filtered to current, canon Edges.
@@ -50,10 +51,14 @@ export function EgoGraph({
   const [hood, setHood] = useState<Neighbourhood | null>(null);
   const [hover, setHover] = useState<HoverCard | null>(null);
   const [error, setError] = useState("");
+  // Bumped when the colour scheme or contrast preference changes, so the canvas is restyled.
+  const [themeVersion, setThemeVersion] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   // Cytoscape handlers are bound once per graph, so they read the latest callbacks here.
   const callbacks = useRef({ onRecentre, onOpenCard });
   callbacks.current = { onRecentre, onOpenCard };
+
+  useEffect(() => watchTheme(() => setThemeVersion((v) => v + 1)), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,7 +82,7 @@ export function EgoGraph({
     const cy: Core = cytoscape({
       container: containerRef.current,
       elements: toElements(hood),
-      style: GRAPH_STYLE,
+      style: graphStyle(),
       layout: {
         name: "concentric",
         // The focus sits in the centre; hop-1 Nodes form the next ring, hop-2 the outer ring.
@@ -94,6 +99,9 @@ export function EgoGraph({
     });
     cy.on("mouseover", "node", (evt) => {
       const node = evt.target;
+      // Hovering brings the Node, its neighbours and their Edges back to full strength.
+      cy.elements().removeClass("lit");
+      node.closedNeighborhood().addClass("lit");
       const pos = node.renderedPosition();
       setHover({
         title: node.data("title"),
@@ -103,51 +111,38 @@ export function EgoGraph({
         y: pos.y,
       });
     });
-    cy.on("mouseout", "node", () => setHover(null));
+    cy.on("mouseout", "node", () => {
+      cy.elements().removeClass("lit");
+      setHover(null);
+    });
     cy.on("pan zoom drag", () => setHover(null));
 
     return () => {
       cy.destroy();
     };
-  }, [hood]);
+  }, [hood, themeVersion]);
 
   return (
-    <section aria-label="Ego-graph">
+    <section aria-label="Ego-graph" className="graph-section">
       <h3>Neighbourhood</h3>
-      <div role="group" aria-label="Hop range">
+      <div role="group" aria-label="Hop range" className="graph-toolbar">
         <button type="button" aria-pressed={hops === 1} onClick={() => setHops(1)}>
-          1 hop
-        </button>{" "}
+          1 Hop
+        </button>
         <button type="button" aria-pressed={hops === 2} onClick={() => setHops(2)}>
-          2 hops
-        </button>{" "}
-        <button
-          type="button"
-          disabled={!hood}
-          onClick={() => callbacks.current.onOpenCard(focusId)}
-        >
-          Open full card
+          2 Hops
+        </button>
+        <button type="button" disabled={!hood} onClick={() => callbacks.current.onOpenCard(focusId)}>
+          Open Full Card
         </button>
       </div>
-      <p>Arrows point from source to target. Labels are Predicates. Hop-2 Nodes are dimmed. Click a Node to re-centre.</p>
-      <div style={{ position: "relative", height: 420, border: "1px solid #888" }}>
-        <div ref={containerRef} style={{ position: "absolute", inset: 0 }} data-testid="ego-graph" />
+      <p className="muted graph-hint">
+        Arrows point from source to target. Labels are Predicates. Hop-2 Nodes are dimmed. Click a Node to re-centre.
+      </p>
+      <div className="graph-stage">
+        <div ref={containerRef} className="graph-canvas" data-testid="ego-graph" />
         {hover && (
-          <div
-            role="tooltip"
-            style={{
-              position: "absolute",
-              left: hover.x + 14,
-              top: hover.y + 14,
-              maxWidth: 240,
-              padding: "6px 8px",
-              background: "#fff",
-              color: "#111",
-              border: "1px solid #999",
-              borderRadius: 4,
-              pointerEvents: "none",
-            }}
-          >
+          <div role="tooltip" className="graph-tooltip" style={{ left: hover.x + 14, top: hover.y + 14 }}>
             <strong>{hover.title}</strong>
             {hover.labels && <div>{hover.labels}</div>}
             {hover.hook && <div>{hover.hook}</div>}
@@ -177,51 +172,16 @@ function toElements(hood: Neighbourhood): ElementDefinition[] {
       source: String(e.source),
       target: String(e.target),
       predicate: e.predicate,
+      // Rumors carry a "?" marker in the label. Phase 1 only returns current, canon Edges.
+      label: e.certainty === "rumor" ? `${e.predicate} ?` : e.predicate,
     },
-    classes: far.has(e.source) || far.has(e.target) ? "far" : "",
+    classes: [
+      far.has(e.source) || far.has(e.target) ? "far" : "",
+      e.time_state === "past" ? "past" : "",
+      e.certainty === "rumor" ? "rumor" : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
   }));
   return [...nodes, ...edges];
 }
-
-const GRAPH_STYLE: cytoscape.StylesheetStyle[] = [
-  {
-    selector: "node",
-    style: {
-      label: "data(title)",
-      "text-wrap": "wrap",
-      "text-max-width": "110px",
-      "font-size": 11,
-      "text-valign": "bottom",
-      "text-margin-y": 4,
-      width: 24,
-      height: 24,
-      "background-color": "#6b8cc7",
-      color: "#111",
-      "border-width": 1,
-      "border-color": "#33415c",
-    },
-  },
-  {
-    selector: "node.focus",
-    style: { width: 36, height: 36, "background-color": "#d89a2b", "font-weight": "bold", "border-width": 2 },
-  },
-  {
-    selector: "edge",
-    style: {
-      width: 1.5,
-      "line-color": "#8a8a8a",
-      "target-arrow-shape": "triangle",
-      "target-arrow-color": "#8a8a8a",
-      "curve-style": "bezier",
-      label: "data(predicate)",
-      "font-size": 9,
-      "text-rotation": "autorotate",
-      "text-background-color": "#fff",
-      "text-background-opacity": 0.85,
-      "text-background-padding": "2px",
-      color: "#222",
-    },
-  },
-  { selector: "node.far", style: { opacity: 0.3 } },
-  { selector: "edge.far", style: { opacity: 0.25 } },
-];

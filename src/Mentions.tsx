@@ -108,7 +108,7 @@ export function MentionEditor({
       </label>
       {query && (
         // Keep focus in the field so the click lands before the list closes.
-        <ul role="listbox" aria-label="Mention suggestions" onMouseDown={(e) => e.preventDefault()}>
+        <ul className="suggestions" role="listbox" aria-label="Mention suggestions" onMouseDown={(e) => e.preventDefault()}>
           {shown.map((h) => (
             <li key={h.id}>
               <button type="button" onClick={() => insert(mentionToken(h.id, h.title))}>

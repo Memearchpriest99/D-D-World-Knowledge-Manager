@@ -50,6 +50,7 @@ export function ChildCreator({
 
   return (
     <form
+      className="child-creator"
       aria-label={`New child of ${parent.title}`}
       onSubmit={(e) => {
         e.preventDefault();
@@ -82,7 +83,7 @@ export function ChildCreator({
         Containment (hierarchy)
       </label>{" "}
       <button type="submit" disabled={busy || title.trim() === "" || predicate.trim() === ""}>
-        Create child
+        Create Child
       </button>{" "}
       <button type="button" onClick={onCancel}>
         Cancel

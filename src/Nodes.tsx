@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Edges } from "./Edges";
 import { EgoGraph } from "./EgoGraph";
@@ -37,7 +37,16 @@ interface HookLength {
 
 // The Node list and index card editor. All rules (limits, Stub detection, trait
 // nudge) come back from the World Engine; the UI only displays them.
-export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId: number } | null }) {
+export function Nodes({
+  worldPath,
+  jump,
+  head,
+}: {
+  worldPath: string;
+  jump?: { nodeId: number } | null;
+  // Rendered at the top of the sidebar (World title, close, search).
+  head?: ReactNode;
+}) {
   // The list, narrowed by the Label filter.
   const [nodes, setNodes] = useState<NodeData[]>([]);
   // Every Node, unfiltered: the card, the Target dropdown and the canvas use this.
@@ -99,7 +108,7 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
   function openCard(id: number) {
     setFilterLabelId(null);
     setSelectedId(id);
-    setTimeout(() => document.getElementById("index-card")?.scrollIntoView({ behavior: "smooth" }), 0);
+    setTimeout(() => document.getElementById("index-card")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), 0);
   }
 
   // The child is listed and selected; the canvas re-centres on it through its focus Node.
@@ -161,94 +170,108 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
   }, [selectedId, selectedVisible, childOpen, filterLabelId]);
 
   return (
-    <section>
-      <h2>Nodes</h2>
-      <ShortcutHint />
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (newTitle.trim() !== "") void createNode();
-        }}
-      >
-        <input
-          id="new-node-title"
-          value={newTitle}
-          placeholder="New Node title"
-          onChange={(e) => setNewTitle(e.target.value)}
-        />
-        <button type="submit" disabled={newTitle.trim() === ""}>
-          Create Node
-        </button>
-      </form>
-      <label>
-        Show Nodes with Label{" "}
-        <select
-          value={filterLabelId ?? ""}
-          onChange={(e) => setFilterLabelId(e.target.value === "" ? null : Number(e.target.value))}
+    <>
+      <section className="pane pane-side">
+        {head}
+        <h2>Nodes</h2>
+        <ShortcutHint />
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (newTitle.trim() !== "") void createNode();
+          }}
         >
-          <option value="">All Nodes</option>
-          {labels.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
-      <ul>
-        {nodes.map((n) => (
-          <li key={n.id} data-node-item="true">
-            <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
-              {n.title}
-            </button>{" "}
-            {n.stub && <span>(Stub)</span>}
-            {n.labels.map((l) => (
-              <span key={l.id}> [{l.name}]</span>
+          <input
+            id="new-node-title"
+            value={newTitle}
+            placeholder="New Node title"
+            onChange={(e) => setNewTitle(e.target.value)}
+          />
+          <button type="submit" disabled={newTitle.trim() === ""}>
+            Create Node
+          </button>
+        </form>
+        <label>
+          Show Nodes with Label{" "}
+          <select
+            value={filterLabelId ?? ""}
+            onChange={(e) => setFilterLabelId(e.target.value === "" ? null : Number(e.target.value))}
+          >
+            <option value="">All Nodes</option>
+            {labels.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
             ))}
-            {n.hook && <span> {n.hook}</span>}
-          </li>
-        ))}
-      </ul>
-      <Stubs worldPath={worldPath} refreshKey={nodes} onOpen={(id) => setSelectedId(id)} />
-      {selectedId !== null && (
-        <EgoGraph
-          worldPath={worldPath}
-          focusId={selectedId}
-          onRecentre={(id) => setSelectedId(id)}
-          onOpenCard={openCard}
-          refreshKey={allNodes}
-        />
-      )}
-      {selected && childOpen && (
-        <ChildCreator
-          parent={selected}
-          worldPath={worldPath}
-          onCreated={childCreated}
-          onCancel={() => setChildOpen(false)}
-        />
-      )}
-      {selected && (
-        <NodeCard
-          key={selected.id}
-          node={selected}
-          labels={labels}
-          others={allNodes.filter((n) => n.id !== selected.id)}
-          refreshKey={allNodes}
-          worldPath={worldPath}
-          onSaved={async () => {
-            await refresh();
-          }}
-          onDeleted={async () => {
-            setSelectedId(null);
-            await refresh();
-          }}
-        />
-      )}
-      {error && <p role="alert">{error}</p>}
-    </section>
+          </select>
+        </label>
+        {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
+        <ul className="node-list">
+          {nodes.map((n) => (
+            <li key={n.id} data-node-item="true" className="node-row">
+              <div className="node-row-title">
+                <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
+                  {n.title}
+                </button>
+                {n.stub && <span className="chip chip-stub">Stub</span>}
+                {n.labels.map((l) => (
+                  <span key={l.id} className="chip">
+                    {l.name}
+                  </span>
+                ))}
+              </div>
+              {n.hook && <div className="node-row-hook">{n.hook}</div>}
+            </li>
+          ))}
+        </ul>
+        <Stubs worldPath={worldPath} refreshKey={nodes} onOpen={(id) => setSelectedId(id)} />
+        {error && <p role="alert">{error}</p>}
+      </section>
+      <div className="pane pane-canvas">
+        {selectedId !== null ? (
+          <EgoGraph
+            worldPath={worldPath}
+            focusId={selectedId}
+            onRecentre={(id) => setSelectedId(id)}
+            onOpenCard={openCard}
+            refreshKey={allNodes}
+          />
+        ) : (
+          <p className="empty">Select a Node to see its neighbourhood.</p>
+        )}
+      </div>
+      <div className="pane pane-card">
+        {selected && childOpen && (
+          <ChildCreator
+            parent={selected}
+            worldPath={worldPath}
+            onCreated={childCreated}
+            onCancel={() => setChildOpen(false)}
+          />
+        )}
+        {selected ? (
+          <NodeCard
+            key={selected.id}
+            node={selected}
+            labels={labels}
+            others={allNodes.filter((n) => n.id !== selected.id)}
+            refreshKey={allNodes}
+            worldPath={worldPath}
+            onSaved={async () => {
+              await refresh();
+            }}
+            onDeleted={async () => {
+              setSelectedId(null);
+              await refresh();
+            }}
+          />
+        ) : (
+          <p className="empty">Select a Node to open its index card.</p>
+        )}
+      </div>
+    </>
   );
 }
-
 function NodeCard({
   node,
   labels,
@@ -333,11 +356,11 @@ function NodeCard({
   }, [hook]);
 
   return (
-    <article id="index-card">
+    <article id="index-card" className="card">
       <h3>Index card</h3>
       <label>
         Title
-        <input value={title} onChange={(e) => setTitle(e.target.value)} />
+        <input className="card-title" value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
       <MentionEditor label="Hook" value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
       {hookLength && (
@@ -367,7 +390,7 @@ function NodeCard({
       </details>
       <LabelPicker node={node} labels={labels} worldPath={worldPath} onChanged={onSaved} />
       <button type="button" onClick={() => void persist()}>
-        Save now
+        Save Now
       </button>
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}

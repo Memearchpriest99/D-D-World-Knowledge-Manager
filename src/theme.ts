@@ -1,0 +1,86 @@
+import cytoscape from "cytoscape";
+
+// Reads one design token from tokens.css as the browser resolved it for the current scheme.
+export function token(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+}
+
+// The Cytoscape stylesheet, drawn from the same tokens as the rest of the UI. Read when a graph
+// is built; the canvas is rebuilt when the colour scheme or contrast preference changes.
+export function graphStyle(): cytoscape.StylesheetStyle[] {
+  const surface = token("surface");
+  const content = token("content");
+  const muted = token("content-muted");
+  const node = token("node");
+  const accent = token("accent");
+  const edge = token("graph-edge");
+  return [
+    {
+      selector: "node",
+      style: {
+        label: "data(title)",
+        "text-wrap": "wrap",
+        "text-max-width": "110px",
+        "font-family": "system-ui, sans-serif",
+        "font-size": 11,
+        "text-valign": "bottom",
+        "text-margin-y": 4,
+        "text-outline-color": surface,
+        "text-outline-width": 2,
+        width: 24,
+        height: 24,
+        "background-color": node,
+        color: content,
+        "border-width": 1,
+        "border-color": muted,
+      },
+    },
+    {
+      // The focus Node: accent fill with a double ring (border plus outline).
+      selector: "node.focus",
+      style: {
+        width: 36,
+        height: 36,
+        "background-color": accent,
+        "border-width": 2,
+        "border-color": content,
+        "outline-width": 2,
+        "outline-color": accent,
+        "outline-offset": 3,
+        "font-weight": "bold",
+      },
+    },
+    {
+      selector: "edge",
+      style: {
+        width: 1.5,
+        "line-color": edge,
+        "target-arrow-shape": "triangle",
+        "target-arrow-color": edge,
+        "curve-style": "bezier",
+        label: "data(label)",
+        "font-family": "system-ui, sans-serif",
+        "font-size": 11,
+        "text-rotation": "autorotate",
+        color: content,
+        "text-background-color": surface,
+        "text-background-opacity": 0.85,
+        "text-background-padding": "2px",
+      },
+    },
+    // Past Edges: dashed and desaturated. Rumors: dotted, with a "?" in the label.
+    { selector: "edge.past", style: { "line-style": "dashed", "line-color": muted, "target-arrow-color": muted, color: muted } },
+    { selector: "edge.rumor", style: { "line-style": "dotted" } },
+    { selector: "node.far", style: { opacity: 0.35 } },
+    { selector: "edge.far", style: { opacity: 0.3 } },
+    // Hovering a dimmed Node restores it, with its neighbours and their Edges.
+    { selector: "node.far.lit, edge.far.lit", style: { opacity: 1 } },
+  ];
+}
+
+// Calls onChange when the colour scheme or the contrast preference changes.
+export function watchTheme(onChange: () => void): () => void {
+  const queries = ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"].map((q) => window.matchMedia(q));
+  queries.forEach((mq) => mq.addEventListener("change", onChange));
+  return () => queries.forEach((mq) => mq.removeEventListener("change", onChange));
+}
