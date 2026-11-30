@@ -24,6 +24,7 @@ export function HopSwitcher({
   const radios = useRef<(HTMLButtonElement | null)[]>([]);
   const messageId = useId();
   const options = rangeOptions(saved);
+  const customHops = saved.filter((n) => !BUILT_IN_HOPS.includes(n));
 
   useEffect(() => {
     let current = true;
@@ -82,13 +83,13 @@ export function HopSwitcher({
 
   return (
     <div className="hop-switcher">
-      <div role="radiogroup" aria-label="Hop range" className="hop-segments">
-        {options.map((option, index) => {
-          const checked = option === range;
-          const custom = typeof option === "number" && !BUILT_IN_HOPS.includes(option);
-          return (
-            <span key={String(option)} className={custom ? "hop-chip" : undefined}>
+      <div className="hop-segments">
+        <div role="radiogroup" aria-label="Hop range" className="hop-radios">
+          {options.map((option, index) => {
+            const checked = option === range;
+            return (
               <button
+                key={String(option)}
                 ref={(el) => {
                   radios.current[index] = el;
                 }}
@@ -101,19 +102,25 @@ export function HopSwitcher({
               >
                 {hopLabel(option)}
               </button>
-              {custom && (
-                <button
-                  type="button"
-                  className="hop-chip-remove"
-                  aria-label={`Remove the ${option}-hop button`}
-                  onClick={() => void removeCustom(option as number)}
-                >
-                  ×
-                </button>
-              )}
-            </span>
-          );
-        })}
+            );
+          })}
+        </div>
+        {customHops.length > 0 && (
+          // The remove buttons sit outside the radiogroup: a radiogroup may only own radio buttons.
+          <div role="group" aria-label="Custom hop buttons" className="hop-removes">
+            {customHops.map((number) => (
+              <button
+                key={number}
+                type="button"
+                className="hop-chip-remove"
+                aria-label={`Remove the ${number}-hop button`}
+                onClick={() => void removeCustom(number)}
+              >
+                ×
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {adding ? (
         <form
