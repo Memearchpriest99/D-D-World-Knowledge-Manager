@@ -1,0 +1,561 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
+import dagre from "cytoscape-dagre";
+import type { NodeData } from "./Nodes";
+import { treeStyle, watchTheme } from "./theme";
+import { useWorldRevision } from "./WorldRevision";
+import { labelsAlwaysVisible, layoutPredicate, predicateNotice } from "./predicateLayout";
+import {
+  BAND_HEIGHT_PX,
+  bandToken,
+  buildBands,
+  containsNothing,
+  hiddenChildCount,
+  mergeTreeBatches,
+  outlineKeyAction,
+  outlineRows,
+  routeWaypoints,
+  segmentParams,
+  spreadBand,
+  unplacedLabel,
+  type OutlineRow,
+  type Point,
+  type TreeItem,
+} from "./treeModel";
+import type { HopRange } from "./hopRange";
+
+cytoscape.use(dagre);
+
+// Nodes in one band are at least this far apart, so their titles do not collide.
+const NODE_PITCH_PX = 120;
+// A link routed through a band keeps this clearance from that band's Nodes.
+const LANE_CLEARANCE_PX = 36;
+const FIT_PADDING_PX = 40;
+const MOTION_MS = 250;
+const ZOOM_SHOWS_LABELS = 1.4;
+const ZOOM_STEP = 1.25;
+const TAG_INSET_PX = 4;
+const TAG_HEIGHT_PX = 22;
+const DAGRE_OPTIONS = { name: "dagre", rankDir: "BT", nodeSep: 60, rankSep: 80, fit: false, animate: false };
+
+// One batch of tree_view, as the World Engine returns it. Edges are unioned by id across batches.
+interface TreeEdge {
+  id: number;
+  source: number;
+  target: number;
+  predicate: string;
+  time_state: "current" | "past";
+  certainty: "canon" | "rumor";
+  containment: boolean;
+}
+
+interface TreeView {
+  focus_id: number | null;
+  levels: number | "all";
+  total: number;
+  offset: number;
+  returned: number;
+  truncated: boolean;
+  unplaced_count: number;
+  nodes: TreeItem[];
+  edges: TreeEdge[];
+}
+
+interface UnplacedPage {
+  total: number;
+  offset: number;
+  returned: number;
+  truncated: boolean;
+  nodes: NodeData[];
+}
+
+interface TreeControls {
+  fit: () => void;
+  zoomBy: (factor: number) => void;
+  reset: () => void;
+}
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function bandCentreY(band: number): number {
+  return band * BAND_HEIGHT_PX + BAND_HEIGHT_PX / 2;
+}
+
+function bandAt(y: number): number {
+  return Math.floor(y / BAND_HEIGHT_PX);
+}
+
+// The Node's label: its title, a text marker for a lower-Tier container, and a count of hidden children.
+function labelFor(item: TreeItem, loaded: ReadonlySet<number>): string {
+  let text = item.node.title;
+  if (item.mismatch) text += " (!)";
+  const hidden = hiddenChildCount(item, loaded);
+  if (hidden > 0) text += ` (+${hidden} more)`;
+  return text;
+}
+
+function elementsFor(view: TreeView, labelsOn: boolean): ElementDefinition[] {
+  const ids = new Set(view.nodes.map((n) => n.node.id));
+  const nodes: ElementDefinition[] = view.nodes.map((item) => ({
+    data: { id: String(item.node.id), label: labelFor(item, ids) },
+    classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : ""].filter(Boolean).join(" "),
+  }));
+  const edges: ElementDefinition[] = view.edges
+    .filter((e) => ids.has(e.source) && ids.has(e.target))
+    .map((e) => {
+      const text = e.certainty === "rumor" ? `${e.predicate} ?` : e.predicate;
+      return {
+        data: {
+          id: `e${e.id}`,
+          source: String(e.source),
+          target: String(e.target),
+          label: layoutPredicate(text).lines.join("\n"),
+          containment: e.containment,
+        },
+        classes: labelsOn ? "" : "hide-label",
+      };
+    });
+  return [...nodes, ...edges];
+}
+
+// Where each Node goes: x from dagre over the containment links (few crossings), spread apart within its
+// band; y is the middle of its band. dagre moves the Nodes, so they are put back before returning.
+function targetsFor(cy: Core, bandOf: Map<number, number>, bandCount: number): Map<string, Point> {
+  const before = new Map<string, Point>();
+  cy.nodes().forEach((n) => {
+    before.set(n.id(), { x: n.position("x"), y: n.position("y") });
+  });
+  const containment = cy.edges().filter((e) => e.data("containment") === true);
+  cy.layout({ ...DAGRE_OPTIONS, eles: cy.nodes().union(containment) } as cytoscape.LayoutOptions).run();
+  const byBand: string[][] = Array.from({ length: bandCount }, () => []);
+  cy.nodes().forEach((n) => {
+    byBand[bandOf.get(Number(n.id())) ?? 0].push(n.id());
+  });
+  const targets = new Map<string, Point>();
+  byBand.forEach((ids, band) => {
+    const xs = spreadBand(
+      ids.map((id) => cy.getElementById(id).position("x")),
+      NODE_PITCH_PX,
+    );
+    ids.forEach((id, k) => targets.set(id, { x: xs[k], y: bandCentreY(band) }));
+  });
+  cy.nodes().forEach((n) => {
+    const p = before.get(n.id());
+    if (p) n.position(p);
+  });
+  return targets;
+}
+
+// Moves the Nodes to their targets and routes every link: straight between adjacent bands, through a
+// free gap in each band it crosses, and above the Nodes when both ends share a band. Links stay solid.
+function moveTo(cy: Core, targets: Map<string, Point>, animate: boolean) {
+  cy.nodes().forEach((n) => {
+    const p = targets.get(n.id());
+    if (!p) return;
+    if (animate) n.animate({ position: p }, { duration: MOTION_MS });
+    else n.position(p);
+  });
+  const occupied = new Map<number, number[]>();
+  targets.forEach((p) => {
+    const band = bandAt(p.y);
+    occupied.set(band, [...(occupied.get(band) ?? []), p.x]);
+  });
+  cy.edges().forEach((e) => {
+    const s = targets.get(e.source().id());
+    const t = targets.get(e.target().id());
+    if (!s || !t) return;
+    const points = routeWaypoints({
+      from: { x: s.x, band: bandAt(s.y) },
+      to: { x: t.x, band: bandAt(t.y) },
+      bandY: bandCentreY,
+      occupied: (band) => occupied.get(band) ?? [],
+      clearance: LANE_CLEARANCE_PX,
+    });
+    if (points.length === 0) {
+      e.style({ "curve-style": "straight" });
+      return;
+    }
+    const params = segmentParams(s, t, points);
+    // Bend points go through the segments curve style, so the link still reads as one solid line.
+    e.style({ "curve-style": "segments", "segment-weights": params.weights, "segment-distances": params.distances });
+  });
+}
+
+// The tree canvas: Tier bands drawn behind a transparent Cytoscape canvas, with the Tier tags pinned to the
+// left edge of the view. Also the outline list, the unplaced list and the "Show other links" toggle.
+export function TreeMode({
+  worldPath,
+  focusId,
+  range,
+  onSelect,
+}: {
+  worldPath: string;
+  focusId: number | null;
+  range: HopRange;
+  onSelect: (id: number) => void;
+}) {
+  const { revision } = useWorldRevision();
+  const [includeOther, setIncludeOther] = useState(false);
+  const [loaded, setLoaded] = useState<{ key: string; data: TreeView } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState("");
+  const [themeVersion, setThemeVersion] = useState(0);
+  const [viewport, setViewport] = useState({ zoom: 1, panX: 0, panY: 0 });
+  const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const [unplacedOpen, setUnplacedOpen] = useState(false);
+  const [unplaced, setUnplaced] = useState<UnplacedPage | null>(null);
+  // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
+  const generation = useRef(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<TreeControls | null>(null);
+  const rowRefs = useRef<(HTMLLIElement | null)[]>([]);
+  const callbacks = useRef({ onSelect });
+  callbacks.current = { onSelect };
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}`;
+  const data = loaded?.data ?? null;
+  const pagingCurrent = loaded !== null && loaded.key === requestKey;
+  const model = useMemo(() => (data ? buildBands(data.nodes) : null), [data]);
+  const rows = useMemo(() => (data ? outlineRows(data.nodes, collapsed) : []), [data, collapsed]);
+  const tabRow = rows.findIndex((r) => r.id === activeId);
+  const stopIndex = tabRow >= 0 ? tabRow : Math.max(0, rows.findIndex((r) => r.id === focusId));
+
+  useEffect(() => watchTheme(() => setThemeVersion((v) => v + 1)), []);
+
+  useEffect(() => {
+    generation.current += 1;
+    const current = generation.current;
+    setLoadingMore(false);
+    const key = requestKey;
+    invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther })
+      .then((result) => {
+        if (current !== generation.current) return;
+        setLoaded({ key, data: result });
+        setError("");
+      })
+      .catch((e) => {
+        if (current === generation.current) setError(String(e));
+      });
+  }, [worldPath, focusId, range, revision, includeOther]);
+
+  // Show more: the next batch, offset by the Nodes already loaded, unioned in by id.
+  function loadMore() {
+    if (!data || !pagingCurrent || loadingMore) return;
+    const current = generation.current;
+    const key = requestKey;
+    setLoadingMore(true);
+    invoke<TreeView>("tree_view", {
+      worldPath,
+      focusId,
+      levels: range,
+      includeOtherLinks: includeOther,
+      offset: data.nodes.length,
+    })
+      .then((batch) => {
+        if (current !== generation.current) return;
+        setLoaded((prev) => {
+          if (!prev || prev.key !== key) return prev;
+          const merged = mergeTreeBatches(
+            { nodes: prev.data.nodes, edges: prev.data.edges },
+            { nodes: batch.nodes, edges: batch.edges },
+          );
+          return { key, data: { ...batch, nodes: merged.nodes, edges: merged.edges, returned: merged.nodes.length } };
+        });
+      })
+      .catch((e) => {
+        if (current === generation.current) setError(String(e));
+      })
+      .finally(() => {
+        if (current === generation.current) setLoadingMore(false);
+      });
+  }
+
+  // The unplaced list loads when opened and again after each write.
+  useEffect(() => {
+    if (!unplacedOpen) return;
+    let live = true;
+    invoke<UnplacedPage>("list_unplaced", { worldPath })
+      .then((page) => {
+        if (live) setUnplaced(page);
+      })
+      .catch((e) => {
+        if (live) setError(String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [unplacedOpen, revision, worldPath]);
+
+  function loadMoreUnplaced() {
+    if (!unplaced) return;
+    invoke<UnplacedPage>("list_unplaced", { worldPath, offset: unplaced.nodes.length })
+      .then((page) =>
+        setUnplaced((prev) =>
+          prev ? { ...page, nodes: [...prev.nodes, ...page.nodes], returned: prev.nodes.length + page.nodes.length } : page,
+        ),
+      )
+      .catch((e) => setError(String(e)));
+  }
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!data || !model || !el) {
+      controlsRef.current = null;
+      return;
+    }
+    const reduced = prefersReducedMotion();
+    const labelsOn = labelsAlwaysVisible(data.edges.length);
+    // The Show more timer, cleared on cleanup so it cannot fit a destroyed canvas.
+    let resetTimer: ReturnType<typeof setTimeout> | undefined;
+    const cy = cytoscape({
+      container: el,
+      elements: elementsFor(data, labelsOn),
+      style: treeStyle(),
+      layout: { name: "preset" },
+      minZoom: 0.2,
+      maxZoom: 3,
+    });
+    const bandCount = model.bands.length;
+    moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), false);
+    cy.fit(cy.elements(), FIT_PADDING_PX);
+
+    const applyZoomClass = () => {
+      if (labelsOn) return;
+      cy.edges().toggleClass("show-label", cy.zoom() >= ZOOM_SHOWS_LABELS);
+    };
+    const syncViewport = () => setViewport({ zoom: cy.zoom(), panX: cy.pan().x, panY: cy.pan().y });
+    cy.on("viewport", syncViewport);
+    cy.on("zoom", applyZoomClass);
+    syncViewport();
+
+    controlsRef.current = {
+      fit: () => {
+        cy.stop();
+        cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: reduced ? 0 : MOTION_MS });
+      },
+      zoomBy: (factor) => {
+        cy.stop();
+        const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
+        const renderedPosition = { x: cy.width() / 2, y: cy.height() / 2 };
+        if (reduced) cy.zoom({ level, renderedPosition });
+        else cy.animate({ zoom: { level, renderedPosition }, duration: MOTION_MS });
+      },
+      reset: () => {
+        cy.stop();
+        moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), !reduced);
+        const fitAfter = () => {
+          cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: reduced ? 0 : MOTION_MS });
+        };
+        clearTimeout(resetTimer);
+        if (reduced) fitAfter();
+        else resetTimer = setTimeout(fitAfter, MOTION_MS);
+      },
+    };
+
+    cy.on("tap", "node", (evt) => callbacks.current.onSelect(Number(evt.target.id())));
+    cy.on("mouseover", "node", (evt) => {
+      if (!labelsOn) evt.target.connectedEdges().addClass("show-label");
+    });
+    cy.on("mouseout", "node", () => applyZoomClass());
+
+    return () => {
+      clearTimeout(resetTimer);
+      controlsRef.current = null;
+      cy.destroy();
+    };
+  }, [loaded, themeVersion]);
+
+  function toggleCollapsed(id: number, collapse: boolean) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (collapse) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function onOutlineKey(event: KeyboardEvent<HTMLLIElement>, index: number) {
+    const action = outlineKeyAction(rows, index, event.key);
+    if (action.type === "none") return;
+    event.preventDefault();
+    if (action.type === "focus") {
+      const target = rows[action.index];
+      if (target) setActiveId(target.id);
+      rowRefs.current[action.index]?.focus();
+    } else if (action.type === "expand") {
+      toggleCollapsed(action.id, false);
+    } else if (action.type === "collapse") {
+      toggleCollapsed(action.id, true);
+    } else {
+      choose(action.id);
+    }
+  }
+
+  function choose(id: number) {
+    setActiveId(id);
+    callbacks.current.onSelect(id);
+  }
+
+  const stageHeight = containerRef.current?.clientHeight ?? 0;
+  const bandViews = (model?.bands ?? []).map((band, index) => {
+    const top = viewport.panY + viewport.zoom * index * BAND_HEIGHT_PX;
+    const height = viewport.zoom * BAND_HEIGHT_PX;
+    return { band, top, height };
+  });
+  const notice = data ? predicateNotice(data.edges.length) : null;
+  const empty = data !== null && containsNothing(data.nodes.map((n) => n.node.id), focusId);
+
+  return (
+    <div className="tree-body">
+      <div className="graph-toolbar">
+        <label>
+          <input type="checkbox" checked={includeOther} onChange={(e) => setIncludeOther(e.target.checked)} /> Show other
+          links
+        </label>
+        <button type="button" aria-expanded={unplacedOpen} onClick={() => setUnplacedOpen((open) => !open)}>
+          {unplacedLabel(data?.unplaced_count ?? 0)}
+        </button>
+      </div>
+      {data?.truncated && pagingCurrent && (
+        <p className="graph-paging">
+          Showing {data.nodes.length} of {data.total},{" "}
+          <button type="button" disabled={loadingMore} onClick={loadMore}>
+            Show more
+          </button>
+        </p>
+      )}
+      <div role="group" aria-label="Canvas controls" className="graph-toolbar">
+        <button type="button" disabled={!data} onClick={() => controlsRef.current?.fit()}>
+          Fit
+        </button>
+        <button type="button" disabled={!data} onClick={() => controlsRef.current?.zoomBy(ZOOM_STEP)}>
+          Zoom in
+        </button>
+        <button type="button" disabled={!data} onClick={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}>
+          Zoom out
+        </button>
+        <button type="button" disabled={!data} onClick={() => controlsRef.current?.reset()}>
+          Reset layout
+        </button>
+      </div>
+      <ul className="graph-legend" aria-label="Legend">
+        <li>Tier bands run from the highest Tier at the top; the Tier name is on each band</li>
+        <li>No Tier: a root with no Tier, at the very top</li>
+        <li>
+          <span className="legend-arrow" aria-hidden="true">&uarr;</span> Arrows point from the contained Node up to its container
+        </li>
+        <li>
+          <span className="legend-mismatch" aria-hidden="true">(!)</span> Contained by a lower Tier
+        </li>
+        <li>
+          <span className="legend-more" aria-hidden="true">(+N more)</span> Containment children not shown
+        </li>
+      </ul>
+      <div className="graph-stage tree-stage">
+        <div className="tree-bands" aria-hidden="true">
+          {bandViews.map(({ band, top, height }) => (
+            <div
+              key={band.key}
+              className="tree-band"
+              style={{ top, height, background: `var(--${bandToken(band.colourSlot)})` }}
+            />
+          ))}
+        </div>
+        <div ref={containerRef} className="graph-canvas tree-canvas" data-testid="tree-canvas" />
+        <div className="tree-tags">
+          {bandViews.map(({ band, top, height }) => {
+            const visible = top + height > 0 && top < stageHeight;
+            if (!visible) return null;
+            const tagTop = Math.min(Math.max(top + TAG_INSET_PX, TAG_INSET_PX), top + height - TAG_HEIGHT_PX);
+            return (
+              <span
+                key={band.key}
+                className="tree-tag"
+                style={{ top: tagTop, background: `var(--${bandToken(band.colourSlot)})` }}
+              >
+                {band.name}
+              </span>
+            );
+          })}
+        </div>
+        {empty && (
+          <p className="graph-empty">
+            {focusId === null
+              ? "No containment links yet. Create a child under a Node to build the tree."
+              : "This Node contains nothing yet."}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="graph-notice">
+            {notice}
+          </p>
+        )}
+      </div>
+      {unplacedOpen && (
+        <section aria-label="Unplaced Nodes" className="unplaced-list">
+          <h3>Unplaced Nodes</h3>
+          <p className="muted">Nodes in no containment relationship. Choose one to select it.</p>
+          <ul>
+            {(unplaced?.nodes ?? []).map((n) => (
+              <li key={n.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnplacedOpen(false);
+                    choose(n.id);
+                  }}
+                >
+                  {n.title}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {unplaced?.truncated && (
+            <button type="button" onClick={loadMoreUnplaced}>
+              Show more
+            </button>
+          )}
+        </section>
+      )}
+      <section aria-label="Outline" className="tree-outline-section">
+        <h3>Outline</h3>
+        <ul role="tree" aria-label="Tree outline" className="tree-outline">
+          {rows.map((row: OutlineRow, index) => (
+            <li
+              key={row.id}
+              ref={(el) => {
+                rowRefs.current[index] = el;
+              }}
+              role="treeitem"
+              aria-level={row.level}
+              aria-posinset={row.posInSet}
+              aria-setsize={row.setSize}
+              aria-expanded={row.hasChildren ? row.expanded : undefined}
+              aria-selected={row.id === focusId}
+              tabIndex={index === stopIndex ? 0 : -1}
+              style={{ paddingLeft: 8 + (row.level - 1) * 16 }}
+              onKeyDown={(event) => onOutlineKey(event, index)}
+              onClick={() => choose(row.id)}
+              onFocus={() => setActiveId(row.id)}
+            >
+              <span className="outline-title">{row.title}</span>
+              {row.tierName && (
+                <span className="outline-meta">
+                  {" "}
+                  {row.tierName}
+                  {row.inferred ? " (inferred)" : ""}
+                </span>
+              )}
+              {row.mismatch && <span className="outline-warning"> Warning: contained by a lower Tier</span>}
+              {row.hiddenChildren > 0 && <span className="outline-meta"> +{row.hiddenChildren} more</span>}
+            </li>
+          ))}
+        </ul>
+      </section>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

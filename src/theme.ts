@@ -61,13 +61,22 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
         label: "data(label)",
         "font-family": "system-ui, sans-serif",
         "font-size": 11,
-        "text-rotation": "autorotate",
+        // Horizontal, wrapped, on a pill in the surface colour so the text stays readable over lines.
+        "text-rotation": "none",
+        "text-wrap": "wrap",
+        "text-max-width": "120px",
+        "text-valign": "center",
+        "text-halign": "center",
         color: content,
         "text-background-color": surface,
-        "text-background-opacity": 0.85,
-        "text-background-padding": "2px",
+        "text-background-opacity": 1,
+        "text-background-shape": "roundrectangle",
+        "text-background-padding": "4px",
       },
     },
+    // Above the label threshold, Predicates are hidden until a Node is hovered or the view is zoomed in.
+    { selector: "edge.hide-label", style: { "text-opacity": 0, "text-background-opacity": 0 } },
+    { selector: "edge.hide-label.show-label", style: { "text-opacity": 1, "text-background-opacity": 1 } },
     // Past Edges: dashed and desaturated. Rumors: dotted, with a "?" in the label.
     { selector: "edge.past", style: { "line-style": "dashed", "line-color": muted, "target-arrow-color": muted, color: muted } },
     { selector: "edge.rumor", style: { "line-style": "dotted" } },
@@ -75,6 +84,18 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     { selector: "edge.far", style: { opacity: 0.3 } },
     // Hovering a dimmed Node restores it, with its neighbours and their Edges.
     { selector: "node.far.lit, edge.far.lit", style: { opacity: 1 } },
+  ];
+}
+
+// The tree-mode stylesheet: the graph style, with Nodes as plain circles (a lower-Tier container is a
+// diamond with a "(!)" label, so the warning is not colour alone), grabbing off, and labels from the
+// tree's own label text.
+export function treeStyle(): cytoscape.StylesheetStyle[] {
+  return [
+    ...graphStyle(),
+    { selector: "node", style: { label: "data(label)", shape: "ellipse", grabbable: false } as cytoscape.Css.Node },
+    { selector: "node.mismatch", style: { shape: "diamond", "border-width": 2 } as cytoscape.Css.Node },
+    { selector: "edge", style: { "line-style": "solid" } as cytoscape.Css.Edge },
   ];
 }
 

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, RecentWorld,
-    SearchHit, TextChange, TextField, TimeState, WorldInfo,
+    Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, NodePage, RecentWorld,
+    SearchHit, TextChange, TextField, TimeState, Tier, TierRef, NodeTier, TreeNode, TreeView, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -16,6 +16,7 @@ struct WorldInfoDto {
     path: String,
     name: String,
     schema_version: u32,
+    upgrade_notes: Vec<String>,
 }
 
 impl From<WorldInfo> for WorldInfoDto {
@@ -24,6 +25,7 @@ impl From<WorldInfo> for WorldInfoDto {
             path: info.path.to_string_lossy().into_owned(),
             name: info.name,
             schema_version: info.schema_version,
+            upgrade_notes: info.upgrade_notes,
         }
     }
 }
@@ -206,10 +208,36 @@ impl From<NodeEdge> for NodeEdgeDto {
     }
 }
 
+/// The hop range as the UI sends it: a number of hops, or the word "all".
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HopsArg {
+    Count(u32),
+    Word(String),
+}
+
+impl HopsArg {
+    fn into_limit(self) -> Result<world_engine::HopLimit, String> {
+        match self {
+            HopsArg::Count(n) => Ok(world_engine::HopLimit::Hops(n)),
+            HopsArg::Word(w) if w.eq_ignore_ascii_case("all") => Ok(world_engine::HopLimit::All),
+            HopsArg::Word(w) => Err(format!("Hops must be a number or \"all\", not \"{w}\".")),
+        }
+    }
+}
+
+/// How the range is echoed back: a number, or "all".
+#[derive(Serialize)]
+#[serde(untagged)]
+enum HopsDto {
+    Count(u32),
+    Word(&'static str),
+}
+
 #[derive(Serialize)]
 struct NeighbourNodeDto {
     node: NodeDto,
-    hops: u8,
+    hops: u32,
 }
 
 impl From<NeighbourNode> for NeighbourNodeDto {
@@ -224,18 +252,116 @@ impl From<NeighbourNode> for NeighbourNodeDto {
 #[derive(Serialize)]
 struct NeighbourhoodDto {
     focus_id: i64,
-    hops: u8,
+    hops: HopsDto,
+    /// Nodes within range in all, the focus included.
+    total: usize,
+    /// Where this batch starts in the nearest-first order.
+    offset: usize,
+    /// Nodes in this batch (at most 500).
+    returned: usize,
+    /// True when more Nodes follow; ask again with offset + returned.
+    truncated: bool,
     nodes: Vec<NeighbourNodeDto>,
     edges: Vec<EdgeDto>,
 }
 
 impl From<Neighbourhood> for NeighbourhoodDto {
     fn from(h: Neighbourhood) -> Self {
+        let hops = match h.hops {
+            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
+            world_engine::HopLimit::All => HopsDto::Word("all"),
+        };
         NeighbourhoodDto {
             focus_id: h.focus_id,
-            hops: h.hops,
+            hops,
+            total: h.total,
+            offset: h.offset,
+            returned: h.returned,
+            truncated: h.truncated,
             nodes: h.nodes.into_iter().map(Into::into).collect(),
             edges: h.edges.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TreeNodeDto {
+    node: NodeDto,
+    depth: u32,
+    tier: Option<TierRefDto>,
+    inferred: bool,
+    parent_id: Option<i64>,
+    mismatch: bool,
+    /// Every containment child of this Node in the World, oldest Edge first.
+    child_ids: Vec<i64>,
+}
+
+impl From<TreeNode> for TreeNodeDto {
+    fn from(n: TreeNode) -> Self {
+        TreeNodeDto {
+            node: n.node.into(),
+            depth: n.depth,
+            tier: n.tier.map(Into::into),
+            inferred: n.inferred,
+            parent_id: n.parent_id,
+            mismatch: n.mismatch,
+            child_ids: n.child_ids,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TreeViewDto {
+    focus_id: Option<i64>,
+    levels: HopsDto,
+    /// Nodes the levels reach in all, before the cap.
+    total: usize,
+    offset: usize,
+    returned: usize,
+    truncated: bool,
+    /// Nodes in no containment relationship, over the whole World.
+    unplaced_count: usize,
+    nodes: Vec<TreeNodeDto>,
+    edges: Vec<EdgeDto>,
+}
+
+impl From<TreeView> for TreeViewDto {
+    fn from(v: TreeView) -> Self {
+        let levels = match v.levels {
+            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
+            world_engine::HopLimit::All => HopsDto::Word("all"),
+        };
+        TreeViewDto {
+            focus_id: v.focus_id,
+            levels,
+            total: v.total,
+            offset: v.offset,
+            returned: v.returned,
+            truncated: v.truncated,
+            unplaced_count: v.unplaced_count,
+            nodes: v.nodes.into_iter().map(Into::into).collect(),
+            edges: v.edges.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct NodePageDto {
+    total: usize,
+    offset: usize,
+    returned: usize,
+    truncated: bool,
+    nodes: Vec<NodeDto>,
+}
+
+impl From<NodePage> for NodePageDto {
+    fn from(p: NodePage) -> Self {
+        NodePageDto {
+            total: p.total,
+            offset: p.offset,
+            returned: p.returned,
+            truncated: p.truncated,
+            nodes: p.nodes.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -374,6 +500,12 @@ fn rename_edge(world_path: String, id: i64, predicate: String) -> Result<EdgeDto
 }
 
 #[tauri::command]
+fn set_edge_containment(world_path: String, id: i64, containment: bool) -> Result<EdgeDto, String> {
+    let edge = world_engine::set_edge_containment(Path::new(&world_path), id, containment).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
 fn delete_edge(world_path: String, id: i64) -> Result<(), String> {
     world_engine::delete_edge(Path::new(&world_path), id).map_err(to_message)
 }
@@ -385,9 +517,44 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, Stri
 }
 
 #[tauri::command]
-fn neighbourhood(world_path: String, focus_id: i64, hops: u8) -> Result<NeighbourhoodDto, String> {
-    let hood = world_engine::neighbourhood(Path::new(&world_path), focus_id, hops).map_err(to_message)?;
+fn neighbourhood(
+    world_path: String,
+    focus_id: i64,
+    hops: HopsArg,
+    offset: Option<usize>,
+) -> Result<NeighbourhoodDto, String> {
+    let range = hops.into_limit()?;
+    let hood = world_engine::neighbourhood_page(Path::new(&world_path), focus_id, range, offset.unwrap_or(0))
+        .map_err(to_message)?;
     Ok(hood.into())
+}
+
+/// The tree under a focus (or the forest's top levels when focus_id is absent), one batch at a time.
+#[tauri::command]
+fn tree_view(
+    world_path: String,
+    focus_id: Option<i64>,
+    levels: HopsArg,
+    offset: Option<usize>,
+    include_other_links: Option<bool>,
+) -> Result<TreeViewDto, String> {
+    let range = levels.into_limit()?;
+    let view = world_engine::tree_view(
+        Path::new(&world_path),
+        focus_id,
+        range,
+        offset.unwrap_or(0),
+        include_other_links.unwrap_or(false),
+    )
+    .map_err(to_message)?;
+    Ok(view.into())
+}
+
+/// The Nodes in no containment relationship, one page at a time.
+#[tauri::command]
+fn list_unplaced(world_path: String, offset: Option<usize>) -> Result<NodePageDto, String> {
+    let page = world_engine::list_unplaced(Path::new(&world_path), offset.unwrap_or(0)).map_err(to_message)?;
+    Ok(page.into())
 }
 
 #[tauri::command]
@@ -415,12 +582,118 @@ fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
     world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
 }
 
+#[derive(Serialize)]
+struct TierDto {
+    id: i64,
+    name: String,
+    position: u8,
+    colour_slot: u8,
+    labels: Vec<LabelDto>,
+}
+
+impl From<Tier> for TierDto {
+    fn from(t: Tier) -> Self {
+        TierDto {
+            id: t.id,
+            name: t.name,
+            position: t.position,
+            colour_slot: t.colour_slot,
+            labels: t.labels.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TierRefDto {
+    id: i64,
+    name: String,
+    position: u8,
+    colour_slot: u8,
+}
+
+impl From<TierRef> for TierRefDto {
+    fn from(t: TierRef) -> Self {
+        TierRefDto {
+            id: t.id,
+            name: t.name,
+            position: t.position,
+            colour_slot: t.colour_slot,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct NodeTierDto {
+    node_id: i64,
+    tier: Option<TierRefDto>,
+    inferred: bool,
+    container_id: Option<i64>,
+    mismatch: bool,
+}
+
+impl From<NodeTier> for NodeTierDto {
+    fn from(n: NodeTier) -> Self {
+        NodeTierDto {
+            node_id: n.node_id,
+            tier: n.tier.map(Into::into),
+            inferred: n.inferred,
+            container_id: n.container_id,
+            mismatch: n.mismatch,
+        }
+    }
+}
+
+#[tauri::command]
+fn list_tiers(world_path: String) -> Result<Vec<TierDto>, String> {
+    let list = world_engine::list_tiers(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn assign_label_to_tier(world_path: String, label_id: i64, tier_id: i64) -> Result<Vec<TierDto>, String> {
+    let list = world_engine::assign_label_to_tier(Path::new(&world_path), label_id, tier_id).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<TierDto>, String> {
+    let list = world_engine::unassign_label_from_tier(Path::new(&world_path), label_id).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn resolve_tiers(world_path: String) -> Result<Vec<NodeTierDto>, String> {
+    let list = world_engine::resolve_tiers(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn list_hop_buttons(world_path: String) -> Result<Vec<u8>, String> {
+    world_engine::list_hop_buttons(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn add_hop_button(world_path: String, number: i64) -> Result<Vec<u8>, String> {
+    world_engine::add_hop_button(Path::new(&world_path), number).map_err(to_message)
+}
+
+#[tauri::command]
+fn remove_hop_button(world_path: String, number: i64) -> Result<Vec<u8>, String> {
+    world_engine::remove_hop_button(Path::new(&world_path), number).map_err(to_message)
+}
+
+#[tauri::command]
+fn world_revision(world_path: String) -> Result<u64, String> {
+    world_engine::world_revision(Path::new(&world_path)).map_err(to_message)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             create_world,
             open_world,
+            world_revision,
             recent_worlds,
             list_nodes,
             create_node,
@@ -432,15 +705,25 @@ fn main() {
             create_edge,
             create_child_node,
             rename_edge,
+            set_edge_containment,
             delete_edge,
             node_edges,
             neighbourhood,
+            tree_view,
+            list_unplaced,
             search_nodes,
             node_deletion_impact,
             hook_length,
             delete_node,
             set_node_text,
-            list_stubs
+            list_stubs,
+            list_tiers,
+            assign_label_to_tier,
+            unassign_label_from_tier,
+            resolve_tiers,
+            list_hop_buttons,
+            add_hop_button,
+            remove_hop_button
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

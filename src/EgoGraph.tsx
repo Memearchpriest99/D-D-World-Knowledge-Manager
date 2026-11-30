@@ -3,6 +3,21 @@ import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import type { NodeData } from "./Nodes";
 import { graphStyle, watchTheme } from "./theme";
+import { useWorldRevision } from "./WorldRevision";
+import {
+  MIN_SPACING_PX,
+  longestPredicateByRing,
+  predicateNotice,
+  labelsAlwaysVisible,
+  layoutPredicate,
+  ringSpacing,
+  widenSpacing,
+} from "./predicateLayout";
+import { HopSwitcher } from "./HopSwitcher";
+import { ModeToggle } from "./ModeToggle";
+import { TreeMode } from "./TreeMode";
+import type { ViewMode } from "./viewMode";
+import { mergeBatches, type HopRange } from "./hopRange";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
 // source -> target; the engine has already filtered to current, canon Edges.
@@ -16,9 +31,14 @@ interface GraphEdge {
   containment: boolean;
 }
 
+// One batch of a neighbourhood. Nodes are nearest first; `truncated` means more follow at offset + returned.
 interface Neighbourhood {
   focus_id: number;
-  hops: number;
+  hops: number | "all";
+  total: number;
+  offset: number;
+  returned: number;
+  truncated: boolean;
   nodes: { node: NodeData; hops: number }[];
   edges: GraphEdge[];
 }
@@ -31,29 +51,57 @@ interface HoverCard {
   y: number;
 }
 
+type Layout = ReturnType<Core["layout"]>;
+
+// Rings are spaced to fit labels, then widened in steps while labels overlap Nodes or each other.
+const MAX_WIDEN_STEPS = 8;
+const NODE_SPACING_ON_RING_PX = 36;
+const FIT_PADDING_PX = 40;
+const MOTION_MS = 250;
+const ZOOM_SHOWS_LABELS = 1.4;
+const ZOOM_STEP = 1.25;
+const LABEL_BOX_MARGIN_PX = 2;
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 // The ego-graph canvas. Rules (which Nodes and Edges are in range) come from the
-// World Engine; this component only lays out and draws the result.
+// World Engine; this component only lays out and draws the result. It is always
+// on screen; with no focus Node it shows an empty state.
 export function EgoGraph({
   worldPath,
   focusId,
   onRecentre,
   onOpenCard,
-  refreshKey,
 }: {
   worldPath: string;
-  focusId: number;
+  focusId: number | null;
   onRecentre: (id: number) => void;
   onOpenCard: (id: number) => void;
-  // Changes whenever the Node list reloads, so the canvas redraws after a save or rename.
-  refreshKey?: unknown;
 }) {
-  const [hops, setHops] = useState<1 | 2>(1);
-  const [hood, setHood] = useState<Neighbourhood | null>(null);
+  // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
+  const { revision } = useWorldRevision();
+  // The hop range, picked in the switcher. The canvas redraws whenever it changes.
+  const [range, setRange] = useState<HopRange>(1);
+  // Graph or tree. The range and the focus are kept when the mode changes.
+  const [mode, setMode] = useState<ViewMode>("graph");
+  // The last loaded answer and the request it answers. The canvas keeps drawing it until the next range arrives.
+  const [loaded, setLoaded] = useState<{ key: string; data: Neighbourhood } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
+  const generation = useRef(0);
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}`;
+  const hood = loaded?.data ?? null;
+  // Show more only applies while the loaded batches answer the current request.
+  const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const [hover, setHover] = useState<HoverCard | null>(null);
   const [error, setError] = useState("");
   // Bumped when the colour scheme or contrast preference changes, so the canvas is restyled.
   const [themeVersion, setThemeVersion] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
+  // The live graph and its layout controls, so the toolbar buttons can act on it.
+  const controlsRef = useRef<CanvasControls | null>(null);
   // Cytoscape handlers are bound once per graph, so they read the latest callbacks here.
   const callbacks = useRef({ onRecentre, onOpenCard });
   callbacks.current = { onRecentre, onOpenCard };
@@ -61,38 +109,133 @@ export function EgoGraph({
   useEffect(() => watchTheme(() => setThemeVersion((v) => v + 1)), []);
 
   useEffect(() => {
-    let cancelled = false;
-    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops })
+    // A new request makes every earlier answer stale.
+    generation.current += 1;
+    const current = generation.current;
+    setLoadingMore(false);
+    // Tree mode loads its own answers (TreeMode).
+    if (mode === "tree") return;
+    if (focusId === null) {
+      setLoaded(null);
+      setError("");
+      return;
+    }
+    const key = requestKey;
+    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range })
       .then((result) => {
-        if (!cancelled) {
-          setHood(result);
-          setError("");
-        }
+        if (current !== generation.current) return;
+        setLoaded({ key, data: result });
+        setError("");
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (current === generation.current) setError(String(e));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [worldPath, focusId, hops, refreshKey]);
+  }, [worldPath, focusId, range, revision, mode]);
+
+  // Show more: the next batch, offset by the Nodes already loaded, unioned into what is on the canvas.
+  function loadMore() {
+    if (!hood || focusId === null || !pagingCurrent || loadingMore) return;
+    const current = generation.current;
+    const key = requestKey;
+    setLoadingMore(true);
+    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, offset: hood.nodes.length })
+      .then((batch) => {
+        if (current !== generation.current) return;
+        setLoaded((prev) => {
+          if (!prev || prev.key !== key) return prev;
+          const merged = mergeBatches(prev.data, batch);
+          return { key, data: { ...batch, nodes: merged.nodes, edges: merged.edges, returned: merged.nodes.length } };
+        });
+      })
+      .catch((e) => {
+        if (current === generation.current) setError(String(e));
+      })
+      .finally(() => {
+        if (current === generation.current) setLoadingMore(false);
+      });
+  }
 
   useEffect(() => {
-    if (!hood || !containerRef.current) return;
+    if (!hood || !containerRef.current) {
+      controlsRef.current = null;
+      return;
+    }
+    const reduced = prefersReducedMotion();
+    const labelsOn = labelsAlwaysVisible(hood.edges.length);
     const cy: Core = cytoscape({
       container: containerRef.current,
-      elements: toElements(hood),
+      elements: toElements(hood, labelsOn),
       style: graphStyle(),
-      layout: {
-        name: "concentric",
-        // The focus sits in the centre; hop-1 Nodes form the next ring, hop-2 the outer ring.
-        concentric: (node) => 3 - (node.data("hops") as number),
-        levelWidth: () => 1,
-        minNodeSpacing: 36,
-        padding: 40,
-        animate: false,
-      },
+      minZoom: 0.2,
+      maxZoom: 3,
     });
+
+    // Gap between each ring and the one inside it, from the longest label that reaches that ring.
+    const hopOf = new Map(hood.nodes.map((n) => [n.node.id, n.hops]));
+    const longest = longestPredicateByRing(
+      hood.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e) })),
+    );
+    const gaps: Record<number, number> = {};
+    for (let ring = 1; ring <= maxHop(hood); ring++) {
+      gaps[ring] = ringSpacing(longest[ring] ?? "");
+    }
+    const outermost = maxHop(hood);
+
+    const layoutOptions = (animate: boolean) => ({
+      name: "concentric",
+      // The focus sits in the centre; each hop is a ring further out.
+      concentric: (node: cytoscape.NodeSingular) => outermost + 1 - (node.data("hops") as number),
+      levelWidth: (nodes: cytoscape.NodeCollection) => gaps[nodes[0].data("hops") as number] ?? MIN_SPACING_PX,
+      minNodeSpacing: NODE_SPACING_ON_RING_PX,
+      padding: FIT_PADDING_PX,
+      animate,
+      animationDuration: MOTION_MS,
+    });
+
+    let activeLayout: Layout | null = null;
+    const runLayout = (animate: boolean, then?: () => void) => {
+      // A new layout cancels any layout still animating.
+      activeLayout?.stop();
+      const layout = cy.layout(layoutOptions(animate) as cytoscape.LayoutOptions);
+      activeLayout = layout;
+      if (then) layout.one("layoutstop", then);
+      layout.run();
+    };
+    const fit = (animate: boolean) => {
+      cy.stop();
+      cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: animate ? MOTION_MS : 0 });
+    };
+
+    // First layout is instant. Widen the rings while a label overlaps a Node or another label.
+    runLayout(false);
+    if (labelsOn) {
+      for (let step = 0; step < MAX_WIDEN_STEPS && !labelsClear(cy); step++) {
+        for (const ring of Object.keys(gaps)) gaps[Number(ring)] = widenSpacing(gaps[Number(ring)]);
+        runLayout(false);
+      }
+    }
+    cy.fit(cy.elements(), FIT_PADDING_PX);
+
+    const applyZoomClass = () => {
+      if (labelsOn) return;
+      const show = cy.zoom() >= ZOOM_SHOWS_LABELS;
+      cy.edges().toggleClass("show-label", show);
+    };
+
+    controlsRef.current = {
+      fit: () => fit(!reduced),
+      zoomBy: (factor) => {
+        cy.stop();
+        const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
+        const renderedPosition = { x: cy.width() / 2, y: cy.height() / 2 };
+        if (reduced) cy.zoom({ level, renderedPosition });
+        else cy.animate({ zoom: { level, renderedPosition }, duration: MOTION_MS });
+      },
+      reset: () => {
+        cy.stop();
+        runLayout(!reduced, () => fit(!reduced));
+      },
+    };
 
     cy.on("tap", "node", (evt) => {
       callbacks.current.onRecentre(Number(evt.target.id()));
@@ -102,6 +245,7 @@ export function EgoGraph({
       // Hovering brings the Node, its neighbours and their Edges back to full strength.
       cy.elements().removeClass("lit");
       node.closedNeighborhood().addClass("lit");
+      if (!labelsOn) node.connectedEdges().addClass("show-label");
       const pos = node.renderedPosition();
       setHover({
         title: node.data("title"),
@@ -113,34 +257,96 @@ export function EgoGraph({
     });
     cy.on("mouseout", "node", () => {
       cy.elements().removeClass("lit");
+      if (!labelsOn) applyZoomClass();
       setHover(null);
     });
-    cy.on("pan zoom drag", () => setHover(null));
+    // A Predicate cut at the wrap guard shows its full text on hover.
+    cy.on("mouseover", "edge", (evt) => {
+      if (!evt.target.data("cut")) return;
+      const pos = evt.renderedPosition ?? { x: 0, y: 0 };
+      setHover({ title: evt.target.data("full"), labels: "", hook: "", x: pos.x, y: pos.y });
+    });
+    cy.on("mouseout", "edge", () => setHover(null));
+    cy.on("zoom", applyZoomClass);
+    cy.on("pan drag", () => setHover(null));
 
     return () => {
+      activeLayout?.stop();
+      controlsRef.current = null;
       cy.destroy();
     };
-  }, [hood, themeVersion]);
+  }, [hood, themeVersion, mode]);
+
+  const labelsOn = hood ? labelsAlwaysVisible(hood.edges.length) : true;
+  const notice = hood ? predicateNotice(hood.edges.length) : null;
 
   return (
     <section aria-label="Ego-graph" className="graph-section">
       <h3>Neighbourhood</h3>
-      <div role="group" aria-label="Hop range" className="graph-toolbar">
-        <button type="button" aria-pressed={hops === 1} onClick={() => setHops(1)}>
-          1 Hop
+      <div className="graph-toolbar graph-range-row">
+        <ModeToggle mode={mode} onModeChange={setMode} />
+        <HopSwitcher worldPath={worldPath} range={range} onRangeChange={setRange} />
+      </div>
+      {mode === "tree" ? (
+        <TreeMode worldPath={worldPath} focusId={focusId} range={range} onSelect={onRecentre} />
+      ) : (
+      <>
+      {hood?.truncated && pagingCurrent && (
+        <p className="graph-paging">
+          Showing {hood.nodes.length} of {hood.total},{" "}
+          <button type="button" disabled={loadingMore} onClick={loadMore}>
+            Show more
+          </button>
+        </p>
+      )}
+      <div role="group" aria-label="Canvas controls" className="graph-toolbar">
+        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.fit()}>
+          Fit
         </button>
-        <button type="button" aria-pressed={hops === 2} onClick={() => setHops(2)}>
-          2 Hops
+        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.zoomBy(ZOOM_STEP)}>
+          Zoom in
         </button>
-        <button type="button" disabled={!hood} onClick={() => callbacks.current.onOpenCard(focusId)}>
+        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}>
+          Zoom out
+        </button>
+        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.reset()}>
+          Reset layout
+        </button>
+        <button
+          type="button"
+          className="graph-open-card"
+          disabled={!hood}
+          onClick={() => callbacks.current.onOpenCard(focusId as number)}
+        >
           Open Full Card
         </button>
       </div>
-      <p className="muted graph-hint">
-        Arrows point from source to target. Labels are Predicates. Hop-2 Nodes are dimmed. Click a Node to re-centre.
-      </p>
+      <ul className="graph-legend" aria-label="Legend">
+        <li>
+          <span className="legend-arrow" aria-hidden="true">&rarr;</span> Arrows point from source to target
+        </li>
+        <li>Label text is the Predicate</li>
+        <li>
+          <span className="legend-dim" aria-hidden="true" /> Dimmed: further away
+        </li>
+        <li>
+          <span className="legend-past" aria-hidden="true" /> Dashed: past (later phases)
+        </li>
+        <li>
+          <span className="legend-rumor" aria-hidden="true" /> Dotted: rumored (later phases)
+        </li>
+        <li>Click a Node to re-centre</li>
+      </ul>
       <div className="graph-stage">
         <div ref={containerRef} className="graph-canvas" data-testid="ego-graph" />
+        {focusId === null && (
+          <p className="graph-empty">Select a Node to explore its connections</p>
+        )}
+        {notice && (
+          <p role="status" className="graph-notice">
+            {notice}
+          </p>
+        )}
         {hover && (
           <div role="tooltip" className="graph-tooltip" style={{ left: hover.x + 14, top: hover.y + 14 }}>
             <strong>{hover.title}</strong>
@@ -149,12 +355,68 @@ export function EgoGraph({
           </div>
         )}
       </div>
+      </>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );
 }
 
-function toElements(hood: Neighbourhood): ElementDefinition[] {
+interface CanvasControls {
+  fit: () => void;
+  zoomBy: (factor: number) => void;
+  reset: () => void;
+}
+
+function maxHop(hood: Neighbourhood): number {
+  return hood.nodes.reduce((m, n) => Math.max(m, n.hops), 0);
+}
+
+// An Edge belongs to the outer ring it reaches, so its label sits between that ring and the one inside.
+function ringOf(hopOf: Map<number, number>, edge: GraphEdge): number {
+  return Math.max(hopOf.get(edge.source) ?? 0, hopOf.get(edge.target) ?? 0);
+}
+
+function labelText(e: GraphEdge): string {
+  // Rumors carry a "?" marker in the label. Phase 1 only returns current, canon Edges.
+  return e.certainty === "rumor" ? `${e.predicate} ?` : e.predicate;
+}
+
+// True when no Edge label box touches a Node box or another label box.
+function labelsClear(cy: Core): boolean {
+  const nodes = cy.nodes().map((n) => grow(n.boundingBox({ includeLabels: false, includeOverlays: false })));
+  const labels = cy
+    .edges()
+    .filter((e) => String(e.data("label") ?? "") !== "")
+    .map((e) => grow(e.boundingBox({ includeNodes: false, includeEdges: false, includeLabels: true, includeOverlays: false })));
+  for (let i = 0; i < labels.length; i++) {
+    for (const box of nodes) if (overlaps(labels[i], box)) return false;
+    for (let j = i + 1; j < labels.length; j++) if (overlaps(labels[i], labels[j])) return false;
+  }
+  return true;
+}
+
+interface Box {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function grow(b: { x1: number; y1: number; x2: number; y2: number }): Box {
+  return {
+    x1: b.x1 - LABEL_BOX_MARGIN_PX,
+    y1: b.y1 - LABEL_BOX_MARGIN_PX,
+    x2: b.x2 + LABEL_BOX_MARGIN_PX,
+    y2: b.y2 + LABEL_BOX_MARGIN_PX,
+  };
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+}
+
+function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[] {
   const far = new Set(hood.nodes.filter((n) => n.hops === 2).map((n) => n.node.id));
   const nodes: ElementDefinition[] = hood.nodes.map((n) => ({
     data: {
@@ -172,13 +434,17 @@ function toElements(hood: Neighbourhood): ElementDefinition[] {
       source: String(e.source),
       target: String(e.target),
       predicate: e.predicate,
-      // Rumors carry a "?" marker in the label. Phase 1 only returns current, canon Edges.
-      label: e.certainty === "rumor" ? `${e.predicate} ?` : e.predicate,
+      // Wrapped onto as many lines as the text needs, never cut; Cytoscape breaks on the newlines.
+      label: layoutPredicate(labelText(e)).lines.join("\n"),
+      // Only a Predicate past the wrap guard is cut; its full text is shown on hover.
+      cut: layoutPredicate(labelText(e)).cut,
+      full: labelText(e),
     },
     classes: [
       far.has(e.source) || far.has(e.target) ? "far" : "",
       e.time_state === "past" ? "past" : "",
       e.certainty === "rumor" ? "rumor" : "",
+      labelsOn ? "" : "hide-label",
     ]
       .filter(Boolean)
       .join(" "),

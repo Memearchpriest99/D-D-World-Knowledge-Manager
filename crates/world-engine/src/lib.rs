@@ -1,7 +1,7 @@
 //! World Engine: the single owner of World persistence and rules.
 //! The UI reaches it only through the command functions exposed here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -12,14 +12,17 @@ use serde::{Deserialize, Serialize};
 
 mod mentions;
 mod graph;
-pub use graph::{neighbourhood, NeighbourNode, Neighbourhood};
+pub use graph::{
+    graph_cache_loads, graph_cache_size, list_unplaced, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page,
+    neighbourhood_uncapped, tree_view, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
+};
 mod search;
 pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -57,6 +60,9 @@ pub struct WorldInfo {
     pub path: PathBuf,
     pub name: String,
     pub schema_version: u32,
+    /// What the upgrade on this open changed: the backup copy and any containment loops demoted.
+    /// Empty when the World was already current.
+    pub upgrade_notes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -92,8 +98,17 @@ pub enum EngineError {
     EdgeNotFound(i64),
     /// A trait bullet position that does not exist on the Node.
     TraitNotFound(usize),
-    /// A neighbourhood reaches 1 or 2 hops; other counts are refused.
-    InvalidHopCount(u8),
+    /// A neighbourhood reaches at least 1 hop; 0 is refused.
+    InvalidHopCount(u32),
+    /// A containment Edge would close a loop: the container is already inside the child (or is the child itself).
+    ContainmentLoop { child: String, container: String },
+    /// The copy made before an upgrade failed, so the World was not upgraded.
+    BackupFailed { path: PathBuf, reason: String },
+    TierNotFound(i64),
+    /// A custom hop button must be a number from 1 to 20.
+    HopButtonOutOfRange(i64),
+    DuplicateHopButton(i64),
+    HopButtonNotFound(i64),
 }
 
 impl fmt::Display for EngineError {
@@ -135,7 +150,22 @@ impl fmt::Display for EngineError {
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
-            EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood is 1 or 2 hops, not {n}."),
+            EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood reaches at least 1 hop, not {n}."),
+            EngineError::TierNotFound(id) => write!(f, "No Tier with id {id} in this World."),
+            EngineError::HopButtonOutOfRange(n) => {
+                write!(f, "A custom hop button is a number from 1 to 20, not {n}. Nothing was saved.")
+            }
+            EngineError::DuplicateHopButton(n) => write!(f, "There is already a {n}-hop button. Nothing was saved."),
+            EngineError::HopButtonNotFound(n) => write!(f, "There is no {n}-hop button to remove."),
+            EngineError::BackupFailed { path, reason } => write!(
+                f,
+                "Could not make a backup copy of {} before upgrading it, so it was not upgraded. Nothing was changed. ({reason})",
+                path.display()
+            ),
+            EngineError::ContainmentLoop { child, container } => write!(
+                f,
+                "\"{child}\" cannot be located in \"{container}\": \"{container}\" is already inside \"{child}\" through containment, so this would close a loop. Nothing was saved."
+            ),
         }
     }
 }
@@ -195,6 +225,7 @@ pub fn create_world(path: &Path, name: &str) -> Result<WorldInfo, EngineError> {
         path: path.to_path_buf(),
         name,
         schema_version: CURRENT_SCHEMA_VERSION,
+        upgrade_notes: Vec::new(),
     })
 }
 
@@ -214,8 +245,18 @@ pub fn open_world(path: &Path) -> Result<WorldInfo, EngineError> {
         });
     }
     if header.version < CURRENT_SCHEMA_VERSION {
-        migrate(path, header.version)?;
-        return open_world(path);
+        let mut upgrade_notes = Vec::new();
+        if header.version < 7 {
+            let backup = backup_before_upgrade(path)?;
+            upgrade_notes.push(format!(
+                "Saved a copy of the World before upgrading it to schema {CURRENT_SCHEMA_VERSION} at {}.",
+                backup.display()
+            ));
+        }
+        upgrade_notes.extend(migrate(path, header.version)?);
+        let mut info = open_world(path)?;
+        info.upgrade_notes = upgrade_notes;
+        return Ok(info);
     }
     let name = header
         .name
@@ -225,7 +266,48 @@ pub fn open_world(path: &Path) -> Result<WorldInfo, EngineError> {
         path: path.to_path_buf(),
         name,
         schema_version: header.version,
+        upgrade_notes: Vec::new(),
     })
+}
+
+/// How many numbered backup names are tried before giving up.
+const BACKUP_ATTEMPTS: u32 = 1000;
+
+/// Copies the World file to `<file>.pre-v7.bak` beside it, before an upgrade from below version 7.
+/// The copy is created new, so an existing backup is never overwritten: `-2`, `-3`... are tried instead.
+/// If the copy cannot be made, the error is returned and the caller must not upgrade.
+fn backup_before_upgrade(path: &Path) -> Result<PathBuf, EngineError> {
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "world".to_string());
+    let fail = |reason: String| EngineError::BackupFailed {
+        path: path.to_path_buf(),
+        reason,
+    };
+    for attempt in 1..=BACKUP_ATTEMPTS {
+        let suffix = if attempt == 1 {
+            "pre-v7.bak".to_string()
+        } else {
+            format!("pre-v7-{attempt}.bak")
+        };
+        let dest = path.with_file_name(format!("{file_name}.{suffix}"));
+        let mut out = match fs::OpenOptions::new().write(true).create_new(true).open(&dest) {
+            Ok(out) => out,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(fail(e.to_string())),
+        };
+        let copied = fs::File::open(path)
+            .and_then(|mut source| io::copy(&mut source, &mut out))
+            .and_then(|_| out.sync_all());
+        if let Err(e) = copied {
+            drop(out);
+            let _ = fs::remove_file(&dest);
+            return Err(fail(e.to_string()));
+        }
+        return Ok(dest);
+    }
+    Err(fail("no free backup file name was found".to_string()))
 }
 
 struct Header {
@@ -266,8 +348,9 @@ fn read_meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
 
 /// Upgrades the file one schema version at a time, each step in its own transaction.
 /// Version 1 had no World name; it takes the file name.
-fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
+fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
     let mut version = from;
+    let mut notes = Vec::new();
     while version < CURRENT_SCHEMA_VERSION {
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|e| classify(path, e))?;
@@ -278,6 +361,7 @@ fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
             3 => upgrade_3_to_4(&tx, path)?,
             4 => upgrade_4_to_5(&tx, path)?,
             5 => upgrade_5_to_6(&tx, path)?,
+            6 => notes.extend(upgrade_6_to_7(&tx, path)?),
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -288,7 +372,7 @@ fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
         .map_err(|e| classify(path, e))?;
         tx.commit().map_err(|e| classify(path, e))?;
     }
-    Ok(())
+    Ok(notes)
 }
 
 fn upgrade_1_to_2(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
@@ -406,6 +490,505 @@ fn upgrade_5_to_6(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     .map_err(|e| classify(path, e))
 }
 
+/// The Tiers every World has from version 7, highest first, with the Labels that start in each (ADR 0017).
+/// Each Tier takes the colour slot of its position.
+const DEFAULT_TIERS: [(&str, &[&str]); 7] = [
+    ("World", &["World"]),
+    ("Planet", &["Planet"]),
+    ("Continent", &["Continent"]),
+    ("Country/Kingdom", &["Country", "Kingdom"]),
+    ("City", &["City"]),
+    ("Town/Village", &["Town/Village"]),
+    ("Dungeon/POI", &["Dungeon/POI"]),
+];
+
+/// Adds Tiers (ADR 0017), the Label-to-Tier table and saved custom hop buttons.
+/// Tier rows are only created here; the Tier list is fixed in version 7.
+fn upgrade_6_to_7(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineError> {
+    // A custom Label called World (any case) becomes the built-in one: same id, same Node assignments.
+    tx.execute(
+        "UPDATE labels SET name = 'World', builtin = 1 WHERE name = 'World' COLLATE NOCASE",
+        [],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "INSERT INTO labels (name, builtin)
+         SELECT 'World', 1 WHERE NOT EXISTS (SELECT 1 FROM labels WHERE name = 'World' COLLATE NOCASE)",
+        [],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute_batch(
+        "CREATE TABLE tiers (
+             id INTEGER PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             position INTEGER NOT NULL UNIQUE CHECK (position >= 0),
+             colour_slot INTEGER NOT NULL UNIQUE CHECK (colour_slot BETWEEN 0 AND 7)
+         );
+         CREATE TABLE tier_labels (
+             label_id INTEGER PRIMARY KEY REFERENCES labels (id) ON DELETE CASCADE,
+             tier_id INTEGER NOT NULL REFERENCES tiers (id) ON DELETE CASCADE
+         );
+         CREATE INDEX tier_labels_by_tier ON tier_labels (tier_id);
+         CREATE TABLE hop_buttons (
+             number INTEGER PRIMARY KEY CHECK (number BETWEEN 1 AND 20)
+         );",
+    )
+    .map_err(|e| classify(path, e))?;
+    for (position, (name, labels)) in DEFAULT_TIERS.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO tiers (name, position, colour_slot) VALUES (?1, ?2, ?2)",
+            params![*name, position as i64],
+        )
+        .map_err(|e| classify(path, e))?;
+        let tier_id = tx.last_insert_rowid();
+        for label in labels.iter() {
+            tx.execute(
+                "INSERT INTO tier_labels (label_id, tier_id)
+                 SELECT id, ?1 FROM labels WHERE name = ?2 COLLATE NOCASE",
+                params![tier_id, *label],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+    }
+    // Containment must be acyclic (ADR 0016). Walk the containment Edges in id order and keep each
+    // one unless it would close a loop with the Edges already kept; the later Edge is demoted.
+    let rows: Vec<(i64, i64, i64, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT id, source, target, predicate FROM edges WHERE containment = 1 ORDER BY id")
+            .map_err(|e| classify(path, e))?;
+        let collected = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+            .map_err(|e| classify(path, e))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| classify(path, e))?;
+        collected
+    };
+    let mut containers: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut demoted = Vec::new();
+    for (id, child, container, predicate) in rows {
+        if reaches_upwards(&containers, container, child) {
+            demoted.push((id, child, container, predicate));
+        } else {
+            containers.entry(child).or_default().push(container);
+        }
+    }
+    let mut notes = Vec::new();
+    for (id, child, container, predicate) in demoted {
+        tx.execute("UPDATE edges SET containment = 0 WHERE id = ?1", params![id])
+            .map_err(|e| classify(path, e))?;
+        let child_title = node_title(tx, path, child)?;
+        let container_title = node_title(tx, path, container)?;
+        notes.push(format!(
+            "Edge {id}: \"{child_title}\" {predicate} \"{container_title}\" closed a containment loop, so it is now a plain link."
+        ));
+    }
+    Ok(notes)
+}
+
+/// True when `to` is reached from `from` by following containers upwards (child to container).
+fn reaches_upwards(containers: &HashMap<i64, Vec<i64>>, from: i64, to: i64) -> bool {
+    let mut seen = HashSet::from([from]);
+    let mut stack = vec![from];
+    while let Some(node) = stack.pop() {
+        if node == to {
+            return true;
+        }
+        for &up in containers.get(&node).into_iter().flatten() {
+            if seen.insert(up) {
+                stack.push(up);
+            }
+        }
+    }
+    false
+}
+
+fn node_title(tx: &Transaction, path: &Path, id: i64) -> Result<String, EngineError> {
+    tx.query_row("SELECT title FROM nodes WHERE id = ?1", params![id], |row| row.get(0))
+        .map_err(|e| classify(path, e))
+}
+
+/// A height band in tree mode (ADR 0017). Each Label belongs to at most one Tier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tier {
+    pub id: i64,
+    pub name: String,
+    /// 0 is the top band (World); higher numbers sit lower.
+    pub position: u8,
+    /// Which of the eight band colours this Tier uses (0 to 7).
+    pub colour_slot: u8,
+    /// The Labels in this Tier, by name.
+    pub labels: Vec<Label>,
+}
+
+const REVISION_KEY: &str = "revision";
+
+/// The World's revision: a counter that goes up by one in the same transaction as every command
+/// that changes World data, so views can tell when to reload. A World with no writes yet is at
+/// revision 0; the row is created by the first write.
+pub fn world_revision(path: &Path) -> Result<u64, EngineError> {
+    let conn = connect(path)?;
+    revision_on(&conn, path)
+}
+
+fn revision_on(conn: &Connection, path: &Path) -> Result<u64, EngineError> {
+    match read_meta(conn, REVISION_KEY).map_err(|e| classify(path, e))? {
+        None => Ok(0),
+        Some(text) => text
+            .parse()
+            .map_err(|_| EngineError::CorruptWorld(path.to_path_buf())),
+    }
+}
+
+/// Moves the revision on by one. Called inside the transaction of every command that changes World data.
+pub(crate) fn bump_revision(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
+        params![REVISION_KEY],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
+}
+
+/// Runs a command that changes World data in one transaction and bumps the revision inside it.
+/// If the change fails, nothing is written and the revision does not move.
+fn write_world<T>(
+    path: &Path,
+    change: impl FnOnce(&Transaction) -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    let value = change(&tx)?;
+    bump_revision(&tx, path)?;
+    tx.commit().map_err(|e| classify(path, e))?;
+    Ok(value)
+}
+
+/// Puts a Label into a Tier. A Label that is already in another Tier moves, so it is never in two.
+/// Returns every Tier after the change.
+pub fn assign_label_to_tier(path: &Path, label_id: i64, tier_id: i64) -> Result<Vec<Tier>, EngineError> {
+    write_world(path, |tx| {
+        require_label(tx, path, label_id)?;
+        require_tier(tx, path, tier_id)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO tier_labels (label_id, tier_id) VALUES (?1, ?2)",
+            params![label_id, tier_id],
+        )
+        .map_err(|e| classify(path, e))?;
+        list_tiers_on(tx, path)
+    })
+}
+
+/// Takes a Label out of whichever Tier holds it. The Label itself is kept.
+/// Returns every Tier after the change.
+pub fn unassign_label_from_tier(path: &Path, label_id: i64) -> Result<Vec<Tier>, EngineError> {
+    write_world(path, |tx| {
+        require_label(tx, path, label_id)?;
+        tx.execute("DELETE FROM tier_labels WHERE label_id = ?1", params![label_id])
+            .map_err(|e| classify(path, e))?;
+        list_tiers_on(tx, path)
+    })
+}
+
+fn require_tier(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+    let found: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tiers WHERE id = ?1", params![id], |row| row.get(0))
+        .map_err(|e| classify(path, e))?;
+    if found == 0 {
+        Err(EngineError::TierNotFound(id))
+    } else {
+        Ok(())
+    }
+}
+
+/// The smallest and largest custom hop button (the number of hops it shows).
+pub const HOP_BUTTON_RANGE: std::ops::RangeInclusive<i64> = 1..=20;
+
+/// The custom hop buttons saved in this World, smallest first.
+pub fn list_hop_buttons(path: &Path) -> Result<Vec<u8>, EngineError> {
+    let conn = connect(path)?;
+    list_hop_buttons_on(&conn, path)
+}
+
+fn list_hop_buttons_on(conn: &Connection, path: &Path) -> Result<Vec<u8>, EngineError> {
+    let mut stmt = conn
+        .prepare("SELECT number FROM hop_buttons ORDER BY number")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, i64>(0))
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<i64>>>()
+        .map_err(|e| classify(path, e))?;
+    Ok(rows.into_iter().map(|n| n as u8).collect())
+}
+
+/// Saves a custom hop button for `number` hops (1 to 20, each once). Returns the saved buttons.
+pub fn add_hop_button(path: &Path, number: i64) -> Result<Vec<u8>, EngineError> {
+    if !HOP_BUTTON_RANGE.contains(&number) {
+        return Err(EngineError::HopButtonOutOfRange(number));
+    }
+    let conn = connect(path)?;
+    match conn.execute("INSERT INTO hop_buttons (number) VALUES (?1)", params![number]) {
+        Ok(_) => list_hop_buttons_on(&conn, path),
+        Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+            Err(EngineError::DuplicateHopButton(number))
+        }
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Removes a custom hop button. Returns the buttons left.
+pub fn remove_hop_button(path: &Path, number: i64) -> Result<Vec<u8>, EngineError> {
+    let conn = connect(path)?;
+    let removed = conn
+        .execute("DELETE FROM hop_buttons WHERE number = ?1", params![number])
+        .map_err(|e| classify(path, e))?;
+    if removed == 0 {
+        return Err(EngineError::HopButtonNotFound(number));
+    }
+    list_hop_buttons_on(&conn, path)
+}
+
+/// A Tier as a Node sees it: enough to name its band and pick its colour.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TierRef {
+    pub id: i64,
+    pub name: String,
+    pub position: u8,
+    pub colour_slot: u8,
+}
+
+/// Where one Node sits in the height bands (ADR 0017).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeTier {
+    pub node_id: i64,
+    /// The Node's Tier, or None when it is unplaced.
+    pub tier: Option<TierRef>,
+    /// True when the Tier comes from the container because no Label of the Node is tiered.
+    pub inferred: bool,
+    /// The first container: the target of the earliest containment Edge that starts at this Node.
+    pub container_id: Option<i64>,
+    /// True when the container sits in a lower Tier than this Node (allowed, but flagged).
+    pub mismatch: bool,
+}
+
+/// The Tier of every Node, by Node id. A Node takes the highest-ranked Tier among its Labels;
+/// with none, it sits one band below its container (clamped to the bottom Tier), and with no
+/// tiered Label and no container it is unplaced.
+pub fn resolve_tiers(path: &Path) -> Result<Vec<NodeTier>, EngineError> {
+    let conn = connect(path)?;
+    let bands = load_bands(&conn, path)?;
+    let own = own_bands(&conn, path, &bands)?;
+    let mut first_container: HashMap<i64, i64> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT source, target FROM edges
+                 WHERE containment = 1 AND time_state = 'current' AND certainty = 'canon' ORDER BY id",
+            )
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (child, container) = row.map_err(|e| classify(path, e))?;
+            first_container.entry(child).or_insert(container);
+        }
+    }
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM nodes ORDER BY id")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<rusqlite::Result<Vec<i64>>>()
+            .map_err(|e| classify(path, e))?
+    };
+    Ok(resolve_bands(&bands, &own, &first_container, &ids))
+}
+
+/// Every Tier in height order (the top Tier first), as the resolver sees them.
+pub(crate) fn load_bands(conn: &Connection, path: &Path) -> Result<Vec<TierRef>, EngineError> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, position, colour_slot FROM tiers ORDER BY position")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(TierRef {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                position: row.get::<_, i64>(2)? as u8,
+                colour_slot: row.get::<_, i64>(3)? as u8,
+            })
+        })
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    Ok(rows)
+}
+
+/// The band index (0 is the top Tier) of every Node with a tiered Label of its own: the
+/// highest-ranked of its Labels' Tiers.
+pub(crate) fn own_bands(conn: &Connection, path: &Path, bands: &[TierRef]) -> Result<HashMap<i64, usize>, EngineError> {
+    let band_of_tier: HashMap<i64, usize> = bands.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let mut band_of_label: HashMap<i64, usize> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT label_id, tier_id FROM tier_labels")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (label_id, tier_id) = row.map_err(|e| classify(path, e))?;
+            if let Some(&band) = band_of_tier.get(&tier_id) {
+                band_of_label.insert(label_id, band);
+            }
+        }
+    }
+    let mut own: HashMap<i64, usize> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT node_id, label_id FROM node_labels")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (node_id, label_id) = row.map_err(|e| classify(path, e))?;
+            if let Some(&band) = band_of_label.get(&label_id) {
+                own.entry(node_id)
+                    .and_modify(|current| *current = (*current).min(band))
+                    .or_insert(band);
+            }
+        }
+    }
+    Ok(own)
+}
+
+/// The Tier of each Node in `ids`, following containers upwards through `first_container`
+/// (each Node's earliest containment Edge). A container in a lower band than the Node is a mismatch.
+pub(crate) fn resolve_bands(
+    bands: &[TierRef],
+    own: &HashMap<i64, usize>,
+    first_container: &HashMap<i64, i64>,
+    ids: &[i64],
+) -> Vec<NodeTier> {
+    let mut resolver = BandResolver {
+        own,
+        container: first_container,
+        bottom: bands.len().checked_sub(1),
+        memo: HashMap::new(),
+    };
+    ids.iter()
+        .map(|&id| {
+            let band = resolver.band(id);
+            let container_id = first_container.get(&id).copied();
+            let container_band = container_id.and_then(|c| resolver.band(c));
+            let mismatch = matches!((band, container_band), (Some(b), Some(c)) if c > b);
+            NodeTier {
+                node_id: id,
+                tier: band.map(|b| bands[b].clone()),
+                inferred: band.is_some() && !own.contains_key(&id),
+                container_id,
+                mismatch,
+            }
+        })
+        .collect()
+}
+
+/// Works out each Node's band index (0 is the top Tier), following containers upwards. It walks
+/// the chain iteratively, so a long containment chain cannot overflow the stack, and a containment
+/// cycle in damaged data resolves to unplaced instead of looping.
+struct BandResolver<'a> {
+    own: &'a HashMap<i64, usize>,
+    container: &'a HashMap<i64, i64>,
+    bottom: Option<usize>,
+    memo: HashMap<i64, Option<usize>>,
+}
+
+impl BandResolver<'_> {
+    fn band(&mut self, id: i64) -> Option<usize> {
+        let mut chain: Vec<i64> = Vec::new();
+        let mut on_chain: HashSet<i64> = HashSet::new();
+        let mut cur = id;
+        // The band of the node just above the chain: the container of its last member.
+        let base: Option<usize> = loop {
+            if let Some(&band) = self.own.get(&cur) {
+                break Some(band);
+            }
+            if let Some(&known) = self.memo.get(&cur) {
+                break known;
+            }
+            if !on_chain.insert(cur) {
+                break None;
+            }
+            chain.push(cur);
+            match self.container.get(&cur) {
+                Some(&parent) => cur = parent,
+                None => break None,
+            }
+        };
+        let mut value = base;
+        for &node in chain.iter().rev() {
+            value = match (value, self.bottom) {
+                (Some(above), Some(bottom)) => Some((above + 1).min(bottom)),
+                _ => None,
+            };
+            self.memo.insert(node, value);
+        }
+        value
+    }
+}
+
+/// Every Tier in height order, each with its Labels.
+pub fn list_tiers(path: &Path) -> Result<Vec<Tier>, EngineError> {
+    let conn = connect(path)?;
+    list_tiers_on(&conn, path)
+}
+
+fn list_tiers_on(conn: &Connection, path: &Path) -> Result<Vec<Tier>, EngineError> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, position, colour_slot FROM tiers ORDER BY position")
+        .map_err(|e| classify(path, e))?;
+    let heads = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    let mut tiers = Vec::with_capacity(heads.len());
+    for (id, name, position, colour_slot) in heads {
+        let mut label_stmt = conn
+            .prepare(
+                "SELECT l.id, l.name, l.builtin FROM tier_labels tl
+                 JOIN labels l ON l.id = tl.label_id
+                 WHERE tl.tier_id = ?1 ORDER BY l.name",
+            )
+            .map_err(|e| classify(path, e))?;
+        let labels = label_stmt
+            .query_map(params![id], label_from_row)
+            .map_err(|e| classify(path, e))?
+            .collect::<rusqlite::Result<Vec<Label>>>()
+            .map_err(|e| classify(path, e))?;
+        tiers.push(Tier {
+            id,
+            name,
+            position: position as u8,
+            colour_slot: colour_slot as u8,
+            labels,
+        });
+    }
+    Ok(tiers)
+}
+
 fn validate_title(title: &str) -> Result<String, EngineError> {
     let trimmed = title.trim();
     if trimmed.is_empty() {
@@ -493,6 +1076,7 @@ pub fn update_node(path: &Path, id: i64, content: NodeContent) -> Result<Node, E
         mentions::show_new_title(&tx, path, id, &content.title)?;
     }
     mentions::reconcile(&tx, path, id)?;
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     load_node(&conn, path, id)
 }
@@ -508,10 +1092,11 @@ fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineErr
 /// Creates a Node with only a title, which makes it a Stub.
 pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
     let title = validate_title(title)?;
-    let conn = connect(path)?;
-    conn.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
-        .map_err(|e| classify(path, e))?;
-    load_node(&conn, path, conn.last_insert_rowid())
+    write_world(path, |tx| {
+        tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+            .map_err(|e| classify(path, e))?;
+        load_node(tx, path, tx.last_insert_rowid())
+    })
 }
 
 /// The Node with this id.
@@ -548,6 +1133,7 @@ pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     mentions::show_as_plain_text(&tx, path, id, &title)?;
     tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
         .map_err(|e| classify(path, e))?;
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     Ok(removed)
 }
@@ -718,22 +1304,20 @@ pub fn list_labels(path: &Path) -> Result<Vec<Label>, EngineError> {
 /// Adds a custom Label to the catalogue. The name is trimmed and must be unique ignoring case.
 pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
     let name = validate_label_name(name)?;
-    let conn = connect(path)?;
-    let inserted = conn.execute(
-        "INSERT INTO labels (name, builtin) VALUES (?1, 0)",
-        params![name],
-    );
-    match inserted {
-        Ok(_) => Ok(Label {
-            id: conn.last_insert_rowid(),
-            name,
-            builtin: false,
-        }),
-        Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
-            Err(EngineError::DuplicateLabel(name))
+    write_world(path, |tx| {
+        let inserted = tx.execute("INSERT INTO labels (name, builtin) VALUES (?1, 0)", params![name]);
+        match inserted {
+            Ok(_) => Ok(Label {
+                id: tx.last_insert_rowid(),
+                name,
+                builtin: false,
+            }),
+            Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+                Err(EngineError::DuplicateLabel(name))
+            }
+            Err(e) => Err(classify(path, e)),
         }
-        Err(e) => Err(classify(path, e)),
-    }
+    })
 }
 
 /// Replaces the Labels on a Node with exactly these Labels, so add, remove and swap are one call.
@@ -754,6 +1338,7 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
         )
         .map_err(|e| classify(path, e))?;
     }
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     load_node(&conn, path, node_id)
 }
@@ -908,18 +1493,62 @@ pub fn create_edge(
     containment: bool,
 ) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;
-    if source == target {
+    if source == target && !containment {
         return Err(EngineError::SelfLoop);
     }
-    let conn = connect(path)?;
-    require_node(&conn, path, source)?;
-    require_node(&conn, path, target)?;
-    conn.execute(
-        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
-        params![source, target, predicate, containment],
-    )
-    .map_err(|e| classify(path, e))?;
-    load_edge(&conn, path, conn.last_insert_rowid())
+    write_world(path, |tx| {
+        require_node(tx, path, source)?;
+        require_node(tx, path, target)?;
+        if containment {
+            require_no_containment_loop(tx, path, source, target)?;
+        }
+        tx.execute(
+            "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+            params![source, target, predicate, containment],
+        )
+        .map_err(|e| classify(path, e))?;
+        load_edge(tx, path, tx.last_insert_rowid())
+    })
+}
+
+/// True when making `child` contained by `container` would close a loop: the container is the
+/// child itself, or the container is already inside the child through containment Edges.
+fn containment_would_loop(conn: &Connection, path: &Path, child: i64, container: i64) -> Result<bool, EngineError> {
+    if child == container {
+        return Ok(true);
+    }
+    let mut stmt = conn
+        .prepare("SELECT target FROM edges WHERE source = ?1 AND containment = 1")
+        .map_err(|e| classify(path, e))?;
+    let mut seen = HashSet::from([container]);
+    let mut stack = vec![container];
+    while let Some(node) = stack.pop() {
+        let containers = stmt
+            .query_map(params![node], |row| row.get::<_, i64>(0))
+            .map_err(|e| classify(path, e))?
+            .collect::<rusqlite::Result<Vec<i64>>>()
+            .map_err(|e| classify(path, e))?;
+        for up in containers {
+            if up == child {
+                return Ok(true);
+            }
+            if seen.insert(up) {
+                stack.push(up);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Refuses a containment Edge that would close a loop, naming both Nodes.
+fn require_no_containment_loop(conn: &Connection, path: &Path, child: i64, container: i64) -> Result<(), EngineError> {
+    if !containment_would_loop(conn, path, child, container)? {
+        return Ok(());
+    }
+    Err(EngineError::ContainmentLoop {
+        child: title_of(conn, path, child)?,
+        container: title_of(conn, path, container)?,
+    })
 }
 
 /// A child Node and the Edge from its parent to it, created together.
@@ -929,9 +1558,10 @@ pub struct ChildNode {
     pub edge: Edge,
 }
 
-/// Creates a Node titled `title` and an Edge from `parent_id` to it, in one transaction:
-/// either both exist afterwards or neither does. This is the Tab child-creation command.
-/// The Edge is current and canon; `containment` says whether it is a hierarchy link.
+/// Creates a Node titled `title` and an Edge from it to `parent_id` (the child is the source,
+/// the container the target), in one transaction: either both exist afterwards or neither does.
+/// This is the Tab child-creation command. The Edge is current and canon; `containment` says
+/// whether it is a hierarchy link.
 pub fn create_child_node(
     path: &Path,
     parent_id: i64,
@@ -947,13 +1577,17 @@ pub fn create_child_node(
     tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
         .map_err(|e| classify(path, e))?;
     let child_id = tx.last_insert_rowid();
+    if containment {
+        require_no_containment_loop(&tx, path, child_id, parent_id)?;
+    }
     tx.execute(
         "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
-        params![parent_id, child_id, predicate, containment],
+        params![child_id, parent_id, predicate, containment],
     )
     .map_err(|e| classify(path, e))?;
     let edge = load_edge(&tx, path, tx.last_insert_rowid())?;
     let node = load_node(&tx, path, child_id)?;
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     Ok(ChildNode { node, edge })
 }
@@ -961,26 +1595,49 @@ pub fn create_child_node(
 /// Changes the Predicate of an Edge. Returns the saved Edge.
 pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;
-    let conn = connect(path)?;
-    let changed = conn
-        .execute("UPDATE edges SET predicate = ?1, from_mention = 0 WHERE id = ?2", params![predicate, id])
-        .map_err(|e| classify(path, e))?;
-    if changed == 0 {
-        return Err(EngineError::EdgeNotFound(id));
+    write_world(path, |tx| {
+        let changed = tx
+            .execute("UPDATE edges SET predicate = ?1, from_mention = 0 WHERE id = ?2", params![predicate, id])
+            .map_err(|e| classify(path, e))?;
+        if changed == 0 {
+            return Err(EngineError::EdgeNotFound(id));
+        }
+        load_edge(tx, path, id)
+    })
+}
+
+/// Sets or clears an Edge's containment flag. The Edge keeps its direction (source to target).
+/// Turning containment on is refused, and nothing changes, if it would close a loop.
+pub fn set_edge_containment(path: &Path, id: i64, containment: bool) -> Result<Edge, EngineError> {
+    let current = {
+        let conn = connect(path)?;
+        load_edge(&conn, path, id)?
+    };
+    if current.containment == containment {
+        return Ok(current);
     }
-    load_edge(&conn, path, id)
+    write_world(path, |tx| {
+        let edge = load_edge(tx, path, id)?;
+        if containment {
+            require_no_containment_loop(tx, path, edge.source, edge.target)?;
+        }
+        tx.execute("UPDATE edges SET containment = ?1 WHERE id = ?2", params![containment, id])
+            .map_err(|e| classify(path, e))?;
+        load_edge(tx, path, id)
+    })
 }
 
 /// Removes one Edge. Its Nodes are untouched.
 pub fn delete_edge(path: &Path, id: i64) -> Result<(), EngineError> {
-    let conn = connect(path)?;
-    let changed = conn
-        .execute("DELETE FROM edges WHERE id = ?1", params![id])
-        .map_err(|e| classify(path, e))?;
-    if changed == 0 {
-        return Err(EngineError::EdgeNotFound(id));
-    }
-    Ok(())
+    write_world(path, |tx| {
+        let changed = tx
+            .execute("DELETE FROM edges WHERE id = ?1", params![id])
+            .map_err(|e| classify(path, e))?;
+        if changed == 0 {
+            return Err(EngineError::EdgeNotFound(id));
+        }
+        Ok(())
+    })
 }
 
 /// The Edge with this id.

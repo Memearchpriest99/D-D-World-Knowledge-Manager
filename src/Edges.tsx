@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
+import { containmentHint } from "./containment";
+import { useWorldRevision } from "./WorldRevision";
 
 export interface EdgeData {
   id: number;
@@ -17,37 +19,42 @@ export interface EdgeData {
 
 // The Edges section of an index card. Rules (self-loops, blank predicates, defaults)
 // come from the World Engine; this section only displays results and sends commands.
+// Writes go through the World revision context, so every open view reloads, not only this list.
 export function Edges({
   node,
   worldPath,
   others,
-  refreshKey,
 }: {
   node: NodeData;
   worldPath: string;
   others: NodeData[];
-  // Changes whenever the Node list reloads, so Edges made by a save show up.
-  refreshKey?: unknown;
 }) {
+  const { revision, mutate } = useWorldRevision();
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
   const [targetId, setTargetId] = useState<number | "">("");
   const [predicate, setPredicate] = useState("");
   const [containment, setContainment] = useState(false);
 
-  async function refresh() {
-    setEdges(await invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id }));
-  }
-
   useEffect(() => {
-    refresh().catch((e) => setError(String(e)));
-  }, [node.id, worldPath, refreshKey]);
+    let current = true;
+    invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id })
+      .then((found) => {
+        if (current) setEdges(found);
+      })
+      .catch((e) => {
+        if (current) setError(String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [node.id, worldPath, revision]);
 
-  async function run(action: () => Promise<unknown>) {
+  // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
+  async function run(command: string, args: Record<string, unknown>) {
     try {
-      await action();
+      await mutate(command, args);
       setError("");
-      await refresh();
       return true;
     } catch (e) {
       setError(String(e));
@@ -56,15 +63,12 @@ export function Edges({
   }
 
   async function addEdge() {
-    const added = await run(() =>
-      invoke("create_edge", {
-        worldPath,
-        source: node.id,
-        target: targetId,
-        predicate,
-        containment,
-      }),
-    );
+    const added = await run("create_edge", {
+      source: node.id,
+      target: targetId,
+      predicate,
+      containment,
+    });
     if (added) {
       setTargetId("");
       setPredicate("");
@@ -82,8 +86,9 @@ export function Edges({
             key={e.id}
             edge={e}
             ownTitle={node.title}
-            onRename={(p) => run(() => invoke("rename_edge", { worldPath, id: e.id, predicate: p }))}
-            onDelete={() => run(() => invoke("delete_edge", { worldPath, id: e.id }))}
+            onRename={(p) => run("rename_edge", { id: e.id, predicate: p })}
+            onDelete={() => run("delete_edge", { id: e.id })}
+            onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
           />
         ))}
       </ul>
@@ -94,7 +99,7 @@ export function Edges({
         }}
       >
         <label>
-          Target Node
+          {containment ? "Container (target) Node" : "Target Node"}
           <select value={targetId} onChange={(ev) => setTargetId(ev.target.value === "" ? "" : Number(ev.target.value))}>
             <option value="">Choose a Node</option>
             {others.map((o) => (
@@ -112,6 +117,11 @@ export function Edges({
           <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} />
           Containment
         </label>
+        {containment && (
+          <p className="containment-hint">
+            {containmentHint(node.title, others.find((o) => o.id === targetId)?.title ?? "")}
+          </p>
+        )}
         <button type="submit" disabled={targetId === "" || predicate.trim() === ""}>
           Add Edge
         </button>
@@ -126,11 +136,13 @@ function EdgeRow({
   ownTitle,
   onRename,
   onDelete,
+  onContainmentChange,
 }: {
   edge: EdgeData;
   ownTitle: string;
   onRename: (predicate: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
+  onContainmentChange: (containment: boolean) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(edge.predicate);
   const outgoing = edge.direction === "outgoing";
@@ -143,7 +155,16 @@ function EdgeRow({
       <span>
         {from} —{edge.predicate}→ {to}
       </span>
-      {edge.containment && <span> (containment)</span>}{" "}
+      {edge.containment && <span> (containment: child to container)</span>}{" "}
+      <label>
+        <input
+          type="checkbox"
+          aria-label={`Containment for edge ${edge.id}`}
+          checked={edge.containment}
+          onChange={(ev) => void onContainmentChange(ev.target.checked)}
+        />{" "}
+        Containment
+      </label>{" "}
       <span>
         {edge.time_state}, {edge.certainty}
       </span>{" "}

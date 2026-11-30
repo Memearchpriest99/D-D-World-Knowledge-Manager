@@ -14,7 +14,7 @@ use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    classify, connect, edge_from_row, load_node, Edge, EngineError, Node, HOOK_LIMIT,
+    bump_revision, classify, connect, edge_from_row, load_node, Edge, EngineError, Node, HOOK_LIMIT,
 };
 
 /// Reads a Node's trait bullets. A damaged list is an error, never silently emptied.
@@ -102,6 +102,7 @@ pub fn set_node_text(
     .map_err(|e| classify(path, e))?;
     let (created, removed) = reconcile(&tx, path, node_id)?;
     let mention_edges = mention_edges_of(&tx, path, node_id)?;
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     let node = load_node(&conn, path, node_id)?;
     Ok(TextChange { node, mention_edges, created, removed })

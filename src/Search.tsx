@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { LabelData } from "./Nodes";
+import { useWorldRevision } from "./WorldRevision";
 
 export interface SearchHit {
   id: number;
@@ -18,12 +19,13 @@ export function Search({ worldPath, onJump }: { worldPath: string; onJump: (node
   const [labels, setLabels] = useState<LabelData[]>([]);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [error, setError] = useState("");
+  const { revision } = useWorldRevision();
 
   useEffect(() => {
     invoke<LabelData[]>("list_labels", { worldPath })
       .then(setLabels)
       .catch((e) => setError(String(e)));
-  }, [worldPath]);
+  }, [worldPath, revision]);
 
   useEffect(() => {
     let current = true;
@@ -40,7 +42,7 @@ export function Search({ worldPath, onJump }: { worldPath: string; onJump: (node
     return () => {
       current = false;
     };
-  }, [worldPath, query, labelId]);
+  }, [worldPath, query, labelId, revision]);
 
   return (
     <section>

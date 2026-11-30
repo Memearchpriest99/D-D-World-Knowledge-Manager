@@ -1,30 +1,174 @@
-Manual smoke checklist (Phase 1, ticket 11)
-=============================================
+Manual smoke checklist: Phase 1.5 walkthrough (tickets 18 to 22)
+=================================================================
 
-Automated coverage is the World Engine suite (cargo test --workspace), which includes
-tests/scale.rs (5,000-Node budgets) and tests/journey.rs (the same commands the UI calls).
-This checklist covers what no automated check reaches: the Tauri window, Cytoscape canvas,
-hover-card, keyboard flow and the Windows file dialog.
+Run this in order, once, on a fresh build. About twenty minutes: sections A to E take about
+eighteen and the optional v6 upgrade (F) about two more. Tick each box; where a step fails, write down what you saw.
 
-Setup
-  1. npm install
-  2. npm run tauri:dev  (wait for the window; leave it open while you work)
+Automated coverage is the World Engine suite (cargo test --workspace): tests/scale.rs and
+tests/tree_scale.rs (5,000 Nodes, 15,000 Edges, release and debug budgets), tests/journey.rs and
+tests/journey_views.rs (the same commands the UI calls, including the v6 to v7 upgrade).
+This checklist covers what no automated check reaches: the Tauri window, the Cytoscape canvas,
+hover-cards, keyboard flow, the outline, dialogs and the Windows file dialog.
 
-Steps (tick each one; note anything odd)
-  [ ] Create a World from the start screen with a name. The World opens with the core Labels available.
-  [ ] Add three Nodes from the add control: "King Aldric", "Lord Mire", "The Far Isles". Each saves as a card.
-  [ ] Open "King Aldric" and add the Label "Person". Filter the Node list by "Person" and it appears.
-  [ ] Link "King Aldric" to "Lord Mire" with the predicate "funds". The Edge appears on the canvas with its direction.
-  [ ] On "Lord Mire", press Tab on a new line to create a child Node "Mire Keep". It is linked by the typed predicate.
-  [ ] In "The Far Isles" hook, type @ and pick "Lord Mire". A default "is mentioned" Edge appears; removing the mention removes it.
-  [ ] Click "King Aldric" on the canvas. It is centred with its 1-hop neighbours; the 2-hop toggle shows "Mire Keep" and "The Far Isles".
-  [ ] Click "Lord Mire". The view re-centres on it without a page reload.
-  [ ] Hover a neighbour: the hover-card shows title, Labels and hook. Open its full card from there.
+Setup (1 minute)
+  1. In the project folder run: npm install
+  2. Run: npm run tauri:dev   (wait for the window; leave it open while you work)
+  3. Note the date, the commit (git rev-parse --short HEAD) and your Windows version.
+
+A. Basics from Phase 1 (2 minutes)
+  [ ] Create a World from the start screen with a name. It opens with the core Labels available.
+  [ ] Add three Nodes: "King Aldric", "Lord Mire", "The Far Isles". Each saves as a card.
+  [ ] Open "King Aldric" and add the Label "Person". Filter the Node list by "Person": it appears.
+  [ ] Link "King Aldric" to "Lord Mire" with the Predicate "funds". The Edge shows with its direction.
+  [ ] On "Lord Mire", press Tab on a new line to create the child Node "Mire Keep". It is linked
+      by the typed Predicate, and "Lord Mire" is its container.
+  [ ] In the hook of "The Far Isles", type @ and pick "Lord Mire". A default "is mentioned" Edge
+      appears; removing the mention removes the Edge.
+  [ ] Hover a neighbour on the canvas: the hover-card shows title, Labels and hook. Open its full
+      card from there.
   [ ] Search "far isl" and choose the result. The canvas jumps to "The Far Isles".
-  [ ] Close the window, reopen the app and the World from the recent list. Nodes, Edges and mentions are all still there.
-  [ ] Quit the app. Check Task Manager: no "dm-world-app" or "node" process from this session remains.
 
-Scale feel (optional, on a large World)
-  [ ] With a World of several thousand Nodes, a click on a hub re-centres within about a second, and typing in search shows results without a visible lag.
+B. Graph mode: canvas, hop buttons and Predicates (5 minutes)
+  Canvas chrome (ticket 18)
+  [ ] With no Node selected, the canvas says "Select a Node to explore its connections", and Fit,
+      Zoom in, Zoom out and Reset layout are disabled.
+  [ ] Select "King Aldric". It is centred with its 1-hop neighbours. The view is fitted: nothing
+      important is off screen.
+  [ ] Click "Lord Mire" on the canvas. The view re-centres on it with no page reload.
+  [ ] Drag "Lord Mire" to a new place. Its Predicates move with its Edges.
+  [ ] Fit, Zoom in, Zoom out and Reset layout each work with the mouse, and with the keyboard only
+      (Tab to the control, Enter or Space). The focus ring is visible on each.
+  [ ] Click Reset layout. The Nodes glide back to the computed layout in about a quarter of a second.
+      Click it again while it moves: the first glide stops and the second runs cleanly.
+  [ ] Turn on "Reduce motion" in Windows (Settings > Accessibility > Visual effects > Animation
+      effects off). Reset layout then jumps straight to the layout with no glide. Turn it back on
+      afterwards if you want.
+  [ ] The legend reads: arrow from source to target, label is the Predicate, dimmed is further away,
+      dashed is past, dotted is rumoured, click to re-centre. The old help paragraph is gone.
+  [ ] Open Full Card from the canvas: it opens. Hover-card and click-to-re-centre still work.
+
+  Predicates (ticket 18)
+  [ ] Select "King Aldric". Every Predicate on the 1-hop ring is fully readable: horizontal, not cut
+      off, not under a Node or another label, on a pill background.
+  [ ] Add an Edge with a Predicate of about 40 characters. Its label wraps onto as many lines as it
+      needs, every word is shown, and there is no "..." ending. The Nodes on that ring are spaced
+      further apart.
+  [ ] Over-threshold view (more than 40 Edges in the hop range): the status notice reads "Predicates
+      shown on hover because this view has N links". Predicates appear on hovering a Node and when
+      zooming in past about 1.4x, and not otherwise.
+
+  Hop buttons and show more (ticket 19)
+  [ ] The range row reads 1 · 2 · 3 · All, then any saved custom chips, then +N. The selected range
+      is bold with a bar under it. Fit, Zoom in, Zoom out, Reset layout and Open Full Card sit on the
+      row below, apart from it.
+  [ ] Click 1, 2, 3 and All in turn: the canvas changes range each time and the selected item moves.
+      At 1 only the Node and its direct neighbours show; at All the whole connected part of the World
+      (up to the batch cap) shows.
+  [ ] Tab into the range row: only the selected item takes focus. Right/Down and Left/Up move and
+      select (wrapping at the ends); Home and End go to the first and last. A focus ring shows on each.
+  [ ] Click +N: an "Hops (1 to 20)" field opens with focus in it. Type 0, 21, "abc", a decimal, an
+      empty box, 1, 2 or 3: each shows a red message and no chip is added. Escape or Cancel closes it.
+  [ ] Type 4 and press Enter: a "4" chip appears, is selected, and the canvas shows 4 hops.
+  [ ] Type 4 again: it is refused as already a button.
+  [ ] Close the World and reopen it from the recent list: the "4" chip is still there.
+  [ ] Remove the "4" chip with its "Remove the 4-hop button" control: the chip goes. If 4 was
+      selected, the range falls back to 1.
+  [ ] Show more: on a World with more than 500 Nodes in range, choose All. "Showing 500 of N, Show
+      more" appears. Show more adds the next batch with no duplicate Nodes or Edges, and the line goes
+      once everything is loaded. (If your World is smaller than 500 Nodes, this step is skipped: the
+      line never appears.)
+  [ ] Press All, then click 1 while Show more is still loading: the canvas shows only 1 hop and no
+      "Showing" line from the old range appears.
+
+C. Edge changes refresh the canvas (3 minutes)
+  [ ] With "King Aldric" selected, add an Edge to "The Far Isles" in the Edges list (or an @mention
+      in a hook). The canvas shows it without reopening the Node.
+  [ ] Delete that Edge in the Edges list. It leaves the canvas at once.
+  [ ] With All and several batches loaded, rename a Node or add an Edge: the canvas reloads from
+      the first batch (no stale Nodes from the old batches).
+
+D. Tiers dialog (ticket 21, 3 minutes)
+  [ ] In the sidebar, under the search box, press the "Tiers" button. A dialog titled "Tiers" opens
+      and focus moves into it.
+  [ ] The Tiers are listed top to bottom: World, Planet, Continent, Country/Kingdom, City,
+      Town/Village, Dungeon/POI. Each Tier shows its name next to a swatch and its Labels as chips.
+  [ ] "Labels in no Tier" lists every Label not in a Tier, including custom Labels.
+  [ ] Create a custom Label "Guild" on a Node. It appears under "Labels in no Tier".
+  [ ] With the keyboard only (Tab to the "Tier for Guild" select, then arrow keys and Enter), choose
+      "Town/Village". The status reads "Assigned Guild to Town/Village" and "Guild" moves under it.
+  [ ] Move "City" to another Tier: the status reads "Moved City to <Tier>" and the old Tier no longer
+      lists it.
+  [ ] Choose "No Tier" for a Label: the status reads "Removed <Tier> ..." and the Label moves to
+      "Labels in no Tier".
+  [ ] A Label is never listed under two Tiers at once.
+  [ ] Press Escape: the dialog closes and focus returns to the "Tiers" button. Reopen it and press
+      Close: the same happens.
+  [ ] Every select has a name ("Tier for <Label>") for a screen reader.
+  [ ] Turn on "Increase contrast" (Windows): borders, focus rings and muted text are stronger.
+      Turn it off again afterwards.
+  [ ] Switch the system to dark mode and reopen the panel: text and swatches stay readable.
+  [ ] With the panel open, change a Label's Tier, then close it: the Node list and any tree view
+      reflect the new Tier without a reload.
+
+E. Tree mode (ticket 20, 5 minutes)
+  Set up first (a hierarchy in a World with Tier Labels; add the Nodes and containment links from the
+  Nodes list or with Tab and the Edges list):
+    "Eldermarch" (Planet Label) contains "Northmarch" and "Southreach" (Continent Labels).
+    "Northmarch" contains "Khazan" (Kingdom Label). "Khazan" contains "Ashford" and "Port Vell" (City Labels).
+    "Port Vell" is also contained by "Southreach": a Node in two containers.
+    "Ashford" is also contained directly by "Eldermarch": a redundant shortcut.
+    "Lord Mire" (Person Label) is contained by "Ashford".
+    "Sable Isle" (Planet Label) is contained by "Ashford": a Tier mismatch (a higher Tier inside a City).
+    "The Lost Letter" is in no containment at all (the unplaced Node).
+
+  [ ] The Graph / Tree toggle sits left of 1 · 2 · 3 · All. Arrow keys move between Graph and Tree.
+  [ ] Switching modes keeps the selected Node and the range button; the selected Node stays selected.
+  [ ] In tree mode the bands run from the highest Tier at the top. Each band has its Tier name tagged
+      at its left edge, and the tag stays on the left edge while you pan and zoom.
+  [ ] A root with no Tier sits in the "No Tier" band at the very top. (Add a Node with no Tier Label and
+      no container, or none of the above, to see it; the set-up above has none.)
+  [ ] Every containment link is visible and solid, including the second container of "Port Vell" and
+      the redundant shortcut. No link is dashed or hidden behind a Node or a Predicate label.
+  [ ] The whole tree is fitted on first display, and again after changing mode, range or the World.
+  [ ] Fit, Zoom in, Zoom out and Reset layout work in tree mode. Reset animates briefly (none with
+      reduced motion).
+  [ ] 1, 2, 3, All and custom buttons mean tree levels: with a Node selected, that Node and N levels of
+      what it contains; with nothing selected, the top N levels of the whole forest.
+  [ ] Show more appears for a large tree and adds Nodes without duplicates. The line goes when all
+      are loaded.
+  [ ] Show other links (off by default) adds the non-containment links, drawn in the normal style.
+      Turn it off again: they go.
+  [ ] A Node with a Tier mismatch shows a diamond with "(!)", and the legend and the outline both
+      explain it ("Warning: contained by a lower Tier").
+  [ ] A Node with hidden children shows "(+N more)".
+  [ ] "Ashford" shows once even though it is in two places; "Port Vell" sits under its earlier container.
+  [ ] The "N unplaced Nodes" button (with "The Lost Letter" in it: "1 unplaced Node") opens the list.
+      Choosing a Node selects it and the canvas moves to it.
+  [ ] The outline lists the same tree: Up and Down move, Right expands or moves into children, Left
+      collapses or moves to the parent, Home and End jump, Enter selects. Selecting in the outline or
+      on the canvas selects everywhere.
+  [ ] Band colours are readable in light and dark schemes and with increased contrast.
+  [ ] Edit a Node's Tier in the Tiers dialog while tree mode is open: the bands update without a reload.
+
+F. Upgrade notes and .pre-v7.bak on a v6 World (optional, 2 minutes, needs a schema 6 World file)
+  Use a copy of a World saved by the Phase 1 build (schema 6). Keep the original copy somewhere else
+  so you can compare it. Put the copy in its own folder.
+  [ ] Open the v6 World from the start screen (Open or the recent list). It opens without an error.
+  [ ] The status line under the World name shows "Saved a copy of the World before upgrading it to
+      schema 7 at <folder>\<name>.world.pre-v7.bak." and any loop report beside it.
+  [ ] In the folder, a file named <name>.world.pre-v7.bak exists. Its size and bytes match the
+      original v6 copy you kept (compare with fc /b on the two files in a Command Prompt; it prints
+      "FC: no differences encountered").
+  [ ] If the World had a Label "world" typed by hand, it is now the built-in "World" Label: it is
+      listed in the Tiers dialog under World, and the Nodes that had it still have it.
+  [ ] If the World had a containment loop, the status line reads "Edge N: "<Child>" <Predicate>
+      "<Container>" closed a containment loop, so it is now a plain link." The Edge is now a plain
+      link in the Edges list. Nothing else changed.
+  [ ] Close the World and reopen it: the upgrade line is gone and no second .pre-v7-2.bak appears.
+
+Finish (1 minute)
+  [ ] Close the window. Reopen the app and the World from the recent list: Nodes, Edges, Tiers and
+      hop buttons are all still there.
+  [ ] Quit the app. Check Task Manager: no "dm-world-app" or "node" process from this session remains.
 
 Record: date, commit, Windows version, and any step that failed with what you saw.

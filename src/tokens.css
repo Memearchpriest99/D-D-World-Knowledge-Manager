@@ -20,6 +20,16 @@
   --focus: #9a6400;
   --graph-edge: #7a8496;
 
+  /* Tier bands (tree mode): band-0 to band-6 for Tier colour slots 0 to 6, band-7 for No Tier */
+  --band-0: #faf7f0;
+  --band-1: #f0faf5;
+  --band-2: #f0f7fa;
+  --band-3: #f4f0fa;
+  --band-4: #faf0f5;
+  --band-5: #faf1f0;
+  --band-6: #f4faf0;
+  --band-7: #e6e6e6;
+
   /* Spacing: 4px base */
   --space-1: 4px;
   --space-2: 8px;
@@ -66,6 +76,14 @@
     --danger: #e5736b;
     --focus: #e0a84a;
     --graph-edge: #6b7689;
+    --band-0: #292214;
+    --band-1: #14291f;
+    --band-2: #142229;
+    --band-3: #1d1429;
+    --band-4: #29141f;
+    --band-5: #291714;
+    --band-6: #1d2914;
+    --band-7: #080707;
   }
 }
 
@@ -76,6 +94,14 @@
     --content-muted: #2e3848;
     --graph-edge: #4f5a6b;
     --focus: #6b4300;
+    --band-0: #faf1e1;
+    --band-1: #e1faed;
+    --band-2: #e1f1fa;
+    --band-3: #ebe1fa;
+    --band-4: #fae1ed;
+    --band-5: #fae5e1;
+    --band-6: #ebfae1;
+    --band-7: #d1d1d1;
   }
 }
 
@@ -86,5 +112,13 @@
     --content-muted: #c3cad6;
     --graph-edge: #9aa4b5;
     --focus: #f0c060;
+    --band-0: #3d3014;
+    --band-1: #143d29;
+    --band-2: #14303d;
+    --band-3: #25143d;
+    --band-4: #3d1429;
+    --band-5: #3d1b14;
+    --band-6: #253d14;
+    --band-7: #100f0f;
   }
 }

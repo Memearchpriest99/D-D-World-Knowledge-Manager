@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
-
-// Suggestions only; the Predicate can be any text the DM types.
-const PREDICATE_SUGGESTIONS = ["located in", "part of", "member of", "rules", "is related to", "knows"];
+import { DEFAULT_CHILD_PREDICATE, predicateSuggestions } from "./containment";
+import { useWorldRevision } from "./WorldRevision";
 
 // Inline Tab child creation: a title and a Predicate typed on the spot, no form page.
 // The engine creates the child Node and its Edge together; this component only sends them.
@@ -15,11 +13,12 @@ export function ChildCreator({
 }: {
   parent: NodeData;
   worldPath: string;
-  onCreated: (child: NodeData) => Promise<void>;
+  onCreated: (child: NodeData) => void;
   onCancel: () => void;
 }) {
+  const { mutate } = useWorldRevision();
   const [title, setTitle] = useState("");
-  const [predicate, setPredicate] = useState("");
+  const [predicate, setPredicate] = useState(DEFAULT_CHILD_PREDICATE);
   const [containment, setContainment] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -32,15 +31,14 @@ export function ChildCreator({
   async function submit() {
     setBusy(true);
     try {
-      const created = await invoke<{ node: NodeData }>("create_child_node", {
-        worldPath,
+      const created = await mutate<{ node: NodeData }>("create_child_node", {
         parentId: parent.id,
         title,
         predicate,
         containment,
       });
       setError("");
-      await onCreated(created.node);
+      onCreated(created.node);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -60,7 +58,7 @@ export function ChildCreator({
         if (e.key === "Escape") onCancel();
       }}
     >
-      <p>New child of &quot;{parent.title}&quot;. Tab moves between fields; Enter creates; Esc cancels.</p>
+      <p>New child of &quot;{parent.title}&quot;. The selected Node is the container. Tab moves between fields; Enter creates; Esc cancels.</p>
       <label>
         Title{" "}
         <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -74,7 +72,7 @@ export function ChildCreator({
         />
       </label>
       <datalist id="predicate-suggestions">
-        {PREDICATE_SUGGESTIONS.map((p) => (
+        {predicateSuggestions().map((p) => (
           <option key={p} value={p} />
         ))}
       </datalist>{" "}

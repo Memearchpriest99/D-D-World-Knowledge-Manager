@@ -39,7 +39,7 @@ function resolveTokens(css: string, env: Env): Record<string, string> {
   const vars: Record<string, string> = {};
   for (const block of rootBlocks(css)) {
     if (!queryMatches(block.query, env)) continue;
-    for (const [, name, value] of block.body.matchAll(/--([a-z-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g)) {
+    for (const [, name, value] of block.body.matchAll(/--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g)) {
       vars[name] = value;
     }
   }
@@ -128,4 +128,80 @@ test("the stylesheet has no font size below 11px", () => {
   const sizes = [...stylesCss.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
   assert.ok(sizes.length > 0);
   for (const s of sizes) assert.ok(s >= 11, `font-size ${s}px is below 11px`);
+});
+
+// Tier band colours (ticket 20): eight hues, band-0 to band-6 for Tier colour slots 0 to 6 and
+// band-7 for the No Tier band. Each band must carry its Tier name and Node labels (4.5:1), Nodes and
+// links (3:1), and the bands must be told apart by hue, not only by lightness.
+const BANDS = Array.from({ length: 8 }, (_, i) => `band-${i}`);
+const TIER_BANDS = BANDS.slice(0, 7);
+
+// Hue of a colour in degrees, from its RGB channels (HSL hue).
+export function hueOf(hex: string): number {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d === 0) return 0;
+  let h: number;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+
+function hueGap(a: number, b: number): number {
+  const d = Math.abs(a - b) % 360;
+  return Math.min(d, 360 - d);
+}
+
+for (const env of ENVIRONMENTS) {
+  const label = `${env.scheme} scheme, contrast ${env.contrast}`;
+
+  test(`every band token is defined for ${label}`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const name of BANDS) assert.ok(vars[name], `missing --${name}`);
+  });
+
+  test(`band tag text and Node labels meet 4.5:1 on every band (${label})`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const band of BANDS) {
+      const ratio = contrastRatio(vars.content, vars[band]);
+      assert.ok(ratio >= 4.5, `content on ${band} is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  test(`Node fill and links meet 3:1 on every band (${label})`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const band of BANDS) {
+      assert.ok(contrastRatio(vars.node, vars[band]) >= 3, `node on ${band}`);
+      assert.ok(contrastRatio(vars["graph-edge"], vars[band]) >= 3, `graph-edge on ${band}`);
+    }
+  });
+
+  test(`the seven Tier bands have hues at least 25 degrees apart (${label})`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (let i = 0; i < TIER_BANDS.length; i++) {
+      for (let j = i + 1; j < TIER_BANDS.length; j++) {
+        const gap = hueGap(hueOf(vars[TIER_BANDS[i]]), hueOf(vars[TIER_BANDS[j]]));
+        assert.ok(gap >= 25, `${TIER_BANDS[i]} and ${TIER_BANDS[j]} are ${gap.toFixed(1)} degrees apart`);
+      }
+    }
+  });
+
+  test(`the No Tier band differs from every Tier band by lightness (${label})`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const band of TIER_BANDS) {
+      const ratio = contrastRatio(vars["band-7"], vars[band]);
+      assert.ok(ratio >= 1.1, `band-7 and ${band} differ only ${ratio.toFixed(2)}:1`);
+    }
+  });
+}
+
+test("each Tier colour swatch takes its band colour from data-slot", () => {
+  for (let slot = 0; slot < 7; slot++) {
+    assert.match(stylesCss, new RegExp(`\\.tier-swatch\\[data-slot="${slot}"\\][^{]*\\{[^}]*var\\(--band-${slot}\\)`));
+  }
 });
