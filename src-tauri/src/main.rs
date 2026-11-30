@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, Label, Node, NodeContent, NodeEdge, RecentWorld, TimeState, WorldInfo,
+    Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, RecentWorld,
+    TimeState, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -161,6 +162,40 @@ impl From<NodeEdge> for NodeEdgeDto {
     }
 }
 
+#[derive(Serialize)]
+struct NeighbourNodeDto {
+    node: NodeDto,
+    hops: u8,
+}
+
+impl From<NeighbourNode> for NeighbourNodeDto {
+    fn from(n: NeighbourNode) -> Self {
+        NeighbourNodeDto {
+            node: n.node.into(),
+            hops: n.hops,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct NeighbourhoodDto {
+    focus_id: i64,
+    hops: u8,
+    nodes: Vec<NeighbourNodeDto>,
+    edges: Vec<EdgeDto>,
+}
+
+impl From<Neighbourhood> for NeighbourhoodDto {
+    fn from(h: Neighbourhood) -> Self {
+        NeighbourhoodDto {
+            focus_id: h.focus_id,
+            hops: h.hops,
+            nodes: h.nodes.into_iter().map(Into::into).collect(),
+            edges: h.edges.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 fn to_message<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
@@ -270,6 +305,12 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, Stri
     Ok(list.into_iter().map(Into::into).collect())
 }
 
+#[tauri::command]
+fn neighbourhood(world_path: String, focus_id: i64, hops: u8) -> Result<NeighbourhoodDto, String> {
+    let hood = world_engine::neighbourhood(Path::new(&world_path), focus_id, hops).map_err(to_message)?;
+    Ok(hood.into())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -287,7 +328,8 @@ fn main() {
             create_edge,
             rename_edge,
             delete_edge,
-            node_edges
+            node_edges,
+            neighbourhood
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
