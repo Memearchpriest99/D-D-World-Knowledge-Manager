@@ -19,7 +19,7 @@ pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -284,6 +284,7 @@ fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
             3 => upgrade_3_to_4(&tx, path)?,
             4 => upgrade_4_to_5(&tx, path)?,
             5 => upgrade_5_to_6(&tx, path)?,
+            6 => upgrade_6_to_7(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -408,6 +409,28 @@ fn upgrade_4_to_5(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
 fn upgrade_5_to_6(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     tx.execute_batch(
         "ALTER TABLE edges ADD COLUMN from_mention INTEGER NOT NULL DEFAULT 0 CHECK (from_mention IN (0, 1));",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Adds Tiers (ADR 0017), the Label-to-Tier table and saved custom hop buttons.
+/// Tier rows are only created here; the Tier list is fixed in version 7.
+fn upgrade_6_to_7(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE tiers (
+             id INTEGER PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             position INTEGER NOT NULL UNIQUE CHECK (position >= 0),
+             colour_slot INTEGER NOT NULL UNIQUE CHECK (colour_slot BETWEEN 0 AND 7)
+         );
+         CREATE TABLE tier_labels (
+             label_id INTEGER PRIMARY KEY REFERENCES labels (id) ON DELETE CASCADE,
+             tier_id INTEGER NOT NULL REFERENCES tiers (id) ON DELETE CASCADE
+         );
+         CREATE INDEX tier_labels_by_tier ON tier_labels (tier_id);
+         CREATE TABLE hop_buttons (
+             number INTEGER PRIMARY KEY CHECK (number BETWEEN 1 AND 20)
+         );",
     )
     .map_err(|e| classify(path, e))
 }

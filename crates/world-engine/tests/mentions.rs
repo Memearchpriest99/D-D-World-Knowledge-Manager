@@ -235,13 +235,13 @@ fn a_world_from_schema_version_five_gets_the_mention_flag_and_keeps_its_edges() 
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "ALTER TABLE edges DROP COLUMN from_mention;
+            "DROP TABLE hop_buttons; DROP TABLE tier_labels; DROP TABLE tiers; ALTER TABLE edges DROP COLUMN from_mention;
              UPDATE meta SET value = '5' WHERE key = 'schema_version';",
         )
         .unwrap();
     }
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 6);
+    assert_eq!(open_world(&path).unwrap().schema_version, 7);
     assert_eq!(edges_of_node(&path, king).unwrap().len(), 1, "the hand-made Edge survives the upgrade");
 
     delete_edge(&path, edge).unwrap();

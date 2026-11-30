@@ -172,7 +172,7 @@ fn a_world_from_schema_version_three_gets_edges_after_it_is_opened() {
     {
         // Put the file back to what ticket 03 wrote: schema 3, Nodes but no Labels or Edges tables.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch("DROP TABLE edges; DROP TABLE node_labels; DROP TABLE labels; UPDATE meta SET value = '3' WHERE key = 'schema_version';")
+        conn.execute_batch("DROP TABLE hop_buttons; DROP TABLE tier_labels; DROP TABLE tiers; DROP TABLE edges; DROP TABLE node_labels; DROP TABLE labels; UPDATE meta SET value = '3' WHERE key = 'schema_version';")
             .unwrap();
     }
     let king = create_node(&path, "King Aldric").unwrap().id;
@@ -181,6 +181,6 @@ fn a_world_from_schema_version_three_gets_edges_after_it_is_opened() {
     let edge = create_edge(&path, king, hand, "secretly funds", false)
         .expect("a version 3 World should migrate and accept Edges");
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 6);
+    assert_eq!(open_world(&path).unwrap().schema_version, 7);
     assert_eq!(get_edge(&path, edge.id).unwrap(), edge);
 }
