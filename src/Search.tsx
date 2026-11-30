@@ -47,6 +47,7 @@ export function Search({ worldPath, onJump }: { worldPath: string; onJump: (node
       <h2>Search Nodes</h2>
       <input
         type="search"
+        id="search-nodes"
         aria-label="Search Nodes by title"
         placeholder="Search by title"
         value={query}
