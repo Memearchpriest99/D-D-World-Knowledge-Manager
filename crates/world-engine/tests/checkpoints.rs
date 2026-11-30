@@ -256,7 +256,7 @@ fn checkpoints_do_not_change_the_schema_or_the_revision() {
 
     let conn = Connection::open(&w.path).unwrap();
     let version: String = conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "8");
     assert_eq!(world_revision(&w.path).unwrap(), 1);
 }
 
@@ -475,7 +475,7 @@ fn an_upgrade_takes_a_checkpoint_of_the_old_file_first() {
 
     let info = open_world(&w.path).unwrap();
 
-    assert_eq!(info.schema_version, 7);
+    assert_eq!(info.schema_version, 8);
     let list = list_checkpoints(&w.path).unwrap();
     assert_eq!(list.len(), 1);
     let copy = checkpoint_file(&w.path, &list[0].id);

@@ -158,7 +158,7 @@ fn v6_world_with_custom_world_label_and_a_loop(dir: &Path) -> std::path::PathBuf
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE hop_buttons;
+            "DROP TABLE dismissed_proposals; DROP TABLE hop_buttons;
              DROP TABLE tier_labels;
              DROP TABLE tiers;
              DELETE FROM labels WHERE name = 'World';

@@ -1,0 +1,411 @@
+//! Session proposals (ticket 26; spec "Session proposals"). A read derives reviewable proposals from the
+//! mentions in a Session Log's trait bullets: new Edges between Nodes mentioned in one bullet, ending a
+//! mentioned Node's current Edges, and converting the log into a Historical Event. Only dismissals and
+//! the conversion write; accepting a proposal uses the ordinary Edge commands.
+//!
+//! Fingerprints. Each proposal has a string that stays the same while nothing relevant changes:
+//! - a new-Edge proposal is `new:<hash>:<source id>:<target id>`;
+//! - an end-Edge proposal is `end:<hash>:<edge id>`;
+//! - the conversion is `convert:<Session Log id>`.
+//! The hash is FNV-1a (64-bit, hex) of the bullet's text with each mention reduced to its Node id, so a
+//! rename does not change it but an edit does. Editing a bullet therefore makes its proposals new (old
+//! dismissals of them stop applying) and leaves the dismissals of other bullets in place.
+//! Proposals are per bullet: a pair or Edge that two bullets raise is offered once for each bullet.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+
+use super::mentions::{self, MENTION_PREDICATE};
+use super::undo::write_world;
+use super::{classify, connect, load_edge, load_node, require_node, title_of, validate_title, Certainty, Edge, EdgeDirection, EngineError, Node};
+
+/// The built-in Label that marks a Session Log.
+pub const SESSION_LOG_LABEL: &str = "Session Log";
+/// The built-in Label of a Historical Event made from a Session Log.
+pub const HISTORICAL_EVENT_LABEL: &str = "Historical Event/War";
+const INVOLVED_IN: &str = "involved in";
+/// The Edge from a Historical Event to the Session Log it was made from.
+const RECORDED_IN: &str = "recorded in";
+const CONVERT_ACTION: &str = "Convert session to Historical Event";
+const SUGGESTION_LIMIT: usize = 8;
+const FALLBACK_PREDICATES: [&str; 6] = ["allied with", "rivals", "located in", "member of", "rules", "knows"];
+
+/// Everything the Session Log's proposals are, grouped for the panel. Bullets with no proposals are left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionProposals {
+    pub session_node_id: i64,
+    pub bullets: Vec<BulletProposals>,
+    /// The conversion to a Historical Event, when it is offered.
+    pub convert: Option<ConvertProposal>,
+}
+
+/// The proposals one trait bullet gives, in bullet order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulletProposals {
+    pub bullet_index: usize,
+    pub bullet_text: String,
+    pub new_edges: Vec<NewEdgeProposal>,
+    pub end_edges: Vec<EndEdgeProposal>,
+}
+
+/// A suggested Edge between two Nodes mentioned in one bullet. The first mentioned is the source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewEdgeProposal {
+    pub fingerprint: String,
+    pub source_id: i64,
+    pub source_title: String,
+    pub target_id: i64,
+    pub target_title: String,
+    /// The World's most used non-default Predicates, most used first (up to 8), or a built-in list.
+    pub suggested_predicates: Vec<String>,
+}
+
+/// A current, non-mention Edge of a Node mentioned in a bullet, offered to be marked past.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndEdgeProposal {
+    pub fingerprint: String,
+    pub node_id: i64,
+    pub node_title: String,
+    pub edge_id: i64,
+    pub predicate: String,
+    pub certainty: Certainty,
+    /// Which way the Edge points relative to the mentioned Node.
+    pub direction: EdgeDirection,
+    pub other_id: i64,
+    pub other_title: String,
+}
+
+/// Turning the Session Log into a Historical Event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertProposal {
+    pub fingerprint: String,
+    pub title: String,
+    /// How many other Nodes the log's bullets mention.
+    pub mentioned_count: usize,
+}
+
+/// The Historical Event made by `create_historical_event` and the Edges that were created with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoricalEvent {
+    pub node: Node,
+    pub edges: Vec<Edge>,
+}
+
+/// The proposals of a Session Log. A Node that is not a Session Log has none (an empty result).
+/// An unknown id is an error.
+pub fn session_proposals(path: &Path, session_node_id: i64) -> Result<SessionProposals, EngineError> {
+    let conn = connect(path)?;
+    require_node(&conn, path, session_node_id)?;
+    if !is_session_log(&conn, path, session_node_id)? {
+        return Ok(SessionProposals { session_node_id, bullets: Vec::new(), convert: None });
+    }
+    let dismissed = dismissed_fingerprints(&conn, path, session_node_id)?;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut suggestions: Option<Vec<String>> = None;
+    let mut bullets = Vec::new();
+    for (bullet_index, text) in bullets_of(&conn, path, session_node_id)?.iter().enumerate() {
+        let targets = mention_targets(&conn, path, session_node_id, text)?;
+        if targets.is_empty() {
+            continue;
+        }
+        let hash = fnv_hex(&mentions::id_only_text(text));
+        let mut new_edges = Vec::new();
+        for (i, (a, a_title)) in targets.iter().enumerate() {
+            for (b, b_title) in &targets[i + 1..] {
+                if linked(&conn, path, *a, *b)? {
+                    continue;
+                }
+                let fingerprint = format!("new:{hash}:{a}:{b}");
+                if dismissed.contains(&fingerprint) || !seen.insert(fingerprint.clone()) {
+                    continue;
+                }
+                if suggestions.is_none() {
+                    suggestions = Some(predicate_suggestions(&conn, path)?);
+                }
+                new_edges.push(NewEdgeProposal {
+                    fingerprint,
+                    source_id: *a,
+                    source_title: a_title.clone(),
+                    target_id: *b,
+                    target_title: b_title.clone(),
+                    suggested_predicates: suggestions.clone().unwrap_or_default(),
+                });
+            }
+        }
+        let mut end_edges = Vec::new();
+        for (node, node_title) in &targets {
+            for edge in current_plain_edges(&conn, path, *node, session_node_id)? {
+                let fingerprint = format!("end:{hash}:{}", edge.edge_id);
+                if dismissed.contains(&fingerprint) || !seen.insert(fingerprint.clone()) {
+                    continue;
+                }
+                end_edges.push(EndEdgeProposal {
+                    fingerprint,
+                    node_id: *node,
+                    node_title: node_title.clone(),
+                    edge_id: edge.edge_id,
+                    predicate: edge.predicate,
+                    certainty: edge.certainty,
+                    direction: edge.direction,
+                    other_id: edge.other_id,
+                    other_title: edge.other_title,
+                });
+            }
+        }
+        if !new_edges.is_empty() || !end_edges.is_empty() {
+            bullets.push(BulletProposals { bullet_index, bullet_text: text.clone(), new_edges, end_edges });
+        }
+    }
+    let convert = {
+        let fingerprint = format!("convert:{session_node_id}");
+        let mentioned = log_mentions(&conn, path, session_node_id)?;
+        if mentioned.is_empty() || has_event(&conn, path, session_node_id)? || dismissed.contains(&fingerprint) {
+            None
+        } else {
+            Some(ConvertProposal {
+                fingerprint,
+                title: title_of(&conn, path, session_node_id)?,
+                mentioned_count: mentioned.len(),
+            })
+        }
+    };
+    Ok(SessionProposals { session_node_id, bullets, convert })
+}
+
+/// Hides one proposal of a Session Log for good, until undone. Dismissing an already dismissed
+/// proposal changes nothing.
+pub fn dismiss_proposal(path: &Path, session_node_id: i64, fingerprint: &str) -> Result<(), EngineError> {
+    let fingerprint = fingerprint.trim();
+    if fingerprint.is_empty() {
+        return Err(EngineError::InvalidFingerprint);
+    }
+    {
+        let conn = connect(path)?;
+        require_session_log(&conn, path, session_node_id)?;
+        if dismissed_fingerprints(&conn, path, session_node_id)?.contains(fingerprint) {
+            return Ok(());
+        }
+    }
+    write_world(path, None, |tx| {
+        require_session_log(tx, path, session_node_id)?;
+        tx.execute(
+            "INSERT INTO dismissed_proposals (session_node_id, fingerprint) VALUES (?1, ?2)",
+            params![session_node_id, fingerprint],
+        )
+        .map_err(|e| classify(path, e))?;
+        Ok(((), "Dismiss proposal".to_string()))
+    })
+}
+
+/// Makes a Historical Event from a Session Log, in one step: a Node with the log's title (or `title`)
+/// and hook, labelled Historical Event/War, with an "involved in" Edge from every Node the log's bullets
+/// mention, and a "recorded in" Edge to the log. A log can be converted once.
+pub fn create_historical_event(path: &Path, session_node_id: i64, title: Option<&str>) -> Result<HistoricalEvent, EngineError> {
+    write_world(path, None, |tx| {
+        require_session_log(tx, path, session_node_id)?;
+        if has_event(tx, path, session_node_id)? {
+            return Err(EngineError::AlreadyConverted(session_node_id));
+        }
+        let session = load_node(tx, path, session_node_id)?;
+        let title = validate_title(title.unwrap_or(&session.title))?;
+        tx.execute("INSERT INTO nodes (title, hook) VALUES (?1, ?2)", params![title, session.hook])
+            .map_err(|e| classify(path, e))?;
+        let event_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO node_labels (node_id, label_id)
+             SELECT ?1, id FROM labels WHERE name = ?2 COLLATE NOCASE",
+            params![event_id, HISTORICAL_EVENT_LABEL],
+        )
+        .map_err(|e| classify(path, e))?;
+        // The event's hook may hold mentions, which create Edges the same way they do on any Node.
+        let (created, _removed) = mentions::reconcile(tx, path, event_id)?;
+        let mut edges = created;
+        for (node, _) in log_mentions(tx, path, session_node_id)? {
+            edges.push(insert_edge(tx, path, node, event_id, INVOLVED_IN)?);
+        }
+        edges.push(insert_edge(tx, path, event_id, session_node_id, RECORDED_IN)?);
+        let node = load_node(tx, path, event_id)?;
+        Ok((HistoricalEvent { node, edges }, CONVERT_ACTION.to_string()))
+    })
+}
+
+fn insert_edge(tx: &Connection, path: &Path, source: i64, target: i64, predicate: &str) -> Result<Edge, EngineError> {
+    tx.execute(
+        "INSERT INTO edges (source, target, predicate, time_state, certainty, containment)
+         VALUES (?1, ?2, ?3, 'current', 'canon', 0)",
+        params![source, target, predicate],
+    )
+    .map_err(|e| classify(path, e))?;
+    load_edge(tx, path, tx.last_insert_rowid())
+}
+
+fn require_session_log(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+    require_node(conn, path, id)?;
+    if is_session_log(conn, path, id)? {
+        Ok(())
+    } else {
+        Err(EngineError::NotSessionLog(id))
+    }
+}
+
+fn is_session_log(conn: &Connection, path: &Path, id: i64) -> Result<bool, EngineError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM node_labels nl JOIN labels l ON l.id = nl.label_id
+             WHERE nl.node_id = ?1 AND l.name = ?2 COLLATE NOCASE",
+            params![id, SESSION_LOG_LABEL],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    Ok(count > 0)
+}
+
+/// True when a Historical Event made from this log exists (it has a "recorded in" Edge to the log).
+fn has_event(conn: &Connection, path: &Path, session: i64) -> Result<bool, EngineError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM edges e
+             JOIN node_labels nl ON nl.node_id = e.source
+             JOIN labels l ON l.id = nl.label_id
+             WHERE e.target = ?1 AND e.predicate = ?2 AND e.from_mention = 0
+               AND l.name = ?3 COLLATE NOCASE",
+            params![session, RECORDED_IN, HISTORICAL_EVENT_LABEL],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    Ok(count > 0)
+}
+
+fn dismissed_fingerprints(conn: &Connection, path: &Path, session: i64) -> Result<HashSet<String>, EngineError> {
+    let mut stmt = conn
+        .prepare("SELECT fingerprint FROM dismissed_proposals WHERE session_node_id = ?1")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![session], |row| row.get::<_, String>(0))
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<HashSet<_>>>().map_err(|e| classify(path, e))
+}
+
+fn bullets_of(conn: &Connection, path: &Path, id: i64) -> Result<Vec<String>, EngineError> {
+    let json: String = conn
+        .query_row("SELECT traits FROM nodes WHERE id = ?1", params![id], |row| row.get(0))
+        .map_err(|e| classify(path, e))?;
+    mentions::parse_traits(&json, path)
+}
+
+/// The Nodes a text mentions that still exist and are not the Session Log, in order of first mention.
+fn mention_targets(conn: &Connection, path: &Path, session: i64, text: &str) -> Result<Vec<(i64, String)>, EngineError> {
+    let mut found = Vec::new();
+    for id in mentions::mentioned_ids(text) {
+        if id == session {
+            continue;
+        }
+        match conn.query_row("SELECT title FROM nodes WHERE id = ?1", params![id], |row| row.get::<_, String>(0)) {
+            Ok(title) => found.push((id, title)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => {}
+            Err(e) => return Err(classify(path, e)),
+        }
+    }
+    Ok(found)
+}
+
+/// The Nodes mentioned anywhere in the log's bullets, once each, in order of first mention.
+fn log_mentions(conn: &Connection, path: &Path, session: i64) -> Result<Vec<(i64, String)>, EngineError> {
+    let mut all: Vec<(i64, String)> = Vec::new();
+    for text in bullets_of(conn, path, session)? {
+        for (id, title) in mention_targets(conn, path, session, &text)? {
+            if !all.iter().any(|(known, _)| *known == id) {
+                all.push((id, title));
+            }
+        }
+    }
+    Ok(all)
+}
+
+fn linked(conn: &Connection, path: &Path, a: i64, b: i64) -> Result<bool, EngineError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM edges WHERE (source = ?1 AND target = ?2) OR (source = ?2 AND target = ?1)",
+            params![a, b],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    Ok(count > 0)
+}
+
+/// One current, non-mention Edge of a Node, seen from that Node.
+struct PlainEdge {
+    edge_id: i64,
+    predicate: String,
+    certainty: Certainty,
+    direction: EdgeDirection,
+    other_id: i64,
+    other_title: String,
+}
+
+fn current_plain_edges(conn: &Connection, path: &Path, node: i64, session: i64) -> Result<Vec<PlainEdge>, EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT e.id, e.source, e.predicate, e.certainty, n.id, n.title
+             FROM edges e
+             JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
+             WHERE (e.source = ?1 OR e.target = ?1) AND e.time_state = 'current'
+               AND e.from_mention = 0 AND n.id <> ?2
+             ORDER BY e.id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![node, session], |row| {
+            let source: i64 = row.get(1)?;
+            let certainty: String = row.get(3)?;
+            Ok(PlainEdge {
+                edge_id: row.get(0)?,
+                predicate: row.get(2)?,
+                certainty: if certainty == "rumor" { Certainty::Rumor } else { Certainty::Canon },
+                direction: if source == node { EdgeDirection::Outgoing } else { EdgeDirection::Incoming },
+                other_id: row.get(4)?,
+                other_title: row.get(5)?,
+            })
+        })
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| classify(path, e))
+}
+
+/// The World's most used Predicates other than the mention default, most used first; the built-in list
+/// when there are none.
+fn predicate_suggestions(conn: &Connection, path: &Path) -> Result<Vec<String>, EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT predicate FROM edges WHERE predicate <> ?1
+             GROUP BY predicate ORDER BY COUNT(*) DESC, predicate ASC LIMIT ?2",
+        )
+        .map_err(|e| classify(path, e))?;
+    let names = stmt
+        .query_map(params![MENTION_PREDICATE, SUGGESTION_LIMIT as i64], |row| row.get::<_, String>(0))
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    if names.is_empty() {
+        Ok(FALLBACK_PREDICATES.iter().map(|p| p.to_string()).collect())
+    } else {
+        Ok(names)
+    }
+}
+
+/// FNV-1a, 64-bit, as 16 hex digits. Chosen over the std hasher because its output is stable across builds.
+fn fnv_hex(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}

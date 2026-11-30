@@ -35,7 +35,7 @@ struct TableSpec {
 
 /// The tables that hold World content. Hop buttons (view preferences), the meta table (which holds
 /// the revision) and the full-text index (kept by its own triggers) are not journaled.
-const JOURNALED: [TableSpec; 6] = [
+const JOURNALED: [TableSpec; 7] = [
     TableSpec { name: "nodes", columns: &["id", "title", "hook", "traits", "secrets"], key: &["id"] },
     TableSpec { name: "labels", columns: &["id", "name", "builtin"], key: &["id"] },
     TableSpec { name: "node_labels", columns: &["node_id", "label_id"], key: &["node_id", "label_id"] },
@@ -46,6 +46,11 @@ const JOURNALED: [TableSpec; 6] = [
     },
     TableSpec { name: "tiers", columns: &["id", "name", "position", "colour_slot"], key: &["id"] },
     TableSpec { name: "tier_labels", columns: &["label_id", "tier_id"], key: &["label_id"] },
+    TableSpec {
+        name: "dismissed_proposals",
+        columns: &["session_node_id", "fingerprint"],
+        key: &["session_node_id", "fingerprint"],
+    },
 ];
 
 fn spec_of(name: &str) -> Option<&'static TableSpec> {

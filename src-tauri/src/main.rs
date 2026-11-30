@@ -806,6 +806,36 @@ fn restore_checkpoint(world_path: String, id: String) -> Result<WorldInfoDto, St
     Ok(info.into())
 }
 
+#[derive(Serialize)]
+struct HistoricalEventDto {
+    node: NodeDto,
+    edges: Vec<EdgeDto>,
+}
+
+impl From<world_engine::HistoricalEvent> for HistoricalEventDto {
+    fn from(e: world_engine::HistoricalEvent) -> Self {
+        HistoricalEventDto { node: e.node.into(), edges: e.edges.into_iter().map(Into::into).collect() }
+    }
+}
+
+/// The session proposals are returned as the engine's camelCase shape (see SessionProposals).
+#[tauri::command]
+fn session_proposals(world_path: String, session_node_id: i64) -> Result<world_engine::SessionProposals, String> {
+    world_engine::session_proposals(Path::new(&world_path), session_node_id).map_err(to_message)
+}
+
+#[tauri::command]
+fn dismiss_proposal(world_path: String, session_node_id: i64, fingerprint: String) -> Result<(), String> {
+    world_engine::dismiss_proposal(Path::new(&world_path), session_node_id, &fingerprint).map_err(to_message)
+}
+
+#[tauri::command]
+fn create_historical_event(world_path: String, session_node_id: i64, title: Option<String>) -> Result<HistoricalEventDto, String> {
+    let event = world_engine::create_historical_event(Path::new(&world_path), session_node_id, title.as_deref())
+        .map_err(to_message)?;
+    Ok(event.into())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -856,7 +886,10 @@ fn main() {
             history_labels,
             close_world,
             list_checkpoints,
-            restore_checkpoint
+            restore_checkpoint,
+            session_proposals,
+            dismiss_proposal,
+            create_historical_event
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

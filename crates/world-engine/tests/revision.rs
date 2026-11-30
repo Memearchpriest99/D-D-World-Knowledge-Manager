@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_label, create_node,
+    add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_historical_event, create_label, create_node, dismiss_proposal, session_proposals,
     create_world, default_world_path, delete_edge, delete_node, edges_of_node, get_edge, get_node,
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
     list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, tree_view, HopLimit, open_world,
@@ -24,6 +24,7 @@ struct Fixture {
     b: i64,
     label: i64,
     edge: i64,
+    session: i64,
 }
 
 fn tier_named(path: &Path, name: &str) -> i64 {
@@ -45,7 +46,11 @@ fn fixture() -> Fixture {
     let label = create_label(&path, "Ruin").unwrap().id;
     let edge = create_edge(&path, a, b, "located in", false).unwrap().id;
     assign_label_to_tier(&path, label, tier_named(&path, "City")).unwrap();
-    Fixture { _dir: dir, dir: dir_path, path, a, b, label, edge }
+    let session = create_node(&path, "Session 1").unwrap().id;
+    let session_label = list_labels(&path).unwrap().into_iter().find(|l| l.name == "Session Log").unwrap().id;
+    set_node_labels(&path, session, &[session_label]).unwrap();
+    set_node_text(&path, session, TextField::Trait(0), &format!("@[Harasia](node:{a}) and @[Sapphire](node:{b})"), None).unwrap();
+    Fixture { _dir: dir, dir: dir_path, path, a, b, label, edge, session }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,6 +81,15 @@ struct Command {
 fn commands() -> Vec<Command> {
     use Kind::*;
     vec![
+        Command { name: "session_proposals", kind: Reads, run: |f| {
+            session_proposals(&f.path, f.session).unwrap();
+        } },
+        Command { name: "dismiss_proposal", kind: Writes, run: |f| {
+            dismiss_proposal(&f.path, f.session, "new:0000000000000000:1:2").unwrap();
+        } },
+        Command { name: "create_historical_event", kind: Writes, run: |f| {
+            create_historical_event(&f.path, f.session, None).unwrap();
+        } },
         Command { name: "graph_cache_loads", kind: NoWorldData, run: |f| {
             world_engine::graph_cache_loads(&f.path);
         } },
@@ -251,7 +265,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 7] = [
+const ENGINE_SOURCES: [&str; 8] = [
     include_str!("../src/checkpoint.rs"),
     include_str!("../src/undo.rs"),
     include_str!("../src/edge_states.rs"),
@@ -259,6 +273,7 @@ const ENGINE_SOURCES: [&str; 7] = [
     include_str!("../src/graph.rs"),
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
+    include_str!("../src/proposals.rs"),
 ];
 
 /// The names of every `pub fn` in the engine whose parameter list takes a `&Path`.
@@ -352,7 +367,7 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
     let conn = Connection::open(path).unwrap();
     conn.execute("INSERT INTO node_fts (node_fts, rank) VALUES ('integrity-check', 1)", [])
         .expect("the full-text index matches the Nodes");
-    ["nodes", "labels", "node_labels", "edges", "tiers", "tier_labels"]
+    ["nodes", "labels", "node_labels", "edges", "tiers", "tier_labels", "dismissed_proposals"]
         .iter()
         .map(|table| {
             let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();

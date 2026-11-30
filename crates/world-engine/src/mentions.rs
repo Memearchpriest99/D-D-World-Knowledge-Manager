@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::{classify, edge_from_row, load_node, write_world, Edge, EngineError, Node, HOOK_LIMIT};
 
 /// Reads a Node's trait bullets. A damaged list is an error, never silently emptied.
-fn parse_traits(json: &str, path: &Path) -> Result<Vec<String>, EngineError> {
+pub(crate) fn parse_traits(json: &str, path: &Path) -> Result<Vec<String>, EngineError> {
     serde_json::from_str(json).map_err(|_| EngineError::CorruptWorld(path.to_path_buf()))
 }
 
@@ -194,6 +194,22 @@ fn token(id: i64, title: &str) -> String {
 /// The text a mention shows in place of its token, for every mention in `text`.
 pub(crate) fn visible_text(text: &str) -> String {
     rewrite(text, |m| Some(m.title.clone()))
+}
+
+/// The distinct Nodes a text mentions, in order of first mention (Nodes that may not exist).
+pub(crate) fn mentioned_ids(text: &str) -> Vec<i64> {
+    let mut ids = Vec::new();
+    for mention in scan(text) {
+        if !ids.contains(&mention.id) {
+            ids.push(mention.id);
+        }
+    }
+    ids
+}
+
+/// The text with every mention reduced to its Node id, so a rename does not change it.
+pub(crate) fn id_only_text(text: &str) -> String {
+    rewrite(text, |m| Some(format!("@[](node:{})", m.id)))
 }
 
 /// One mention token found in a text.

@@ -12,7 +12,7 @@ fn v6_world(dir: &Path, stem: &str) -> PathBuf {
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE hop_buttons;
+            "DROP TABLE dismissed_proposals; DROP TABLE hop_buttons;
              DROP TABLE tier_labels;
              DROP TABLE tiers;
              DELETE FROM labels WHERE name = 'World';

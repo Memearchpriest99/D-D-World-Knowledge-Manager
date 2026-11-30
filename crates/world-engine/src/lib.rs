@@ -28,11 +28,16 @@ pub use checkpoint::{
     checkpoint_on_open, clear_checkpoint_dir, list_checkpoints, restore_checkpoint, set_checkpoint_clock, set_checkpoint_dir,
     Checkpoint, CheckpointOutcome, CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
 };
+mod proposals;
+pub use proposals::{
+    create_historical_event, dismiss_proposal, session_proposals, BulletProposals, ConvertProposal, EndEdgeProposal,
+    HistoricalEvent, NewEdgeProposal, SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
+};
 use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 7;
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -115,6 +120,12 @@ pub enum EngineError {
     /// The copy made before an upgrade failed, so the World was not upgraded.
     BackupFailed { path: PathBuf, reason: String },
     TierNotFound(i64),
+    /// The Node is not a Session Log, so it has no proposals to dismiss or convert.
+    NotSessionLog(i64),
+    /// The Session Log already has a Historical Event made from it.
+    AlreadyConverted(i64),
+    /// A proposal needs the fingerprint it was offered with.
+    InvalidFingerprint,
     /// A custom hop button must be a number from 1 to 20.
     HopButtonOutOfRange(i64),
     DuplicateHopButton(i64),
@@ -172,6 +183,11 @@ impl fmt::Display for EngineError {
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
             EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood reaches at least 1 hop, not {n}."),
             EngineError::TierNotFound(id) => write!(f, "No Tier with id {id} in this World."),
+            EngineError::NotSessionLog(id) => write!(f, "Node {id} is not a Session Log. Nothing was changed."),
+            EngineError::AlreadyConverted(id) => {
+                write!(f, "Session Log {id} already has a Historical Event made from it. Nothing was created.")
+            }
+            EngineError::InvalidFingerprint => write!(f, "A proposal needs its fingerprint. Nothing was changed."),
             EngineError::HopButtonOutOfRange(n) => {
                 write!(f, "A custom hop button is a number from 1 to 20, not {n}. Nothing was saved.")
             }
@@ -411,6 +427,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             4 => upgrade_4_to_5(&tx, path)?,
             5 => upgrade_5_to_6(&tx, path)?,
             6 => notes.extend(upgrade_6_to_7(&tx, path)?),
+            7 => upgrade_7_to_8(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -632,6 +649,19 @@ fn upgrade_6_to_7(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineEr
         ));
     }
     Ok(notes)
+}
+
+/// Adds the table of dismissed session proposals (ticket 26). Keyed by the Session Log and the
+/// proposal's fingerprint; a Node delete removes its dismissals.
+fn upgrade_7_to_8(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE dismissed_proposals (
+             session_node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             fingerprint TEXT NOT NULL,
+             PRIMARY KEY (session_node_id, fingerprint)
+         );",
+    )
+    .map_err(|e| classify(path, e))
 }
 
 /// True when `to` is reached from `from` by following containers upwards (child to container).
