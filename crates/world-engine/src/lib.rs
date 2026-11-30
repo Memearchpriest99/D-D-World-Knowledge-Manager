@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 mod mentions;
 mod graph;
 pub use graph::{
-    graph_cache_loads, graph_cache_size, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, neighbourhood_uncapped, HopLimit,
-    NeighbourNode, Neighbourhood, NODE_CAP,
+    graph_cache_loads, graph_cache_size, list_unplaced, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page,
+    neighbourhood_uncapped, tree_view, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
 mod search;
 pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
@@ -777,28 +777,59 @@ pub struct NodeTier {
 /// tiered Label and no container it is unplaced.
 pub fn resolve_tiers(path: &Path) -> Result<Vec<NodeTier>, EngineError> {
     let conn = connect(path)?;
-    let bands: Vec<TierRef> = {
+    let bands = load_bands(&conn, path)?;
+    let own = own_bands(&conn, path, &bands)?;
+    let mut first_container: HashMap<i64, i64> = HashMap::new();
+    {
         let mut stmt = conn
-            .prepare("SELECT id, name, position, colour_slot FROM tiers ORDER BY position")
+            .prepare("SELECT source, target FROM edges WHERE containment = 1 ORDER BY id")
             .map_err(|e| classify(path, e))?;
         let rows = stmt
-            .query_map([], |row| {
-                Ok(TierRef {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    position: row.get::<_, i64>(2)? as u8,
-                    colour_slot: row.get::<_, i64>(3)? as u8,
-                })
-            })
-            .map_err(|e| classify(path, e))?
-            .collect::<rusqlite::Result<Vec<_>>>()
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
             .map_err(|e| classify(path, e))?;
-        rows
+        for row in rows {
+            let (child, container) = row.map_err(|e| classify(path, e))?;
+            first_container.entry(child).or_insert(container);
+        }
+    }
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM nodes ORDER BY id")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<rusqlite::Result<Vec<i64>>>()
+            .map_err(|e| classify(path, e))?
     };
-    let band_of_tier: HashMap<i64, usize> = bands.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    Ok(resolve_bands(&bands, &own, &first_container, &ids))
+}
 
+/// Every Tier in height order (the top Tier first), as the resolver sees them.
+pub(crate) fn load_bands(conn: &Connection, path: &Path) -> Result<Vec<TierRef>, EngineError> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, position, colour_slot FROM tiers ORDER BY position")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(TierRef {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                position: row.get::<_, i64>(2)? as u8,
+                colour_slot: row.get::<_, i64>(3)? as u8,
+            })
+        })
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    Ok(rows)
+}
+
+/// The band index (0 is the top Tier) of every Node with a tiered Label of its own: the
+/// highest-ranked of its Labels' Tiers.
+pub(crate) fn own_bands(conn: &Connection, path: &Path, bands: &[TierRef]) -> Result<HashMap<i64, usize>, EngineError> {
+    let band_of_tier: HashMap<i64, usize> = bands.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
     let mut band_of_label: HashMap<i64, usize> = HashMap::new();
-    let mut own: HashMap<i64, usize> = HashMap::new();
     {
         let mut stmt = conn
             .prepare("SELECT label_id, tier_id FROM tier_labels")
@@ -813,6 +844,7 @@ pub fn resolve_tiers(path: &Path) -> Result<Vec<NodeTier>, EngineError> {
             }
         }
     }
+    let mut own: HashMap<i64, usize> = HashMap::new();
     {
         let mut stmt = conn
             .prepare("SELECT node_id, label_id FROM node_labels")
@@ -829,87 +861,81 @@ pub fn resolve_tiers(path: &Path) -> Result<Vec<NodeTier>, EngineError> {
             }
         }
     }
-
-    let mut first_container: HashMap<i64, i64> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare("SELECT source, target FROM edges WHERE containment = 1 ORDER BY id")
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-            .map_err(|e| classify(path, e))?;
-        for row in rows {
-            let (child, container) = row.map_err(|e| classify(path, e))?;
-            first_container.entry(child).or_insert(container);
-        }
-    }
-
-    let ids: Vec<i64> = {
-        let mut stmt = conn
-            .prepare("SELECT id FROM nodes ORDER BY id")
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| row.get(0))
-            .map_err(|e| classify(path, e))?;
-        rows.collect::<rusqlite::Result<Vec<i64>>>()
-            .map_err(|e| classify(path, e))?
-    };
-
-    let mut resolver = BandResolver {
-        own: &own,
-        container: &first_container,
-        bottom: bands.len().checked_sub(1),
-        memo: HashMap::new(),
-        visiting: HashSet::new(),
-    };
-    let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
-        let band = resolver.band(id);
-        let container_id = first_container.get(&id).copied();
-        let container_band = container_id.and_then(|c| resolver.band(c));
-        let mismatch = matches!((band, container_band), (Some(b), Some(c)) if c > b);
-        out.push(NodeTier {
-            node_id: id,
-            tier: band.map(|b| bands[b].clone()),
-            inferred: band.is_some() && !own.contains_key(&id),
-            container_id,
-            mismatch,
-        });
-    }
-    Ok(out)
+    Ok(own)
 }
 
-/// Works out each Node's band index (0 is the top Tier), following containers upwards.
+/// The Tier of each Node in `ids`, following containers upwards through `first_container`
+/// (each Node's earliest containment Edge). A container in a lower band than the Node is a mismatch.
+pub(crate) fn resolve_bands(
+    bands: &[TierRef],
+    own: &HashMap<i64, usize>,
+    first_container: &HashMap<i64, i64>,
+    ids: &[i64],
+) -> Vec<NodeTier> {
+    let mut resolver = BandResolver {
+        own,
+        container: first_container,
+        bottom: bands.len().checked_sub(1),
+        memo: HashMap::new(),
+    };
+    ids.iter()
+        .map(|&id| {
+            let band = resolver.band(id);
+            let container_id = first_container.get(&id).copied();
+            let container_band = container_id.and_then(|c| resolver.band(c));
+            let mismatch = matches!((band, container_band), (Some(b), Some(c)) if c > b);
+            NodeTier {
+                node_id: id,
+                tier: band.map(|b| bands[b].clone()),
+                inferred: band.is_some() && !own.contains_key(&id),
+                container_id,
+                mismatch,
+            }
+        })
+        .collect()
+}
+
+/// Works out each Node's band index (0 is the top Tier), following containers upwards. It walks
+/// the chain iteratively, so a long containment chain cannot overflow the stack, and a containment
+/// cycle in damaged data resolves to unplaced instead of looping.
 struct BandResolver<'a> {
     own: &'a HashMap<i64, usize>,
     container: &'a HashMap<i64, i64>,
     bottom: Option<usize>,
     memo: HashMap<i64, Option<usize>>,
-    visiting: HashSet<i64>,
 }
 
 impl BandResolver<'_> {
     fn band(&mut self, id: i64) -> Option<usize> {
-        if let Some(&band) = self.own.get(&id) {
-            return Some(band);
-        }
-        if let Some(&known) = self.memo.get(&id) {
-            return known;
-        }
-        let result = match self.container.get(&id).copied() {
-            // The visiting set only guards against a containment cycle in damaged data.
-            Some(parent) if self.visiting.insert(id) => {
-                let above = self.band(parent);
-                self.visiting.remove(&id);
-                match (above, self.bottom) {
-                    (Some(a), Some(bottom)) => Some((a + 1).min(bottom)),
-                    _ => None,
-                }
+        let mut chain: Vec<i64> = Vec::new();
+        let mut on_chain: HashSet<i64> = HashSet::new();
+        let mut cur = id;
+        // The band of the node just above the chain: the container of its last member.
+        let base: Option<usize> = loop {
+            if let Some(&band) = self.own.get(&cur) {
+                break Some(band);
             }
-            _ => None,
+            if let Some(&known) = self.memo.get(&cur) {
+                break known;
+            }
+            if !on_chain.insert(cur) {
+                break None;
+            }
+            chain.push(cur);
+            match self.container.get(&cur) {
+                Some(&parent) => cur = parent,
+                None => break None,
+            }
         };
-        self.memo.insert(id, result);
-        result
+        let mut value = base;
+        for &node in chain.iter().rev() {
+            value = match (value, self.bottom) {
+                (Some(above), Some(bottom)) => Some((above + 1).min(bottom)),
+                _ => None,
+            };
+            self.memo.insert(node, value);
+        }
+        value
     }
 }
 

@@ -6,7 +6,8 @@ use world_engine::{
     add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_label, create_node,
     create_world, default_world_path, delete_edge, delete_node, edges_of_node, get_edge, get_node,
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
-    neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, HopLimit, open_world, record_recent_world, recent_worlds,
+    list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, tree_view, HopLimit, open_world,
+    record_recent_world, recent_worlds,
     remove_hop_button, rename_edge, resolve_tiers, search_nodes, set_edge_containment,
     set_node_labels, set_node_text, unassign_label_from_tier, update_node, world_revision,
     EngineError, NodeContent, TextField,
@@ -137,6 +138,12 @@ fn commands() -> Vec<Command> {
         } },
         Command { name: "resolve_tiers", kind: Reads, run: |f| {
             resolve_tiers(&f.path).unwrap();
+        } },
+        Command { name: "tree_view", kind: Reads, run: |f| {
+            tree_view(&f.path, Some(f.a), HopLimit::All, 0, true).unwrap();
+        } },
+        Command { name: "list_unplaced", kind: Reads, run: |f| {
+            list_unplaced(&f.path, 0).unwrap();
         } },
         Command { name: "list_hop_buttons", kind: Reads, run: |f| {
             list_hop_buttons(&f.path).unwrap();

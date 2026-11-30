@@ -13,7 +13,10 @@ use std::time::SystemTime;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::{classify, connect, edge_from_row, load_nodes, require_node, revision_on, Edge, EngineError, Node};
+use crate::{
+    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node, resolve_bands, revision_on, Edge,
+    EngineError, Node, NodeTier, TierRef,
+};
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
 const MAX_CACHED_WORLDS: usize = 4;
@@ -237,10 +240,16 @@ pub fn graph_cache_size() -> usize {
     lock_cache().entries.len()
 }
 
-/// Every traversable Edge, indexed by the Nodes it touches.
+/// Every traversable Edge, indexed by the Nodes it touches, with the containment index.
 struct Graph {
     edges: Vec<Edge>,
     incident: HashMap<i64, Vec<usize>>,
+    /// Containment children of each container (the sources), oldest Edge first.
+    children: HashMap<i64, Vec<i64>>,
+    /// Containers of each contained Node (the targets), oldest Edge first.
+    containers: HashMap<i64, Vec<i64>>,
+    /// Nodes in no containment relationship at all, by id.
+    unplaced: Vec<i64>,
 }
 
 impl Graph {
@@ -261,7 +270,22 @@ impl Graph {
             incident.entry(edge.source).or_default().push(i);
             incident.entry(edge.target).or_default().push(i);
         }
-        Ok(Graph { edges, incident })
+        let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
+        let mut containers: HashMap<i64, Vec<i64>> = HashMap::new();
+        for edge in edges.iter().filter(|e| e.containment) {
+            children.entry(edge.target).or_default().push(edge.source);
+            containers.entry(edge.source).or_default().push(edge.target);
+        }
+        let ids: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM nodes ORDER BY id").map_err(|e| classify(path, e))?;
+            let rows = stmt.query_map([], |row| row.get(0)).map_err(|e| classify(path, e))?;
+            rows.collect::<rusqlite::Result<Vec<i64>>>().map_err(|e| classify(path, e))?
+        };
+        let unplaced = ids
+            .into_iter()
+            .filter(|id| !children.contains_key(id) && !containers.contains_key(id))
+            .collect();
+        Ok(Graph { edges, incident, children, containers, unplaced })
     }
 
     /// Breadth-first walk from `focus`. Returns each reached Node's distance and the
@@ -286,5 +310,253 @@ impl Graph {
             }
         }
         (distance, walked.into_iter().collect())
+    }
+}
+
+/// One Node in a tree view, with its depth and its Tier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeNode {
+    pub node: Node,
+    /// Shortest containment distance from the focus (or from the nearest root of the forest).
+    pub depth: u32,
+    /// The Node's Tier, or None when it is unplaced in the height bands.
+    pub tier: Option<TierRef>,
+    /// True when the Tier comes from the container because no Label of the Node is tiered.
+    pub inferred: bool,
+    /// The first container: the container of the earliest containment Edge that is shown in the
+    /// result if there is one, else the earliest containment Edge's container.
+    pub parent_id: Option<i64>,
+    /// True when the first container sits in a lower Tier than this Node (allowed, but flagged).
+    pub mismatch: bool,
+    /// Containment children of this Node that are not in this response.
+    pub hidden_children: usize,
+}
+
+/// One batch of a tree view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeView {
+    pub focus_id: Option<i64>,
+    pub levels: HopLimit,
+    /// How many Nodes the levels reach in all, before the cap.
+    pub total: usize,
+    pub offset: usize,
+    pub returned: usize,
+    pub truncated: bool,
+    /// Nodes in no containment relationship, over the whole World.
+    pub unplaced_count: usize,
+    /// Trees largest first; within a tree, by depth then id. This batch's slice of that order.
+    pub nodes: Vec<TreeNode>,
+    /// Containment Edges (and, when asked, other links) between shown Nodes; each appears in the
+    /// batch where its later end first appears.
+    pub edges: Vec<Edge>,
+}
+
+/// One page of Nodes from a list (the unplaced Nodes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodePage {
+    pub total: usize,
+    pub offset: usize,
+    pub returned: usize,
+    pub truncated: bool,
+    pub nodes: Vec<Node>,
+}
+
+/// The tree under `focus` (its contained Nodes, N levels or All), or with no focus the top N
+/// levels of the whole forest. Capped at NODE_CAP Nodes per request, from `offset`.
+pub fn tree_view(
+    path: &Path,
+    focus_id: Option<i64>,
+    levels: HopLimit,
+    offset: usize,
+    include_other_links: bool,
+) -> Result<TreeView, EngineError> {
+    tree_view_batch(path, focus_id, levels, offset, include_other_links, NODE_CAP)
+}
+
+fn tree_view_batch(
+    path: &Path,
+    focus_id: Option<i64>,
+    levels: HopLimit,
+    offset: usize,
+    include_other_links: bool,
+    cap: usize,
+) -> Result<TreeView, EngineError> {
+    let limit = match levels {
+        HopLimit::Hops(0) => return Err(EngineError::InvalidHopCount(0)),
+        HopLimit::Hops(n) => Some(n),
+        HopLimit::All => None,
+    };
+    let mut conn = connect(path)?;
+    if let Some(focus) = focus_id {
+        require_node(&conn, path, focus)?;
+    }
+    let graph = cached_graph(path, &mut conn)?;
+
+    // With a focus: the focus at depth 0 and N levels below it. With no focus: the roots at depth
+    // 0, and N levels means depths below N.
+    let (roots, max_depth) = match focus_id {
+        Some(focus) => (vec![focus], limit),
+        None => (graph.ranked_roots(), limit.map(|n| n - 1)),
+    };
+    let reach = graph.spread(&roots, max_depth);
+    let total = reach.len();
+
+    // The global order: trees largest first (their owner rank), then depth, then id. Batches are
+    // slices of this order, so paging is stable and every Node appears once.
+    let mut order: Vec<(usize, u32, i64)> = reach.iter().map(|(&id, &(depth, owner))| (owner, depth, id)).collect();
+    order.sort();
+    let position: HashMap<i64, usize> = order.iter().enumerate().map(|(i, &(_, _, id))| (id, i)).collect();
+    let end = offset.saturating_add(cap).min(total);
+    let batch: Vec<(usize, u32, i64)> = order[offset.min(end)..end].to_vec();
+    let batch_ids: Vec<i64> = batch.iter().map(|&(_, _, id)| id).collect();
+    let batch_set: HashSet<i64> = batch_ids.iter().copied().collect();
+
+    let mut loaded: HashMap<i64, Node> = if batch_ids.is_empty() {
+        HashMap::new()
+    } else {
+        NODE_ROWS_LOADED.with(|c| c.set(c.get() + batch_ids.len() as u64));
+        load_nodes(&conn, path, &batch_ids)?.into_iter().map(|n| (n.id, n)).collect()
+    };
+    let bands = load_bands(&conn, path)?;
+    let own = own_bands(&conn, path, &bands)?;
+    let first_container: HashMap<i64, i64> = graph.containers.iter().map(|(&id, cs)| (id, cs[0])).collect();
+    let tiers: Vec<NodeTier> = resolve_bands(&bands, &own, &first_container, &batch_ids);
+
+    let mut nodes = Vec::with_capacity(batch.len());
+    for (i, &(_, depth, id)) in batch.iter().enumerate() {
+        let node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
+        let placed_tier = &tiers[i];
+        let containers = graph.containers.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        let parent_id = containers
+            .iter()
+            .copied()
+            .find(|c| reach.contains_key(c))
+            .or_else(|| containers.first().copied());
+        let hidden_children = graph
+            .children
+            .get(&id)
+            .map(|kids| kids.iter().copied().collect::<HashSet<i64>>().into_iter().filter(|k| !batch_set.contains(k)).count())
+            .unwrap_or(0);
+        nodes.push(TreeNode {
+            node,
+            depth,
+            tier: placed_tier.tier.clone(),
+            inferred: placed_tier.inferred,
+            parent_id,
+            mismatch: placed_tier.mismatch,
+            hidden_children,
+        });
+    }
+
+    // An Edge is shown in the batch where its later end (in the global order) first appears.
+    let mut edges = Vec::new();
+    for edge in &graph.edges {
+        if !(edge.containment || include_other_links) {
+            continue;
+        }
+        let (Some(&a), Some(&b)) = (position.get(&edge.source), position.get(&edge.target)) else {
+            continue;
+        };
+        let later = a.max(b);
+        if later >= offset && later < end {
+            edges.push(edge.clone());
+        }
+    }
+
+    let returned = nodes.len();
+    Ok(TreeView {
+        focus_id,
+        levels,
+        total,
+        offset,
+        returned,
+        truncated: offset + returned < total,
+        unplaced_count: graph.unplaced.len(),
+        nodes,
+        edges,
+    })
+}
+
+/// The Nodes in no containment relationship, by id, one page at a time (at most NODE_CAP).
+pub fn list_unplaced(path: &Path, offset: usize) -> Result<NodePage, EngineError> {
+    let mut conn = connect(path)?;
+    let graph = cached_graph(path, &mut conn)?;
+    let total = graph.unplaced.len();
+    let end = offset.saturating_add(NODE_CAP).min(total);
+    let ids: Vec<i64> = graph.unplaced[offset.min(end)..end].to_vec();
+    let mut nodes = if ids.is_empty() {
+        Vec::new()
+    } else {
+        NODE_ROWS_LOADED.with(|c| c.set(c.get() + ids.len() as u64));
+        load_nodes(&conn, path, &ids)?
+    };
+    nodes.sort_by_key(|n| n.id);
+    let returned = nodes.len();
+    Ok(NodePage { total, offset, returned, truncated: offset + returned < total, nodes })
+}
+
+impl Graph {
+    /// The roots of the forest: Nodes that contain something and sit in no container. Largest
+    /// tree (by descendant count) first, then by id.
+    fn ranked_roots(&self) -> Vec<i64> {
+        let mut roots: Vec<(usize, i64)> = self
+            .children
+            .keys()
+            .filter(|id| !self.containers.contains_key(id))
+            .map(|&id| (self.descendant_count(id), id))
+            .collect();
+        roots.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        roots.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// How many Nodes lie below `root` in containment, the root excluded. Iterative, visited-guarded.
+    fn descendant_count(&self, root: i64) -> usize {
+        let mut seen = HashSet::from([root]);
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            for &child in self.children.get(&id).into_iter().flatten() {
+                if seen.insert(child) {
+                    stack.push(child);
+                }
+            }
+        }
+        seen.len() - 1
+    }
+
+    /// Breadth-first spread down containment from `roots` (given in rank order), at most
+    /// `max_depth` levels below them. Returns each reached Node's depth and owner: the rank of the
+    /// nearest root that reaches it, the earlier root winning a tie.
+    fn spread(&self, roots: &[i64], max_depth: Option<u32>) -> HashMap<i64, (u32, usize)> {
+        let mut reach: HashMap<i64, (u32, usize)> = HashMap::new();
+        let mut frontier: Vec<i64> = Vec::new();
+        for (rank, &root) in roots.iter().enumerate() {
+            if !reach.contains_key(&root) {
+                reach.insert(root, (0, rank));
+                frontier.push(root);
+            }
+        }
+        let mut depth = 0u32;
+        while !frontier.is_empty() {
+            if max_depth.is_some_and(|m| depth >= m) {
+                break;
+            }
+            let mut next = Vec::new();
+            for &id in &frontier {
+                let owner = reach[&id].1;
+                for &child in self.children.get(&id).into_iter().flatten() {
+                    match reach.get_mut(&child) {
+                        None => {
+                            reach.insert(child, (depth + 1, owner));
+                            next.push(child);
+                        }
+                        Some(entry) if entry.0 == depth + 1 && owner < entry.1 => entry.1 = owner,
+                        Some(_) => {}
+                    }
+                }
+            }
+            frontier = next;
+            depth += 1;
+        }
+        reach
     }
 }

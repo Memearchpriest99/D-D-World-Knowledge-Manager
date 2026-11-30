@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, RecentWorld,
-    SearchHit, TextChange, TextField, TimeState, Tier, TierRef, NodeTier, WorldInfo,
+    Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, NodePage, RecentWorld,
+    SearchHit, TextChange, TextField, TimeState, Tier, TierRef, NodeTier, TreeNode, TreeView, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -284,6 +284,88 @@ impl From<Neighbourhood> for NeighbourhoodDto {
     }
 }
 
+#[derive(Serialize)]
+struct TreeNodeDto {
+    node: NodeDto,
+    depth: u32,
+    tier: Option<TierRefDto>,
+    inferred: bool,
+    parent_id: Option<i64>,
+    mismatch: bool,
+    /// Containment children of this Node that are not in this response.
+    hidden_children: usize,
+}
+
+impl From<TreeNode> for TreeNodeDto {
+    fn from(n: TreeNode) -> Self {
+        TreeNodeDto {
+            node: n.node.into(),
+            depth: n.depth,
+            tier: n.tier.map(Into::into),
+            inferred: n.inferred,
+            parent_id: n.parent_id,
+            mismatch: n.mismatch,
+            hidden_children: n.hidden_children,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TreeViewDto {
+    focus_id: Option<i64>,
+    levels: HopsDto,
+    /// Nodes the levels reach in all, before the cap.
+    total: usize,
+    offset: usize,
+    returned: usize,
+    truncated: bool,
+    /// Nodes in no containment relationship, over the whole World.
+    unplaced_count: usize,
+    nodes: Vec<TreeNodeDto>,
+    edges: Vec<EdgeDto>,
+}
+
+impl From<TreeView> for TreeViewDto {
+    fn from(v: TreeView) -> Self {
+        let levels = match v.levels {
+            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
+            world_engine::HopLimit::All => HopsDto::Word("all"),
+        };
+        TreeViewDto {
+            focus_id: v.focus_id,
+            levels,
+            total: v.total,
+            offset: v.offset,
+            returned: v.returned,
+            truncated: v.truncated,
+            unplaced_count: v.unplaced_count,
+            nodes: v.nodes.into_iter().map(Into::into).collect(),
+            edges: v.edges.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct NodePageDto {
+    total: usize,
+    offset: usize,
+    returned: usize,
+    truncated: bool,
+    nodes: Vec<NodeDto>,
+}
+
+impl From<NodePage> for NodePageDto {
+    fn from(p: NodePage) -> Self {
+        NodePageDto {
+            total: p.total,
+            offset: p.offset,
+            returned: p.returned,
+            truncated: p.truncated,
+            nodes: p.nodes.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 fn to_message<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
@@ -447,6 +529,34 @@ fn neighbourhood(
     Ok(hood.into())
 }
 
+/// The tree under a focus (or the forest's top levels when focus_id is absent), one batch at a time.
+#[tauri::command]
+fn tree_view(
+    world_path: String,
+    focus_id: Option<i64>,
+    levels: HopsArg,
+    offset: Option<usize>,
+    include_other_links: Option<bool>,
+) -> Result<TreeViewDto, String> {
+    let range = levels.into_limit()?;
+    let view = world_engine::tree_view(
+        Path::new(&world_path),
+        focus_id,
+        range,
+        offset.unwrap_or(0),
+        include_other_links.unwrap_or(false),
+    )
+    .map_err(to_message)?;
+    Ok(view.into())
+}
+
+/// The Nodes in no containment relationship, one page at a time.
+#[tauri::command]
+fn list_unplaced(world_path: String, offset: Option<usize>) -> Result<NodePageDto, String> {
+    let page = world_engine::list_unplaced(Path::new(&world_path), offset.unwrap_or(0)).map_err(to_message)?;
+    Ok(page.into())
+}
+
 #[tauri::command]
 fn search_nodes(world_path: String, query: String, label_id: Option<i64>) -> Result<Vec<SearchHitDto>, String> {
     let hits = world_engine::search_nodes(Path::new(&world_path), &query, label_id).map_err(to_message)?;
@@ -599,6 +709,8 @@ fn main() {
             delete_edge,
             node_edges,
             neighbourhood,
+            tree_view,
+            list_unplaced,
             search_nodes,
             node_deletion_impact,
             hook_length,
