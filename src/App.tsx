@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Nodes } from "./Nodes";
 import { Search } from "./Search";
 import { TierSettings } from "./TierSettings";
+import { UndoRedo } from "./UndoRedo";
 import { WorldRevisionProvider } from "./WorldRevision";
 
 interface WorldInfo {
@@ -73,6 +74,12 @@ export function App() {
     }
   }
 
+  // Closing the World clears its undo history (the rules are session-only), then leaves the World.
+  async function closeWorld() {
+    if (world) await invoke("close_world", { worldPath: world.path }).catch(() => undefined);
+    setWorld(null);
+  }
+
   if (world) {
     // The sidebar head: World title and close, then search. Nodes renders the rest of the panes.
     const head = (
@@ -90,8 +97,9 @@ export function App() {
               ))}
             </p>
           </div>
-          <button onClick={() => setWorld(null)}>Close World</button>
+          <button onClick={() => void closeWorld()}>Close World</button>
         </header>
+        <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <TierSettings worldPath={world.path} />
         {error && <p role="alert">{error}</p>}

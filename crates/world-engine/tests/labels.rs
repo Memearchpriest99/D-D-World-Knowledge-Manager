@@ -59,6 +59,7 @@ fn a_new_world_has_the_fifteen_built_in_core_labels_and_the_built_in_world_label
 
 #[test]
 fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_nodes() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let node_id = create_node(&path, "The Old Inn").unwrap().id;
@@ -235,4 +236,11 @@ fn filtering_by_an_unknown_label_says_it_is_not_found() {
     let err = list_nodes_with_label(&path, 9999).unwrap_err();
 
     assert!(matches!(err, EngineError::LabelNotFound(9999)), "got {err:?}");
+}
+
+/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
+fn checkpoints_configured() {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

@@ -225,6 +225,7 @@ fn a_mention_of_a_deleted_node_does_not_create_an_edge() {
 
 #[test]
 fn a_world_from_schema_version_five_gets_the_mention_flag_and_keeps_its_edges() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let (king, hand) = (
@@ -296,4 +297,11 @@ fn a_damaged_trait_list_stops_a_rename_instead_of_wiping_the_bullets() {
 fn the_hook_length_counts_what_a_mention_shows_not_its_stored_token() {
     let text = format!("Visit {} at dusk", mention(7, "The Far Isles"));
     assert_eq!(visible_hook_length(&text), "Visit The Far Isles at dusk".chars().count());
+}
+
+/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
+fn checkpoints_configured() {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

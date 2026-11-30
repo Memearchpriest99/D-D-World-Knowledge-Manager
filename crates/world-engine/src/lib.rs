@@ -23,6 +23,11 @@ mod undo;
 mod edge_states;
 pub use edge_states::{set_edge_certainty, set_edge_time_state, set_edges_certainty, set_edges_time_state};
 pub use undo::{clear_undo_history, close_world, history_labels, redo, set_undo_clock, undo, History};
+mod checkpoint;
+pub use checkpoint::{
+    checkpoint_on_open, clear_checkpoint_dir, list_checkpoints, restore_checkpoint, set_checkpoint_clock, set_checkpoint_dir,
+    Checkpoint, CheckpointOutcome, CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
+};
 use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
@@ -114,6 +119,16 @@ pub enum EngineError {
     HopButtonOutOfRange(i64),
     DuplicateHopButton(i64),
     HopButtonNotFound(i64),
+    /// Checkpoints need a folder (set by the app at startup); none is configured.
+    CheckpointFolderNotSet,
+    /// No Checkpoint with this id belongs to the World.
+    CheckpointNotFound(String),
+    /// The Checkpoint exists but fails its checks, so it was not restored.
+    CheckpointDamaged { id: String, reason: String },
+    /// The World could not be checkpointed before an upgrade, so it was not upgraded.
+    UpgradeRefused { path: PathBuf, reason: String },
+    /// The World could not be checkpointed before a restore, so nothing was restored.
+    RestoreRefused { path: PathBuf, reason: String },
 }
 
 impl fmt::Display for EngineError {
@@ -165,6 +180,27 @@ impl fmt::Display for EngineError {
             EngineError::BackupFailed { path, reason } => write!(
                 f,
                 "Could not make a backup copy of {} before upgrading it, so it was not upgraded. Nothing was changed. ({reason})",
+                path.display()
+            ),
+            EngineError::CheckpointFolderNotSet => write!(
+                f,
+                "Checkpoints are not set up on this computer, so this World cannot be checkpointed or restored. Nothing was changed."
+            ),
+            EngineError::CheckpointNotFound(id) => {
+                write!(f, "There is no Checkpoint called {id} for this World. Nothing was changed.")
+            }
+            EngineError::CheckpointDamaged { id, reason } => write!(
+                f,
+                "The Checkpoint {id} is damaged and cannot be restored ({reason}). The World was left unchanged."
+            ),
+            EngineError::UpgradeRefused { path, reason } => write!(
+                f,
+                "Could not take a Checkpoint of {} before upgrading it, so it was not upgraded. Nothing was changed. ({reason})",
+                path.display()
+            ),
+            EngineError::RestoreRefused { path, reason } => write!(
+                f,
+                "Could not checkpoint the current {} before restoring, so nothing was restored. ({reason})",
                 path.display()
             ),
             EngineError::ContainmentLoop { child, container } => write!(
@@ -251,8 +287,16 @@ pub fn open_world(path: &Path) -> Result<WorldInfo, EngineError> {
     }
     if header.version < CURRENT_SCHEMA_VERSION {
         let mut upgrade_notes = Vec::new();
-        if header.version < 7 {
-            let backup = backup_before_upgrade(path)?;
+        // The copy comes first, so it is byte-for-byte the file as it was; the Checkpoint hook may
+        // add the identity row. If the hook refuses, the copy made here is removed again.
+        let backup = if header.version < 7 { Some(backup_before_upgrade(path)?) } else { None };
+        if let Err(e) = checkpoint::before_upgrade(path) {
+            if let Some(backup) = &backup {
+                let _ = fs::remove_file(backup);
+            }
+            return Err(e);
+        }
+        if let Some(backup) = backup {
             upgrade_notes.push(format!(
                 "Saved a copy of the World before upgrading it to schema {CURRENT_SCHEMA_VERSION} at {}.",
                 backup.display()

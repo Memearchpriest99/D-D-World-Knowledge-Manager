@@ -195,6 +195,11 @@ struct GraphCache {
     loads: HashMap<PathBuf, u64>,
 }
 
+/// Drops the cached graph of a World, so the next query loads it again (used after a restore).
+pub(crate) fn forget_cached_graph(path: &Path) {
+    lock_cache().entries.retain(|(p, _)| p != path);
+}
+
 fn lock_cache() -> MutexGuard<'static, GraphCache> {
     static CACHE: OnceLock<Mutex<GraphCache>> = OnceLock::new();
     CACHE

@@ -180,6 +180,7 @@ fn v6_world_with_custom_world_label_and_a_loop(dir: &Path) -> std::path::PathBuf
 
 #[test]
 fn a_version_six_world_upgrades_with_a_backup_an_adopted_label_and_a_loop_report() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = v6_world_with_custom_world_label_and_a_loop(dir.path());
     let original = fs::read(&path).unwrap();
@@ -224,4 +225,11 @@ fn a_version_six_world_upgrades_with_a_backup_an_adopted_label_and_a_loop_report
     let again = open_world(&path).unwrap();
     assert!(again.upgrade_notes.is_empty());
     assert!(!dir.path().join("eldermarch.world.pre-v7-2.bak").exists(), "no second backup on a second open");
+}
+
+/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
+fn checkpoints_configured() {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

@@ -386,6 +386,7 @@ fn remember(app: &AppHandle, info: &WorldInfo) -> Result<(), String> {
 fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
     let path = world_engine::default_world_path(&data_dir(&app)?, &name).map_err(to_message)?;
     let info = world_engine::create_world(&path, &name).map_err(to_message)?;
+    world_engine::checkpoint_on_open(&path);
     remember(&app, &info)?;
     Ok(info.into())
 }
@@ -393,6 +394,8 @@ fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
 #[tauri::command]
 fn open_world(app: AppHandle, path: String) -> Result<WorldInfoDto, String> {
     let info = world_engine::open_world(Path::new(&path)).map_err(to_message)?;
+    // Checkpoints are invisible: a changed World is protected on open; a failure never blocks opening.
+    world_engine::checkpoint_on_open(Path::new(&path));
     remember(&app, &info)?;
     Ok(info.into())
 }
@@ -792,9 +795,24 @@ fn close_world(world_path: String) {
     world_engine::close_world(Path::new(&world_path));
 }
 
+#[tauri::command]
+fn list_checkpoints(world_path: String) -> Result<Vec<world_engine::Checkpoint>, String> {
+    world_engine::list_checkpoints(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn restore_checkpoint(world_path: String, id: String) -> Result<WorldInfoDto, String> {
+    let info = world_engine::restore_checkpoint(Path::new(&world_path), &id).map_err(to_message)?;
+    Ok(info.into())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            world_engine::set_checkpoint_dir(&app.path().app_data_dir()?.join("checkpoints"));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             create_world,
             open_world,
@@ -836,7 +854,9 @@ fn main() {
             undo,
             redo,
             history_labels,
-            close_world
+            close_world,
+            list_checkpoints,
+            restore_checkpoint
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
