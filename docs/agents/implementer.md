@@ -27,7 +27,7 @@ Do not ask the user to confirm seams. They are fixed:
 
 ## UI checks
 
-UI checks: automated tests only; do not launch the app.
+UI checks: `npm run e2e` drives the real app; do not launch it by hand. When it fails, follow `docs/agents/ui-failures.md`.
 
 ## Test hygiene
 

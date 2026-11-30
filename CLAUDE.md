@@ -13,6 +13,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 
 - Create your worktree before any work: `scripts/new-worktree.sh <name>`.
 - Run `scripts/check.sh` before reporting done.
+- UI checks: `npm run e2e` drives the real app. On failure, follow `docs/agents/ui-failures.md`.
 - Preview `.exe` for the user: `scripts/build-preview.sh "<label>"`. It builds, copies to the Desktop and deletes older previews, so only the newest stays.
 
 ## Gotchas
