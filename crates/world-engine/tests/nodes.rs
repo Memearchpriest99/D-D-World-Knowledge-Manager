@@ -233,6 +233,7 @@ fn updating_or_reading_a_missing_node_says_it_is_not_found() {
 
 #[test]
 fn a_world_from_schema_version_two_gets_nodes_after_it_is_opened() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = dir.path().join("Ticket Two.world");
     {
@@ -253,4 +254,11 @@ fn a_world_from_schema_version_two_gets_nodes_after_it_is_opened() {
 
 fn content(title: &str) -> NodeContent {
     NodeContent { title: title.to_string(), ..Default::default() }
+}
+
+/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
+fn checkpoints_configured() {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

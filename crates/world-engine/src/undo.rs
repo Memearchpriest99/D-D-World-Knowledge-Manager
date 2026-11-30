@@ -12,6 +12,7 @@ use std::time::Instant;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
+use super::checkpoint::{self, CheckpointOutcome};
 use super::{bump_revision, classify, connect, EngineError};
 
 /// The most steps kept per World; the oldest are dropped first.
@@ -167,6 +168,7 @@ pub(crate) fn write_world<T>(
     change: impl FnOnce(&Transaction) -> Result<(T, String), EngineError>,
 ) -> Result<T, EngineError> {
     let mut histories = lock_history();
+    checkpoint::before_write(path);
     let mut conn = connect_recording(path)?;
     let tx = conn.transaction().map_err(|e| classify(path, e))?;
     let (value, label) = change(&tx)?;
@@ -333,6 +335,7 @@ pub fn redo(path: &Path) -> Result<History, EngineError> {
 
 fn move_step(path: &Path, forward: bool) -> Result<History, EngineError> {
     let mut histories = lock_history();
+    checkpoint::before_write(path);
     let history = histories.entry(path.to_path_buf()).or_default();
     let WorldHistory { undo, redo, merge_allowed } = history;
     let (from, to): (&mut VecDeque<Step>, &mut VecDeque<Step>) =
@@ -368,6 +371,8 @@ pub fn clear_undo_history(path: &Path) {
 }
 
 /// Closes a World: its undo and redo steps are forgotten, so the next session starts with none.
-pub fn close_world(path: &Path) {
+pub fn close_world(path: &Path) -> CheckpointOutcome {
+    let outcome = checkpoint::checkpoint_changed(path);
     clear_undo_history(path);
+    outcome
 }

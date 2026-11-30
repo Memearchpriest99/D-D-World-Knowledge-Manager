@@ -183,6 +183,7 @@ fn opening_a_world_from_a_newer_app_version_is_refused_and_left_unchanged() {
 
 #[test]
 fn opening_an_older_schema_version_migrates_it_to_the_current_one() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = dir.path().join("Old Campaign.world");
     write_v1_world(&path);
@@ -260,4 +261,11 @@ fn a_damaged_recent_list_is_treated_as_empty() {
     let recent = recent_worlds(&list).expect("a damaged list must not stop the app starting");
 
     assert!(recent.is_empty());
+}
+
+/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
+fn checkpoints_configured() {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

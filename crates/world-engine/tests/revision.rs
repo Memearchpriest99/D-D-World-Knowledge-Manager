@@ -12,6 +12,7 @@ use world_engine::{
     remove_hop_button, rename_edge, resolve_tiers, search_nodes, set_edge_containment,
     set_node_labels, set_node_text, unassign_label_from_tier, update_node, world_revision,
     clear_undo_history, close_world, history_labels, redo, undo, EngineError, NodeContent, TextField,
+    checkpoint_on_open, list_checkpoints, restore_checkpoint, set_checkpoint_dir,
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
@@ -58,6 +59,10 @@ enum Kind {
     NoWorldData,
     /// Undo and redo: each moves the World to an earlier or later step. tests/undo.rs checks their effect.
     History,
+    /// Restores a Checkpoint: the revision goes up by exactly one (the restored World is numbered one
+    /// above the state it replaced). Undo is cleared rather than recorded, so tests/undo.rs skips it;
+    /// tests/checkpoints.rs checks the restore itself.
+    Restores,
 }
 
 struct Command {
@@ -105,6 +110,24 @@ fn commands() -> Vec<Command> {
             create_node(&f.path, "Redone").unwrap();
             undo(&f.path).unwrap();
             redo(&f.path).unwrap();
+        } },
+        Command { name: "set_checkpoint_dir", kind: NoWorldData, run: |f| {
+            set_checkpoint_dir(&f.dir.join("checkpoints"));
+        } },
+        Command { name: "checkpoint_on_open", kind: NoWorldData, run: |f| {
+            set_checkpoint_dir(&f.dir.join("checkpoints"));
+            checkpoint_on_open(&f.path);
+        } },
+        Command { name: "list_checkpoints", kind: Reads, run: |f| {
+            set_checkpoint_dir(&f.dir.join("checkpoints"));
+            checkpoint_on_open(&f.path);
+            list_checkpoints(&f.path).unwrap();
+        } },
+        Command { name: "restore_checkpoint", kind: Restores, run: |f| {
+            set_checkpoint_dir(&f.dir.join("checkpoints"));
+            checkpoint_on_open(&f.path);
+            let id = list_checkpoints(&f.path).unwrap()[0].id.clone();
+            restore_checkpoint(&f.path, &id).unwrap();
         } },
         Command { name: "history_labels", kind: NoWorldData, run: |f| {
             history_labels(&f.path).unwrap();
@@ -216,7 +239,8 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 5] = [
+const ENGINE_SOURCES: [&str; 6] = [
+    include_str!("../src/checkpoint.rs"),
     include_str!("../src/undo.rs"),
     include_str!("../src/lib.rs"),
     include_str!("../src/graph.rs"),
@@ -288,6 +312,7 @@ fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
                 command.name
             ),
             Kind::History => {}
+            Kind::Restores => assert_eq!(after, before + 1, "{} numbers the restored World one above the replaced one", command.name),
             Kind::Reads | Kind::NoWorldData => assert_eq!(
                 after, before,
                 "{} must not change the revision",
