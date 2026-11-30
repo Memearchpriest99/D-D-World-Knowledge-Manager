@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_edge, create_node, create_world, delete_node, dismiss_proposal, list_labels, session_proposals, set_edge_certainty,
-    set_edges_time_state, set_node_labels, set_node_text, Certainty, EdgeDirection, EngineError, SessionProposals, TextField,
-    TimeState,
+    create_edge, create_node, create_world, delete_node, dismiss_proposal, dismiss_proposals, list_labels, session_proposals,
+    set_edge_certainty, set_edges_time_state, set_node_labels, set_node_text, undo, Certainty, EdgeDirection, EngineError,
+    SessionProposals, TextField, TimeState,
 };
 
 struct World {
@@ -283,4 +283,27 @@ fn accepting_a_new_edge_removes_its_pair_proposal() {
     create_edge(&w.path, w.a, w.b, "allied with", false).unwrap();
 
     assert!(new_edge_pairs(&proposals(&w)).is_empty());
+}
+
+#[test]
+fn dismissing_an_edge_proposal_raised_by_several_bullets_is_one_undo_step() {
+    let w = world();
+    let edge = create_edge(&w.path, w.a, w.b, "allied with", false).unwrap();
+    bullet(&w, 0, &format!("Wary of {}", mention(w.a, "Harasia")));
+    bullet(&w, 1, &format!("{} again", mention(w.a, "Harasia")));
+    let end_fingerprints = |p: &SessionProposals| -> Vec<String> {
+        p.bullets
+            .iter()
+            .flat_map(|b| b.end_edges.iter().filter(|e| e.edge_id == edge.id).map(|e| e.fingerprint.clone()))
+            .collect()
+    };
+    let fingerprints = end_fingerprints(&proposals(&w));
+    assert_eq!(fingerprints.len(), 2, "both bullets raise the same Edge");
+
+    dismiss_proposals(&w.path, w.session, &fingerprints).unwrap();
+    assert!(end_fingerprints(&proposals(&w)).is_empty());
+
+    // One undo brings back both proposals, so the dismissal was a single step.
+    undo(&w.path).unwrap();
+    assert_eq!(end_fingerprints(&proposals(&w)).len(), 2);
 }

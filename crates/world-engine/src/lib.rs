@@ -30,7 +30,7 @@ pub use checkpoint::{
 };
 mod proposals;
 pub use proposals::{
-    create_historical_event, dismiss_proposal, session_proposals, BulletProposals, ConvertProposal, EndEdgeProposal,
+    create_historical_event, dismiss_proposal, dismiss_proposals, session_proposals, BulletProposals, ConvertProposal, EndEdgeProposal,
     HistoricalEvent, NewEdgeProposal, SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
 use undo::write_world;

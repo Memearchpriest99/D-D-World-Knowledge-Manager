@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_historical_event, create_label, create_node, dismiss_proposal, session_proposals,
+    add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_historical_event, create_label, create_node, dismiss_proposal, dismiss_proposals, session_proposals,
     create_world, default_world_path, delete_edge, delete_node, edges_of_node, get_edge, get_node,
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
     list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, tree_view, HopLimit, open_world,
@@ -86,6 +86,9 @@ fn commands() -> Vec<Command> {
         } },
         Command { name: "dismiss_proposal", kind: Writes, run: |f| {
             dismiss_proposal(&f.path, f.session, "new:0000000000000000:1:2").unwrap();
+        } },
+        Command { name: "dismiss_proposals", kind: Writes, run: |f| {
+            dismiss_proposals(&f.path, f.session, &["new:0000000000000000:1:2".to_string(), "convert:0".to_string()]).unwrap();
         } },
         Command { name: "create_historical_event", kind: Writes, run: |f| {
             create_historical_event(&f.path, f.session, None).unwrap();

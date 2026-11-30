@@ -897,6 +897,12 @@ fn dismiss_proposal(world_path: String, session_node_id: i64, fingerprint: Strin
     world_engine::dismiss_proposal(Path::new(&world_path), session_node_id, &fingerprint).map_err(to_message)
 }
 
+/// Several fingerprints at once, as one undo step (an Edge row that several bullets raised).
+#[tauri::command]
+fn dismiss_proposals(world_path: String, session_node_id: i64, fingerprints: Vec<String>) -> Result<(), String> {
+    world_engine::dismiss_proposals(Path::new(&world_path), session_node_id, &fingerprints).map_err(to_message)
+}
+
 #[tauri::command]
 fn create_historical_event(world_path: String, session_node_id: i64, title: Option<String>) -> Result<HistoricalEventDto, String> {
     let event = world_engine::create_historical_event(Path::new(&world_path), session_node_id, title.as_deref())
@@ -970,6 +976,7 @@ fn main() {
             restore_checkpoint,
             session_proposals,
             dismiss_proposal,
+            dismiss_proposals,
             create_historical_event,
             close_flush_done
         ])

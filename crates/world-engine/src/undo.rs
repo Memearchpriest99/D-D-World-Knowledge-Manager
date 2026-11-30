@@ -83,14 +83,16 @@ struct Step {
 }
 
 #[derive(Default)]
-struct WorldHistory {
+pub(crate) struct WorldHistory {
     undo: VecDeque<Step>,
     redo: VecDeque<Step>,
     /// False after an undo or redo, so a following edit never joins the step it came after.
     merge_allowed: bool,
 }
 
-fn lock_history() -> MutexGuard<'static, HashMap<PathBuf, WorldHistory>> {
+/// The undo stacks of every open World. Writes, undo and redo hold it for their whole run, so a
+/// restore that holds it too never lands between another write's read and its commit.
+pub(crate) fn lock_history() -> MutexGuard<'static, HashMap<PathBuf, WorldHistory>> {
     static HISTORY: OnceLock<Mutex<HashMap<PathBuf, WorldHistory>>> = OnceLock::new();
     HISTORY
         .get_or_init(|| Mutex::new(HashMap::new()))

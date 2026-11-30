@@ -183,25 +183,45 @@ pub fn session_proposals(path: &Path, session_node_id: i64) -> Result<SessionPro
 /// Hides one proposal of a Session Log for good, until undone. Dismissing an already dismissed
 /// proposal changes nothing.
 pub fn dismiss_proposal(path: &Path, session_node_id: i64, fingerprint: &str) -> Result<(), EngineError> {
-    let fingerprint = fingerprint.trim();
-    if fingerprint.is_empty() {
-        return Err(EngineError::InvalidFingerprint);
+    dismiss_proposals(path, session_node_id, &[fingerprint.to_string()])
+}
+
+/// Hides several proposals of a Session Log in one step, so one undo takes all of them back. Used when
+/// one row stands for several fingerprints (an Edge that several bullets raised). Fingerprints already
+/// dismissed are left as they are; an empty list changes nothing.
+pub fn dismiss_proposals(path: &Path, session_node_id: i64, fingerprints: &[String]) -> Result<(), EngineError> {
+    let mut wanted: Vec<String> = Vec::new();
+    for fingerprint in fingerprints {
+        let trimmed = fingerprint.trim();
+        if trimmed.is_empty() {
+            return Err(EngineError::InvalidFingerprint);
+        }
+        if !wanted.iter().any(|f| f == trimmed) {
+            wanted.push(trimmed.to_string());
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(());
     }
     {
         let conn = connect(path)?;
         require_session_log(&conn, path, session_node_id)?;
-        if dismissed_fingerprints(&conn, path, session_node_id)?.contains(fingerprint) {
+        let dismissed = dismissed_fingerprints(&conn, path, session_node_id)?;
+        if wanted.iter().all(|f| dismissed.contains(f)) {
             return Ok(());
         }
     }
+    let label = if wanted.len() == 1 { "Dismiss proposal" } else { "Dismiss proposals" };
     write_world(path, None, |tx| {
         require_session_log(tx, path, session_node_id)?;
-        tx.execute(
-            "INSERT INTO dismissed_proposals (session_node_id, fingerprint) VALUES (?1, ?2)",
-            params![session_node_id, fingerprint],
-        )
-        .map_err(|e| classify(path, e))?;
-        Ok(((), "Dismiss proposal".to_string()))
+        for fingerprint in &wanted {
+            tx.execute(
+                "INSERT OR IGNORE INTO dismissed_proposals (session_node_id, fingerprint) VALUES (?1, ?2)",
+                params![session_node_id, fingerprint],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        Ok(((), label.to_string()))
     })
 }
 

@@ -143,9 +143,8 @@ export function SessionProposalsSection({
               }
               onDismiss={(fingerprints) =>
                 act(async () => {
-                  for (const fingerprint of fingerprints) {
-                    await mutate("dismiss_proposal", { sessionNodeId: node.id, fingerprint });
-                  }
+                  // One engine call, so the row is one undo step however many bullets raised its Edge.
+                  await mutate("dismiss_proposals", { sessionNodeId: node.id, fingerprints });
                   return DISMISSED;
                 })
               }

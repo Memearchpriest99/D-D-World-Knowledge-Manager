@@ -21,7 +21,7 @@ use rusqlite::{backup::Backup, params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    classify, clear_undo_history, open_world, read_meta, revision_on, EngineError, WorldInfo, CURRENT_SCHEMA_VERSION,
+    classify, open_world, read_meta, revision_on, EngineError, WorldInfo, CURRENT_SCHEMA_VERSION,
 };
 
 /// The newest Checkpoints kept per World; older ones are pruned after each new one.
@@ -419,6 +419,9 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
     }
     verify_copy(&source, &world_id).map_err(|e| EngineError::CheckpointDamaged { id: id.to_string(), reason: e.to_string() })?;
 
+    // Holding the history lock from here to the rename keeps every write, undo and redo of this
+    // process off the old file while it is replaced; a write that landed in between would be lost.
+    let mut histories = super::undo::lock_history();
     match checkpoint_changed(path) {
         CheckpointOutcome::Taken(_) | CheckpointOutcome::NotNeeded => {}
         CheckpointOutcome::Disabled => return Err(EngineError::CheckpointFolderNotSet),
@@ -450,12 +453,14 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
         return Err(EngineError::CheckpointDamaged { id: id.to_string(), reason: e.to_string() });
     }
 
-    clear_undo_history(path);
-    super::graph::forget_cached_graph(path);
     if let Err(e) = fs::rename(&partial, path) {
+        // The World is unchanged, so its undo steps and cached graph stay valid.
         let _ = fs::remove_file(&partial);
         return Err(e.into());
     }
+    histories.remove(path);
+    drop(histories);
+    super::graph::forget_cached_graph(path);
     newest_map().remove(path);
     open_world(path)
 }
