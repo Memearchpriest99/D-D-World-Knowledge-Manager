@@ -623,6 +623,60 @@ dd {
   }
 }
 
+/* Tier settings panel (ticket 21). Colours come from tokens only. */
+.tier-entry {
+  margin: var(--space-2) 0;
+}
+
+dialog.tier-settings {
+  width: min(560px, calc(100vw - 32px));
+  max-height: 80vh;
+  overflow: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--content);
+}
+
+dialog.tier-settings::backdrop {
+  background: var(--surface-hover);
+  opacity: 0.7;
+}
+
+dialog.tier-settings section {
+  margin-bottom: var(--space-3);
+}
+
+dialog.tier-settings h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tier-labels li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.tier-labels select {
+  width: auto;
+  min-width: 160px;
+}
+
+/* A neutral swatch: the Tier name always sits beside it, so colour is never the only cue. */
+.tier-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-active);
+}
+
 /* Hop range switcher: a radio group 1 · 2 · 3 · All, custom chips, and +N with an inline form. */
 .hop-switcher {
   display: flex;
