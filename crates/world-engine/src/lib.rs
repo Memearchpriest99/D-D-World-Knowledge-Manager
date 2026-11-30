@@ -1,7 +1,7 @@
 //! World Engine: the single owner of World persistence and rules.
 //! The UI reaches it only through the command functions exposed here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -94,6 +94,8 @@ pub enum EngineError {
     TraitNotFound(usize),
     /// A neighbourhood reaches 1 or 2 hops; other counts are refused.
     InvalidHopCount(u8),
+    /// A containment Edge would close a loop: the container is already inside the child (or is the child itself).
+    ContainmentLoop { child: String, container: String },
 }
 
 impl fmt::Display for EngineError {
@@ -136,6 +138,10 @@ impl fmt::Display for EngineError {
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
             EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood is 1 or 2 hops, not {n}."),
+            EngineError::ContainmentLoop { child, container } => write!(
+                f,
+                "\"{child}\" cannot be located in \"{container}\": \"{container}\" is already inside \"{child}\" through containment, so this would close a loop. Nothing was saved."
+            ),
         }
     }
 }
@@ -908,18 +914,61 @@ pub fn create_edge(
     containment: bool,
 ) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;
-    if source == target {
+    if source == target && !containment {
         return Err(EngineError::SelfLoop);
     }
     let conn = connect(path)?;
     require_node(&conn, path, source)?;
     require_node(&conn, path, target)?;
+    if containment {
+        require_no_containment_loop(&conn, path, source, target)?;
+    }
     conn.execute(
         "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
         params![source, target, predicate, containment],
     )
     .map_err(|e| classify(path, e))?;
     load_edge(&conn, path, conn.last_insert_rowid())
+}
+
+/// True when making `child` contained by `container` would close a loop: the container is the
+/// child itself, or the container is already inside the child through containment Edges.
+fn containment_would_loop(conn: &Connection, path: &Path, child: i64, container: i64) -> Result<bool, EngineError> {
+    if child == container {
+        return Ok(true);
+    }
+    let mut stmt = conn
+        .prepare("SELECT target FROM edges WHERE source = ?1 AND containment = 1")
+        .map_err(|e| classify(path, e))?;
+    let mut seen = HashSet::from([container]);
+    let mut stack = vec![container];
+    while let Some(node) = stack.pop() {
+        let containers = stmt
+            .query_map(params![node], |row| row.get::<_, i64>(0))
+            .map_err(|e| classify(path, e))?
+            .collect::<rusqlite::Result<Vec<i64>>>()
+            .map_err(|e| classify(path, e))?;
+        for up in containers {
+            if up == child {
+                return Ok(true);
+            }
+            if seen.insert(up) {
+                stack.push(up);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Refuses a containment Edge that would close a loop, naming both Nodes.
+fn require_no_containment_loop(conn: &Connection, path: &Path, child: i64, container: i64) -> Result<(), EngineError> {
+    if !containment_would_loop(conn, path, child, container)? {
+        return Ok(());
+    }
+    Err(EngineError::ContainmentLoop {
+        child: title_of(conn, path, child)?,
+        container: title_of(conn, path, container)?,
+    })
 }
 
 /// A child Node and the Edge from its parent to it, created together.
@@ -929,9 +978,10 @@ pub struct ChildNode {
     pub edge: Edge,
 }
 
-/// Creates a Node titled `title` and an Edge from `parent_id` to it, in one transaction:
-/// either both exist afterwards or neither does. This is the Tab child-creation command.
-/// The Edge is current and canon; `containment` says whether it is a hierarchy link.
+/// Creates a Node titled `title` and an Edge from it to `parent_id` (the child is the source,
+/// the container the target), in one transaction: either both exist afterwards or neither does.
+/// This is the Tab child-creation command. The Edge is current and canon; `containment` says
+/// whether it is a hierarchy link.
 pub fn create_child_node(
     path: &Path,
     parent_id: i64,
@@ -947,9 +997,12 @@ pub fn create_child_node(
     tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
         .map_err(|e| classify(path, e))?;
     let child_id = tx.last_insert_rowid();
+    if containment {
+        require_no_containment_loop(&tx, path, child_id, parent_id)?;
+    }
     tx.execute(
         "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
-        params![parent_id, child_id, predicate, containment],
+        params![child_id, parent_id, predicate, containment],
     )
     .map_err(|e| classify(path, e))?;
     let edge = load_edge(&tx, path, tx.last_insert_rowid())?;
@@ -968,6 +1021,22 @@ pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, Engine
     if changed == 0 {
         return Err(EngineError::EdgeNotFound(id));
     }
+    load_edge(&conn, path, id)
+}
+
+/// Sets or clears an Edge's containment flag. The Edge keeps its direction (source to target).
+/// Turning containment on is refused, and nothing changes, if it would close a loop.
+pub fn set_edge_containment(path: &Path, id: i64, containment: bool) -> Result<Edge, EngineError> {
+    let conn = connect(path)?;
+    let edge = load_edge(&conn, path, id)?;
+    if edge.containment == containment {
+        return Ok(edge);
+    }
+    if containment {
+        require_no_containment_loop(&conn, path, edge.source, edge.target)?;
+    }
+    conn.execute("UPDATE edges SET containment = ?1 WHERE id = ?2", params![containment, id])
+        .map_err(|e| classify(path, e))?;
     load_edge(&conn, path, id)
 }
 

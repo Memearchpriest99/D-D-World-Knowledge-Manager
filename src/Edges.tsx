@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
+import { containmentHint } from "./containment";
 
 export interface EdgeData {
   id: number;
@@ -84,6 +85,7 @@ export function Edges({
             ownTitle={node.title}
             onRename={(p) => run(() => invoke("rename_edge", { worldPath, id: e.id, predicate: p }))}
             onDelete={() => run(() => invoke("delete_edge", { worldPath, id: e.id }))}
+            onContainmentChange={(on) => run(() => invoke("set_edge_containment", { worldPath, id: e.id, containment: on }))}
           />
         ))}
       </ul>
@@ -94,7 +96,7 @@ export function Edges({
         }}
       >
         <label>
-          Target Node
+          {containment ? "Container (target) Node" : "Target Node"}
           <select value={targetId} onChange={(ev) => setTargetId(ev.target.value === "" ? "" : Number(ev.target.value))}>
             <option value="">Choose a Node</option>
             {others.map((o) => (
@@ -112,6 +114,11 @@ export function Edges({
           <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} />
           Containment
         </label>
+        {containment && (
+          <p className="containment-hint">
+            {containmentHint(node.title, others.find((o) => o.id === targetId)?.title ?? "")}
+          </p>
+        )}
         <button type="submit" disabled={targetId === "" || predicate.trim() === ""}>
           Add Edge
         </button>
@@ -126,11 +133,13 @@ function EdgeRow({
   ownTitle,
   onRename,
   onDelete,
+  onContainmentChange,
 }: {
   edge: EdgeData;
   ownTitle: string;
   onRename: (predicate: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
+  onContainmentChange: (containment: boolean) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(edge.predicate);
   const outgoing = edge.direction === "outgoing";
@@ -143,7 +152,16 @@ function EdgeRow({
       <span>
         {from} —{edge.predicate}→ {to}
       </span>
-      {edge.containment && <span> (containment)</span>}{" "}
+      {edge.containment && <span> (containment: child to container)</span>}{" "}
+      <label>
+        <input
+          type="checkbox"
+          aria-label={`Containment for edge ${edge.id}`}
+          checked={edge.containment}
+          onChange={(ev) => void onContainmentChange(ev.target.checked)}
+        />{" "}
+        Containment
+      </label>{" "}
       <span>
         {edge.time_state}, {edge.certainty}
       </span>{" "}

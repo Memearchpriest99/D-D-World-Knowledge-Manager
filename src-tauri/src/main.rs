@@ -374,6 +374,12 @@ fn rename_edge(world_path: String, id: i64, predicate: String) -> Result<EdgeDto
 }
 
 #[tauri::command]
+fn set_edge_containment(world_path: String, id: i64, containment: bool) -> Result<EdgeDto, String> {
+    let edge = world_engine::set_edge_containment(Path::new(&world_path), id, containment).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
 fn delete_edge(world_path: String, id: i64) -> Result<(), String> {
     world_engine::delete_edge(Path::new(&world_path), id).map_err(to_message)
 }
@@ -432,6 +438,7 @@ fn main() {
             create_edge,
             create_child_node,
             rename_edge,
+            set_edge_containment,
             delete_edge,
             node_edges,
             neighbourhood,

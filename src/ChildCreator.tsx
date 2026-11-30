@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
-
-// Suggestions only; the Predicate can be any text the DM types.
-const PREDICATE_SUGGESTIONS = ["located in", "part of", "member of", "rules", "is related to", "knows"];
+import { DEFAULT_CHILD_PREDICATE, predicateSuggestions } from "./containment";
 
 // Inline Tab child creation: a title and a Predicate typed on the spot, no form page.
 // The engine creates the child Node and its Edge together; this component only sends them.
@@ -19,7 +17,7 @@ export function ChildCreator({
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState("");
-  const [predicate, setPredicate] = useState("");
+  const [predicate, setPredicate] = useState(DEFAULT_CHILD_PREDICATE);
   const [containment, setContainment] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -60,7 +58,7 @@ export function ChildCreator({
         if (e.key === "Escape") onCancel();
       }}
     >
-      <p>New child of &quot;{parent.title}&quot;. Tab moves between fields; Enter creates; Esc cancels.</p>
+      <p>New child of &quot;{parent.title}&quot;. The selected Node is the container. Tab moves between fields; Enter creates; Esc cancels.</p>
       <label>
         Title{" "}
         <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -74,7 +72,7 @@ export function ChildCreator({
         />
       </label>
       <datalist id="predicate-suggestions">
-        {PREDICATE_SUGGESTIONS.map((p) => (
+        {predicateSuggestions().map((p) => (
           <option key={p} value={p} />
         ))}
       </datalist>{" "}

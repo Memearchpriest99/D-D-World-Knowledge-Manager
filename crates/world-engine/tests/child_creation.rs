@@ -13,7 +13,7 @@ fn new_world(dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn tab_child_creates_a_child_node_and_an_edge_from_the_parent() {
+fn tab_child_creates_a_child_node_and_an_edge_from_the_child_to_the_parent() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let parent = world_engine::create_node(&path, "The Old Inn").unwrap().id;
@@ -23,15 +23,15 @@ fn tab_child_creates_a_child_node_and_an_edge_from_the_parent() {
 
     assert_eq!(created.node.title, "Brother Ansel");
     assert!(created.node.stub, "a new child is a Stub until it has content");
-    assert_eq!(created.edge.source, parent);
-    assert_eq!(created.edge.target, created.node.id);
+    assert_eq!(created.edge.source, created.node.id);
+    assert_eq!(created.edge.target, parent);
     assert_eq!(created.edge.predicate, "is run by");
     assert_eq!(created.edge.time_state, TimeState::Current);
     assert_eq!(created.edge.certainty, Certainty::Canon);
 
     let parent_edges = edges_of_node(&path, parent).unwrap();
     assert_eq!(parent_edges.len(), 1);
-    assert_eq!(parent_edges[0].direction, EdgeDirection::Outgoing);
+    assert_eq!(parent_edges[0].direction, EdgeDirection::Incoming);
     assert_eq!(parent_edges[0].other_id, created.node.id);
 }
 

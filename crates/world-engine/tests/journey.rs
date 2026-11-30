@@ -28,7 +28,7 @@ fn a_dm_builds_a_small_world_links_it_and_navigates_the_canvas() {
     // Link: an Edge, a Tab child, and an @mention in the hook
     let funds = create_edge(&path, king.id, mire.id, "funds", false).unwrap();
     let keep = create_child_node(&path, mire.id, "Mire Keep", "is seat of", true).unwrap();
-    assert_eq!(keep.edge.source, mire.id, "the Tab child hangs off its parent");
+    assert_eq!(keep.edge.target, mire.id, "the Tab child is contained by its selected Node");
     let mention_text = format!("Rules from the keep, with @[Lord Mire](node:{}) as vassal.", mire.id);
     let change = set_node_text(&path, far_isles.id, TextField::Hook, &mention_text).unwrap();
     assert_eq!(change.created.len(), 1, "one mention makes one default Edge");
