@@ -5,14 +5,14 @@ import type { NodeData } from "./Nodes";
 import { graphStyle, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
 import {
-  MIN_SPACING_PX,
   longestPredicateByRing,
   predicateNotice,
   labelsAlwaysVisible,
   layoutPredicate,
-  ringSpacing,
+  viewSpacing,
   widenSpacing,
 } from "./predicateLayout";
+import { labelsClear, type Box } from "./labelClearance";
 import { HopSwitcher } from "./HopSwitcher";
 import { ModeToggle } from "./ModeToggle";
 import { TreeMode } from "./TreeMode";
@@ -59,11 +59,11 @@ type Layout = ReturnType<Core["layout"]>;
 
 // Rings are spaced to fit labels, then widened in steps while labels overlap Nodes or each other.
 const MAX_WIDEN_STEPS = 8;
-const NODE_SPACING_ON_RING_PX = 36;
 const FIT_PADDING_PX = 40;
 const MOTION_MS = 250;
 const ZOOM_SHOWS_LABELS = 1.4;
 const ZOOM_STEP = 1.25;
+// Screen pixels kept clear around every label box and Node box in the clearance check.
 const LABEL_BOX_MARGIN_PX = 2;
 
 function prefersReducedMotion(): boolean {
@@ -197,23 +197,23 @@ export function EgoGraph({
 
     if (E2E) setCanvasProbe("graph", cy);
 
-    // Gap between each ring and the one inside it, from the longest label that reaches that ring.
+    // The room between rings comes from the longest label on any ring, so every label fits; the widening
+    // loop below adds room while a label still touches a Node, a Node title or another label.
     const hopOf = new Map(hood.nodes.map((n) => [n.node.id, n.hops]));
     const longest = longestPredicateByRing(
       hood.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e) })),
     );
-    const gaps: Record<number, number> = {};
-    for (let ring = 1; ring <= maxHop(hood); ring++) {
-      gaps[ring] = ringSpacing(longest[ring] ?? "");
-    }
     const outermost = maxHop(hood);
+    let spacing = viewSpacing(Object.values(longest));
 
     const layoutOptions = (animate: boolean) => ({
       name: "concentric",
       // The focus sits in the centre; each hop is a ring further out.
       concentric: (node: cytoscape.NodeSingular) => outermost + 1 - (node.data("hops") as number),
-      levelWidth: (nodes: cytoscape.NodeCollection) => gaps[nodes[0].data("hops") as number] ?? MIN_SPACING_PX,
-      minNodeSpacing: NODE_SPACING_ON_RING_PX,
+      // Concentric values differ by whole hops, so a width of 1 puts each hop on its own ring. The room
+      // between rings is minNodeSpacing (plus the Node size), which is where the label room goes.
+      levelWidth: () => 1,
+      minNodeSpacing: spacing,
       padding: FIT_PADDING_PX,
       animate,
       animationDuration: MOTION_MS,
@@ -233,15 +233,19 @@ export function EgoGraph({
       cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: animate ? MOTION_MS : 0 });
     };
 
-    // First layout is instant. Widen the rings while a label overlaps a Node or another label.
-    runLayout(false);
+    // Lay out and fit instantly, then widen while a label touches a Node, a Node title or another label.
+    // The check runs on the fitted canvas, on the same rendered boxes the end-to-end probe reads.
+    const layoutAndFit = () => {
+      runLayout(false);
+      cy.fit(cy.elements(), FIT_PADDING_PX);
+    };
+    layoutAndFit();
     if (labelsOn) {
-      for (let step = 0; step < MAX_WIDEN_STEPS && !labelsClear(cy); step++) {
-        for (const ring of Object.keys(gaps)) gaps[Number(ring)] = widenSpacing(gaps[Number(ring)]);
-        runLayout(false);
+      for (let step = 0; step < MAX_WIDEN_STEPS && !canvasLabelsClear(cy); step++) {
+        spacing = widenSpacing(spacing);
+        layoutAndFit();
       }
     }
-    cy.fit(cy.elements(), FIT_PADDING_PX);
 
     const applyZoomClass = () => {
       if (labelsOn) return;
@@ -451,38 +455,22 @@ function labelText(e: GraphEdge): string {
   return edgeLabel(e.predicate, e);
 }
 
-// True when no Edge label box touches a Node box or another label box.
-function labelsClear(cy: Core): boolean {
-  const nodes = cy.nodes().map((n) => grow(n.boundingBox({ includeLabels: false, includeOverlays: false })));
+// True when no Edge label touches a Node body, a Node title or another label, measured as rendered on the
+// canvas (the boxes the end-to-end probe reads).
+function canvasLabelsClear(cy: Core): boolean {
+  const toBox = (b: { x1: number; y1: number; x2: number; y2: number }): Box => ({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2 });
+  const nodes: Box[] = [];
+  cy.nodes().forEach((n) => {
+    nodes.push(toBox(n.renderedBoundingBox({ includeLabels: false, includeOverlays: false })));
+    if (String(n.data("title") ?? "") !== "") {
+      nodes.push(toBox(n.renderedBoundingBox({ includeNodes: false, includeEdges: false, includeLabels: true, includeOverlays: false })));
+    }
+  });
   const labels = cy
     .edges()
     .filter((e) => String(e.data("label") ?? "") !== "")
-    .map((e) => grow(e.boundingBox({ includeNodes: false, includeEdges: false, includeLabels: true, includeOverlays: false })));
-  for (let i = 0; i < labels.length; i++) {
-    for (const box of nodes) if (overlaps(labels[i], box)) return false;
-    for (let j = i + 1; j < labels.length; j++) if (overlaps(labels[i], labels[j])) return false;
-  }
-  return true;
-}
-
-interface Box {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
-function grow(b: { x1: number; y1: number; x2: number; y2: number }): Box {
-  return {
-    x1: b.x1 - LABEL_BOX_MARGIN_PX,
-    y1: b.y1 - LABEL_BOX_MARGIN_PX,
-    x2: b.x2 + LABEL_BOX_MARGIN_PX,
-    y2: b.y2 + LABEL_BOX_MARGIN_PX,
-  };
-}
-
-function overlaps(a: Box, b: Box): boolean {
-  return a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+    .map((e) => toBox(e.renderedBoundingBox({ includeNodes: false, includeEdges: false, includeLabels: true, includeOverlays: false })));
+  return labelsClear({ labels, nodes, margin: LABEL_BOX_MARGIN_PX });
 }
 
 function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[] {
