@@ -4,8 +4,8 @@ use rusqlite::Connection;
 use tempfile::tempdir;
 use world_engine::{
     create_edge, create_node, create_world, delete_edge, delete_node, edges_of_node, get_node,
-    list_nodes, list_stubs, open_world, rename_edge, set_node_text, update_node, visible_hook_length,
-    EdgeDirection, EngineError, NodeContent, TextField,
+    list_nodes, list_stubs, open_world, rename_edge, set_node_text, update_node,
+    visible_hook_length, EdgeDirection, EngineError, NodeContent, TextField,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -26,8 +26,14 @@ fn a_mention_in_a_hook_creates_a_default_predicate_edge_to_the_mentioned_node() 
     let king = create_node(&path, "King Aldric").unwrap().id;
     let hand = create_node(&path, "The Red Hand").unwrap().id;
 
-    let change = set_node_text(&path, king, TextField::Hook, &format!("Funds {}", mention(hand, "The Red Hand")), None)
-        .expect("text change should succeed");
+    let change = set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &format!("Funds {}", mention(hand, "The Red Hand")),
+        None,
+    )
+    .expect("text change should succeed");
 
     assert_eq!(change.created.len(), 1);
     let edges = edges_of_node(&path, king).unwrap();
@@ -45,12 +51,29 @@ fn repeated_mentions_of_one_node_create_only_one_edge() {
     let hand = create_node(&path, "The Red Hand").unwrap().id;
     let token = mention(hand, "The Red Hand");
 
-    set_node_text(&path, king, TextField::Hook, &format!("{token} and {token}"), None).unwrap();
-    set_node_text(&path, king, TextField::Trait(0), &format!("Pays {token}"), None).unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &format!("{token} and {token}"),
+        None,
+    )
+    .unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Trait(0),
+        &format!("Pays {token}"),
+        None,
+    )
+    .unwrap();
     let change = set_node_text(&path, king, TextField::Secrets, &token, None).unwrap();
 
     assert_eq!(edges_of_node(&path, king).unwrap().len(), 1);
-    assert!(change.created.is_empty(), "a second mention must not create another Edge");
+    assert!(
+        change.created.is_empty(),
+        "a second mention must not create another Edge"
+    );
 }
 
 #[test]
@@ -59,9 +82,23 @@ fn removing_a_mention_removes_its_edge_while_the_predicate_is_still_the_default(
     let path = new_world(dir.path());
     let king = create_node(&path, "King Aldric").unwrap().id;
     let hand = create_node(&path, "The Red Hand").unwrap().id;
-    set_node_text(&path, king, TextField::Hook, &mention(hand, "The Red Hand"), None).unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &mention(hand, "The Red Hand"),
+        None,
+    )
+    .unwrap();
 
-    let change = set_node_text(&path, king, TextField::Hook, "Funds nobody in particular", None).unwrap();
+    let change = set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        "Funds nobody in particular",
+        None,
+    )
+    .unwrap();
 
     assert_eq!(change.removed.len(), 1);
     assert!(edges_of_node(&path, king).unwrap().is_empty());
@@ -73,7 +110,14 @@ fn a_renamed_predicate_survives_removal_of_the_mention_text() {
     let path = new_world(dir.path());
     let king = create_node(&path, "King Aldric").unwrap().id;
     let hand = create_node(&path, "The Red Hand").unwrap().id;
-    set_node_text(&path, king, TextField::Hook, &mention(hand, "The Red Hand"), None).unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &mention(hand, "The Red Hand"),
+        None,
+    )
+    .unwrap();
     let edge = edges_of_node(&path, king).unwrap()[0].edge.id;
     rename_edge(&path, edge, "secretly funds").unwrap();
 
@@ -107,8 +151,18 @@ fn a_manually_made_edge_is_never_removed_when_a_mention_of_the_same_node_goes() 
     let king = create_node(&path, "King Aldric").unwrap().id;
     let hand = create_node(&path, "The Red Hand").unwrap().id;
     create_edge(&path, king, hand, "is mentioned", false).unwrap();
-    let change = set_node_text(&path, king, TextField::Hook, &mention(hand, "The Red Hand"), None).unwrap();
-    assert!(change.created.is_empty(), "the existing Edge already represents the mention");
+    let change = set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &mention(hand, "The Red Hand"),
+        None,
+    )
+    .unwrap();
+    assert!(
+        change.created.is_empty(),
+        "the existing Edge already represents the mention"
+    );
 
     set_node_text(&path, king, TextField::Hook, "", None).unwrap();
 
@@ -121,11 +175,21 @@ fn a_node_mentioning_itself_creates_no_edge_but_keeps_its_text() {
     let path = new_world(dir.path());
     let king = create_node(&path, "King Aldric").unwrap().id;
 
-    let change = set_node_text(&path, king, TextField::Hook, &format!("Heir of {}", mention(king, "King Aldric")), None).unwrap();
+    let change = set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &format!("Heir of {}", mention(king, "King Aldric")),
+        None,
+    )
+    .unwrap();
 
     assert!(change.created.is_empty());
     assert!(edges_of_node(&path, king).unwrap().is_empty());
-    assert_eq!(get_node(&path, king).unwrap().hook, format!("Heir of {}", mention(king, "King Aldric")));
+    assert_eq!(
+        get_node(&path, king).unwrap().hook,
+        format!("Heir of {}", mention(king, "King Aldric"))
+    );
 }
 
 #[test]
@@ -134,18 +198,39 @@ fn renaming_the_target_updates_every_mention_of_it_and_keeps_the_edge() {
     let path = new_world(dir.path());
     let king = create_node(&path, "King Aldric").unwrap().id;
     let hand = create_node(&path, "The Red Hand").unwrap().id;
-    set_node_text(&path, king, TextField::Hook, &format!("Funds {}", mention(hand, "The Red Hand")), None).unwrap();
-    set_node_text(&path, king, TextField::Secrets, &mention(hand, "The Red Hand"), None).unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &format!("Funds {}", mention(hand, "The Red Hand")),
+        None,
+    )
+    .unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Secrets,
+        &mention(hand, "The Red Hand"),
+        None,
+    )
+    .unwrap();
 
     update_node(
         &path,
         hand,
-        NodeContent { title: "The Crimson Hand".into(), ..Default::default() },
-    None)
+        NodeContent {
+            title: "The Crimson Hand".into(),
+            ..Default::default()
+        },
+        None,
+    )
     .unwrap();
 
     let card = get_node(&path, king).unwrap();
-    assert_eq!(card.hook, format!("Funds {}", mention(hand, "The Crimson Hand")));
+    assert_eq!(
+        card.hook,
+        format!("Funds {}", mention(hand, "The Crimson Hand"))
+    );
     assert_eq!(card.secrets, mention(hand, "The Crimson Hand"));
     let edges = edges_of_node(&path, king).unwrap();
     assert_eq!(edges.len(), 1);
@@ -158,8 +243,22 @@ fn deleting_the_target_turns_its_mentions_into_plain_text_and_removes_the_edge()
     let path = new_world(dir.path());
     let king = create_node(&path, "King Aldric").unwrap().id;
     let hand = create_node(&path, "The Red Hand").unwrap().id;
-    set_node_text(&path, king, TextField::Hook, &format!("Funds {}.", mention(hand, "The Red Hand")), None).unwrap();
-    set_node_text(&path, king, TextField::Trait(0), &mention(hand, "The Red Hand"), None).unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &format!("Funds {}.", mention(hand, "The Red Hand")),
+        None,
+    )
+    .unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Trait(0),
+        &mention(hand, "The Red Hand"),
+        None,
+    )
+    .unwrap();
 
     delete_node(&path, hand).unwrap();
 
@@ -181,9 +280,15 @@ fn the_hook_limit_counts_what_the_mention_shows_not_its_stored_token() {
 
     let saved = set_node_text(&path, king, TextField::Hook, &token, None);
 
-    assert!(saved.is_ok(), "a 190-character title shown as a mention fits the 200 limit");
+    assert!(
+        saved.is_ok(),
+        "a 190-character title shown as a mention fits the 200 limit"
+    );
     let too_long = set_node_text(&path, king, TextField::Hook, &"x".repeat(201), None);
-    assert!(matches!(too_long, Err(EngineError::HookTooLong { length: 201, .. })));
+    assert!(matches!(
+        too_long,
+        Err(EngineError::HookTooLong { length: 201, .. })
+    ));
 }
 
 #[test]
@@ -192,12 +297,26 @@ fn a_stub_created_for_a_mention_is_listed_until_it_gets_content() {
     let path = new_world(dir.path());
     let king = create_node(&path, "King Aldric").unwrap().id;
     let mill = create_node(&path, "The Old Mill").unwrap().id;
-    set_node_text(&path, king, TextField::Hook, &mention(mill, "The Old Mill"), None).unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &mention(mill, "The Old Mill"),
+        None,
+    )
+    .unwrap();
 
     let stubs = list_stubs(&path).unwrap();
     assert_eq!(stubs.iter().map(|n| n.id).collect::<Vec<_>>(), vec![mill]);
 
-    set_node_text(&path, mill, TextField::Hook, "A watermill on the Brack.", None).unwrap();
+    set_node_text(
+        &path,
+        mill,
+        TextField::Hook,
+        "A watermill on the Brack.",
+        None,
+    )
+    .unwrap();
     assert!(list_stubs(&path).unwrap().is_empty());
 }
 
@@ -232,7 +351,9 @@ fn a_world_from_schema_version_five_gets_the_mention_flag_and_keeps_its_edges() 
         create_node(&path, "King Aldric").unwrap().id,
         create_node(&path, "The Red Hand").unwrap().id,
     );
-    let edge = create_edge(&path, king, hand, "secretly funds", false).unwrap().id;
+    let edge = create_edge(&path, king, hand, "secretly funds", false)
+        .unwrap()
+        .id;
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -243,13 +364,31 @@ fn a_world_from_schema_version_five_gets_the_mention_flag_and_keeps_its_edges() 
     }
 
     assert_eq!(open_world(&path).unwrap().schema_version, 8);
-    assert_eq!(edges_of_node(&path, king).unwrap().len(), 1, "the hand-made Edge survives the upgrade");
+    assert_eq!(
+        edges_of_node(&path, king).unwrap().len(),
+        1,
+        "the hand-made Edge survives the upgrade"
+    );
 
     delete_edge(&path, edge).unwrap();
-    let change = set_node_text(&path, king, TextField::Hook, &mention(hand, "The Red Hand"), None).unwrap();
+    let change = set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &mention(hand, "The Red Hand"),
+        None,
+    )
+    .unwrap();
 
-    assert_eq!(change.created.len(), 1, "mentions work on an upgraded World");
-    assert_eq!(edges_of_node(&path, king).unwrap()[0].edge.predicate, "is mentioned");
+    assert_eq!(
+        change.created.len(),
+        1,
+        "mentions work on an upgraded World"
+    );
+    assert_eq!(
+        edges_of_node(&path, king).unwrap()[0].edge.predicate,
+        "is mentioned"
+    );
 }
 
 #[test]
@@ -260,10 +399,17 @@ fn a_title_containing_the_mention_token_text_is_refused_and_nothing_is_saved() {
 
     let err = create_node(&path, "Mire](node:5)").expect_err("the token text cannot be in a title");
     assert!(matches!(err, EngineError::TitleContainsMentionToken));
-    assert!(list_nodes(&path).unwrap().iter().all(|n| n.title != "Mire](node:5)"));
+    assert!(list_nodes(&path)
+        .unwrap()
+        .iter()
+        .all(|n| n.title != "Mire](node:5)"));
 
-    let renamed = NodeContent { title: "Old](node:9)".to_string(), ..Default::default() };
-    let err = update_node(&path, inn, renamed, None).expect_err("a rename cannot put the token text in a title");
+    let renamed = NodeContent {
+        title: "Old](node:9)".to_string(),
+        ..Default::default()
+    };
+    let err = update_node(&path, inn, renamed, None)
+        .expect_err("a rename cannot put the token text in a title");
     assert!(matches!(err, EngineError::TitleContainsMentionToken));
     assert_eq!(get_node(&path, inn).unwrap().title, "The Old Inn");
 }
@@ -274,29 +420,54 @@ fn a_damaged_trait_list_stops_a_rename_instead_of_wiping_the_bullets() {
     let path = new_world(dir.path());
     let inn = create_node(&path, "The Old Inn").unwrap().id;
     let king = create_node(&path, "King Aldric").unwrap().id;
-    set_node_text(&path, king, TextField::Trait(0), &format!("Drinks at {}", mention(inn, "The Old Inn")), None)
-        .unwrap();
+    set_node_text(
+        &path,
+        king,
+        TextField::Trait(0),
+        &format!("Drinks at {}", mention(inn, "The Old Inn")),
+        None,
+    )
+    .unwrap();
     // Damage the trait list on disk so it no longer parses as JSON, but still holds the mention.
     let damaged = format!(r#"["Drinks at @[The Old Inn](node:{inn})""#);
     Connection::open(&path)
         .unwrap()
-        .execute("UPDATE nodes SET traits = ?1 WHERE id = ?2", rusqlite::params![damaged, king])
+        .execute(
+            "UPDATE nodes SET traits = ?1 WHERE id = ?2",
+            rusqlite::params![damaged, king],
+        )
         .unwrap();
 
-    let renamed = NodeContent { title: "The New Inn".to_string(), ..Default::default() };
-    assert!(update_node(&path, inn, renamed, None).is_err(), "a damaged Node must stop the rename");
+    let renamed = NodeContent {
+        title: "The New Inn".to_string(),
+        ..Default::default()
+    };
+    assert!(
+        update_node(&path, inn, renamed, None).is_err(),
+        "a damaged Node must stop the rename"
+    );
 
     let raw: String = Connection::open(&path)
         .unwrap()
-        .query_row("SELECT traits FROM nodes WHERE id = ?1", rusqlite::params![king], |row| row.get(0))
+        .query_row(
+            "SELECT traits FROM nodes WHERE id = ?1",
+            rusqlite::params![king],
+            |row| row.get(0),
+        )
         .unwrap();
-    assert_eq!(raw, damaged, "the damaged bullets must be left exactly as they were");
+    assert_eq!(
+        raw, damaged,
+        "the damaged bullets must be left exactly as they were"
+    );
 }
 
 #[test]
 fn the_hook_length_counts_what_a_mention_shows_not_its_stored_token() {
     let text = format!("Visit {} at dusk", mention(7, "The Far Isles"));
-    assert_eq!(visible_hook_length(&text), "Visit The Far Isles at dusk".chars().count());
+    assert_eq!(
+        visible_hook_length(&text),
+        "Visit The Far Isles at dusk".chars().count()
+    );
 }
 
 /// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.

@@ -70,7 +70,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn newest_map() -> MutexGuard<'static, HashMap<PathBuf, Option<(u64, u64)>>> {
-    NEWEST.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|p| p.into_inner())
+    NEWEST
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
 }
 
 /// Sets the folder Checkpoints are kept in. The app sets it at startup; without it Checkpoints are off.
@@ -96,7 +99,10 @@ fn now_ms() -> u64 {
     let custom = *lock(&CLOCK);
     match custom {
         Some(clock) => clock(),
-        None => SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+        None => SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
     }
 }
 
@@ -135,7 +141,12 @@ fn utc_text(ms: u64) -> String {
     let secs = ms / 1000;
     let (y, mo, d) = civil_from_days((secs / 86_400) as i64);
     let rem = secs % 86_400;
-    format!("{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+    format!(
+        "{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 /// The file name stem for a Checkpoint: 20261130-143205-r1234 (UTC), with -2, -3 ... after a clash.
@@ -149,7 +160,11 @@ fn stem_for(ms: u64, revision: u64, clash: u32) -> String {
         (rem % 3600) / 60,
         rem % 60
     );
-    if clash <= 1 { base } else { format!("{base}-{clash}") }
+    if clash <= 1 {
+        base
+    } else {
+        format!("{base}-{clash}")
+    }
 }
 
 /// The (ms, revision) a stem names, or None for a file that is not a Checkpoint.
@@ -158,7 +173,10 @@ fn parse_stem(stem: &str) -> Option<(u64, u64)> {
     let date = parts.next()?;
     let time = parts.next()?;
     let rev = parts.next()?.strip_prefix('r')?.parse::<u64>().ok()?;
-    if date.len() != 8 || time.len() != 6 || !date.chars().chain(time.chars()).all(|c| c.is_ascii_digit()) {
+    if date.len() != 8
+        || time.len() != 6
+        || !date.chars().chain(time.chars()).all(|c| c.is_ascii_digit())
+    {
         return None;
     }
     let y: i64 = date[0..4].parse().ok()?;
@@ -176,7 +194,9 @@ fn parse_stem(stem: &str) -> Option<(u64, u64)> {
 
 /// Checkpoints in a folder as (ms, revision, stem), newest first.
 fn scan(folder: &Path) -> Vec<(u64, u64, String)> {
-    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
     let mut found: Vec<(u64, u64, String)> = entries
         .filter_map(|e| e.ok())
         .filter_map(|e| {
@@ -195,7 +215,8 @@ fn scan(folder: &Path) -> Vec<(u64, u64, String)> {
 
 /// The World identity, or None when the World has never been checkpointed. Read-only.
 fn read_world_id(path: &Path) -> Result<Option<String>, EngineError> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| classify(path, e))?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| classify(path, e))?;
     read_meta(&conn, WORLD_ID_KEY).map_err(|e| classify(path, e))
 }
 
@@ -209,15 +230,27 @@ fn ensure_world_id(path: &Path) -> Result<String, EngineError> {
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let hex: String = b.iter().map(|byte| format!("{byte:02x}")).collect();
-    let id = format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]);
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| classify(path, e))?;
-    conn.execute("INSERT INTO meta (key, value) VALUES (?1, ?2)", params![WORLD_ID_KEY, id])
+    let id = format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    );
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| classify(path, e))?;
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+        params![WORLD_ID_KEY, id],
+    )
+    .map_err(|e| classify(path, e))?;
     Ok(id)
 }
 
 fn read_revision(path: &Path) -> Result<u64, EngineError> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| classify(path, e))?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| classify(path, e))?;
     revision_on(&conn, path)
 }
 
@@ -226,7 +259,8 @@ fn read_revision(path: &Path) -> Result<u64, EngineError> {
 /// Checks a copy: integrity, the identity it belongs to, and that its schema is one this build reads.
 /// Returns the revision it holds.
 fn verify_copy(file: &Path, expected_id: &str) -> Result<u64, EngineError> {
-    let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| classify(file, e))?;
+    let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| classify(file, e))?;
     let check: String = conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(|e| classify(file, e))?;
@@ -242,7 +276,11 @@ fn verify_copy(file: &Path, expected_id: &str) -> Result<u64, EngineError> {
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| EngineError::CorruptWorld(file.to_path_buf()))?;
     if version > CURRENT_SCHEMA_VERSION {
-        return Err(EngineError::SchemaTooNew { path: file.to_path_buf(), found: version, supported: CURRENT_SCHEMA_VERSION });
+        return Err(EngineError::SchemaTooNew {
+            path: file.to_path_buf(),
+            found: version,
+            supported: CURRENT_SCHEMA_VERSION,
+        });
     }
     revision_on(&conn, file)
 }
@@ -257,10 +295,13 @@ fn take(path: &Path, dir: &Path, taken_ms: u64) -> Result<Checkpoint, EngineErro
     let partial = folder.join(".partial.tmp");
     let _ = fs::remove_file(&partial);
     {
-        let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| classify(path, e))?;
+        let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| classify(path, e))?;
         let mut dest = Connection::open(&partial).map_err(|e| classify(&partial, e))?;
         let backup = Backup::new(&source, &mut dest).map_err(|e| classify(path, e))?;
-        backup.run_to_completion(256, Duration::ZERO, None).map_err(|e| classify(path, e))?;
+        backup
+            .run_to_completion(256, Duration::ZERO, None)
+            .map_err(|e| classify(path, e))?;
     }
     let revision = match verify_copy(&partial, &id) {
         Ok(revision) => revision,
@@ -280,7 +321,12 @@ fn take(path: &Path, dir: &Path, taken_ms: u64) -> Result<Checkpoint, EngineErro
     };
     fs::rename(&partial, folder.join(format!("{stem}.{EXTENSION}")))?;
     prune(&folder);
-    Ok(Checkpoint { id: stem, taken_at: utc_text(taken_ms), revision, changes: 0 })
+    Ok(Checkpoint {
+        id: stem,
+        taken_at: utc_text(taken_ms),
+        revision,
+        changes: 0,
+    })
 }
 
 fn prune(folder: &Path) {
@@ -306,7 +352,10 @@ fn newest_known(path: &Path, dir: &Path) -> Result<Option<(u64, u64)>, EngineErr
         return Ok(*known);
     }
     let newest = match read_world_id(path)? {
-        Some(id) => scan(&dir.join(id)).into_iter().next().map(|(ms, rev, _)| (ms, rev)),
+        Some(id) => scan(&dir.join(id))
+            .into_iter()
+            .next()
+            .map(|(ms, rev, _)| (ms, rev)),
         None => None,
     };
     newest_map().insert(path.to_path_buf(), newest);
@@ -315,7 +364,12 @@ fn newest_known(path: &Path, dir: &Path) -> Result<Option<(u64, u64)>, EngineErr
 
 /// Takes a Checkpoint when the World has changed since its newest one. With `respect_interval`, the
 /// newest Checkpoint must also be older than the interval.
-fn checkpoint_if_changed(path: &Path, dir: &Path, now: u64, respect_interval: bool) -> CheckpointOutcome {
+fn checkpoint_if_changed(
+    path: &Path,
+    dir: &Path,
+    now: u64,
+    respect_interval: bool,
+) -> CheckpointOutcome {
     let newest = match newest_known(path, dir) {
         Ok(newest) => newest,
         Err(e) => return CheckpointOutcome::Failed(e.to_string()),
@@ -369,18 +423,26 @@ pub(crate) fn before_write(path: &Path) {
         None => CheckpointOutcome::Disabled,
     };
     if let CheckpointOutcome::Failed(reason) = outcome {
-        eprintln!("checkpoint before write failed for {}: {reason}", path.display());
+        eprintln!(
+            "checkpoint before write failed for {}: {reason}",
+            path.display()
+        );
     }
 }
 
 /// The upgrade hook: called before a World below the current schema is upgraded. Always takes a
 /// Checkpoint, and refuses the upgrade when it cannot.
 pub(crate) fn before_upgrade(path: &Path) -> Result<(), EngineError> {
-    let refused = |reason: String| EngineError::UpgradeRefused { path: path.to_path_buf(), reason };
+    let refused = |reason: String| EngineError::UpgradeRefused {
+        path: path.to_path_buf(),
+        reason,
+    };
     let Some(dir) = folder() else {
         return Err(refused("Checkpoints are not set up".to_string()));
     };
-    take_and_record(path, &dir, now_ms()).map(|_| ()).map_err(|e| refused(e.to_string()))
+    take_and_record(path, &dir, now_ms())
+        .map(|_| ())
+        .map_err(|e| refused(e.to_string()))
 }
 
 // ---- list and restore --------------------------------------------------------------------------
@@ -398,7 +460,12 @@ pub fn list_checkpoints(path: &Path) -> Result<Vec<Checkpoint>, EngineError> {
             Some((_, older, _)) => revision.saturating_sub(*older),
             None => *revision,
         };
-        list.push(Checkpoint { id: stem.clone(), taken_at: utc_text(*ms), revision: *revision, changes });
+        list.push(Checkpoint {
+            id: stem.clone(),
+            taken_at: utc_text(*ms),
+            revision: *revision,
+            changes,
+        });
     }
     Ok(list)
 }
@@ -417,7 +484,10 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
     if !source.is_file() {
         return Err(not_found());
     }
-    verify_copy(&source, &world_id).map_err(|e| EngineError::CheckpointDamaged { id: id.to_string(), reason: e.to_string() })?;
+    verify_copy(&source, &world_id).map_err(|e| EngineError::CheckpointDamaged {
+        id: id.to_string(),
+        reason: e.to_string(),
+    })?;
 
     // Holding the history lock from here to the rename keeps every write, undo and redo of this
     // process off the old file while it is replaced; a write that landed in between would be lost.
@@ -426,12 +496,18 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
         CheckpointOutcome::Taken(_) | CheckpointOutcome::NotNeeded => {}
         CheckpointOutcome::Disabled => return Err(EngineError::CheckpointFolderNotSet),
         CheckpointOutcome::Failed(reason) => {
-            return Err(EngineError::RestoreRefused { path: path.to_path_buf(), reason })
+            return Err(EngineError::RestoreRefused {
+                path: path.to_path_buf(),
+                reason,
+            })
         }
     }
     let replaced = read_revision(path)?;
 
-    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "world".into());
     let partial = path.with_file_name(format!("{file_name}.restore-tmp"));
     let _ = fs::remove_file(&partial);
     if let Err(e) = fs::copy(&source, &partial) {
@@ -439,7 +515,8 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
         return Err(e.into());
     }
     let prepared = (|| -> Result<(), EngineError> {
-        let conn = Connection::open_with_flags(&partial, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| classify(&partial, e))?;
+        let conn = Connection::open_with_flags(&partial, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|e| classify(&partial, e))?;
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![REVISION_KEY, (replaced + 1).to_string()],
@@ -450,7 +527,10 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
     })();
     if let Err(e) = prepared {
         let _ = fs::remove_file(&partial);
-        return Err(EngineError::CheckpointDamaged { id: id.to_string(), reason: e.to_string() });
+        return Err(EngineError::CheckpointDamaged {
+            id: id.to_string(),
+            reason: e.to_string(),
+        });
     }
 
     if let Err(e) = fs::rename(&partial, path) {

@@ -14,8 +14,9 @@ use world_engine::{delete_node, edges_of_node, get_node, redo, set_node_text, un
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
 use world_engine::{
-    create_edge, create_node, create_world, graph_cache_loads, neighbourhood, neighbourhood_node_rows_loaded,
-    neighbourhood_page, search_nodes, HopLimit, Neighbourhood, NODE_CAP, SEARCH_LIMIT,
+    create_edge, create_node, create_world, graph_cache_loads, neighbourhood,
+    neighbourhood_node_rows_loaded, neighbourhood_page, search_nodes, HopLimit, Neighbourhood,
+    NODE_CAP, SEARCH_LIMIT,
 };
 
 const NODE_COUNT: usize = 5_000;
@@ -27,7 +28,9 @@ const SPOKES: usize = 2_000;
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Neighbourhood re-centres the canvas on a click: 100 ms is the threshold at which a response
@@ -46,7 +49,11 @@ const TEXT_EDIT_BUDGET: (u64, u64) = (20, 150);
 const CACHE_REBUILD_BUDGET: (u64, u64) = (250, 1000);
 
 fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
+    Duration::from_millis(if cfg!(debug_assertions) {
+        debug_ms
+    } else {
+        release_ms
+    })
 }
 
 /// Deterministic xorshift, so every run sees the same World.
@@ -81,23 +88,42 @@ fn seed_world(dir: &Path) -> Fixture {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let mut node_ids = Vec::new();
     {
-        let mut insert_node = tx.prepare("INSERT INTO nodes (title, hook) VALUES (?1, ?2)").unwrap();
-        let mut label = tx.prepare("INSERT INTO node_labels (node_id, label_id) VALUES (?1, ?2)").unwrap();
-        let words = ["Stone", "Ash", "Mire", "Vale", "Thorn", "Ember", "Gate", "Hollow", "Crow", "Reach"];
+        let mut insert_node = tx
+            .prepare("INSERT INTO nodes (title, hook) VALUES (?1, ?2)")
+            .unwrap();
+        let mut label = tx
+            .prepare("INSERT INTO node_labels (node_id, label_id) VALUES (?1, ?2)")
+            .unwrap();
+        let words = [
+            "Stone", "Ash", "Mire", "Vale", "Thorn", "Ember", "Gate", "Hollow", "Crow", "Reach",
+        ];
         for i in 0..NODE_COUNT {
-            let title = format!("{} {} {}", words[rng.below(words.len())], words[rng.below(words.len())], i);
-            insert_node.execute(params![title, "A filler Node."]).unwrap();
+            let title = format!(
+                "{} {} {}",
+                words[rng.below(words.len())],
+                words[rng.below(words.len())],
+                i
+            );
+            insert_node
+                .execute(params![title, "A filler Node."])
+                .unwrap();
             let id = tx.last_insert_rowid();
             node_ids.push(id);
             // Roughly a third of Nodes carry a built-in Label (label ids 1 to 15 are seeded).
             if rng.below(3) == 0 {
-                label.execute(params![id, 1 + rng.below(15) as i64]).unwrap();
+                label
+                    .execute(params![id, 1 + rng.below(15) as i64])
+                    .unwrap();
             }
         }
-        insert_node.execute(params!["The Gilded Lantern", "A tavern on the old road."]).unwrap();
+        insert_node
+            .execute(params!["The Gilded Lantern", "A tavern on the old road."])
+            .unwrap();
         let gilded = tx.last_insert_rowid();
         node_ids.push(gilded);
-        insert_node.execute(params!["Hub Node", "The hub of the scale test."]).unwrap();
+        insert_node
+            .execute(params!["Hub Node", "The hub of the scale test."])
+            .unwrap();
         let hub = tx.last_insert_rowid();
         node_ids.push(hub);
 
@@ -122,7 +148,12 @@ fn seed_world(dir: &Path) -> Fixture {
         drop(label);
         drop(insert_node);
         tx.commit().unwrap();
-        Fixture { path, edges, hub, gilded }
+        Fixture {
+            path,
+            edges,
+            hub,
+            gilded,
+        }
     }
 }
 
@@ -173,7 +204,11 @@ fn reached(hood: &Neighbourhood) -> BTreeSet<(i64, u32)> {
 fn expected_batch(distance: &HashMap<i64, u32>) -> BTreeSet<(i64, u32)> {
     let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
     ordered.sort();
-    ordered.into_iter().take(NODE_CAP).map(|(d, id)| (id, d)).collect()
+    ordered
+        .into_iter()
+        .take(NODE_CAP)
+        .map(|(d, id)| (id, d))
+        .collect()
 }
 
 #[test]
@@ -186,13 +221,26 @@ fn a_five_thousand_node_world_answers_neighbourhood_queries_within_budget() {
     for &focus in &focus_ids {
         for hops in [1u32, 2] {
             let start = Instant::now();
-            let hood = neighbourhood(&fixture.path, focus, hops).expect("neighbourhood should succeed");
+            let hood =
+                neighbourhood(&fixture.path, focus, hops).expect("neighbourhood should succeed");
             let elapsed = start.elapsed();
-            eprintln!("{hops}-hop from {focus}: {} of {} Nodes in {elapsed:?}", hood.nodes.len(), hood.total);
+            eprintln!(
+                "{hops}-hop from {focus}: {} of {} Nodes in {elapsed:?}",
+                hood.nodes.len(),
+                hood.total
+            );
 
             let expected = reference_reach(&fixture.edges, focus, hops);
-            assert_eq!(hood.total, expected.len(), "{hops}-hop from {focus} reports the total in range");
-            assert_eq!(reached(&hood), expected_batch(&expected), "{hops}-hop from {focus} returns the nearest batch");
+            assert_eq!(
+                hood.total,
+                expected.len(),
+                "{hops}-hop from {focus} reports the total in range"
+            );
+            assert_eq!(
+                reached(&hood),
+                expected_batch(&expected),
+                "{hops}-hop from {focus} returns the nearest batch"
+            );
             assert!(
                 elapsed < budget(NEIGHBOURHOOD_BUDGET),
                 "{hops}-hop neighbourhood of {} Nodes took {elapsed:?}, budget {:?}",
@@ -209,12 +257,22 @@ fn a_hub_with_two_thousand_spokes_expands_within_budget() {
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
 
-    let (hood, elapsed) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 1).expect("hub neighbourhood should succeed"));
+    let (hood, elapsed) = median_time(|| {
+        neighbourhood(&fixture.path, fixture.hub, 1).expect("hub neighbourhood should succeed")
+    });
 
-    assert_eq!(hood.total, SPOKES + 1, "the hub and all its spokes are in range");
+    assert_eq!(
+        hood.total,
+        SPOKES + 1,
+        "the hub and all its spokes are in range"
+    );
     assert_eq!(hood.nodes.len(), NODE_CAP, "the first batch is capped");
     assert_eq!(hood.nodes[0].node.id, fixture.hub, "the hub leads");
-    assert_eq!(hood.edges.len(), NODE_CAP - 1, "each spoke Edge in the batch is returned, and no other");
+    assert_eq!(
+        hood.edges.len(),
+        NODE_CAP - 1,
+        "each spoke Edge in the batch is returned, and no other"
+    );
     eprintln!("1-hop hub ({SPOKES} spokes): {elapsed:?}");
     assert!(
         elapsed < budget(NEIGHBOURHOOD_BUDGET),
@@ -223,10 +281,21 @@ fn a_hub_with_two_thousand_spokes_expands_within_budget() {
     );
 
     // Two hops from the hub reach the spokes' own neighbours, most of the World.
-    let (wide, elapsed) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 2).expect("2-hop hub neighbourhood should succeed"));
+    let (wide, elapsed) = median_time(|| {
+        neighbourhood(&fixture.path, fixture.hub, 2)
+            .expect("2-hop hub neighbourhood should succeed")
+    });
     let expected = reference_reach(&fixture.edges, fixture.hub, 2);
-    assert_eq!(wide.total, expected.len(), "2-hop from the hub reports the total in range");
-    assert_eq!(reached(&wide), expected_batch(&expected), "2-hop from the hub returns the nearest batch");
+    assert_eq!(
+        wide.total,
+        expected.len(),
+        "2-hop from the hub reports the total in range"
+    );
+    assert_eq!(
+        reached(&wide),
+        expected_batch(&expected),
+        "2-hop from the hub returns the nearest batch"
+    );
     eprintln!("2-hop hub ({} Nodes): {elapsed:?}", wide.nodes.len());
     assert!(
         elapsed < budget(NEIGHBOURHOOD_BUDGET),
@@ -243,13 +312,26 @@ fn repeated_neighbourhood_queries_on_an_unchanged_five_thousand_node_world_reuse
     let fixture = seed_world(dir.path());
 
     let cold_start = Instant::now();
-    let first = neighbourhood(&fixture.path, fixture.hub, 2).expect("first 2-hop query should succeed");
+    let first =
+        neighbourhood(&fixture.path, fixture.hub, 2).expect("first 2-hop query should succeed");
     let cold = cold_start.elapsed();
-    let (again, warm) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 2).expect("repeated query should succeed"));
-    eprintln!("2-hop hub ({} Nodes): first query {cold:?}, repeated query (median of 5) {warm:?}", first.nodes.len());
+    let (again, warm) = median_time(|| {
+        neighbourhood(&fixture.path, fixture.hub, 2).expect("repeated query should succeed")
+    });
+    eprintln!(
+        "2-hop hub ({} Nodes): first query {cold:?}, repeated query (median of 5) {warm:?}",
+        first.nodes.len()
+    );
 
-    assert_eq!(again, first, "a repeated query returns the same neighbourhood");
-    assert_eq!(graph_cache_loads(&fixture.path), 1, "the unchanged World's graph is loaded once");
+    assert_eq!(
+        again, first,
+        "a repeated query returns the same neighbourhood"
+    );
+    assert_eq!(
+        graph_cache_loads(&fixture.path),
+        1,
+        "the unchanged World's graph is loaded once"
+    );
     assert!(
         warm < budget(NEIGHBOURHOOD_BUDGET),
         "repeated 2-hop query took {warm:?}, budget {:?}",
@@ -263,9 +345,14 @@ fn searching_five_thousand_titles_stays_within_budget_and_finds_a_typo() {
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
 
-    let (hits, elapsed) = median_time(|| search_nodes(&fixture.path, "lantrn", None).expect("search should succeed"));
+    let (hits, elapsed) =
+        median_time(|| search_nodes(&fixture.path, "lantrn", None).expect("search should succeed"));
 
-    assert_eq!(hits.first().map(|h| h.id), Some(fixture.gilded), "the typo still ranks the right Node first");
+    assert_eq!(
+        hits.first().map(|h| h.id),
+        Some(fixture.gilded),
+        "the typo still ranks the right Node first"
+    );
     assert!(hits.len() <= SEARCH_LIMIT);
     eprintln!("search over {NODE_COUNT} Nodes: {elapsed:?}");
     assert!(
@@ -282,12 +369,36 @@ fn all_hops_from_the_two_thousand_spoke_hub_returns_the_nearest_batch_within_bud
     let fixture = seed_world(dir.path());
     let expected = reference_reach(&fixture.edges, fixture.hub, u32::MAX);
 
-    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("All-hops query should succeed"));
+    let (hood, elapsed) = median_time(|| {
+        neighbourhood_page(
+            &fixture.path,
+            fixture.hub,
+            HopLimit::All,
+            0,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("All-hops query should succeed")
+    });
 
-    assert_eq!(hood.total, expected.len(), "All hops reports every Node in the World's component");
-    assert_eq!(reached(&hood), expected_batch(&expected), "All hops returns the nearest batch");
-    assert!(hood.truncated, "a World this size needs more than one batch");
-    eprintln!("All hops from the hub: {} of {} Nodes in {elapsed:?}", hood.nodes.len(), hood.total);
+    assert_eq!(
+        hood.total,
+        expected.len(),
+        "All hops reports every Node in the World's component"
+    );
+    assert_eq!(
+        reached(&hood),
+        expected_batch(&expected),
+        "All hops returns the nearest batch"
+    );
+    assert!(
+        hood.truncated,
+        "a World this size needs more than one batch"
+    );
+    eprintln!(
+        "All hops from the hub: {} of {} Nodes in {elapsed:?}",
+        hood.nodes.len(),
+        hood.total
+    );
     assert!(
         elapsed < budget(ALL_HOPS_BUDGET),
         "All hops from the hub took {elapsed:?}, budget {:?}",
@@ -303,11 +414,32 @@ fn all_hops_from_a_typical_node_returns_the_nearest_batch_within_budget() {
     let focus = fixture.edges[7].0;
     let expected = reference_reach(&fixture.edges, focus, u32::MAX);
 
-    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, focus, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("All-hops query should succeed"));
+    let (hood, elapsed) = median_time(|| {
+        neighbourhood_page(
+            &fixture.path,
+            focus,
+            HopLimit::All,
+            0,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("All-hops query should succeed")
+    });
 
-    assert_eq!(hood.total, expected.len(), "All hops reports every Node in the focus's component");
-    assert_eq!(reached(&hood), expected_batch(&expected), "All hops from a typical Node returns the nearest batch");
-    eprintln!("All hops from {focus}: {} of {} Nodes in {elapsed:?}", hood.nodes.len(), hood.total);
+    assert_eq!(
+        hood.total,
+        expected.len(),
+        "All hops reports every Node in the focus's component"
+    );
+    assert_eq!(
+        reached(&hood),
+        expected_batch(&expected),
+        "All hops from a typical Node returns the nearest batch"
+    );
+    eprintln!(
+        "All hops from {focus}: {} of {} Nodes in {elapsed:?}",
+        hood.nodes.len(),
+        hood.total
+    );
     assert!(
         elapsed < budget(ALL_HOPS_BUDGET),
         "All hops from a typical Node took {elapsed:?}, budget {:?}",
@@ -322,10 +454,21 @@ fn a_capped_all_hops_query_loads_only_the_batch_node_rows() {
     let fixture = seed_world(dir.path());
 
     let before = neighbourhood_node_rows_loaded();
-    let hood = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("All-hops query should succeed");
+    let hood = neighbourhood_page(
+        &fixture.path,
+        fixture.hub,
+        HopLimit::All,
+        0,
+        world_engine::EdgeFilter::default(),
+    )
+    .expect("All-hops query should succeed");
 
     assert_eq!(hood.nodes.len(), NODE_CAP);
-    assert_eq!(neighbourhood_node_rows_loaded() - before, NODE_CAP as u64, "only the returned batch's rows are loaded");
+    assert_eq!(
+        neighbourhood_node_rows_loaded() - before,
+        NODE_CAP as u64,
+        "only the returned batch's rows are loaded"
+    );
 }
 
 #[test]
@@ -343,16 +486,34 @@ fn all_hops_show_more_walks_every_batch_once_and_covers_the_whole_component_with
     let mut worst = Duration::ZERO;
     loop {
         let start = Instant::now();
-        let page = neighbourhood_page(&fixture.path, focus, HopLimit::All, offset, world_engine::EdgeFilter::default()).expect("show-more batch should succeed");
+        let page = neighbourhood_page(
+            &fixture.path,
+            focus,
+            HopLimit::All,
+            offset,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("show-more batch should succeed");
         let elapsed = start.elapsed();
         worst = worst.max(elapsed);
         batches += 1;
 
-        assert_eq!(page.total, expected.len(), "every batch reports the same total");
-        assert_eq!(page.offset, offset, "the batch starts where the last one ended");
+        assert_eq!(
+            page.total,
+            expected.len(),
+            "every batch reports the same total"
+        );
+        assert_eq!(
+            page.offset, offset,
+            "the batch starts where the last one ended"
+        );
         assert!(page.nodes.len() <= NODE_CAP, "a batch is capped");
         for node in &page.nodes {
-            assert!(seen.insert((node.node.id, node.hops)), "Node {} appears in two batches", node.node.id);
+            assert!(
+                seen.insert((node.node.id, node.hops)),
+                "Node {} appears in two batches",
+                node.node.id
+            );
         }
         assert!(
             elapsed < budget(ALL_HOPS_BUDGET),
@@ -365,9 +526,19 @@ fn all_hops_show_more_walks_every_batch_once_and_covers_the_whole_component_with
         }
     }
 
-    assert_eq!(seen, everything, "the batches together are the whole component, no Node missing");
-    assert_eq!(batches, expected.len().div_ceil(NODE_CAP), "one batch per NODE_CAP Nodes");
-    eprintln!("All hops show-more from the hub: {batches} batches for {} Nodes, slowest batch {worst:?}", expected.len());
+    assert_eq!(
+        seen, everything,
+        "the batches together are the whole component, no Node missing"
+    );
+    assert_eq!(
+        batches,
+        expected.len().div_ceil(NODE_CAP),
+        "one batch per NODE_CAP Nodes"
+    );
+    eprintln!(
+        "All hops show-more from the hub: {batches} batches for {} Nodes, slowest batch {worst:?}",
+        expected.len()
+    );
 }
 
 #[test]
@@ -376,22 +547,50 @@ fn the_first_all_hops_query_after_each_write_rebuilds_the_graph_within_budget() 
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
     let base_total = reference_reach(&fixture.edges, fixture.hub, u32::MAX).len();
-    neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("warm-up query should succeed");
+    neighbourhood_page(
+        &fixture.path,
+        fixture.hub,
+        HopLimit::All,
+        0,
+        world_engine::EdgeFilter::default(),
+    )
+    .expect("warm-up query should succeed");
 
     let mut times = Vec::with_capacity(3);
     for round in 0..3 {
         let loads_before = graph_cache_loads(&fixture.path);
-        let newcomer = create_node(&fixture.path, &format!("Newcomer {round}")).unwrap().id;
+        let newcomer = create_node(&fixture.path, &format!("Newcomer {round}"))
+            .unwrap()
+            .id;
         create_edge(&fixture.path, fixture.hub, newcomer, "joins", false).unwrap();
 
         let start = Instant::now();
-        let page = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("first query after a write should succeed");
+        let page = neighbourhood_page(
+            &fixture.path,
+            fixture.hub,
+            HopLimit::All,
+            0,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("first query after a write should succeed");
         times.push(start.elapsed());
 
-        assert_eq!(graph_cache_loads(&fixture.path), loads_before + 1, "the write forces exactly one rebuild");
-        assert_eq!(page.total, base_total + round + 1, "the first query after a write sees the new Node and Edge");
-        let around = neighbourhood(&fixture.path, newcomer, 1).expect("newcomer's neighbourhood should succeed");
-        assert!(around.nodes.iter().any(|n| n.node.id == fixture.hub), "the newcomer is linked to the hub the rebuilt graph shows");
+        assert_eq!(
+            graph_cache_loads(&fixture.path),
+            loads_before + 1,
+            "the write forces exactly one rebuild"
+        );
+        assert_eq!(
+            page.total,
+            base_total + round + 1,
+            "the first query after a write sees the new Node and Edge"
+        );
+        let around = neighbourhood(&fixture.path, newcomer, 1)
+            .expect("newcomer's neighbourhood should succeed");
+        assert!(
+            around.nodes.iter().any(|n| n.node.id == fixture.hub),
+            "the newcomer is linked to the hub the rebuilt graph shows"
+        );
     }
     times.sort();
     let median = times[1];
@@ -420,17 +619,33 @@ fn deleting_the_hub_and_undoing_and_redoing_it_stays_within_budget() {
     let started = Instant::now();
     undo(&fixture.path).unwrap();
     let undone = started.elapsed();
-    assert_eq!(edges_of_node(&fixture.path, fixture.hub).unwrap().len(), SPOKES, "the spokes are back");
+    assert_eq!(
+        edges_of_node(&fixture.path, fixture.hub).unwrap().len(),
+        SPOKES,
+        "the spokes are back"
+    );
 
     let started = Instant::now();
     redo(&fixture.path).unwrap();
     let redone = started.elapsed();
-    assert!(get_node(&fixture.path, fixture.hub).is_err(), "redo deletes the hub again");
+    assert!(
+        get_node(&fixture.path, fixture.hub).is_err(),
+        "redo deletes the hub again"
+    );
 
     eprintln!("hub delete {deleted:?}, undo {undone:?}, redo {redone:?}");
-    assert!(deleted < budget(BULK_WRITE_BUDGET), "deleting the hub took {deleted:?}");
-    assert!(undone < budget(BULK_WRITE_BUDGET), "undoing the hub delete took {undone:?}");
-    assert!(redone < budget(BULK_WRITE_BUDGET), "redoing the hub delete took {redone:?}");
+    assert!(
+        deleted < budget(BULK_WRITE_BUDGET),
+        "deleting the hub took {deleted:?}"
+    );
+    assert!(
+        undone < budget(BULK_WRITE_BUDGET),
+        "undoing the hub delete took {undone:?}"
+    );
+    assert!(
+        redone < budget(BULK_WRITE_BUDGET),
+        "redoing the hub delete took {redone:?}"
+    );
 }
 
 /// Typing: many rapid edits to one field with one group key on a five-thousand-Node World.
@@ -442,9 +657,23 @@ fn rapid_text_edits_on_a_five_thousand_node_world_stay_within_budget() {
     let started = Instant::now();
     for keystroke in 0..200 {
         let text = format!("A tavern with {keystroke} keystrokes.");
-        set_node_text(&fixture.path, fixture.gilded, TextField::Hook, &text, Some("hook")).unwrap();
+        set_node_text(
+            &fixture.path,
+            fixture.gilded,
+            TextField::Hook,
+            &text,
+            Some("hook"),
+        )
+        .unwrap();
     }
     let elapsed = started.elapsed();
-    eprintln!("200 grouped text edits took {elapsed:?} ({:?} each)", elapsed / 200);
-    assert!(elapsed / 200 < budget(TEXT_EDIT_BUDGET), "a text edit took {:?} on average", elapsed / 200);
+    eprintln!(
+        "200 grouped text edits took {elapsed:?} ({:?} each)",
+        elapsed / 200
+    );
+    assert!(
+        elapsed / 200 < budget(TEXT_EDIT_BUDGET),
+        "a text edit took {:?} on average",
+        elapsed / 200
+    );
 }

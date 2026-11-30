@@ -3,7 +3,7 @@ use std::path::Path;
 
 use tempfile::tempdir;
 use world_engine::{
-    create_world, default_world_path, open_world, record_recent_world, recent_worlds, EngineError,
+    create_world, default_world_path, open_world, recent_worlds, record_recent_world, EngineError,
 };
 
 const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
@@ -41,7 +41,10 @@ fn create_world_writes_a_sqlite_file_at_schema_version_two_with_its_name() {
 
     assert_eq!(info.name, "Eldermarch");
     assert_eq!(info.schema_version, 8);
-    assert!(bytes(&path).starts_with(SQLITE_MAGIC), "world file must be a SQLite database");
+    assert!(
+        bytes(&path).starts_with(SQLITE_MAGIC),
+        "world file must be a SQLite database"
+    );
 }
 
 #[test]
@@ -96,7 +99,10 @@ fn default_world_path_is_a_world_file_in_the_worlds_folder_of_the_data_dir() {
 
     let path = default_world_path(data.path(), "The Dark Forest").unwrap();
 
-    assert_eq!(path, data.path().join("worlds").join("The Dark Forest.world"));
+    assert_eq!(
+        path,
+        data.path().join("worlds").join("The Dark Forest.world")
+    );
 }
 
 #[test]
@@ -138,8 +144,10 @@ fn opening_another_sqlite_database_is_rejected_as_not_a_world_and_left_unchanged
     let path = dir.path().join("recipes.world");
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch("CREATE TABLE recipes (name TEXT); INSERT INTO recipes VALUES ('soup');")
-            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE recipes (name TEXT); INSERT INTO recipes VALUES ('soup');",
+        )
+        .unwrap();
     }
     let before = bytes(&path);
 
@@ -172,7 +180,9 @@ fn opening_a_world_from_a_newer_app_version_is_refused_and_left_unchanged() {
     let err = open_world(&path).unwrap_err();
 
     match err {
-        EngineError::SchemaTooNew { found, supported, .. } => {
+        EngineError::SchemaTooNew {
+            found, supported, ..
+        } => {
             assert_eq!(found, 99);
             assert_eq!(supported, 8);
         }
@@ -191,7 +201,10 @@ fn opening_an_older_schema_version_migrates_it_to_the_current_one() {
     let info = open_world(&path).expect("a version 1 world should migrate on open");
 
     assert_eq!(info.schema_version, 8);
-    assert_eq!(info.name, "Old Campaign", "unnamed v1 worlds take their file name");
+    assert_eq!(
+        info.name, "Old Campaign",
+        "unnamed v1 worlds take their file name"
+    );
     let again = open_world(&path).unwrap();
     assert_eq!(again.schema_version, 8);
     assert_eq!(again.name, "Old Campaign");
@@ -217,7 +230,11 @@ fn recent_worlds_lists_opened_worlds_most_recent_first_without_duplicates() {
     record_recent_world(&list, &b).unwrap();
     record_recent_world(&list, &a).unwrap();
 
-    let names: Vec<String> = recent_worlds(&list).unwrap().into_iter().map(|w| w.name).collect();
+    let names: Vec<String> = recent_worlds(&list)
+        .unwrap()
+        .into_iter()
+        .map(|w| w.name)
+        .collect();
     assert_eq!(names, vec!["A".to_string(), "B".to_string()]);
 }
 
@@ -231,7 +248,11 @@ fn recent_worlds_drops_worlds_whose_file_has_gone() {
     record_recent_world(&list, &b).unwrap();
     fs::remove_file(&a.path).unwrap();
 
-    let names: Vec<String> = recent_worlds(&list).unwrap().into_iter().map(|w| w.name).collect();
+    let names: Vec<String> = recent_worlds(&list)
+        .unwrap()
+        .into_iter()
+        .map(|w| w.name)
+        .collect();
 
     assert_eq!(names, vec!["B".to_string()]);
 }
@@ -245,7 +266,11 @@ fn recent_worlds_keeps_at_most_ten_entries_newest_first() {
         record_recent_world(&list, &info).unwrap();
     }
 
-    let names: Vec<String> = recent_worlds(&list).unwrap().into_iter().map(|w| w.name).collect();
+    let names: Vec<String> = recent_worlds(&list)
+        .unwrap()
+        .into_iter()
+        .map(|w| w.name)
+        .collect();
 
     assert_eq!(names.len(), 10);
     assert_eq!(names[0], "W11");
