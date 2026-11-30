@@ -92,13 +92,13 @@ fn a_dm_builds_a_hierarchy_with_tiers_and_sees_every_change_in_both_views() {
     assert_eq!(titles, BTreeSet::from(["Ashford", "Khazan", "Eldermarch", "Lord Mire"]));
     assert!(around_ashford.edges.iter().any(|e| e.id == shortcut));
 
-    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false).unwrap();
+    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(tree.total, 7, "Eldermarch and everything it contains");
     assert_eq!(row(&tree, "Port Vell").parent_id, Some(khazan), "the earlier container is the first container");
     assert_eq!(row(&tree, "Ashford").depth, 1, "the shortcut makes Ashford one level below Eldermarch");
     assert!(tree.edges.iter().any(|e| e.id == shortcut), "the redundant shortcut is drawn");
-    assert_eq!(tree_view(&path, None, HopLimit::All, 0, false).unwrap().unplaced_count, 1);
-    let unplaced = list_unplaced(&path, 0).unwrap();
+    assert_eq!(tree_view(&path, None, HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap().unplaced_count, 1);
+    let unplaced = list_unplaced(&path, 0, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(unplaced.nodes.iter().map(|n| n.id).collect::<Vec<_>>(), vec![lost]);
 
     // Tiers: the default Tiers resolve the Labels; a custom Label joins City and is read from the tree.
@@ -108,7 +108,7 @@ fn a_dm_builds_a_hierarchy_with_tiers_and_sees_every_change_in_both_views() {
     assign_label_to_tier(&path, guild.id, tier_id(&path, "City")).unwrap();
     let rat_hole = node_with_label(&path, "The Rat Hole", "Thieves Guild");
     let rat_edge = contain(&path, rat_hole, ashford);
-    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false).unwrap();
+    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(tier_of(&tree, "The Rat Hole"), Some(("City".to_string(), 4)), "the custom Label's Tier is read by the tree");
     assert!(!row(&tree, "The Rat Hole").inferred);
     let mire_row = row(&tree, "Lord Mire");
@@ -119,7 +119,7 @@ fn a_dm_builds_a_hierarchy_with_tiers_and_sees_every_change_in_both_views() {
     let before = world_revision(&path).unwrap();
     delete_edge(&path, shortcut).unwrap();
     assert_eq!(world_revision(&path).unwrap(), before + 1);
-    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false).unwrap();
+    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert!(!tree.edges.iter().any(|e| e.id == shortcut), "the deleted shortcut is gone from the tree");
     assert_eq!(row(&tree, "Ashford").depth, 3, "Ashford is back to three levels down");
     let around_ashford = neighbourhood(&path, ashford, 1).unwrap();
@@ -142,7 +142,7 @@ fn a_dm_builds_a_hierarchy_with_tiers_and_sees_every_change_in_both_views() {
     assert_eq!(list_tiers(&path).unwrap().len(), 7);
     assert!(get_edge(&path, rat_edge).unwrap().containment);
     assert!(!get_edge(&path, rule.id).unwrap().containment);
-    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false).unwrap();
+    let tree = tree_view(&path, Some(planet), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(tree.total, 8, "the tree after re-open holds the Rat Hole too");
     assert_eq!(tier_of(&tree, "The Rat Hole"), Some(("City".to_string(), 4)));
     assert_eq!(row(&tree, "Port Vell").parent_id, Some(khazan));
@@ -216,7 +216,7 @@ fn a_version_six_world_upgrades_with_a_backup_an_adopted_label_and_a_loop_report
     // The upgraded World answers the hierarchy queries, with the adopted Label as the top Tier.
     // Cedar Keep is the top of the tree (Birch Town is in it, Alder Hall is in Birch Town and, by the
     // shortcut, directly in Cedar Keep too, so Alder Hall is one level down).
-    let tree = tree_view(&path, Some(3), HopLimit::All, 0, false).unwrap();
+    let tree = tree_view(&path, Some(3), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(tree.total, 3, "Cedar Keep, Birch Town and Alder Hall");
     assert_eq!(row(&tree, "Alder Hall").depth, 1, "the shortcut Edge 4 is the shortest containment");
     assert_eq!(tier_of(&tree, "Alder Hall"), Some(("World".to_string(), 0)), "the adopted World Label is the top Tier");
