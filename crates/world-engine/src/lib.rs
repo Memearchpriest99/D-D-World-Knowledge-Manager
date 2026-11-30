@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 mod mentions;
 mod graph;
 pub use graph::{
-    graph_cache_loads, graph_cache_size, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, HopLimit,
+    graph_cache_loads, graph_cache_size, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, neighbourhood_uncapped, HopLimit,
     NeighbourNode, Neighbourhood, NODE_CAP,
 };
 mod search;

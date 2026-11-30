@@ -51,7 +51,8 @@ pub struct Neighbourhood {
     pub truncated: bool,
     /// The focus first (in the first batch), then by distance, then by id.
     pub nodes: Vec<NeighbourNode>,
-    /// Walked Edges whose both ends are in `nodes`, oldest first. No Edge leaves this batch dangling.
+    /// Walked Edges between two shown Nodes (this batch or an earlier one) that touch this batch,
+    /// oldest first. Accumulating every batch gives each walked Edge exactly once; none dangles.
     pub edges: Vec<Edge>,
 }
 
@@ -72,11 +73,22 @@ pub fn neighbourhood(path: &Path, focus_id: i64, hops: u32) -> Result<Neighbourh
 }
 
 /// The Nodes within `range` of `focus_id`, nearest first, from `offset`, at most NODE_CAP of them.
-pub fn neighbourhood_page(
+pub fn neighbourhood_page(path: &Path, focus_id: i64, range: HopLimit, offset: usize) -> Result<Neighbourhood, EngineError> {
+    neighbourhood_batch(path, focus_id, range, offset, NODE_CAP)
+}
+
+/// The whole range in one batch, with no cap. Test hook: the accumulated pages must equal this.
+#[doc(hidden)]
+pub fn neighbourhood_uncapped(path: &Path, focus_id: i64, range: HopLimit) -> Result<Neighbourhood, EngineError> {
+    neighbourhood_batch(path, focus_id, range, 0, usize::MAX)
+}
+
+fn neighbourhood_batch(
     path: &Path,
     focus_id: i64,
     range: HopLimit,
     offset: usize,
+    cap: usize,
 ) -> Result<Neighbourhood, EngineError> {
     let limit = match range {
         HopLimit::Hops(0) => return Err(EngineError::InvalidHopCount(0)),
@@ -91,7 +103,10 @@ pub fn neighbourhood_page(
     let total = distance.len();
     let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
     ordered.sort();
-    let batch: Vec<(u32, i64)> = ordered.into_iter().skip(offset).take(NODE_CAP).collect();
+    // The batch is the Nodes [offset, end); the shown Nodes are everything before `end`.
+    let end = offset.saturating_add(cap).min(total);
+    let shown: HashSet<i64> = ordered[..end].iter().map(|&(_, id)| id).collect();
+    let batch: Vec<(u32, i64)> = ordered[offset.min(end)..end].to_vec();
     let ids: Vec<i64> = batch.iter().map(|&(_, id)| id).collect();
     // Node rows are loaded for this batch only, never for the rest of the range.
     let mut loaded: HashMap<i64, Node> = if ids.is_empty() {
@@ -111,11 +126,14 @@ pub fn neighbourhood_page(
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
 
+    // Every walked Edge between two shown Nodes that touches this batch: each Edge appears in the
+    // batch that first shows its later end, so accumulating the batches gives every Edge once.
     let in_batch: HashSet<i64> = ids.into_iter().collect();
     let edges: Vec<Edge> = walked
         .into_iter()
         .map(|i| &graph.edges[i])
-        .filter(|e| in_batch.contains(&e.source) && in_batch.contains(&e.target))
+        .filter(|e| shown.contains(&e.source) && shown.contains(&e.target))
+        .filter(|e| in_batch.contains(&e.source) || in_batch.contains(&e.target))
         .cloned()
         .collect();
     let returned = nodes.len();

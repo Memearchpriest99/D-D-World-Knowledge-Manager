@@ -4,8 +4,8 @@ use tempfile::tempdir;
 use std::collections::BTreeSet;
 
 use world_engine::{
-    create_edge, create_node, create_world, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, EngineError,
-    HopLimit, Neighbourhood,
+    create_edge, create_node, create_world, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page,
+    neighbourhood_uncapped, EngineError, HopLimit, Neighbourhood,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -227,7 +227,7 @@ fn the_next_batch_continues_nearest_first_without_repeating_nodes() {
     assert_eq!(seen.len(), 601, "every Node once across both batches");
     assert_eq!(first.nodes[0].node.id, hub, "the focus leads the first batch");
     assert!(second.nodes.iter().all(|n| n.hops == 1), "the rest of the range is still nearest first");
-    assert!(second.edges.is_empty(), "no Edge joins the hub (in the first batch) to the second batch");
+    assert_eq!(second.edges.len(), 101, "each Edge crossing into the second batch from the first appears there");
     assert_eq!(first.edges.len(), 499, "the Edges between Nodes of the first batch only");
 }
 
@@ -246,4 +246,84 @@ fn a_capped_batch_loads_only_the_node_rows_it_returns() {
 
     assert_eq!(hood.total, 601);
     assert_eq!(neighbourhood_node_rows_loaded() - before, 500, "only the batch's Node rows are loaded");
+}
+
+#[test]
+fn an_edge_crossing_a_page_boundary_appears_once_in_the_later_batch() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let hub = create_node(&path, "The Great Hall").unwrap().id;
+    let mut spokes = Vec::new();
+    let mut edges = Vec::new();
+    for i in 0..600 {
+        let spoke = create_node(&path, &format!("Retainer {i}")).unwrap().id;
+        edges.push(create_edge(&path, hub, spoke, "employs", false).unwrap().id);
+        spokes.push(spoke);
+    }
+
+    let first = neighbourhood_page(&path, hub, HopLimit::Hops(1), 0).unwrap();
+    let second = neighbourhood_page(&path, hub, HopLimit::Hops(1), 500).unwrap();
+
+    let first_ids: BTreeSet<i64> = first.nodes.iter().map(|n| n.node.id).collect();
+    let crossing_spoke = spokes[599];
+    assert!(!first_ids.contains(&crossing_spoke), "the crossing Node is in the second batch");
+    let crossing_edge = edges[599];
+    assert!(second.edges.iter().any(|e| e.id == crossing_edge), "the hub Edge to the second batch is returned");
+    assert!(!first.edges.iter().any(|e| e.id == crossing_edge), "and not in the first batch");
+    let second_ids: BTreeSet<i64> = second.nodes.iter().map(|n| n.node.id).collect();
+    for e in &second.edges {
+        assert!(first_ids.contains(&e.source) || second_ids.contains(&e.source));
+        assert!(first_ids.contains(&e.target) || second_ids.contains(&e.target));
+        assert!(second_ids.contains(&e.source) || second_ids.contains(&e.target), "every Edge touches this batch");
+    }
+}
+
+#[test]
+fn the_accumulated_pages_hold_exactly_the_edges_of_one_uncapped_query() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    // A hub with 600 retainers, each retainer with one further Node, and those Nodes chained:
+    // 1,201 Nodes and 1,799 Edges, so three batches and Edges across both boundaries.
+    let hub = create_node(&path, "The Great Hall").unwrap().id;
+    let mut expected_edges = 0usize;
+    let mut retainers = Vec::new();
+    for i in 0..600 {
+        let retainer = create_node(&path, &format!("Retainer {i}")).unwrap().id;
+        create_edge(&path, hub, retainer, "employs", false).unwrap();
+        retainers.push(retainer);
+        expected_edges += 1;
+    }
+    let mut outer = Vec::new();
+    for (i, &retainer) in retainers.iter().enumerate() {
+        let node = create_node(&path, &format!("Steward {i}")).unwrap().id;
+        create_edge(&path, retainer, node, "answers to", false).unwrap();
+        outer.push(node);
+        expected_edges += 1;
+    }
+    for pair in outer.windows(2) {
+        create_edge(&path, pair[0], pair[1], "meets", false).unwrap();
+        expected_edges += 1;
+    }
+
+    let uncapped = neighbourhood_uncapped(&path, hub, HopLimit::All).unwrap();
+    assert_eq!(uncapped.total, 1_201);
+    assert_eq!(uncapped.edges.len(), expected_edges, "the uncapped query walks every Edge");
+
+    let mut seen_nodes = BTreeSet::new();
+    let mut seen_edges = Vec::new();
+    for offset in [0usize, 500, 1000] {
+        let page = neighbourhood_page(&path, hub, HopLimit::All, offset).unwrap();
+        for n in &page.nodes {
+            assert!(seen_nodes.insert(n.node.id), "no Node repeats across batches");
+        }
+        seen_edges.extend(page.edges.iter().map(|e| e.id));
+    }
+    assert_eq!(seen_nodes.len(), 1_201, "every Node across the batches");
+    let mut sorted = seen_edges.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), seen_edges.len(), "no Edge repeats across batches");
+    let mut all: Vec<i64> = uncapped.edges.iter().map(|e| e.id).collect();
+    all.sort();
+    assert_eq!(sorted, all, "the accumulated Edges equal the Edges of one uncapped query");
 }
