@@ -105,7 +105,7 @@ fn node_labelled(path: &Path, title: &str, labels: &[&str]) -> i64 {
 }
 
 fn resolved(path: &Path, id: i64) -> NodeTier {
-    resolve_tiers(path).unwrap().into_iter().find(|t| t.node_id == id).expect("the Node is resolved")
+    resolve_tiers(path, world_engine::EdgeFilter::default()).unwrap().into_iter().find(|t| t.node_id == id).expect("the Node is resolved")
 }
 
 fn tier_name(t: &NodeTier) -> Option<&str> {
@@ -205,12 +205,13 @@ fn a_node_in_a_lower_tier_than_its_container_is_flagged_as_a_mismatch() {
 }
 
 #[test]
-fn a_rumoured_containment_edge_does_not_place_a_node() {
+fn a_rumoured_containment_edge_places_a_node_by_default_and_not_when_rumors_are_hidden() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let (_, thornhold, _) = tiered_world(&path);
     let rumoured = node_labelled(&path, "Rumoured Lodger", &[]);
-    // The only containment Edge is a rumour: it is not canon, so the Node is not placed by it.
+    // The only containment Edge is a rumour. The default filter shows rumors (ticket 25), so the
+    // Node is placed by it; with rumors hidden the Node is unplaced again.
     let rumour = create_edge(&path, rumoured, thornhold, "may live in", true).unwrap();
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -218,9 +219,19 @@ fn a_rumoured_containment_edge_does_not_place_a_node() {
     }
 
     let placed = resolved(&path, rumoured);
+    assert_eq!(placed.container_id, Some(thornhold));
+    assert!(tier_name(&placed).is_some(), "the rumoured container places the Node by default");
 
-    assert_eq!(tier_name(&placed), None, "a rumoured container places nothing");
-    assert_eq!(placed.container_id, None);
+    let hidden = world_engine::resolve_tiers(
+        &path,
+        world_engine::EdgeFilter { include_past: false, include_rumors: false },
+    )
+    .unwrap()
+    .into_iter()
+    .find(|t| t.node_id == rumoured)
+    .unwrap();
+    assert_eq!(tier_name(&hidden), None, "with rumors hidden the rumoured container places nothing");
+    assert_eq!(hidden.container_id, None);
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! The in-memory graph: the single traversal engine (ADR 0008). The graph is loaded from SQLite
 //! once per World revision and cached in process memory; a write changes the revision, so the
-//! next query reloads. SQL is only used to read the Edge rows. Only current, canon Edges are
-//! traversed in Phase 1; containment Edges are among them, flagged by `Edge::containment`.
+//! next query reloads. SQL is only used to read the Edge rows. The cache holds every Edge with its
+//! Time State and Certainty; each query applies an `EdgeFilter`, and each filter's index is built
+//! once per cached graph.
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -14,8 +15,8 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node, resolve_bands, revision_on, Edge,
-    EngineError, Node, NodeTier, TierRef,
+    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node, resolve_bands, revision_on, Certainty,
+    Edge, EngineError, Node, NodeTier, TierRef, TimeState,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
@@ -72,18 +73,29 @@ pub fn neighbourhood_node_rows_loaded() -> u64 {
 
 /// The Nodes within `hops` of `focus_id`, following Edges in both directions: the first batch.
 pub fn neighbourhood(path: &Path, focus_id: i64, hops: u32) -> Result<Neighbourhood, EngineError> {
-    neighbourhood_page(path, focus_id, HopLimit::Hops(hops), 0)
+    neighbourhood_page(path, focus_id, HopLimit::Hops(hops), 0, EdgeFilter::default())
 }
 
 /// The Nodes within `range` of `focus_id`, nearest first, from `offset`, at most NODE_CAP of them.
-pub fn neighbourhood_page(path: &Path, focus_id: i64, range: HopLimit, offset: usize) -> Result<Neighbourhood, EngineError> {
-    neighbourhood_batch(path, focus_id, range, offset, NODE_CAP)
+pub fn neighbourhood_page(
+    path: &Path,
+    focus_id: i64,
+    range: HopLimit,
+    offset: usize,
+    filter: EdgeFilter,
+) -> Result<Neighbourhood, EngineError> {
+    neighbourhood_batch(path, focus_id, range, offset, filter, NODE_CAP)
 }
 
 /// The whole range in one batch, with no cap. Test hook: the accumulated pages must equal this.
 #[doc(hidden)]
-pub fn neighbourhood_uncapped(path: &Path, focus_id: i64, range: HopLimit) -> Result<Neighbourhood, EngineError> {
-    neighbourhood_batch(path, focus_id, range, 0, usize::MAX)
+pub fn neighbourhood_uncapped(
+    path: &Path,
+    focus_id: i64,
+    range: HopLimit,
+    filter: EdgeFilter,
+) -> Result<Neighbourhood, EngineError> {
+    neighbourhood_batch(path, focus_id, range, 0, filter, usize::MAX)
 }
 
 fn neighbourhood_batch(
@@ -91,6 +103,7 @@ fn neighbourhood_batch(
     focus_id: i64,
     range: HopLimit,
     offset: usize,
+    filter: EdgeFilter,
     cap: usize,
 ) -> Result<Neighbourhood, EngineError> {
     let limit = match range {
@@ -101,7 +114,7 @@ fn neighbourhood_batch(
     let mut conn = connect(path)?;
     require_node(&conn, path, focus_id)?;
     let graph = cached_graph(path, &mut conn)?;
-    let (distance, walked) = graph.walk(focus_id, limit);
+    let (distance, walked) = graph.walk(graph.view(filter), focus_id, limit);
 
     let total = distance.len();
     let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
@@ -240,15 +253,52 @@ pub fn graph_cache_size() -> usize {
     lock_cache().entries.len()
 }
 
-/// Every traversable Edge, indexed by the Nodes it touches, with the containment index.
+/// Which Edges a query sees (ADR 0004). Past Edges are hidden unless `include_past`, and rumored
+/// Edges are hidden unless `include_rumors`. The default shows current Edges, rumored ones included.
+/// A Node reached only through a hidden Edge is not returned, and hop counts follow the filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct EdgeFilter {
+    pub include_past: bool,
+    pub include_rumors: bool,
+}
+
+impl Default for EdgeFilter {
+    fn default() -> Self {
+        EdgeFilter { include_past: false, include_rumors: true }
+    }
+}
+
+impl EdgeFilter {
+    fn admits(self, edge: &Edge) -> bool {
+        (self.include_past || edge.time_state == TimeState::Current)
+            && (self.include_rumors || edge.certainty == Certainty::Canon)
+    }
+
+    /// Which of the four per-filter indexes this filter uses.
+    fn slot(self) -> usize {
+        usize::from(self.include_past) * 2 + usize::from(self.include_rumors)
+    }
+}
+
+/// Every Edge of the World in every state, with every Node id, and one traversal index per filter,
+/// each built the first time a query asks for that filter.
 struct Graph {
+    /// Every Edge, oldest first, whatever its Time State and Certainty.
     edges: Vec<Edge>,
+    /// Every Node id, ascending.
+    node_ids: Vec<i64>,
+    views: [OnceLock<View>; 4],
+}
+
+/// The traversal indexes for one filter: the Edges it admits, by the Nodes they touch, and the
+/// containment relationships among them.
+struct View {
     incident: HashMap<i64, Vec<usize>>,
     /// Containment children of each container (the sources), oldest Edge first.
     children: HashMap<i64, Vec<i64>>,
     /// Containers of each contained Node (the targets), oldest Edge first.
     containers: HashMap<i64, Vec<i64>>,
-    /// Nodes in no containment relationship at all, by id.
+    /// Nodes in no containment relationship under this filter, by id.
     unplaced: Vec<i64>,
 }
 
@@ -257,7 +307,7 @@ impl Graph {
         let mut stmt = conn
             .prepare(
                 "SELECT id, source, target, predicate, time_state, certainty, containment
-                 FROM edges WHERE time_state = 'current' AND certainty = 'canon' ORDER BY id",
+                 FROM edges ORDER BY id",
             )
             .map_err(|e| classify(path, e))?;
         let edges = stmt
@@ -265,32 +315,26 @@ impl Graph {
             .map_err(|e| classify(path, e))?
             .collect::<rusqlite::Result<Vec<Edge>>>()
             .map_err(|e| classify(path, e))?;
-        let mut incident: HashMap<i64, Vec<usize>> = HashMap::new();
-        for (i, edge) in edges.iter().enumerate() {
-            incident.entry(edge.source).or_default().push(i);
-            incident.entry(edge.target).or_default().push(i);
-        }
-        let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
-        let mut containers: HashMap<i64, Vec<i64>> = HashMap::new();
-        for edge in edges.iter().filter(|e| e.containment) {
-            children.entry(edge.target).or_default().push(edge.source);
-            containers.entry(edge.source).or_default().push(edge.target);
-        }
-        let ids: Vec<i64> = {
+        let node_ids: Vec<i64> = {
             let mut stmt = conn.prepare("SELECT id FROM nodes ORDER BY id").map_err(|e| classify(path, e))?;
             let rows = stmt.query_map([], |row| row.get(0)).map_err(|e| classify(path, e))?;
             rows.collect::<rusqlite::Result<Vec<i64>>>().map_err(|e| classify(path, e))?
         };
-        let unplaced = ids
-            .into_iter()
-            .filter(|id| !children.contains_key(id) && !containers.contains_key(id))
-            .collect();
-        Ok(Graph { edges, incident, children, containers, unplaced })
+        Ok(Graph { edges, node_ids, views: std::array::from_fn(|_| OnceLock::new()) })
     }
 
-    /// Breadth-first walk from `focus`. Returns each reached Node's distance and the
-    /// indices of the Edges incident to a Node closer than `limit` (no limit when None).
-    fn walk(&self, focus: i64, limit: Option<u32>) -> (HashMap<i64, u32>, Vec<usize>) {
+    fn view(&self, filter: EdgeFilter) -> &View {
+        self.views[filter.slot()].get_or_init(|| View::build(&self.edges, &self.node_ids, filter))
+    }
+
+    /// The first container of each contained Node under `filter`.
+    fn first_containers(&self, filter: EdgeFilter) -> HashMap<i64, i64> {
+        self.view(filter).containers.iter().map(|(&id, cs)| (id, cs[0])).collect()
+    }
+
+    /// Breadth-first walk from `focus` over the Edges of `view`. Returns each reached Node's
+    /// distance and the indices of the Edges incident to a Node closer than `limit` (no limit when None).
+    fn walk(&self, view: &View, focus: i64, limit: Option<u32>) -> (HashMap<i64, u32>, Vec<usize>) {
         let mut distance: HashMap<i64, u32> = HashMap::from([(focus, 0)]);
         let mut walked: BTreeSet<usize> = BTreeSet::new();
         let mut queue = VecDeque::from([focus]);
@@ -299,7 +343,7 @@ impl Graph {
             if limit.is_some_and(|hops| d >= hops) {
                 continue;
             }
-            for &i in self.incident.get(&id).into_iter().flatten() {
+            for &i in view.incident.get(&id).into_iter().flatten() {
                 walked.insert(i);
                 let edge = &self.edges[i];
                 let other = if edge.source == id { edge.target } else { edge.source };
@@ -310,6 +354,31 @@ impl Graph {
             }
         }
         (distance, walked.into_iter().collect())
+    }
+}
+
+impl View {
+    fn build(edges: &[Edge], node_ids: &[i64], filter: EdgeFilter) -> View {
+        let mut incident: HashMap<i64, Vec<usize>> = HashMap::new();
+        let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
+        let mut containers: HashMap<i64, Vec<i64>> = HashMap::new();
+        for (i, edge) in edges.iter().enumerate() {
+            if !filter.admits(edge) {
+                continue;
+            }
+            incident.entry(edge.source).or_default().push(i);
+            incident.entry(edge.target).or_default().push(i);
+            if edge.containment {
+                children.entry(edge.target).or_default().push(edge.source);
+                containers.entry(edge.source).or_default().push(edge.target);
+            }
+        }
+        let unplaced = node_ids
+            .iter()
+            .copied()
+            .filter(|id| !children.contains_key(id) && !containers.contains_key(id))
+            .collect();
+        View { incident, children, containers, unplaced }
     }
 }
 
@@ -363,15 +432,17 @@ pub struct NodePage {
 }
 
 /// The tree under `focus` (its contained Nodes, N levels or All), or with no focus the top N
-/// levels of the whole forest. Capped at NODE_CAP Nodes per request, from `offset`.
+/// levels of the whole forest. Capped at NODE_CAP Nodes per request, from `offset`. Only the Edges
+/// the filter admits count: a hidden containment Edge neither places a Node nor adds a child.
 pub fn tree_view(
     path: &Path,
     focus_id: Option<i64>,
     levels: HopLimit,
     offset: usize,
     include_other_links: bool,
+    filter: EdgeFilter,
 ) -> Result<TreeView, EngineError> {
-    tree_view_batch(path, focus_id, levels, offset, include_other_links, NODE_CAP)
+    tree_view_batch(path, focus_id, levels, offset, include_other_links, filter, NODE_CAP)
 }
 
 fn tree_view_batch(
@@ -380,6 +451,7 @@ fn tree_view_batch(
     levels: HopLimit,
     offset: usize,
     include_other_links: bool,
+    filter: EdgeFilter,
     cap: usize,
 ) -> Result<TreeView, EngineError> {
     let limit = match levels {
@@ -392,14 +464,15 @@ fn tree_view_batch(
         require_node(&conn, path, focus)?;
     }
     let graph = cached_graph(path, &mut conn)?;
+    let view = graph.view(filter);
 
     // With a focus: the focus at depth 0 and N levels below it. With no focus: the roots at depth
     // 0, and N levels means depths below N.
     let (roots, max_depth) = match focus_id {
         Some(focus) => (vec![focus], limit),
-        None => (graph.ranked_roots(), limit.map(|n| n - 1)),
+        None => (view.ranked_roots(), limit.map(|n| n - 1)),
     };
-    let reach = graph.spread(&roots, max_depth);
+    let reach = view.spread(&roots, max_depth);
     let total = reach.len();
 
     // The global order: trees largest first (their owner rank), then depth, then id. Batches are
@@ -410,7 +483,6 @@ fn tree_view_batch(
     let end = offset.saturating_add(cap).min(total);
     let batch: Vec<(usize, u32, i64)> = order[offset.min(end)..end].to_vec();
     let batch_ids: Vec<i64> = batch.iter().map(|&(_, _, id)| id).collect();
-    let batch_set: HashSet<i64> = batch_ids.iter().copied().collect();
 
     let mut loaded: HashMap<i64, Node> = if batch_ids.is_empty() {
         HashMap::new()
@@ -420,21 +492,21 @@ fn tree_view_batch(
     };
     let bands = load_bands(&conn, path)?;
     let own = own_bands(&conn, path, &bands)?;
-    let first_container: HashMap<i64, i64> = graph.containers.iter().map(|(&id, cs)| (id, cs[0])).collect();
+    let first_container: HashMap<i64, i64> = graph.first_containers(filter);
     let tiers: Vec<NodeTier> = resolve_bands(&bands, &own, &first_container, &batch_ids);
 
     let mut nodes = Vec::with_capacity(batch.len());
     for (i, &(_, depth, id)) in batch.iter().enumerate() {
         let node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
         let placed_tier = &tiers[i];
-        let containers = graph.containers.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        let containers = view.containers.get(&id).map(Vec::as_slice).unwrap_or(&[]);
         let parent_id = containers
             .iter()
             .copied()
             .find(|c| reach.contains_key(c))
             .or_else(|| containers.first().copied());
         let mut child_ids: Vec<i64> = Vec::new();
-        if let Some(kids) = graph.children.get(&id) {
+        if let Some(kids) = view.children.get(&id) {
             let mut seen: HashSet<i64> = HashSet::new();
             child_ids.extend(kids.iter().copied().filter(|k| seen.insert(*k)));
         }
@@ -452,7 +524,7 @@ fn tree_view_batch(
     // An Edge is shown in the batch where its later end (in the global order) first appears.
     let mut edges = Vec::new();
     for edge in &graph.edges {
-        if !(edge.containment || include_other_links) {
+        if !filter.admits(edge) || !(edge.containment || include_other_links) {
             continue;
         }
         let (Some(&a), Some(&b)) = (position.get(&edge.source), position.get(&edge.target)) else {
@@ -472,19 +544,20 @@ fn tree_view_batch(
         offset,
         returned,
         truncated: offset + returned < total,
-        unplaced_count: graph.unplaced.len(),
+        unplaced_count: view.unplaced.len(),
         nodes,
         edges,
     })
 }
 
-/// The Nodes in no containment relationship, by id, one page at a time (at most NODE_CAP).
-pub fn list_unplaced(path: &Path, offset: usize) -> Result<NodePage, EngineError> {
+/// The Nodes in no containment relationship under `filter`, by id, one page at a time (at most NODE_CAP).
+pub fn list_unplaced(path: &Path, offset: usize, filter: EdgeFilter) -> Result<NodePage, EngineError> {
     let mut conn = connect(path)?;
     let graph = cached_graph(path, &mut conn)?;
-    let total = graph.unplaced.len();
+    let unplaced = &graph.view(filter).unplaced;
+    let total = unplaced.len();
     let end = offset.saturating_add(NODE_CAP).min(total);
-    let ids: Vec<i64> = graph.unplaced[offset.min(end)..end].to_vec();
+    let ids: Vec<i64> = unplaced[offset.min(end)..end].to_vec();
     let mut nodes = if ids.is_empty() {
         Vec::new()
     } else {
@@ -496,7 +569,7 @@ pub fn list_unplaced(path: &Path, offset: usize) -> Result<NodePage, EngineError
     Ok(NodePage { total, offset, returned, truncated: offset + returned < total, nodes })
 }
 
-impl Graph {
+impl View {
     /// The roots of the forest: Nodes that contain something and sit in no container. Largest
     /// tree (by descendant count) first, then by id.
     fn ranked_roots(&self) -> Vec<i64> {
@@ -560,4 +633,12 @@ impl Graph {
         }
         reach
     }
+}
+
+/// The first container of every contained Node under `filter`, and every Node id: the inputs of
+/// tier resolution (ADR 0017), read from the same filtered containment set as the tree view.
+pub(crate) fn containment_for_tiers(path: &Path, filter: EdgeFilter) -> Result<(HashMap<i64, i64>, Vec<i64>), EngineError> {
+    let mut conn = connect(path)?;
+    let graph = cached_graph(path, &mut conn)?;
+    Ok((graph.first_containers(filter), graph.node_ids.clone()))
 }

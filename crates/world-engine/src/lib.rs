@@ -14,12 +14,14 @@ mod mentions;
 mod graph;
 pub use graph::{
     graph_cache_loads, graph_cache_size, list_unplaced, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page,
-    neighbourhood_uncapped, tree_view, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
+    neighbourhood_uncapped, tree_view, EdgeFilter, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
 mod search;
 pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 mod undo;
+mod edge_states;
+pub use edge_states::{set_edge_certainty, set_edge_time_state, set_edges_certainty, set_edges_time_state};
 pub use undo::{clear_undo_history, close_world, history_labels, redo, set_undo_clock, undo, History};
 use undo::write_world;
 
@@ -774,36 +776,11 @@ pub struct NodeTier {
 /// The Tier of every Node, by Node id. A Node takes the highest-ranked Tier among its Labels;
 /// with none, it sits one band below its container (clamped to the bottom Tier), and with no
 /// tiered Label and no container it is unplaced.
-pub fn resolve_tiers(path: &Path) -> Result<Vec<NodeTier>, EngineError> {
+pub fn resolve_tiers(path: &Path, filter: EdgeFilter) -> Result<Vec<NodeTier>, EngineError> {
+    let (first_container, ids) = graph::containment_for_tiers(path, filter)?;
     let conn = connect(path)?;
     let bands = load_bands(&conn, path)?;
     let own = own_bands(&conn, path, &bands)?;
-    let mut first_container: HashMap<i64, i64> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT source, target FROM edges
-                 WHERE containment = 1 AND time_state = 'current' AND certainty = 'canon' ORDER BY id",
-            )
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-            .map_err(|e| classify(path, e))?;
-        for row in rows {
-            let (child, container) = row.map_err(|e| classify(path, e))?;
-            first_container.entry(child).or_insert(container);
-        }
-    }
-    let ids: Vec<i64> = {
-        let mut stmt = conn
-            .prepare("SELECT id FROM nodes ORDER BY id")
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| row.get(0))
-            .map_err(|e| classify(path, e))?;
-        rows.collect::<rusqlite::Result<Vec<i64>>>()
-            .map_err(|e| classify(path, e))?
-    };
     Ok(resolve_bands(&bands, &own, &first_container, &ids))
 }
 
@@ -1680,7 +1657,7 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
         .map_err(|e| classify(path, e))
 }
 
-fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
+pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
     match conn.query_row(
         "SELECT id, source, target, predicate, time_state, certainty, containment
          FROM edges WHERE id = ?1",

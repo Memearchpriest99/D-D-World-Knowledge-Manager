@@ -529,10 +529,18 @@ fn neighbourhood(
     focus_id: i64,
     hops: HopsArg,
     offset: Option<usize>,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
 ) -> Result<NeighbourhoodDto, String> {
     let range = hops.into_limit()?;
-    let hood = world_engine::neighbourhood_page(Path::new(&world_path), focus_id, range, offset.unwrap_or(0))
-        .map_err(to_message)?;
+    let hood = world_engine::neighbourhood_page(
+        Path::new(&world_path),
+        focus_id,
+        range,
+        offset.unwrap_or(0),
+        edge_filter(include_past, include_rumors),
+    )
+    .map_err(to_message)?;
     Ok(hood.into())
 }
 
@@ -544,6 +552,8 @@ fn tree_view(
     levels: HopsArg,
     offset: Option<usize>,
     include_other_links: Option<bool>,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
 ) -> Result<TreeViewDto, String> {
     let range = levels.into_limit()?;
     let view = world_engine::tree_view(
@@ -552,6 +562,7 @@ fn tree_view(
         range,
         offset.unwrap_or(0),
         include_other_links.unwrap_or(false),
+        edge_filter(include_past, include_rumors),
     )
     .map_err(to_message)?;
     Ok(view.into())
@@ -559,9 +570,71 @@ fn tree_view(
 
 /// The Nodes in no containment relationship, one page at a time.
 #[tauri::command]
-fn list_unplaced(world_path: String, offset: Option<usize>) -> Result<NodePageDto, String> {
-    let page = world_engine::list_unplaced(Path::new(&world_path), offset.unwrap_or(0)).map_err(to_message)?;
+fn list_unplaced(
+    world_path: String,
+    offset: Option<usize>,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
+) -> Result<NodePageDto, String> {
+    let page = world_engine::list_unplaced(
+        Path::new(&world_path),
+        offset.unwrap_or(0),
+        edge_filter(include_past, include_rumors),
+    )
+    .map_err(to_message)?;
     Ok(page.into())
+}
+
+/// The query filter from the optional UI flags. Absent flags take the engine default: past Edges
+/// hidden, rumored Edges shown.
+fn edge_filter(include_past: Option<bool>, include_rumors: Option<bool>) -> world_engine::EdgeFilter {
+    let default = world_engine::EdgeFilter::default();
+    world_engine::EdgeFilter {
+        include_past: include_past.unwrap_or(default.include_past),
+        include_rumors: include_rumors.unwrap_or(default.include_rumors),
+    }
+}
+
+fn time_state_arg(state: &str) -> Result<world_engine::TimeState, String> {
+    match state {
+        "current" => Ok(world_engine::TimeState::Current),
+        "past" => Ok(world_engine::TimeState::Past),
+        other => Err(format!("Unknown Time State {other}: use current or past.")),
+    }
+}
+
+fn certainty_arg(state: &str) -> Result<world_engine::Certainty, String> {
+    match state {
+        "canon" => Ok(world_engine::Certainty::Canon),
+        "rumor" => Ok(world_engine::Certainty::Rumor),
+        other => Err(format!("Unknown Certainty {other}: use canon or rumor.")),
+    }
+}
+
+#[tauri::command]
+fn set_edge_time_state(world_path: String, id: i64, state: String) -> Result<EdgeDto, String> {
+    let edge = world_engine::set_edge_time_state(Path::new(&world_path), id, time_state_arg(&state)?).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
+fn set_edge_certainty(world_path: String, id: i64, state: String) -> Result<EdgeDto, String> {
+    let edge = world_engine::set_edge_certainty(Path::new(&world_path), id, certainty_arg(&state)?).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
+fn set_edges_time_state(world_path: String, ids: Vec<i64>, state: String) -> Result<Vec<EdgeDto>, String> {
+    let edges = world_engine::set_edges_time_state(Path::new(&world_path), &ids, time_state_arg(&state)?)
+        .map_err(to_message)?;
+    Ok(edges.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn set_edges_certainty(world_path: String, ids: Vec<i64>, state: String) -> Result<Vec<EdgeDto>, String> {
+    let edges = world_engine::set_edges_certainty(Path::new(&world_path), &ids, certainty_arg(&state)?)
+        .map_err(to_message)?;
+    Ok(edges.into_iter().map(Into::into).collect())
 }
 
 #[tauri::command]
@@ -669,8 +742,13 @@ fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<Tie
 }
 
 #[tauri::command]
-fn resolve_tiers(world_path: String) -> Result<Vec<NodeTierDto>, String> {
-    let list = world_engine::resolve_tiers(Path::new(&world_path)).map_err(to_message)?;
+fn resolve_tiers(
+    world_path: String,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
+) -> Result<Vec<NodeTierDto>, String> {
+    let list = world_engine::resolve_tiers(Path::new(&world_path), edge_filter(include_past, include_rumors))
+        .map_err(to_message)?;
     Ok(list.into_iter().map(Into::into).collect())
 }
 
@@ -733,6 +811,10 @@ fn main() {
             create_child_node,
             rename_edge,
             set_edge_containment,
+            set_edge_time_state,
+            set_edge_certainty,
+            set_edges_time_state,
+            set_edges_certainty,
             delete_edge,
             node_edges,
             neighbourhood,

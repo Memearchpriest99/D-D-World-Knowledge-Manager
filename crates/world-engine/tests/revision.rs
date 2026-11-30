@@ -143,10 +143,10 @@ fn commands() -> Vec<Command> {
             edges_of_node(&f.path, f.a).unwrap();
         } },
         Command { name: "neighbourhood_uncapped", kind: Reads, run: |f| {
-            neighbourhood_uncapped(&f.path, f.a, HopLimit::All).unwrap();
+            neighbourhood_uncapped(&f.path, f.a, HopLimit::All, world_engine::EdgeFilter::default()).unwrap();
         } },
         Command { name: "neighbourhood_page", kind: Reads, run: |f| {
-            neighbourhood_page(&f.path, f.a, HopLimit::All, 0).unwrap();
+            neighbourhood_page(&f.path, f.a, HopLimit::All, 0, world_engine::EdgeFilter::default()).unwrap();
         } },
         Command { name: "neighbourhood", kind: Reads, run: |f| {
             neighbourhood(&f.path, f.a, 2).unwrap();
@@ -158,13 +158,13 @@ fn commands() -> Vec<Command> {
             list_tiers(&f.path).unwrap();
         } },
         Command { name: "resolve_tiers", kind: Reads, run: |f| {
-            resolve_tiers(&f.path).unwrap();
+            resolve_tiers(&f.path, world_engine::EdgeFilter::default()).unwrap();
         } },
         Command { name: "tree_view", kind: Reads, run: |f| {
-            tree_view(&f.path, Some(f.a), HopLimit::All, 0, true).unwrap();
+            tree_view(&f.path, Some(f.a), HopLimit::All, 0, true, world_engine::EdgeFilter::default()).unwrap();
         } },
         Command { name: "list_unplaced", kind: Reads, run: |f| {
-            list_unplaced(&f.path, 0).unwrap();
+            list_unplaced(&f.path, 0, world_engine::EdgeFilter::default()).unwrap();
         } },
         Command { name: "list_hop_buttons", kind: Reads, run: |f| {
             list_hop_buttons(&f.path).unwrap();
@@ -203,6 +203,18 @@ fn commands() -> Vec<Command> {
         Command { name: "set_edge_containment", kind: Writes, run: |f| {
             set_edge_containment(&f.path, f.edge, true).unwrap();
         } },
+        Command { name: "set_edge_time_state", kind: Writes, run: |f| {
+            world_engine::set_edge_time_state(&f.path, f.edge, world_engine::TimeState::Past).unwrap();
+        } },
+        Command { name: "set_edge_certainty", kind: Writes, run: |f| {
+            world_engine::set_edge_certainty(&f.path, f.edge, world_engine::Certainty::Rumor).unwrap();
+        } },
+        Command { name: "set_edges_time_state", kind: Writes, run: |f| {
+            world_engine::set_edges_time_state(&f.path, &[f.edge], world_engine::TimeState::Past).unwrap();
+        } },
+        Command { name: "set_edges_certainty", kind: Writes, run: |f| {
+            world_engine::set_edges_certainty(&f.path, &[f.edge], world_engine::Certainty::Rumor).unwrap();
+        } },
         Command { name: "delete_edge", kind: Writes, run: |f| {
             delete_edge(&f.path, f.edge).unwrap();
         } },
@@ -216,8 +228,9 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 5] = [
+const ENGINE_SOURCES: [&str; 6] = [
     include_str!("../src/undo.rs"),
+    include_str!("../src/edge_states.rs"),
     include_str!("../src/lib.rs"),
     include_str!("../src/graph.rs"),
     include_str!("../src/mentions.rs"),
