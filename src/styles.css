@@ -347,6 +347,34 @@ dd {
   overflow-wrap: anywhere;
 }
 
+/* Undo and redo: a labelled pair under the World title. Each button names the next step. */
+.undo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.undo-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.undo-controls [aria-hidden="true"] {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .undo-controls button {
+    transition: background-color 120ms ease;
+  }
+}
+
 /* Node list rows: title line, then the hook on one truncated line. */
 .node-list > li {
   min-width: 0;

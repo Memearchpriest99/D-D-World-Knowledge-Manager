@@ -6,6 +6,8 @@ const SHORTCUTS: [string, string][] = [
   ["Enter", "Open the selected Node's index card (when nothing is focused)"],
   ["Delete", "Delete the selected Node: opens its card and focuses Delete; confirmation is still required"],
   ["Esc", "Cancel a child Node being typed"],
+  ["Ctrl+Z", "Undo the last change (outside text fields; inside a field it is the usual text undo)"],
+  ["Ctrl+Y", "Redo (also Ctrl+Shift+Z)"],
 ];
 
 export function ShortcutHint() {
