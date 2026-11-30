@@ -50,3 +50,27 @@ jobs:
       - run: npm run build
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p dm-world-app
+
+  # Drives the real app over WebView2's debugging port with Playwright (npm run e2e). On failure the
+  # snapshots are bundled and uploaded, so a fix can start from test-results/e2e-failure-bundle/REPORT.txt.
+  e2e:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - run: npm run e2e
+      - name: Bundle the failure snapshots
+        if: failure()
+        run: npm run e2e:bundle
+      - name: Upload the e2e results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: test-results/
+          if-no-files-found: ignore
