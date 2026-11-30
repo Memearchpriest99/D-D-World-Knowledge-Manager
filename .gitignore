@@ -17,4 +17,5 @@ node_modules/
 dist/
 target/
 *.world
+test-results/
 src-tauri/gen/

@@ -21,6 +21,7 @@ import { mergeBatches, type HopRange } from "./hopRange";
 import { filterForWorld, filterParams, rememberFilter, setToggle, type EdgeFilter, type FilterMemory } from "./edgeFilter";
 import { edgeClasses, edgeLabel } from "./edgeState";
 import { EdgeActionBar, type SelectedEdge } from "./EdgeActionBar";
+import { E2E, setCanvasProbe } from "./e2eProbe";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
 // source -> target; the engine has applied the canvas filter (past and rumored Edges as chosen).
@@ -194,6 +195,8 @@ export function EgoGraph({
       maxZoom: 3,
     });
 
+    if (E2E) setCanvasProbe("graph", cy);
+
     // Gap between each ring and the one inside it, from the longest label that reaches that ring.
     const hopOf = new Map(hood.nodes.map((n) => [n.node.id, n.hops]));
     const longest = longestPredicateByRing(
@@ -310,6 +313,7 @@ export function EgoGraph({
     return () => {
       activeLayout?.stop();
       controlsRef.current = null;
+      if (E2E) setCanvasProbe("graph", null);
       cy.destroy();
     };
   }, [hood, themeVersion, mode]);

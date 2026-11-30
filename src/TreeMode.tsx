@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { E2E, setCanvasProbe } from "./e2eProbe";
 import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import dagre from "cytoscape-dagre";
@@ -327,6 +328,7 @@ export function TreeMode({
       minZoom: 0.2,
       maxZoom: 3,
     });
+    if (E2E) setCanvasProbe("tree", cy, model.bandIndexOf);
     const bandCount = model.bands.length;
     moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), false);
     cy.fit(cy.elements(), FIT_PADDING_PX);
@@ -385,6 +387,7 @@ export function TreeMode({
     return () => {
       clearTimeout(resetTimer);
       controlsRef.current = null;
+      if (E2E) setCanvasProbe("tree", null);
       cy.destroy();
     };
   }, [loaded, themeVersion]);
