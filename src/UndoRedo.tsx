@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { EDITABLE_SELECTOR, undoButtonText, undoShortcut } from "./undo";
 import { useWorldRevision } from "./WorldRevision";
+import { flushThen } from "./flush";
+import { useFlushRegistry } from "./FlushContext";
 
 // What the engine says the next undo and redo would do (the wording names the step).
 interface HistoryLabels {
@@ -13,6 +15,7 @@ interface HistoryLabels {
 // Ctrl+Z and Ctrl+Y act here too, but only outside text fields (see undo.ts).
 export function UndoRedo({ worldPath }: { worldPath: string }) {
   const { revision, mutate } = useWorldRevision();
+  const flushes = useFlushRegistry();
   const [labels, setLabels] = useState<HistoryLabels>({ undo_label: null, redo_label: null });
   const [error, setError] = useState("");
 
@@ -34,13 +37,14 @@ export function UndoRedo({ worldPath }: { worldPath: string }) {
   const run = useCallback(
     async (action: "undo" | "redo") => {
       try {
-        await mutate<HistoryLabels>(action);
+        // Pending card typing is saved first, so an autosave never lands after the undo or redo.
+        await flushThen(flushes, () => mutate<HistoryLabels>(action));
         setError("");
       } catch (e) {
         setError(String(e));
       }
     },
-    [mutate],
+    [mutate, flushes],
   );
 
   useEffect(() => {

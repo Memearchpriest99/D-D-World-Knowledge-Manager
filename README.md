@@ -36,7 +36,7 @@ Containment edges ("located in", "part of") define the hierarchy used when you z
 
 **Session logs.** After a session, write short bullets with `@mentions`. The app turns them into one-click proposals: flip an edge to past, add a new edge, or convert the session into a permanent historical event. Mentions alone produce candidates; if the local model is available it also proposes predicates and flips. Nothing changes canon without your click.
 
-**Safety.** A full snapshot of the world file is saved to `backups/` at each session log save (the last 10 are kept), plus a manual "snapshot now". Undo and redo cover all graph edits within a session. Deleting a node asks for confirmation and tells you how many edges go with it.
+**Safety.** Checkpoints are automatic and kept outside the World file: one is taken when a World opens (if it changed since its last Checkpoint), during long sessions (about every 30 minutes of editing), when it closes (Close World, or the window's X button) if it changed, and before any upgrade or restore. The newest 20 are kept. **Restore an earlier version** (in the World header) lists them by time and number of changes; restoring first keeps your current work as a Checkpoint, so restoring can itself be undone. There are no backup or save buttons. Undo and redo cover all graph edits within a session. Deleting a node asks for confirmation and tells you how many edges go with it.
 
 ## Local AI
 
@@ -82,7 +82,7 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 ## Roadmap
 
 1. **Core data and canvas.** SQLite schema, open/save, index cards, `Tab` creation, `@mentions`, the 2-hop ego-graph.
-2. **Time and sessions.** Time state and certainty filtering, rule-based session log proposals, backups, undo.
+2. **Time and sessions.** Time state and certainty filtering, rule-based session log proposals, checkpoints and restore, undo.
 3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, and the lore assistant.
 
 ## License
