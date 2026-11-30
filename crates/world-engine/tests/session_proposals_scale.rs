@@ -1,5 +1,4 @@
-//! Scale (ticket 26): a Session Log with 50 bullets, each mentioning 3 Nodes, on a World of 5,000 Nodes.
-//! The proposals come back complete and within the warm-query budget of the other scale tests.
+//! Session proposals at scale: a 50-bullet Session Log on 5,000 Nodes returns complete proposals within budget.
 
 use std::time::{Duration, Instant};
 

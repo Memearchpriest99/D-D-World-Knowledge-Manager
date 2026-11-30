@@ -1,3 +1,4 @@
+// Pins the default Predicate of a child Edge, Predicate suggestions and the containment hint.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

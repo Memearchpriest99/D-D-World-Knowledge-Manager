@@ -1,3 +1,4 @@
+// Pins the hop range options, custom hop validation, keyboard movement and batch merging.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

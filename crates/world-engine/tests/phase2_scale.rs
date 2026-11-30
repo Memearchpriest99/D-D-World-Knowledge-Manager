@@ -1,9 +1,4 @@
-//! Phase 2 scale (ticket 31): filtered queries right after a flip, a bulk flip of 2,000 Edges with its
-//! undo and redo, a fifty-bullet Session Log converted to a Historical Event, and a Checkpoint of the
-//! large World on open with a restore. The 5,000-Node, 15,000-Edge World is seeded in one bulk
-//! transaction (as in tests/edge_state_scale.rs); every asserted result is checked against an
-//! independent reference walk over the seeded Edges. Budgets are wall-clock limits: release, then debug.
-//! The hub delete and undo (ticket 23) and the 200 grouped text edits stay in tests/scale.rs.
+//! Phase 2 scale: filtered queries after a flip, a bulk flip with undo, a 50-bullet Session Log and a large Checkpoint.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};

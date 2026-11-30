@@ -1,5 +1,4 @@
-//! Schema version 7 (ADR 0017): the upgrade from a version 6 World, the built-in World Label, the default
-//! Tiers, the containment repair and the pre-upgrade copy. Fixtures are frozen old-schema Worlds from `support`.
+//! Schema version 7 (ADR 0017): the upgrade from version 6, the built-in World Label, default Tiers, containment repair and the pre-upgrade copy.
 mod support;
 
 use std::fs;

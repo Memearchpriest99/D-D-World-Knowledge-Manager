@@ -1,3 +1,4 @@
+//! Nodes as index cards: title, hook, traits and secrets, their limits, Stub detection, duplicate titles and the version 2 upgrade.
 mod support;
 
 use std::path::{Path, PathBuf};

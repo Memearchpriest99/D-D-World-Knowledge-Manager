@@ -1,4 +1,4 @@
-//! Converting a Session Log into a Historical Event, and dismissing proposals (ticket 26).
+//! Session Log conversion to a Historical Event and dismissed proposals: one undo step, and dismissals survive reopening.
 
 use std::path::{Path, PathBuf};
 

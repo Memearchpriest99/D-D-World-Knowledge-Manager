@@ -1,9 +1,4 @@
-//! End-to-end Phase 2 journey (ticket 31) through the World Engine commands the UI calls: a hierarchy,
-//! Edges flipped to past and rumor and read through the filters, a Session Log walked through its
-//! proposals (accept, end, dismiss, convert), undo and redo through every step with the content compared
-//! at each step, Checkpoints on open, on the 30-minute write rule, on close, at retention 20, restore
-//! (also after the World file is moved), and the v7 to v8 upgrade. The fake clock and the Checkpoint folder
-//! are process-wide, so every test takes LOCK.
+//! Phase 2 end-to-end journey: flip, filter, Session Log proposals, undo and redo at each step, and a restore after a move.
 
 mod support;
 
@@ -16,12 +11,12 @@ use world_engine::CURRENT_SCHEMA_VERSION;
 use rusqlite::{types::Value, Connection};
 use tempfile::tempdir;
 use world_engine::{
-    checkpoint_on_open, clear_checkpoint_dir, close_world, create_edge, create_historical_event,
-    create_node, create_world, dismiss_proposal, history_labels, list_checkpoints, list_labels,
-    list_nodes, neighbourhood_page, open_world, redo, restore_checkpoint, session_proposals,
+    checkpoint_on_open, clear_checkpoint_dir, create_edge, create_historical_event, create_node,
+    create_world, dismiss_proposal, history_labels, list_checkpoints, list_labels, list_nodes,
+    neighbourhood_page, open_world, redo, restore_checkpoint, session_proposals,
     set_checkpoint_clock, set_checkpoint_dir, set_edge_certainty, set_edge_time_state,
     set_edges_time_state, set_node_labels, set_node_text, tree_view, undo, Certainty,
-    CheckpointOutcome, EdgeFilter, HopLimit, TextField, TimeState, CHECKPOINT_LIMIT,
+    CheckpointOutcome, EdgeFilter, HopLimit, TextField, TimeState,
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -152,17 +147,6 @@ fn checkpoint_file(root: &Path, world: &Path, id: &str) -> PathBuf {
         })
         .unwrap();
     root.join(world_id).join(format!("{id}.world"))
-}
-
-fn checkpoint_node_titles(file: &Path) -> Vec<String> {
-    let conn = Connection::open(file).unwrap();
-    let mut stmt = conn
-        .prepare("SELECT title FROM nodes ORDER BY title")
-        .unwrap();
-    stmt.query_map([], |r| r.get(0))
-        .unwrap()
-        .map(|r| r.unwrap())
-        .collect()
 }
 
 fn taken(outcome: &CheckpointOutcome) -> bool {
@@ -476,154 +460,6 @@ fn end_fingerprint(path: &Path, session: i64, index: usize, edge: i64) -> String
 }
 
 // ---- Checkpoints ---------------------------------------------------------------------------------
-
-#[test]
-fn opening_a_changed_world_checkpoints_it_and_opening_it_again_unchanged_does_not() {
-    let _lock = lock();
-    let root = tempdir().unwrap();
-    start_clock(&root.path().join("checkpoints"));
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("campaign.world");
-    create_world(&path, "Eldermarch").unwrap();
-    create_node(&path, "Harasia").unwrap();
-
-    assert!(
-        taken(&checkpoint_on_open(&path)),
-        "a changed World is checkpointed on open"
-    );
-    assert_eq!(
-        checkpoint_on_open(&path),
-        CheckpointOutcome::NotNeeded,
-        "an unchanged World is not"
-    );
-    assert_eq!(list_checkpoints(&path).unwrap().len(), 1);
-
-    create_node(&path, "Sapphire Empire").unwrap();
-    assert!(
-        taken(&checkpoint_on_open(&path)),
-        "a change since the last Checkpoint is checkpointed on open"
-    );
-    assert_eq!(list_checkpoints(&path).unwrap().len(), 2);
-}
-
-#[test]
-fn a_write_after_thirty_minutes_checkpoints_the_state_before_it_and_writes_inside_the_window_do_not(
-) {
-    let _lock = lock();
-    let root = tempdir().unwrap();
-    start_clock(&root.path().join("checkpoints"));
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("campaign.world");
-    create_world(&path, "Eldermarch").unwrap();
-    create_node(&path, "Harasia").unwrap();
-    assert!(taken(&checkpoint_on_open(&path)));
-    let first = list_checkpoints(&path).unwrap()[0].id.clone();
-
-    advance(10 * MINUTE);
-    create_node(&path, "Inside the window").unwrap();
-    assert_eq!(
-        list_checkpoints(&path).unwrap().len(),
-        1,
-        "a write inside the window takes no Checkpoint"
-    );
-
-    advance(21 * MINUTE);
-    create_node(&path, "After the window").unwrap();
-    let list = list_checkpoints(&path).unwrap();
-    assert_eq!(
-        list.len(),
-        2,
-        "the first write after thirty minutes takes one"
-    );
-    let newest = checkpoint_file(&root.path().join("checkpoints"), &path, &list[0].id);
-    assert_eq!(
-        checkpoint_node_titles(&newest),
-        s(&["Harasia", "Inside the window"]),
-        "the Checkpoint holds the state before the write that triggered it"
-    );
-    assert_ne!(list[0].id, first);
-
-    create_node(&path, "Straight after").unwrap();
-    assert_eq!(
-        list_checkpoints(&path).unwrap().len(),
-        2,
-        "the window restarts at the new Checkpoint"
-    );
-}
-
-#[test]
-fn closing_a_changed_world_checkpoints_it_and_clears_its_undo_history() {
-    let _lock = lock();
-    let root = tempdir().unwrap();
-    start_clock(&root.path().join("checkpoints"));
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("campaign.world");
-    create_world(&path, "Eldermarch").unwrap();
-    create_node(&path, "Harasia").unwrap();
-    assert!(history_labels(&path).unwrap().undo_label.is_some());
-
-    assert!(
-        taken(&close_world(&path)),
-        "closing a changed World takes a Checkpoint"
-    );
-    assert_eq!(
-        history_labels(&path).unwrap().undo_label,
-        None,
-        "closing clears the undo history"
-    );
-    assert_eq!(
-        close_world(&path),
-        CheckpointOutcome::NotNeeded,
-        "closing again takes none"
-    );
-}
-
-#[test]
-fn only_the_newest_checkpoints_are_kept_at_the_retention_limit() {
-    let _lock = lock();
-    let root = tempdir().unwrap();
-    let checkpoints = root.path().join("checkpoints");
-    start_clock(&checkpoints);
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("campaign.world");
-    create_world(&path, "Eldermarch").unwrap();
-
-    // Twenty-one Checkpoints, each a change and then the interval, so every one is due.
-    for i in 0..21 {
-        create_node(&path, &format!("Node {i}")).unwrap();
-        advance(31 * MINUTE);
-        assert!(taken(&checkpoint_on_open(&path)), "Checkpoint {i} is taken");
-    }
-    assert_eq!(CHECKPOINT_LIMIT, 20, "the limit is twenty");
-    let list = list_checkpoints(&path).unwrap();
-    assert_eq!(list.len(), CHECKPOINT_LIMIT, "the twenty newest are kept");
-    let folder = checkpoint_file(&checkpoints, &path, "x")
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let files = fs::read_dir(&folder)
-        .unwrap()
-        .filter(|e| {
-            e.as_ref()
-                .unwrap()
-                .path()
-                .extension()
-                .is_some_and(|x| x == "world")
-        })
-        .count();
-    assert_eq!(
-        files, CHECKPOINT_LIMIT,
-        "the older files are gone from the folder too"
-    );
-    // The newest kept Checkpoint is the one after the last change: all twenty-one Nodes, the last one included.
-    let newest = checkpoint_node_titles(&checkpoint_file(&checkpoints, &path, &list[0].id));
-    assert_eq!(
-        newest.len(),
-        21,
-        "the newest Checkpoint holds every Node written so far"
-    );
-    assert!(newest.contains(&"Node 20".to_string()));
-}
 
 #[test]
 fn restoring_brings_back_an_older_version_clears_undo_and_still_works_after_the_file_is_moved() {

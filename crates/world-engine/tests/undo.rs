@@ -1,3 +1,4 @@
+//! Undo and redo through the shared write path (ADR 0020): grouping, the 500-step limit, and history cleared on close.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};

@@ -1,3 +1,4 @@
+//! Neighbourhood queries: 1, 2 and All hops with direction, the 500-Node cap, and paging without repeats.
 use std::path::{Path, PathBuf};
 
 use std::collections::BTreeSet;

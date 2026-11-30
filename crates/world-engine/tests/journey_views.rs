@@ -1,6 +1,4 @@
-//! Phase 1.5 journey (ticket 22): a containment hierarchy with Tiers, custom hop buttons, edge changes
-//! seen by the next query, the re-open, and the v6 to v7 upgrade. Every step goes through the World
-//! Engine commands the UI calls. Canvas, outline and dialog behaviour is in docs/manual-smoke-checklist.txt.
+//! Phase 1.5 journey: a containment hierarchy with Tiers and hop buttons seen in both views, then the version 6 upgrade.
 
 mod support;
 

@@ -1,3 +1,4 @@
+// Pins flush ordering: flushers run in order, a failing one does not block the rest, and flushThen waits.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFlushRegistry, flushThen } from "../../src/flush.ts";

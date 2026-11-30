@@ -1,3 +1,4 @@
+// Pins which keys and targets start a child with Tab and which leave keyboard navigation alone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tabStartsChild, type TabContext } from "../../src/tabScope.ts";

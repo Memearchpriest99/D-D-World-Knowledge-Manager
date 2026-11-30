@@ -1,3 +1,4 @@
+//! World revision and undo: every public command is registered, writes bump the revision, and writes undo exactly.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

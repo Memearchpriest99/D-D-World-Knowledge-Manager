@@ -1,7 +1,4 @@
-//! Scale with mixed Edge states (ticket 25): on 5,000 Nodes and 15,000 Edges, about a fifth of them past
-//! or rumored, every filter combination answers within the existing budgets, and each answer matches
-//! an independent reference walk over the Edges the filter admits. The hub's spokes are containment
-//! Edges, so the tree and unplaced queries have real work to do.
+//! Scale: every filter combination on 5,000 Nodes and 15,000 Edges with mixed states meets its budget and matches a reference walk.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};

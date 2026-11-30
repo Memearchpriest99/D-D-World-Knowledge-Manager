@@ -1,3 +1,4 @@
+// Pins the two view modes, their toggle labels, and that switching keeps the selection and range.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { VIEW_MODES, modeLabel, switchMode } from "../../src/viewMode.ts";

@@ -1,3 +1,4 @@
+// Pins how an Edge's Time State and Certainty are shown in words, styles and tree lines.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { edgeClasses, edgeLabel, edgeStateWords } from "../../src/edgeState.ts";

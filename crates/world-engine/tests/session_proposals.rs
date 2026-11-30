@@ -1,5 +1,4 @@
-//! Session proposals (ticket 26): the read that derives reviewable proposals from a Session Log's mentions.
-//! Every test goes through the public engine functions against a temp World file.
+//! Session proposals (ADR 0009): derived from a Session Log's mentions, suppressed by existing Edges, and dismissible.
 
 use std::path::{Path, PathBuf};
 

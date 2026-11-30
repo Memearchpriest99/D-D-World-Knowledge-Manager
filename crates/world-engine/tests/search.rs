@@ -1,3 +1,4 @@
+//! Fuzzy title search: typos match, exact and prefix matches rank first, a Label filter applies, and only titles are searched.
 use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;

@@ -1,3 +1,4 @@
+//! Tiers (ADR 0017): Label assignment, a Node's Tier from its Labels, the band below its container, and mismatch flags.
 use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;

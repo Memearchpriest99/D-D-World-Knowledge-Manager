@@ -1,3 +1,4 @@
+//! Node deletion: the count of touching Edges, the cascade to Edges and label assignments, and refusals for missing Nodes.
 use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;

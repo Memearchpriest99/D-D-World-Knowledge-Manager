@@ -1,6 +1,4 @@
-//! Mention Edges and Edge state (ticket 25). A mention creates a current, canon Edge. Flipping that
-//! Edge to past or rumor is kept when the Node's text is saved again, and a past or rumored Edge
-//! still counts as the one Edge for its mention.
+//! Mention Edges and Edge state: a mention makes a current canon Edge, and a flip survives the text being saved again.
 
 use tempfile::tempdir;
 use world_engine::{

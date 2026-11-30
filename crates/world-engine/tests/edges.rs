@@ -1,3 +1,4 @@
+//! Edges: create, rename, delete and list per Node, with direction, containment flag and validation, and the v3 upgrade.
 mod support;
 
 use std::path::{Path, PathBuf};

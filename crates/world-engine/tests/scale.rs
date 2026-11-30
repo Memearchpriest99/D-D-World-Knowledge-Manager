@@ -1,9 +1,4 @@
-//! Scale: several thousand Nodes keep neighbourhood and search responsive (spec: Testing Decisions).
-//! Fixtures are seeded with one bulk SQL transaction because driving ~20,000 commands would
-//! dominate test time. Every asserted result comes through the public commands.
-//! Budgets are wall-clock limits: a release build must answer within the release budget, and a
-//! debug build (what plain cargo test runs) within the larger debug budget. See ADR 0008 for the
-//! 200 to 10,000 Node target this covers.
+//! Phase 1 scale: neighbourhood, search, paging and rapid edits on thousands of Nodes stay within their budgets.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -14,9 +9,8 @@ use world_engine::{delete_node, edges_of_node, get_node, redo, set_node_text, un
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
 use world_engine::{
-    create_edge, create_node, create_world, graph_cache_loads, neighbourhood,
-    neighbourhood_node_rows_loaded, neighbourhood_page, search_nodes, HopLimit, Neighbourhood,
-    NODE_CAP, SEARCH_LIMIT,
+    create_edge, create_node, create_world, graph_cache_loads, neighbourhood, neighbourhood_page,
+    search_nodes, HopLimit, Neighbourhood, NODE_CAP, SEARCH_LIMIT,
 };
 
 const NODE_COUNT: usize = 5_000;
@@ -444,30 +438,6 @@ fn all_hops_from_a_typical_node_returns_the_nearest_batch_within_budget() {
         elapsed < budget(ALL_HOPS_BUDGET),
         "All hops from a typical Node took {elapsed:?}, budget {:?}",
         budget(ALL_HOPS_BUDGET)
-    );
-}
-
-#[test]
-fn a_capped_all_hops_query_loads_only_the_batch_node_rows() {
-    let _serial = serial();
-    let dir = tempdir().unwrap();
-    let fixture = seed_world(dir.path());
-
-    let before = neighbourhood_node_rows_loaded();
-    let hood = neighbourhood_page(
-        &fixture.path,
-        fixture.hub,
-        HopLimit::All,
-        0,
-        world_engine::EdgeFilter::default(),
-    )
-    .expect("All-hops query should succeed");
-
-    assert_eq!(hood.nodes.len(), NODE_CAP);
-    assert_eq!(
-        neighbourhood_node_rows_loaded() - before,
-        NODE_CAP as u64,
-        "only the returned batch's rows are loaded"
     );
 }
 

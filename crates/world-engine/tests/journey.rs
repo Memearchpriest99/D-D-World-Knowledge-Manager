@@ -1,7 +1,4 @@
-//! End-to-end journey through the same World Engine commands the UI calls (src-tauri is a thin
-//! pass-through): create a World, add Nodes, link them (Edge, Tab child, @mention), navigate the
-//! canvas (re-centre the neighbourhood, search-and-jump), then re-open the file.
-//! Desktop UI automation is covered by the manual checklist in docs/manual-smoke-checklist.txt.
+//! Phase 1 journey: build a small World, link it, navigate the neighbourhood and search, then reopen it.
 
 use tempfile::tempdir;
 use world_engine::{

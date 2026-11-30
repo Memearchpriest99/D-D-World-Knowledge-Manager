@@ -1,3 +1,4 @@
+//! Labels (ADR 0003): core and custom Labels, assignment to Nodes, filtering, and the version 3 upgrade.
 mod support;
 
 use std::path::{Path, PathBuf};

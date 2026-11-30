@@ -1,3 +1,4 @@
+//! World files: create, open, refuse damaged, foreign or newer files unchanged, migrate old ones, and keep the recent list.
 mod support;
 
 use std::fs;
@@ -26,7 +27,7 @@ fn write_meta_world(path: &Path, schema_version: &str) {
 }
 
 #[test]
-fn create_world_writes_a_sqlite_file_at_schema_version_two_with_its_name() {
+fn create_world_writes_a_sqlite_file_at_the_current_schema_with_its_name() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("campaign.world");
 

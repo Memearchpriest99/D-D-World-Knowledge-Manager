@@ -1,6 +1,4 @@
-//! Deep and wide trees: a 5,000-Node containment chain must not overflow the stack, and a 5,000-Node
-//! forest answers tree queries within budget. Fixtures are seeded with one bulk SQL transaction (as
-//! in tests/scale.rs); every asserted result comes through the public tree query.
+//! Tree scale: a 5,000-Node chain must not overflow the stack, and a 5,000-Node forest answers within budget.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};

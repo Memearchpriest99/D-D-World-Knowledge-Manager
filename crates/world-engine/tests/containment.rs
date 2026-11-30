@@ -1,8 +1,9 @@
+//! Containment Edges (ADR 0015, 0016): loops are refused, shortcuts allowed, and the flag can be set and cleared.
 use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 use world_engine::{
-    create_child_node, create_edge, create_node, create_world, edges_of_node, get_edge, open_world,
+    create_edge, create_node, create_world, edges_of_node, get_edge, open_world,
     set_edge_containment, EngineError,
 };
 
@@ -96,23 +97,6 @@ fn plain_links_may_point_both_ways_because_only_containment_is_acyclic() {
     create_edge(&path, king, hand, "secretly funds", false).unwrap();
 
     create_edge(&path, hand, king, "opposes", false).expect("a plain link may close a cycle");
-}
-
-#[test]
-fn a_tab_child_is_the_source_and_the_selected_node_is_the_container() {
-    let dir = tempdir().unwrap();
-    let path = new_world(dir.path());
-    let sapphire = create_node(&path, "The Sapphire Empire").unwrap().id;
-
-    let child = create_child_node(&path, sapphire, "Harasia", "located in", true).unwrap();
-
-    assert_eq!(
-        child.edge.source, child.node.id,
-        "the new child reads child to container"
-    );
-    assert_eq!(child.edge.target, sapphire);
-    assert_eq!(child.edge.predicate, "located in");
-    assert!(child.edge.containment);
 }
 
 #[test]

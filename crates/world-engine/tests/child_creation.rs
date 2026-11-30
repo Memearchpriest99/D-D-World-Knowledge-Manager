@@ -1,3 +1,4 @@
+//! Tab child creation (ADR 0018): the new child is the source, the selected Node the container, and refusals leave nothing behind.
 use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;

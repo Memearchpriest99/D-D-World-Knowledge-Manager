@@ -1,6 +1,4 @@
-//! The revision-keyed graph cache (ADR 0008, ticket 15). Every assertion goes through the
-//! public commands: neighbourhood queries and the writes that change the World. The load
-//! counter is a test hook, used only to check when the graph is rebuilt.
+//! The revision-keyed graph cache (ADR 0008): rebuilt once per revision, never served stale, bounded per process.
 
 use std::fs;
 use std::path::{Path, PathBuf};

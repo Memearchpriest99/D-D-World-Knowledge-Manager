@@ -1,3 +1,4 @@
+// Pins undo and redo keys, button labels, the autosave group key and the selection after a reload.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

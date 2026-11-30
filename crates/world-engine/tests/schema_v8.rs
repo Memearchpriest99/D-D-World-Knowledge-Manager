@@ -1,4 +1,4 @@
-//! Schema version 8 (ticket 26): the dismissed-proposal table, and the upgrades 7 to 8 and 6 to 7 to 8.
+//! Schema version 8 (ticket 26): the dismissed-proposal table, the upgrades into version 8, and a frozen fixture matching a new World.
 mod support;
 
 use std::path::Path;

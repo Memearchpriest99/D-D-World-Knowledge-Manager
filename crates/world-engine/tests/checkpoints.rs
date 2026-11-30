@@ -1,7 +1,4 @@
-//! Automatic Checkpoints (ADR 0019), tested through the engine seam with temp folders and a fake clock.
-//! Seams: checkpoint_on_open, close_world, the shared write path (ordinary commands), open_world
-//! (upgrade hook), list_checkpoints, restore_checkpoint. Every test takes the clock lock because the
-//! clock and the Checkpoint folder are process-wide.
+//! Automatic Checkpoints (ADR 0019): taken on open, on the 30-minute write rule, on close and before upgrades; kept to 20; restorable.
 
 mod support;
 
@@ -255,18 +252,6 @@ fn closing_a_changed_world_takes_a_checkpoint_then_closing_it_again_does_not() {
     assert!(taken(&close_world(&w.path)));
     assert_eq!(close_world(&w.path), CheckpointOutcome::NotNeeded);
     assert_eq!(list_checkpoints(&w.path).unwrap().len(), 1);
-}
-
-#[test]
-fn closing_clears_the_undo_history_as_before() {
-    let _guard = setup();
-    let w = new_world();
-    create_node(&w.path, "Harasia").unwrap();
-    assert!(history_labels(&w.path).unwrap().undo_label.is_some());
-
-    close_world(&w.path);
-
-    assert!(history_labels(&w.path).unwrap().undo_label.is_none());
 }
 
 #[test]

@@ -1,7 +1,4 @@
-//! The filter on queries (ticket 25): past and rumored Edges are hidden unless the filter asks for
-//! them. A Node reached only through a hidden Edge is not returned, and hop counts follow the filter.
-//! Tier, mismatch and unplaced results use the same filtered containment set. The containment loop
-//! check reads every containment Edge, whatever the filter.
+//! The past and rumor filter applies to every query: neighbourhood, tree, Tiers, unplaced and the loop check.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

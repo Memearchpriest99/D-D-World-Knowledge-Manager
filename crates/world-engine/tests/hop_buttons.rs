@@ -1,3 +1,4 @@
+//! Custom hop buttons: numbers 1 to 20, saved in the World file, listed in order, and removable.
 use std::path::PathBuf;
 
 use tempfile::tempdir;

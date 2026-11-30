@@ -1,6 +1,4 @@
-//! Edge Time State and Certainty (ADR 0004): set through the engine's public commands. Each command
-//! is one undoable step, a list is one step, an unknown id changes nothing, and setting the state an
-//! Edge already has is not a step.
+//! Edge Time State and Certainty (ADR 0004): independent fields, one undo step per command, unknown ids change nothing.
 
 use std::path::PathBuf;
 

@@ -1,3 +1,4 @@
+// Pins how a write moves the World revision and how late revision reports are ignored.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { revisionAfterWrite } from "../../src/revision.ts";

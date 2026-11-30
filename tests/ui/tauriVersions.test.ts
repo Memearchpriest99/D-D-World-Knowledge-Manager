@@ -1,3 +1,4 @@
+// Pins the Tauri version checker: minor-line comparison, missing packages and duplicate crates.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

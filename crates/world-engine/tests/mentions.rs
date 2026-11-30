@@ -1,3 +1,4 @@
+//! Mentions (ADR 0005): an @ mention creates, keeps and removes its default Edge, and follows renames and deletes.
 mod support;
 
 use std::path::{Path, PathBuf};

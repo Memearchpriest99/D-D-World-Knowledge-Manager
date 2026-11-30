@@ -1,3 +1,4 @@
+//! Tree query: containers above their contents, levels from a focus, first-container placement, unplaced Nodes and the loop guard.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
