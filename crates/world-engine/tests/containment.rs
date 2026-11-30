@@ -157,3 +157,28 @@ fn setting_a_missing_edge_says_so() {
         EngineError::EdgeNotFound(42)
     ));
 }
+
+#[test]
+fn a_refused_containment_edge_says_why_in_words_and_names_both_nodes() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let alder = create_node(&path, "Alder").unwrap().id;
+    let birch = create_node(&path, "Birch").unwrap().id;
+    create_edge(&path, alder, birch, "located in", true).unwrap();
+
+    let err = create_edge(&path, birch, alder, "located in", true).unwrap_err();
+
+    let text = err.to_string();
+    assert!(
+        text.contains("\"Birch\"") && text.contains("\"Alder\""),
+        "the refusal names both Nodes: {text}"
+    );
+    assert!(
+        text.contains("close a loop"),
+        "the refusal says why: {text}"
+    );
+    assert!(
+        text.contains("Nothing was saved"),
+        "the refusal says nothing changed: {text}"
+    );
+}

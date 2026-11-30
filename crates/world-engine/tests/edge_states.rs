@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_edge, create_node, create_world, get_edge, history_labels, redo, set_edge_certainty,
-    set_edge_time_state, set_edges_certainty, set_edges_time_state, undo, world_revision,
-    Certainty, EngineError, TimeState,
+    create_edge, create_node, create_world, edges_of_node, get_edge, history_labels, redo,
+    set_edge_certainty, set_edge_time_state, set_edges_certainty, set_edges_time_state, undo,
+    world_revision, Certainty, EngineError, TimeState,
 };
 
 struct World {
@@ -195,4 +195,26 @@ fn an_empty_list_is_a_no_op() {
         .unwrap()
         .is_empty());
     assert_eq!(world_revision(&w.path).unwrap(), before);
+}
+
+#[test]
+fn a_nodes_edge_list_shows_past_and_rumored_edges_whatever_the_canvas_filter() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("campaign.world");
+    create_world(&path, "Eldermarch").unwrap();
+    let king = create_node(&path, "King Aldric").unwrap().id;
+    let hand = create_node(&path, "The Red Hand").unwrap().id;
+    let funds = create_edge(&path, king, hand, "funds", false).unwrap().id;
+    set_edge_time_state(&path, funds, TimeState::Past).unwrap();
+    set_edge_certainty(&path, funds, Certainty::Rumor).unwrap();
+
+    let listed = edges_of_node(&path, king).unwrap();
+
+    assert_eq!(
+        listed.len(),
+        1,
+        "the Node's Edge list is not filtered by the canvas"
+    );
+    assert_eq!(listed[0].edge.time_state, TimeState::Past);
+    assert_eq!(listed[0].edge.certainty, Certainty::Rumor);
 }
