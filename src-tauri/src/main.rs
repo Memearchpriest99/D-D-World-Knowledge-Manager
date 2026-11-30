@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
@@ -373,8 +374,21 @@ fn to_message<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
+/// Environment variable that replaces the app-data folder (Worlds, the recent list and Checkpoints).
+/// The end-to-end harness sets it so tests never touch a person's real data.
+const DATA_DIR_ENV: &str = "DM_WORLD_DATA_DIR";
+
+/// The override when one is set and not empty, else the app-data folder.
+fn resolve_data_dir(override_dir: Option<OsString>, app_data: PathBuf) -> PathBuf {
+    match override_dir {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => app_data,
+    }
+}
+
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path().app_data_dir().map_err(to_message)
+    let app_data = app.path().app_data_dir().map_err(to_message)?;
+    Ok(resolve_data_dir(std::env::var_os(DATA_DIR_ENV), app_data))
 }
 
 fn recent_list_file(app: &AppHandle) -> Result<PathBuf, String> {
@@ -1032,7 +1046,7 @@ fn main() {
             }
         })
         .setup(|app| {
-            world_engine::set_checkpoint_dir(&app.path().app_data_dir()?.join("checkpoints"));
+            world_engine::set_checkpoint_dir(&data_dir(app.handle())?.join("checkpoints"));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1087,4 +1101,30 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_dir_is_the_app_data_folder_without_an_override() {
+        let app = PathBuf::from("C:/app-data");
+        assert_eq!(resolve_data_dir(None, app.clone()), app);
+    }
+
+    #[test]
+    fn data_dir_override_replaces_the_app_data_folder() {
+        let app = PathBuf::from("C:/app-data");
+        assert_eq!(
+            resolve_data_dir(Some(OsString::from("D:/e2e/run-1")), app),
+            PathBuf::from("D:/e2e/run-1")
+        );
+    }
+
+    #[test]
+    fn an_empty_override_is_ignored() {
+        let app = PathBuf::from("C:/app-data");
+        assert_eq!(resolve_data_dir(Some(OsString::new()), app.clone()), app);
+    }
 }
