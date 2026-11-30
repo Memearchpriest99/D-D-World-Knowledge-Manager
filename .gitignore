@@ -1,5 +1,6 @@
 # Markdown and agent/rule files stay local
 *.md
+!README.md
 CLAUDE.md
 AGENTS.md
 .claude/

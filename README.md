@@ -1,0 +1,90 @@
+# DM World Knowledge Graph
+
+A free, local-first worldbuilding and session-logging tool for Dungeon Masters. Instead of a sprawling wiki, your world is a **knowledge graph**: small, structured cards connected by named relationships, shown as a clutter-free mind map. Everything runs on your own machine, including the optional AI assistant, which uses a small local model on your GPU. No accounts, no subscriptions, no API keys.
+
+> **Status:** design phase. The architecture is settled; implementation has not started.
+
+## Why
+
+Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, nowhere to begin. This app keeps lore as short, atomic facts and relationships, helps you start with guided AI-assisted onboarding, and keeps the data clean enough that an assistant can answer questions about your world without inventing things.
+
+## How a world is modelled
+
+**Nodes** are index cards, not documents. Each has:
+
+- a title and one or more **Labels** (Town, Faction, Person, Artifact, Session Log, or any label you create). Labels are free tags with no rules attached, so a Town can become a City at any time.
+- a **one-line hook** (max 200 characters, a hard limit), used on hover-cards and as the search anchor
+- **3–5 trait bullets** (a soft guideline)
+- **DM secrets**, a separate section kept apart from the rest of the card
+
+**Edges** are directed, named relationships: `King Aldric --[secretly funds]--> The Red Hand`. Each edge has two independent properties:
+
+| Property | Values | Meaning |
+|---|---|---|
+| Time state | current, past | true now, or true once ("was married to") |
+| Certainty | canon, rumor | established lore, or unconfirmed |
+
+Typing `@Name` in any text field is the quickest way to create an edge: it links the two nodes with the default predicate **"is mentioned"**, which you can rename later to something meaningful. Mentions follow the node's internal ID, so renaming a node updates every mention.
+
+Containment edges ("located in", "part of") define the hierarchy used when you zoom out.
+
+## The experience
+
+**Onboarding.** A new world never starts empty. Pick one of three AI-guided modes: **Top-Down** (cosmology, magic, continents, kingdoms), **Bottom-Up** (a starting town, its economy, families, key NPCs), or **Conversational** (brain-dump and answer follow-ups). They share one engine and differ in their prompts and stages. Whatever the AI proposes appears as a proposal you can accept, edit by hand, or send back with a note ("make this a Faction") to redo just that item. Nothing enters your graph until you accept it.
+
+**Canvas.** Clicking a node shows it with its 1–2 hop neighbours and fades the rest. Zooming out collapses children into their parent hub. Current edges look normal; past and rumored edges each have their own ghosted style so they are easy to tell apart, and filters let you show or hide them. The interface is keyboard-first: `Tab` spawns a connected child node, and `@` autocompletes existing nodes (showing labels and hook, since titles may repeat) or creates a stub on the fly. Stubs are listed so you can fill them in later.
+
+**Session logs.** After a session, write short bullets with `@mentions`. The app turns them into one-click proposals: flip an edge to past, add a new edge, or convert the session into a permanent historical event. Mentions alone produce candidates; if the local model is available it also proposes predicates and flips. Nothing changes canon without your click.
+
+**Safety.** A full snapshot of the world file is saved to `backups/` at each session log save (the last 10 are kept), plus a manual "snapshot now". Undo and redo cover all graph edits within a session. Deleting a node asks for confirmation and tells you how many edges go with it.
+
+## Local AI
+
+- **Local only.** All generation and embedding happens on your GPU. Nothing is sent to a remote service.
+- **GPU required for AI features.** The rest of the app (graph, cards, canvas, session logging) works on any machine.
+- **VRAM-tiered models.** At startup the app measures free VRAM and picks a model from a fixed list. The total GPU footprint (generation model, embedding model and context cache) never exceeds **4 GB**, so it can sit alongside other software. With roughly under 1.5 GB free, AI features are unavailable.
+- **Installed for you.** The installer detects your GPU and fetches the matching model from this project's own release assets, then everything works offline. You never have to find or install a model yourself.
+- **Apache-2.0 / MIT models only.** The project is Apache-2.0, and only equally permissive models are shipped.
+- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that conversation (off by default, clearly marked when on).
+
+### Candidate models
+
+The final list is chosen at implementation time from benchmarks, and lives in a data file so it can be updated without a new release. Current candidates, with sizes taken from community uploads and not yet verified by us:
+
+| Tier | Free VRAM | Candidate | Weights (Q4, approx.) |
+|---|---|---|---|
+| Small | ~1.5 GB+ | Qwen3.5-0.8B or 2B | about 0.6–1.5 GB |
+| Medium | ~3 GB+ | Qwen3.5-2B | about 1.5 GB |
+| Large | 4 GB | Qwen3.5-4B, short context | about 2.8–3.0 GB |
+| Embeddings (all tiers) | | Qwen3-Embedding-0.6B | about 0.4 GB (Q5_K_M) |
+
+All of these are Apache-2.0. **Gemma 4** (also Apache-2.0) was considered, but its E4B model is about 5 GB at 4-bit and E2B is about 3.2 GB of weights alone, so neither fits the 4 GB total budget with an embedding model and context. This can be revisited as new releases arrive.
+
+## Architecture
+
+| Concern | Choice |
+|---|---|
+| Desktop shell | Tauri (Rust core, TypeScript UI) |
+| Storage | One SQLite file per world (`.world`) holding the graph, full-text index (FTS5) and vectors (`sqlite-vec`). Move, back up or share a world by copying one file |
+| Graph engine | One in-memory graph loaded from SQLite and kept in sync; used by both the canvas and retrieval |
+| Canvas | Cytoscape.js |
+| Local inference | Bundled llama.cpp with a Vulkan backend (NVIDIA, AMD, Intel) |
+| Retrieval | Vector search finds entry nodes, the in-memory graph expands 2 hops along current edges, and the result is formatted as compact `[subject] -> [predicate] -> [object]` triples plus hooks |
+
+Worlds live in the OS app-data directory by default, and any `.world` file can be opened from anywhere. Reference images are stored as paths or URLs, never inside the file.
+
+## Scope
+
+**Not in v1:** map drawing or battlemaps, monster stat blocks and combat trackers, random name generators.
+
+**Later (v1.5+):** custom calendars with in-universe dates; edge version history. For v1, use free-text era labels such as "Age of Ash".
+
+## Roadmap
+
+1. **Core data and canvas.** SQLite schema, open/save, index cards, `Tab` creation, `@mentions`, the 2-hop ego-graph.
+2. **Time and sessions.** Time state and certainty filtering, rule-based session log proposals, backups, undo.
+3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, and the lore assistant.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
