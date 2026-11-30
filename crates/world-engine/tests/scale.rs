@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
 use world_engine::{
-    create_world, graph_cache_loads, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, search_nodes,
-    HopLimit, Neighbourhood, NODE_CAP, SEARCH_LIMIT,
+    create_edge, create_node, create_world, graph_cache_loads, neighbourhood, neighbourhood_node_rows_loaded,
+    neighbourhood_page, search_nodes, HopLimit, Neighbourhood, NODE_CAP, SEARCH_LIMIT,
 };
 
 const NODE_COUNT: usize = 5_000;
@@ -36,6 +36,9 @@ const NEIGHBOURHOOD_BUDGET: (u64, u64) = (100, 500);
 const ALL_HOPS_BUDGET: (u64, u64) = (100, 500);
 /// Search runs on each keystroke, so it gets a tighter release budget.
 const SEARCH_BUDGET: (u64, u64) = (50, 250);
+/// The first All-hops query after a write rebuilds the cached graph before it answers, so it gets
+/// a larger budget than a warm query. Each batch of a show-more walk is a warm query (100 ms, 500 ms).
+const CACHE_REBUILD_BUDGET: (u64, u64) = (250, 1000);
 
 fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
     Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
@@ -318,4 +321,79 @@ fn a_capped_all_hops_query_loads_only_the_batch_node_rows() {
 
     assert_eq!(hood.nodes.len(), NODE_CAP);
     assert_eq!(neighbourhood_node_rows_loaded() - before, NODE_CAP as u64, "only the returned batch's rows are loaded");
+}
+
+#[test]
+fn all_hops_show_more_walks_every_batch_once_and_covers_the_whole_component_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+    let focus = fixture.hub;
+    let expected = reference_reach(&fixture.edges, focus, u32::MAX);
+    let everything: BTreeSet<(i64, u32)> = expected.iter().map(|(&id, &d)| (id, d)).collect();
+
+    let mut seen = BTreeSet::new();
+    let mut offset = 0;
+    let mut batches = 0;
+    let mut worst = Duration::ZERO;
+    loop {
+        let start = Instant::now();
+        let page = neighbourhood_page(&fixture.path, focus, HopLimit::All, offset).expect("show-more batch should succeed");
+        let elapsed = start.elapsed();
+        worst = worst.max(elapsed);
+        batches += 1;
+
+        assert_eq!(page.total, expected.len(), "every batch reports the same total");
+        assert_eq!(page.offset, offset, "the batch starts where the last one ended");
+        assert!(page.nodes.len() <= NODE_CAP, "a batch is capped");
+        for node in &page.nodes {
+            assert!(seen.insert((node.node.id, node.hops)), "Node {} appears in two batches", node.node.id);
+        }
+        assert!(
+            elapsed < budget(ALL_HOPS_BUDGET),
+            "show-more batch at offset {offset} took {elapsed:?}, budget {:?}",
+            budget(ALL_HOPS_BUDGET)
+        );
+        offset += page.returned;
+        if !page.truncated {
+            break;
+        }
+    }
+
+    assert_eq!(seen, everything, "the batches together are the whole component, no Node missing");
+    assert_eq!(batches, expected.len().div_ceil(NODE_CAP), "one batch per NODE_CAP Nodes");
+    eprintln!("All hops show-more from the hub: {batches} batches for {} Nodes, slowest batch {worst:?}", expected.len());
+}
+
+#[test]
+fn the_first_all_hops_query_after_each_write_rebuilds_the_graph_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+    let base_total = reference_reach(&fixture.edges, fixture.hub, u32::MAX).len();
+    neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("warm-up query should succeed");
+
+    let mut times = Vec::with_capacity(3);
+    for round in 0..3 {
+        let loads_before = graph_cache_loads(&fixture.path);
+        let newcomer = create_node(&fixture.path, &format!("Newcomer {round}")).unwrap().id;
+        create_edge(&fixture.path, fixture.hub, newcomer, "joins", false).unwrap();
+
+        let start = Instant::now();
+        let page = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("first query after a write should succeed");
+        times.push(start.elapsed());
+
+        assert_eq!(graph_cache_loads(&fixture.path), loads_before + 1, "the write forces exactly one rebuild");
+        assert_eq!(page.total, base_total + round + 1, "the first query after a write sees the new Node and Edge");
+        let around = neighbourhood(&fixture.path, newcomer, 1).expect("newcomer's neighbourhood should succeed");
+        assert!(around.nodes.iter().any(|n| n.node.id == fixture.hub), "the newcomer is linked to the hub the rebuilt graph shows");
+    }
+    times.sort();
+    let median = times[1];
+    eprintln!("first All-hops query after a write (rebuild, median of 3): {median:?}");
+    assert!(
+        median < budget(CACHE_REBUILD_BUDGET),
+        "first query after a write took {median:?}, budget {:?}",
+        budget(CACHE_REBUILD_BUDGET)
+    );
 }

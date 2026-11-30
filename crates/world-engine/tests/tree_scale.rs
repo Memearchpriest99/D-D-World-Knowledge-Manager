@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
-use world_engine::{create_world, tree_view, HopLimit, NODE_CAP};
+use world_engine::{create_edge, create_node, create_world, graph_cache_loads, tree_view, HopLimit, NODE_CAP};
 
 const NODE_COUNT: usize = 5_000;
 const EDGE_COUNT: usize = 15_000;
@@ -24,6 +24,8 @@ fn serial() -> MutexGuard<'static, ()> {
 
 /// Tree queries get the same budget as neighbourhood queries: 100 ms release, 500 ms debug.
 const TREE_BUDGET: (u64, u64) = (100, 500);
+/// The first tree query after a write rebuilds the cached graph first: a larger budget than a warm query.
+const TREE_REBUILD_BUDGET: (u64, u64) = (250, 1000);
 
 fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
     Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
@@ -233,4 +235,90 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
     assert_eq!(total, subtree.len(), "All levels from a root is its whole tree");
     assert_eq!(got.iter().copied().collect::<BTreeSet<i64>>(), subtree);
     assert!(elapsed < budget(TREE_BUDGET), "a whole tree took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
+}
+
+#[test]
+fn a_five_thousand_node_forest_walked_with_show_more_shows_every_node_once_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_forest(dir.path());
+    let all_ids: BTreeSet<i64> = fixture.ids.iter().copied().collect();
+    let edge_count = fixture.parent.len() + fixture.links.len();
+    assert_eq!(edge_count, EDGE_COUNT, "the fixture has 15,000 Edges");
+
+    // All levels from the top of the forest, with other links: the largest response the UI asks for.
+    let mut shown = Vec::new();
+    let mut edges = BTreeSet::new();
+    let mut offset = 0;
+    let mut batches = 0;
+    let mut worst = Duration::ZERO;
+    loop {
+        let start = Instant::now();
+        let page = tree_view(&fixture.path, None, HopLimit::All, offset, true).expect("forest batch should succeed");
+        let elapsed = start.elapsed();
+        worst = worst.max(elapsed);
+        batches += 1;
+
+        assert_eq!(page.total, NODE_COUNT, "every Node is in the forest");
+        shown.extend(page.nodes.iter().map(|n| n.node.id));
+        for edge in &page.edges {
+            assert!(edges.insert(edge.id), "Edge {} is returned in two batches", edge.id);
+        }
+        assert!(
+            elapsed < budget(TREE_BUDGET),
+            "forest batch at offset {offset} took {elapsed:?}, budget {:?}",
+            budget(TREE_BUDGET)
+        );
+        offset += page.returned;
+        if !page.truncated {
+            break;
+        }
+    }
+
+    assert_eq!(shown.len(), NODE_COUNT, "every Node shown exactly once");
+    assert_eq!(shown.iter().copied().collect::<BTreeSet<i64>>(), all_ids);
+    assert_eq!(edges.len(), EDGE_COUNT, "every containment Edge and every other link is returned once");
+    assert_eq!(batches, NODE_COUNT.div_ceil(NODE_CAP), "one batch per NODE_CAP Nodes");
+    eprintln!("forest All levels with other links: {batches} batches, slowest {worst:?}");
+}
+
+#[test]
+fn a_focused_tree_with_other_links_answers_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_forest(dir.path());
+    let root = fixture.ids[0];
+
+    let (view, elapsed) = median_time(|| tree_view(&fixture.path, Some(root), HopLimit::All, 0, true).expect("focused tree should succeed"));
+
+    assert_eq!(view.focus_id, Some(root));
+    assert!(view.total >= 1 && view.total <= NODE_CAP);
+    eprintln!("focused tree (All levels, other links): {} Nodes, {} Edges in {elapsed:?}", view.nodes.len(), view.edges.len());
+    assert!(elapsed < budget(TREE_BUDGET), "focused tree with links took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
+}
+
+#[test]
+fn the_first_tree_query_after_each_write_rebuilds_the_graph_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_forest(dir.path());
+    let _ = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false).expect("warm-up should succeed");
+
+    let mut times = Vec::with_capacity(3);
+    for round in 0..3 {
+        let loads_before = graph_cache_loads(&fixture.path);
+        let newcomer = create_node(&fixture.path, &format!("Latecomer {round}")).unwrap().id;
+        create_edge(&fixture.path, fixture.ids[0], newcomer, "located in", true).unwrap();
+
+        let start = Instant::now();
+        let view = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false).expect("first tree query after a write should succeed");
+        times.push(start.elapsed());
+
+        assert_eq!(graph_cache_loads(&fixture.path), loads_before + 1, "the write forces exactly one rebuild");
+        assert!(view.nodes.iter().any(|n| n.node.id == newcomer), "the new child shows in the top two levels");
+    }
+    times.sort();
+    let median = times[1];
+    eprintln!("first tree query after a write (rebuild, median of 3): {median:?}");
+    assert!(median < budget(TREE_REBUILD_BUDGET), "first tree query after a write took {median:?}, budget {:?}", budget(TREE_REBUILD_BUDGET));
 }
