@@ -13,7 +13,7 @@ Any entity in a World, shown as an index card. Has a title, one or more Labels, 
 _Avoid_: Entity, page, note, article
 
 **Label**:
-A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create their own. Only `Session Log` is treated specially.
+A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create their own. Built-in Labels such as `Session Log` are recognised by name (ADR 0003).
 _Avoid_: Class, type, category
 
 **Edge**:
