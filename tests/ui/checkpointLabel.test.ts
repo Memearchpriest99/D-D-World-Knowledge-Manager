@@ -1,3 +1,4 @@
+// Pins the wording of Checkpoint times, change counts and restore messages.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

@@ -1,3 +1,4 @@
+//! Undo and redo through the shared write path (ADR 0020): grouping, the 500-step limit, and history cleared on close.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -15,7 +16,9 @@ static NOW: AtomicU64 = AtomicU64::new(0);
 /// The grouping tests share the clock, so they run one at a time.
 static CLOCK_TESTS: Mutex<()> = Mutex::new(());
 fn clock_test() -> MutexGuard<'static, ()> {
-    CLOCK_TESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    CLOCK_TESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 fn fake_now() -> u64 {
     NOW.load(Ordering::SeqCst)
@@ -39,16 +42,32 @@ fn world() -> World {
     let label = create_label(&path, "Ruin").unwrap().id;
     create_edge(&path, a, b, "located in", false).unwrap();
     set_node_labels(&path, a, &[label]).unwrap();
-    World { _dir: dir, path, a, b, label }
+    World {
+        _dir: dir,
+        path,
+        a,
+        b,
+        label,
+    }
 }
 
-const DATA_TABLES: [&str; 6] = ["nodes", "labels", "node_labels", "edges", "tiers", "tier_labels"];
+const DATA_TABLES: [&str; 6] = [
+    "nodes",
+    "labels",
+    "node_labels",
+    "edges",
+    "tiers",
+    "tier_labels",
+];
 
 /// Every row of every data table, as text. Also checks the full-text index against the Nodes.
 fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
     let conn = Connection::open(path).unwrap();
-    conn.execute("INSERT INTO node_fts (node_fts, rank) VALUES ('integrity-check', 1)", [])
-        .expect("the full-text index matches the Nodes table");
+    conn.execute(
+        "INSERT INTO node_fts (node_fts, rank) VALUES ('integrity-check', 1)",
+        [],
+    )
+    .expect("the full-text index matches the Nodes table");
     DATA_TABLES
         .iter()
         .map(|table| {
@@ -56,8 +75,9 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
             let columns = stmt.column_count();
             let mut rows: Vec<String> = stmt
                 .query_map([], |row| {
-                    let cells: Vec<String> =
-                        (0..columns).map(|i| format!("{:?}", row.get::<_, Value>(i).unwrap())).collect();
+                    let cells: Vec<String> = (0..columns)
+                        .map(|i| format!("{:?}", row.get::<_, Value>(i).unwrap()))
+                        .collect();
                     Ok(cells.join("|"))
                 })
                 .unwrap()
@@ -80,7 +100,10 @@ fn undoing_a_new_node_removes_it_and_redo_brings_it_back() {
     assert_eq!(labels.redo_label, None);
 
     let after_undo = undo(&w.path).unwrap();
-    assert!(matches!(get_node(&w.path, created.id), Err(EngineError::NodeNotFound(_))));
+    assert!(matches!(
+        get_node(&w.path, created.id),
+        Err(EngineError::NodeNotFound(_))
+    ));
     assert_eq!(snapshot(&w.path), before);
     assert_eq!(after_undo.redo_label.as_deref(), Some("Create Node Mordin"));
 
@@ -94,12 +117,25 @@ fn deleting_a_node_and_undoing_restores_its_edges_labels_and_search_entry() {
     let before = snapshot(&w.path);
 
     delete_node(&w.path, w.a).unwrap();
-    assert!(edges_of_node(&w.path, w.b).unwrap().is_empty(), "the Edge went with the Node");
+    assert!(
+        edges_of_node(&w.path, w.b).unwrap().is_empty(),
+        "the Edge went with the Node"
+    );
 
     undo(&w.path).unwrap();
-    assert_eq!(snapshot(&w.path), before, "the cascaded Edge and Label assignment are back");
+    assert_eq!(
+        snapshot(&w.path),
+        before,
+        "the cascaded Edge and Label assignment are back"
+    );
     assert_eq!(edges_of_node(&w.path, w.b).unwrap().len(), 1);
-    assert_eq!(search_nodes(&w.path, "Harasia", None).unwrap().first().map(|h| h.id), Some(w.a));
+    assert_eq!(
+        search_nodes(&w.path, "Harasia", None)
+            .unwrap()
+            .first()
+            .map(|h| h.id),
+        Some(w.a)
+    );
 }
 
 #[test]
@@ -109,10 +145,17 @@ fn a_multi_row_command_is_one_undo_step() {
     let before = snapshot(&w.path);
 
     set_node_labels(&w.path, w.b, &[w.label, second]).unwrap();
-    assert_eq!(history_labels(&w.path).unwrap().undo_label.as_deref(), Some("Change Labels on The Sapphire Empire"));
+    assert_eq!(
+        history_labels(&w.path).unwrap().undo_label.as_deref(),
+        Some("Change Labels on The Sapphire Empire")
+    );
 
     undo(&w.path).unwrap();
-    assert_eq!(snapshot(&w.path), before, "one undo takes back both Label assignments");
+    assert_eq!(
+        snapshot(&w.path),
+        before,
+        "one undo takes back both Label assignments"
+    );
 }
 
 #[test]
@@ -131,7 +174,11 @@ fn rapid_edits_to_one_field_with_the_same_group_key_are_one_step() {
 
     assert_eq!(get_node(&w.path, w.a).unwrap().hook, "Hearth");
     undo(&w.path).unwrap();
-    assert_eq!(snapshot(&w.path), before, "the first before-state comes back in one undo");
+    assert_eq!(
+        snapshot(&w.path),
+        before,
+        "the first before-state comes back in one undo"
+    );
 }
 
 #[test]
@@ -147,9 +194,17 @@ fn a_pause_or_a_different_key_starts_a_new_step() {
     set_node_text(&w.path, w.a, TextField::Secrets, "three", Some("secrets")).unwrap();
 
     undo(&w.path).unwrap();
-    assert_eq!(get_node(&w.path, w.a).unwrap().hook, "two", "only the secrets edit was undone");
+    assert_eq!(
+        get_node(&w.path, w.a).unwrap().hook,
+        "two",
+        "only the secrets edit was undone"
+    );
     undo(&w.path).unwrap();
-    assert_eq!(get_node(&w.path, w.a).unwrap().hook, "one", "the pause split the hook edits");
+    assert_eq!(
+        get_node(&w.path, w.a).unwrap().hook,
+        "one",
+        "the pause split the hook edits"
+    );
 }
 
 #[test]
@@ -157,7 +212,10 @@ fn a_new_edit_after_undo_discards_the_redo_steps() {
     let w = world();
     create_node(&w.path, "Fenwick").unwrap();
     undo(&w.path).unwrap();
-    assert_eq!(history_labels(&w.path).unwrap().redo_label.as_deref(), Some("Create Node Fenwick"));
+    assert_eq!(
+        history_labels(&w.path).unwrap().redo_label.as_deref(),
+        Some("Create Node Fenwick")
+    );
 
     create_node(&w.path, "Gilda").unwrap();
     assert_eq!(history_labels(&w.path).unwrap().redo_label, None);
@@ -178,7 +236,11 @@ fn undo_and_redo_bump_the_revision_and_are_not_recorded_as_steps() {
     redo(&w.path).unwrap();
     assert_eq!(world_revision(&w.path).unwrap(), r1 + 2);
     let labels = history_labels(&w.path).unwrap();
-    assert_eq!(labels.undo_label.as_deref(), Some("Create Node Ilsa"), "redo is not itself an undoable step");
+    assert_eq!(
+        labels.undo_label.as_deref(),
+        Some("Create Node Ilsa"),
+        "redo is not itself an undoable step"
+    );
     assert_eq!(labels.redo_label, None);
 }
 
@@ -192,7 +254,11 @@ fn closing_the_world_clears_its_history() {
     assert_eq!((labels.undo_label, labels.redo_label), (None, None));
     let before = world_revision(&w.path).unwrap();
     undo(&w.path).unwrap();
-    assert_eq!(world_revision(&w.path).unwrap(), before, "nothing to undo after close");
+    assert_eq!(
+        world_revision(&w.path).unwrap(),
+        before,
+        "nothing to undo after close"
+    );
 }
 
 #[test]
@@ -204,7 +270,11 @@ fn the_history_keeps_at_most_five_hundred_steps() {
     for _ in 0..500 {
         undo(&w.path).unwrap();
     }
-    assert_eq!(list_nodes(&w.path).unwrap().len(), 7, "the oldest five creations can no longer be undone");
+    assert_eq!(
+        list_nodes(&w.path).unwrap().len(),
+        7,
+        "the oldest five creations can no longer be undone"
+    );
     assert_eq!(history_labels(&w.path).unwrap().undo_label, None);
 }
 
@@ -223,6 +293,10 @@ fn hop_buttons_are_view_preferences_and_are_not_undone() {
     add_hop_button(&w.path, 3).unwrap();
 
     undo(&w.path).unwrap();
-    assert_eq!(list_hop_buttons(&w.path).unwrap(), vec![3], "undo takes back the Node, not the hop button");
+    assert_eq!(
+        list_hop_buttons(&w.path).unwrap(),
+        vec![3],
+        "undo takes back the Node, not the hop button"
+    );
     assert_eq!(list_nodes(&w.path).unwrap().len(), 2);
 }

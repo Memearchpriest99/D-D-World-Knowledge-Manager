@@ -1,3 +1,4 @@
+// Pins the design tokens: required values, contrast on every band and both colour schemes, and focus styles.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

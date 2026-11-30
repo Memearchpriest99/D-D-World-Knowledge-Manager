@@ -1,0 +1,121 @@
+// Pins the mechanical UI rules: no colour literals outside tokens.css, writes via mutate(), and the tracked Markdown allow-list.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const srcDir = join(root, "src");
+
+function filesUnder(dir: string, extensions: string[]): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return filesUnder(path, extensions);
+    return extensions.some((ext) => name.endsWith(ext)) ? [path] : [];
+  });
+}
+
+const rel = (path: string) => relative(root, path).split(sep).join("/");
+const lineOf = (text: string, index: number) => text.slice(0, index).split("\n").length;
+
+/** Colour literals in one file: hex colours, rgb(), rgba(), hsl() and hsla(). */
+function colourViolations(file: string, text: string): string[] {
+  const colour = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(/gi;
+  return [...text.matchAll(colour)].map(
+    (m) => `${file}:${lineOf(text, m.index ?? 0)}: colour literal ${m[0]}`,
+  );
+}
+
+/** Calls to invoke() in one file that name a writing command, or do not name a literal command. */
+function invokeViolations(file: string, text: string, writes: Set<string>): string[] {
+  // `invoke` followed by an optional generic and an opening parenthesis.
+  const call = /\binvoke\b\s*(?:<[^()]*>)?\s*\(\s*/g;
+  const violations: string[] = [];
+  for (const m of text.matchAll(call)) {
+    const where = `${file}:${lineOf(text, m.index ?? 0)}`;
+    const literal = /^(["'`])(\w+)\1/.exec(text.slice((m.index ?? 0) + m[0].length));
+    if (!literal) {
+      violations.push(`${where}: invoke( does not name its command with a string literal, so the write check cannot read it`);
+    } else if (writes.has(literal[2])) {
+      violations.push(`${where}: invoke("${literal[2]}") writes World data; send it through mutate() in src/WorldRevision.tsx`);
+    }
+  }
+  return violations;
+}
+
+// The writing commands: every Writes row of the undo harness table, plus Tauri-only wrappers that write.
+// Both are read from the Rust sources, so a new writing command is covered without editing this file.
+function writingCommands(): Set<string> {
+  const revision = readFileSync(join(root, "crates/world-engine/tests/revision.rs"), "utf8");
+  const scan = readFileSync(join(root, "crates/world-engine/tests/scan.rs"), "utf8");
+  const writes = new Set([...revision.matchAll(/name:\s*"(\w+)",\s*kind:\s*Writes\b/g)].map((m) => m[1]));
+  const tauriOnly = /TAURI_ONLY_WRITES:\s*\[&str;\s*\d+\]\s*=\s*\[([^\]]*)\]/.exec(scan);
+  assert.ok(tauriOnly, "TAURI_ONLY_WRITES should be readable in tests/scan.rs");
+  for (const m of tauriOnly[1].matchAll(/"(\w+)"/g)) writes.add(m[1]);
+  assert.ok(writes.size >= 20, `only ${writes.size} writing commands were found; the parse has drifted`);
+  return writes;
+}
+
+/** Markdown files tracked by git that are not on the allow-list. */
+function unlistedMarkdown(tracked: string[]): string[] {
+  const allowed = [/^README\.md$/, /^CLAUDE\.md$/, /^GLOSSARY\.md$/, /^CODING_STANDARDS\.md$/, /^docs\/.+\.md$/];
+  return tracked.filter((path) => path.endsWith(".md") && !allowed.some((pattern) => pattern.test(path)));
+}
+
+test("no colour literals in src outside src/tokens.css, and styles use var(--token)", () => {
+  const violations = filesUnder(srcDir, [".ts", ".tsx", ".css"])
+    .filter((file) => rel(file) !== "src/tokens.css")
+    .flatMap((file) => colourViolations(rel(file), readFileSync(file, "utf8")));
+  assert.deepEqual(
+    violations,
+    [],
+    "rule: colours come from src/tokens.css, read in CSS as var(--token) and in TypeScript through the token readers. Violations:\n" +
+      violations.join("\n"),
+  );
+});
+
+test("the colour scan flags planted literals and accepts token references", () => {
+  assert.equal(colourViolations("a.ts", "const c = '#fff';").length, 1);
+  assert.equal(colourViolations("a.css", "p { color: rgb(0, 0, 0); }").length, 1);
+  assert.equal(colourViolations("a.css", "p { color: hsl(10 20% 30%); }").length, 1);
+  assert.deepEqual(colourViolations("a.css", "p { color: var(--content); }"), []);
+});
+
+test("UI writes go through mutate(): writing commands are invoked only from src/WorldRevision.tsx", () => {
+  const writes = writingCommands();
+  const violations = filesUnder(srcDir, [".ts", ".tsx"])
+    .filter((file) => rel(file) !== "src/WorldRevision.tsx")
+    .flatMap((file) => invokeViolations(rel(file), readFileSync(file, "utf8"), writes));
+  assert.deepEqual(
+    violations,
+    [],
+    "rule: every World write goes through mutate() so the revision moves and undo is recorded. Violations:\n" +
+      violations.join("\n"),
+  );
+});
+
+test("the invoke scan flags a planted write and an unreadable command name, and accepts reads", () => {
+  const writes = new Set(["create_node"]);
+  assert.equal(invokeViolations("a.tsx", 'await invoke("create_node", { title });', writes).length, 1);
+  assert.equal(invokeViolations("a.tsx", "await invoke<T>(name, {});", writes).length, 1);
+  assert.deepEqual(invokeViolations("a.tsx", 'await invoke<Node[]>("list_nodes", {});', writes), []);
+  assert.deepEqual(invokeViolations("a.ts", 'import { invoke } from "@tauri-apps/api/core";', writes), []);
+});
+
+test("only the allow-listed Markdown files are tracked by git", () => {
+  const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n");
+  const unlisted = unlistedMarkdown(tracked);
+  assert.deepEqual(
+    unlisted,
+    [],
+    "rule: Markdown is tracked only for README.md, CLAUDE.md, GLOSSARY.md, CODING_STANDARDS.md and docs/. Unlisted: " +
+      unlisted.join(", "),
+  );
+});
+
+test("the Markdown scan flags an unlisted file and accepts the allow-list", () => {
+  assert.deepEqual(unlistedMarkdown(["docs/adr/0001-x.md", "README.md"]), []);
+  assert.deepEqual(unlistedMarkdown(["notes/plan.md"]), ["notes/plan.md"]);
+});

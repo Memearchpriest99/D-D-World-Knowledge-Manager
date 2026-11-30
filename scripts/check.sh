@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Runs every check this repo relies on and prints one summary line per step with its timing.
+# Run it before reporting a task done. It runs from the repo root whatever the current directory is.
+#
+# Usage:
+#   scripts/check.sh               run all steps and report every failure (the default)
+#   scripts/check.sh --fail-fast   stop after the first failing step; later steps show as skipped
+#   scripts/check.sh --rust-only   only cargo fmt --check, clippy and cargo test --workspace
+#   scripts/check.sh --ui-only     only check:versions, test:ui and build (npm)
+#   scripts/check.sh --e2e         also run the end-to-end suite (npm run e2e) after the other steps.
+#                                  Off by default: it builds the debug app and drives it for about a minute.
+#
+# Steps: cargo fmt --check, cargo clippy -D warnings, cargo test --workspace, npm run check:versions,
+# npm run test:ui, npm run test:e2e-lib, npm run build, and a check that the production bundle has no
+# end-to-end probe. --e2e adds npm run e2e. Each step's full output goes to target/check-logs/ and the last
+# lines of a failing step are printed. Exit code is 0 only when every run step passed.
+set -euo pipefail
+
+FAIL_FAST=0
+RUST_ONLY=0
+UI_ONLY=0
+E2E=0
+for arg in "$@"; do
+  case "$arg" in
+    --fail-fast) FAIL_FAST=1 ;;
+    --rust-only) RUST_ONLY=1 ;;
+    --ui-only) UI_ONLY=1 ;;
+    --e2e) E2E=1 ;;
+    -h|--help) awk 'NR > 1 && /^#/' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "check.sh: unknown argument: $arg (try --help)" >&2; exit 2 ;;
+  esac
+done
+if [[ $RUST_ONLY -eq 1 && $UI_ONLY -eq 1 ]]; then
+  echo "check.sh: --rust-only and --ui-only cannot be combined" >&2
+  exit 2
+fi
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+LOG_DIR="$ROOT/target/check-logs"
+mkdir -p "$LOG_DIR"
+
+PASSED=0
+FAILED=()
+SKIPPED=()
+STOP=0
+STEP_NO=0
+
+# step <rust|ui> <label> <command...>
+step() {
+  local group="$1" label="$2"
+  shift 2
+  if [[ ( "$group" == rust && $UI_ONLY -eq 1 ) || ( "$group" == ui && $RUST_ONLY -eq 1 ) ]]; then
+    return 0
+  fi
+  if [[ $STOP -eq 1 ]]; then
+    SKIPPED+=("$label")
+    return 0
+  fi
+  STEP_NO=$((STEP_NO + 1))
+  local log="$LOG_DIR/step-$STEP_NO.log"
+  local start end rc=0 ms
+  start=$(date +%s%N)
+  "$@" >"$log" 2>&1 || rc=$?
+  end=$(date +%s%N)
+  ms=$(( (end - start) / 1000000 ))
+  if [[ $rc -eq 0 ]]; then
+    PASSED=$((PASSED + 1))
+    printf '[PASS] %-24s %7d ms\n' "$label" "$ms"
+  else
+    FAILED+=("$label")
+    printf '[FAIL] %-24s %7d ms  exit %d, full log: %s\n' "$label" "$ms" "$rc" "$log"
+    tail -n 25 "$log" | sed 's/^/        | /'
+    if [[ $FAIL_FAST -eq 1 ]]; then
+      STOP=1
+    fi
+  fi
+}
+
+step rust "cargo fmt --check" cargo fmt --all -- --check
+step rust "cargo clippy -D warnings" cargo clippy --workspace --all-targets -- -D warnings
+step rust "cargo test" cargo test --workspace
+step ui "npm run check:versions" npm run check:versions
+step ui "npm run test:ui" npm run test:ui
+step ui "npm run test:e2e-lib" npm run test:e2e-lib
+step ui "npm run build" npm run build
+step ui "production has no e2e probe" bash -c '! grep -l "__e2e" dist/assets/*.js'
+if [[ $E2E -eq 1 && $RUST_ONLY -eq 0 ]]; then
+  # Builds the e2e frontend into dist/ and the debug app, so run it after the production build above.
+  step ui "npm run e2e" npm run e2e
+fi
+
+echo
+summary="$PASSED passed, ${#FAILED[@]} failed, ${#SKIPPED[@]} skipped"
+echo "check.sh: $summary"
+if [[ ${#FAILED[@]} -gt 0 ]]; then
+  echo "check.sh: failed: ${FAILED[*]}"
+  exit 1
+fi
+if [[ ${#SKIPPED[@]} -gt 0 ]]; then
+  echo "check.sh: skipped after the first failure: ${SKIPPED[*]}"
+fi
+exit 0

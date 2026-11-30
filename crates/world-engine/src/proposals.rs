@@ -7,6 +7,7 @@
 //! - a new-Edge proposal is `new:<hash>:<source id>:<target id>`;
 //! - an end-Edge proposal is `end:<hash>:<edge id>`;
 //! - the conversion is `convert:<Session Log id>`.
+//!
 //! The hash is FNV-1a (64-bit, hex) of the bullet's text with each mention reduced to its Node id, so a
 //! rename does not change it but an edit does. Editing a bullet therefore makes its proposals new (old
 //! dismissals of them stop applying) and leaves the dismissals of other bullets in place.
@@ -15,12 +16,15 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use super::mentions::{self, MENTION_PREDICATE};
 use super::undo::write_world;
-use super::{classify, connect, load_edge, load_node, require_node, title_of, validate_title, Certainty, Edge, EdgeDirection, EngineError, Node};
+use super::{
+    classify, connect, load_edge, load_node, require_node, title_of, validate_title, Certainty,
+    Edge, EdgeDirection, EngineError, Node,
+};
 
 /// The built-in Label that marks a Session Log.
 pub const SESSION_LOG_LABEL: &str = "Session Log";
@@ -31,7 +35,14 @@ const INVOLVED_IN: &str = "involved in";
 const RECORDED_IN: &str = "recorded in";
 const CONVERT_ACTION: &str = "Convert session to Historical Event";
 const SUGGESTION_LIMIT: usize = 8;
-const FALLBACK_PREDICATES: [&str; 6] = ["allied with", "rivals", "located in", "member of", "rules", "knows"];
+const FALLBACK_PREDICATES: [&str; 6] = [
+    "allied with",
+    "rivals",
+    "located in",
+    "member of",
+    "rules",
+    "knows",
+];
 
 /// Everything the Session Log's proposals are, grouped for the panel. Bullets with no proposals are left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,11 +112,18 @@ pub struct HistoricalEvent {
 
 /// The proposals of a Session Log. A Node that is not a Session Log has none (an empty result).
 /// An unknown id is an error.
-pub fn session_proposals(path: &Path, session_node_id: i64) -> Result<SessionProposals, EngineError> {
+pub fn session_proposals(
+    path: &Path,
+    session_node_id: i64,
+) -> Result<SessionProposals, EngineError> {
     let conn = connect(path)?;
     require_node(&conn, path, session_node_id)?;
     if !is_session_log(&conn, path, session_node_id)? {
-        return Ok(SessionProposals { session_node_id, bullets: Vec::new(), convert: None });
+        return Ok(SessionProposals {
+            session_node_id,
+            bullets: Vec::new(),
+            convert: None,
+        });
     }
     let dismissed = dismissed_fingerprints(&conn, path, session_node_id)?;
     let mut seen: HashSet<String> = HashSet::new();
@@ -161,13 +179,21 @@ pub fn session_proposals(path: &Path, session_node_id: i64) -> Result<SessionPro
             }
         }
         if !new_edges.is_empty() || !end_edges.is_empty() {
-            bullets.push(BulletProposals { bullet_index, bullet_text: text.clone(), new_edges, end_edges });
+            bullets.push(BulletProposals {
+                bullet_index,
+                bullet_text: text.clone(),
+                new_edges,
+                end_edges,
+            });
         }
     }
     let convert = {
         let fingerprint = format!("convert:{session_node_id}");
         let mentioned = log_mentions(&conn, path, session_node_id)?;
-        if mentioned.is_empty() || has_event(&conn, path, session_node_id)? || dismissed.contains(&fingerprint) {
+        if mentioned.is_empty()
+            || has_event(&conn, path, session_node_id)?
+            || dismissed.contains(&fingerprint)
+        {
             None
         } else {
             Some(ConvertProposal {
@@ -177,19 +203,31 @@ pub fn session_proposals(path: &Path, session_node_id: i64) -> Result<SessionPro
             })
         }
     };
-    Ok(SessionProposals { session_node_id, bullets, convert })
+    Ok(SessionProposals {
+        session_node_id,
+        bullets,
+        convert,
+    })
 }
 
 /// Hides one proposal of a Session Log for good, until undone. Dismissing an already dismissed
 /// proposal changes nothing.
-pub fn dismiss_proposal(path: &Path, session_node_id: i64, fingerprint: &str) -> Result<(), EngineError> {
+pub fn dismiss_proposal(
+    path: &Path,
+    session_node_id: i64,
+    fingerprint: &str,
+) -> Result<(), EngineError> {
     dismiss_proposals(path, session_node_id, &[fingerprint.to_string()])
 }
 
 /// Hides several proposals of a Session Log in one step, so one undo takes all of them back. Used when
 /// one row stands for several fingerprints (an Edge that several bullets raised). Fingerprints already
 /// dismissed are left as they are; an empty list changes nothing.
-pub fn dismiss_proposals(path: &Path, session_node_id: i64, fingerprints: &[String]) -> Result<(), EngineError> {
+pub fn dismiss_proposals(
+    path: &Path,
+    session_node_id: i64,
+    fingerprints: &[String],
+) -> Result<(), EngineError> {
     let mut wanted: Vec<String> = Vec::new();
     for fingerprint in fingerprints {
         let trimmed = fingerprint.trim();
@@ -211,7 +249,11 @@ pub fn dismiss_proposals(path: &Path, session_node_id: i64, fingerprints: &[Stri
             return Ok(());
         }
     }
-    let label = if wanted.len() == 1 { "Dismiss proposal" } else { "Dismiss proposals" };
+    let label = if wanted.len() == 1 {
+        "Dismiss proposal"
+    } else {
+        "Dismiss proposals"
+    };
     write_world(path, None, |tx| {
         require_session_log(tx, path, session_node_id)?;
         for fingerprint in &wanted {
@@ -228,7 +270,11 @@ pub fn dismiss_proposals(path: &Path, session_node_id: i64, fingerprints: &[Stri
 /// Makes a Historical Event from a Session Log, in one step: a Node with the log's title (or `title`)
 /// and hook, labelled Historical Event/War, with an "involved in" Edge from every Node the log's bullets
 /// mention, and a "recorded in" Edge to the log. A log can be converted once.
-pub fn create_historical_event(path: &Path, session_node_id: i64, title: Option<&str>) -> Result<HistoricalEvent, EngineError> {
+pub fn create_historical_event(
+    path: &Path,
+    session_node_id: i64,
+    title: Option<&str>,
+) -> Result<HistoricalEvent, EngineError> {
     write_world(path, None, |tx| {
         require_session_log(tx, path, session_node_id)?;
         if has_event(tx, path, session_node_id)? {
@@ -236,8 +282,11 @@ pub fn create_historical_event(path: &Path, session_node_id: i64, title: Option<
         }
         let session = load_node(tx, path, session_node_id)?;
         let title = validate_title(title.unwrap_or(&session.title))?;
-        tx.execute("INSERT INTO nodes (title, hook) VALUES (?1, ?2)", params![title, session.hook])
-            .map_err(|e| classify(path, e))?;
+        tx.execute(
+            "INSERT INTO nodes (title, hook) VALUES (?1, ?2)",
+            params![title, session.hook],
+        )
+        .map_err(|e| classify(path, e))?;
         let event_id = tx.last_insert_rowid();
         tx.execute(
             "INSERT INTO node_labels (node_id, label_id)
@@ -251,13 +300,25 @@ pub fn create_historical_event(path: &Path, session_node_id: i64, title: Option<
         for (node, _) in log_mentions(tx, path, session_node_id)? {
             edges.push(insert_edge(tx, path, node, event_id, INVOLVED_IN)?);
         }
-        edges.push(insert_edge(tx, path, event_id, session_node_id, RECORDED_IN)?);
+        edges.push(insert_edge(
+            tx,
+            path,
+            event_id,
+            session_node_id,
+            RECORDED_IN,
+        )?);
         let node = load_node(tx, path, event_id)?;
         Ok((HistoricalEvent { node, edges }, CONVERT_ACTION.to_string()))
     })
 }
 
-fn insert_edge(tx: &Connection, path: &Path, source: i64, target: i64, predicate: &str) -> Result<Edge, EngineError> {
+fn insert_edge(
+    tx: &Transaction,
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+) -> Result<Edge, EngineError> {
     tx.execute(
         "INSERT INTO edges (source, target, predicate, time_state, certainty, containment)
          VALUES (?1, ?2, ?3, 'current', 'canon', 0)",
@@ -304,31 +365,49 @@ fn has_event(conn: &Connection, path: &Path, session: i64) -> Result<bool, Engin
     Ok(count > 0)
 }
 
-fn dismissed_fingerprints(conn: &Connection, path: &Path, session: i64) -> Result<HashSet<String>, EngineError> {
+fn dismissed_fingerprints(
+    conn: &Connection,
+    path: &Path,
+    session: i64,
+) -> Result<HashSet<String>, EngineError> {
     let mut stmt = conn
         .prepare("SELECT fingerprint FROM dismissed_proposals WHERE session_node_id = ?1")
         .map_err(|e| classify(path, e))?;
     let rows = stmt
         .query_map(params![session], |row| row.get::<_, String>(0))
         .map_err(|e| classify(path, e))?;
-    rows.collect::<rusqlite::Result<HashSet<_>>>().map_err(|e| classify(path, e))
+    rows.collect::<rusqlite::Result<HashSet<_>>>()
+        .map_err(|e| classify(path, e))
 }
 
 fn bullets_of(conn: &Connection, path: &Path, id: i64) -> Result<Vec<String>, EngineError> {
     let json: String = conn
-        .query_row("SELECT traits FROM nodes WHERE id = ?1", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT traits FROM nodes WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
         .map_err(|e| classify(path, e))?;
     mentions::parse_traits(&json, path)
 }
 
 /// The Nodes a text mentions that still exist and are not the Session Log, in order of first mention.
-fn mention_targets(conn: &Connection, path: &Path, session: i64, text: &str) -> Result<Vec<(i64, String)>, EngineError> {
+fn mention_targets(
+    conn: &Connection,
+    path: &Path,
+    session: i64,
+    text: &str,
+) -> Result<Vec<(i64, String)>, EngineError> {
     let mut found = Vec::new();
     for id in mentions::mentioned_ids(text) {
         if id == session {
             continue;
         }
-        match conn.query_row("SELECT title FROM nodes WHERE id = ?1", params![id], |row| row.get::<_, String>(0)) {
+        match conn.query_row(
+            "SELECT title FROM nodes WHERE id = ?1",
+            params![id],
+            |row| row.get::<_, String>(0),
+        ) {
             Ok(title) => found.push((id, title)),
             Err(rusqlite::Error::QueryReturnedNoRows) => {}
             Err(e) => return Err(classify(path, e)),
@@ -338,7 +417,11 @@ fn mention_targets(conn: &Connection, path: &Path, session: i64, text: &str) -> 
 }
 
 /// The Nodes mentioned anywhere in the log's bullets, once each, in order of first mention.
-fn log_mentions(conn: &Connection, path: &Path, session: i64) -> Result<Vec<(i64, String)>, EngineError> {
+fn log_mentions(
+    conn: &Connection,
+    path: &Path,
+    session: i64,
+) -> Result<Vec<(i64, String)>, EngineError> {
     let mut all: Vec<(i64, String)> = Vec::new();
     for text in bullets_of(conn, path, session)? {
         for (id, title) in mention_targets(conn, path, session, &text)? {
@@ -371,7 +454,12 @@ struct PlainEdge {
     other_title: String,
 }
 
-fn current_plain_edges(conn: &Connection, path: &Path, node: i64, session: i64) -> Result<Vec<PlainEdge>, EngineError> {
+fn current_plain_edges(
+    conn: &Connection,
+    path: &Path,
+    node: i64,
+    session: i64,
+) -> Result<Vec<PlainEdge>, EngineError> {
     let mut stmt = conn
         .prepare(
             "SELECT e.id, e.source, e.predicate, e.certainty, n.id, n.title
@@ -389,14 +477,23 @@ fn current_plain_edges(conn: &Connection, path: &Path, node: i64, session: i64) 
             Ok(PlainEdge {
                 edge_id: row.get(0)?,
                 predicate: row.get(2)?,
-                certainty: if certainty == "rumor" { Certainty::Rumor } else { Certainty::Canon },
-                direction: if source == node { EdgeDirection::Outgoing } else { EdgeDirection::Incoming },
+                certainty: if certainty == "rumor" {
+                    Certainty::Rumor
+                } else {
+                    Certainty::Canon
+                },
+                direction: if source == node {
+                    EdgeDirection::Outgoing
+                } else {
+                    EdgeDirection::Incoming
+                },
                 other_id: row.get(4)?,
                 other_title: row.get(5)?,
             })
         })
         .map_err(|e| classify(path, e))?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| classify(path, e))
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))
 }
 
 /// The World's most used Predicates other than the mention default, most used first; the built-in list
@@ -409,7 +506,9 @@ fn predicate_suggestions(conn: &Connection, path: &Path) -> Result<Vec<String>, 
         )
         .map_err(|e| classify(path, e))?;
     let names = stmt
-        .query_map(params![MENTION_PREDICATE, SUGGESTION_LIMIT as i64], |row| row.get::<_, String>(0))
+        .query_map(params![MENTION_PREDICATE, SUGGESTION_LIMIT as i64], |row| {
+            row.get::<_, String>(0)
+        })
         .map_err(|e| classify(path, e))?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| classify(path, e))?;

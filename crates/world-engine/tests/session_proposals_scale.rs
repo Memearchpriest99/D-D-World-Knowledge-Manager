@@ -1,5 +1,4 @@
-//! Scale (ticket 26): a Session Log with 50 bullets, each mentioning 3 Nodes, on a World of 5,000 Nodes.
-//! The proposals come back complete and within the warm-query budget of the other scale tests.
+//! Session proposals at scale: a 50-bullet Session Log on 5,000 Nodes returns complete proposals within budget.
 
 use std::time::{Duration, Instant};
 
@@ -15,7 +14,11 @@ const FILLER_EDGES: usize = 15_000;
 const WARM_BUDGET: (u64, u64) = (100, 500);
 
 fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
+    Duration::from_millis(if cfg!(debug_assertions) {
+        debug_ms
+    } else {
+        release_ms
+    })
 }
 
 /// Deterministic xorshift, so every run sees the same World.
@@ -38,7 +41,11 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
     let tx = conn.transaction().unwrap();
     let mut base = 0;
     for i in 0..NODE_COUNT {
-        tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![format!("Node {i}")]).unwrap();
+        tx.execute(
+            "INSERT INTO nodes (title) VALUES (?1)",
+            params![format!("Node {i}")],
+        )
+        .unwrap();
         if i == 0 {
             base = tx.last_insert_rowid();
         }
@@ -55,7 +62,8 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
         )
         .unwrap();
     }
-    tx.execute("INSERT INTO nodes (title) VALUES ('Session 1')", []).unwrap();
+    tx.execute("INSERT INTO nodes (title) VALUES ('Session 1')", [])
+        .unwrap();
     let session = tx.last_insert_rowid();
     tx.execute(
         "INSERT INTO node_labels (node_id, label_id) SELECT ?1, id FROM labels WHERE name = 'Session Log'",
@@ -66,7 +74,12 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
     for i in 0..BULLETS {
         let first = base + (filler + i * MENTIONS_PER_BULLET) as i64;
         let mention = |k: i64| format!("@[Node {}](node:{})", first + k - base, first + k);
-        bullets.push(format!("Bullet {i}: {} met {} and {}", mention(0), mention(1), mention(2)));
+        bullets.push(format!(
+            "Bullet {i}: {} met {} and {}",
+            mention(0),
+            mention(1),
+            mention(2)
+        ));
     }
     tx.execute(
         "UPDATE nodes SET traits = ?1 WHERE id = ?2",
@@ -82,8 +95,16 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
 
     assert_eq!(p.bullets.len(), BULLETS, "every bullet has proposals");
     let new_edges: usize = p.bullets.iter().map(|b| b.new_edges.len()).sum();
-    assert_eq!(new_edges, BULLETS * 3, "three pairs per bullet, none linked");
+    assert_eq!(
+        new_edges,
+        BULLETS * 3,
+        "three pairs per bullet, none linked"
+    );
     assert!(p.bullets.iter().all(|b| b.end_edges.is_empty()));
     assert!(p.convert.is_some());
-    assert!(elapsed <= budget(WARM_BUDGET), "warm proposals took {elapsed:?}, budget {:?}", budget(WARM_BUDGET));
+    assert!(
+        elapsed <= budget(WARM_BUDGET),
+        "warm proposals took {elapsed:?}, budget {:?}",
+        budget(WARM_BUDGET)
+    );
 }

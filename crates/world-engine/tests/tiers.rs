@@ -1,9 +1,11 @@
+//! Tiers (ADR 0017): Label assignment, a Node's Tier from its Labels, the band below its container, and mismatch flags.
 use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 use world_engine::{
-    assign_label_to_tier, create_edge, create_label, create_node, create_world, list_labels, list_tiers,
-    open_world, resolve_tiers, set_node_labels, unassign_label_from_tier, EngineError, NodeTier, Tier,
+    assign_label_to_tier, create_edge, create_label, create_node, create_world, list_labels,
+    list_tiers, open_world, resolve_tiers, set_node_labels, unassign_label_from_tier, EngineError,
+    NodeTier, Tier,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -13,7 +15,10 @@ fn new_world(dir: &Path) -> PathBuf {
 }
 
 fn tier<'a>(tiers: &'a [Tier], name: &str) -> &'a Tier {
-    tiers.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no tier {name}"))
+    tiers
+        .iter()
+        .find(|t| t.name == name)
+        .unwrap_or_else(|| panic!("no tier {name}"))
 }
 
 fn label_names(tier: &Tier) -> Vec<String> {
@@ -27,10 +32,12 @@ fn a_custom_label_can_be_assigned_to_a_tier_and_is_listed_there() {
     let guild = create_label(&path, "Thieves Guild").unwrap();
     let city = tier(&list_tiers(&path).unwrap(), "City").id;
 
-    let tiers = assign_label_to_tier(&path, guild.id, city).expect("a custom Label can join a Tier");
+    let tiers =
+        assign_label_to_tier(&path, guild.id, city).expect("a custom Label can join a Tier");
 
     assert!(label_names(tier(&tiers, "City")).contains(&"Thieves Guild".to_string()));
-    assert!(label_names(tier(&list_tiers(&path).unwrap(), "City")).contains(&"Thieves Guild".to_string()));
+    assert!(label_names(tier(&list_tiers(&path).unwrap(), "City"))
+        .contains(&"Thieves Guild".to_string()));
 }
 
 #[test]
@@ -48,7 +55,10 @@ fn assigning_a_label_that_is_already_tiered_moves_it_to_the_new_tier() {
 
     assert!(!label_names(tier(&tiers, "City")).contains(&"Thieves Guild".to_string()));
     assert!(label_names(tier(&tiers, "Planet")).contains(&"Thieves Guild".to_string()));
-    let holders = tiers.iter().filter(|t| label_names(t).contains(&"Thieves Guild".to_string())).count();
+    let holders = tiers
+        .iter()
+        .filter(|t| label_names(t).contains(&"Thieves Guild".to_string()))
+        .count();
     assert_eq!(holders, 1, "a Label belongs to at most one Tier");
 }
 
@@ -56,12 +66,21 @@ fn assigning_a_label_that_is_already_tiered_moves_it_to_the_new_tier() {
 fn unassigning_a_label_takes_it_out_of_every_tier_and_keeps_the_label() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
-    let town = world_engine::list_labels(&path).unwrap().into_iter().find(|l| l.name == "Town/Village").unwrap();
+    let town = world_engine::list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Town/Village")
+        .unwrap();
 
     let tiers = unassign_label_from_tier(&path, town.id).expect("unassigning should succeed");
 
-    assert!(tiers.iter().all(|t| !label_names(t).contains(&"Town/Village".to_string())));
-    assert!(world_engine::list_labels(&path).unwrap().iter().any(|l| l.name == "Town/Village"));
+    assert!(tiers
+        .iter()
+        .all(|t| !label_names(t).contains(&"Town/Village".to_string())));
+    assert!(world_engine::list_labels(&path)
+        .unwrap()
+        .iter()
+        .any(|l| l.name == "Town/Village"));
 }
 
 #[test]
@@ -74,7 +93,10 @@ fn tier_assignments_survive_reopening_the_world() {
 
     open_world(&path).unwrap();
 
-    assert!(label_names(tier(&list_tiers(&path).unwrap(), "Town/Village")).contains(&"Thieves Guild".to_string()));
+    assert!(
+        label_names(tier(&list_tiers(&path).unwrap(), "Town/Village"))
+            .contains(&"Thieves Guild".to_string())
+    );
 }
 
 #[test]
@@ -87,13 +109,24 @@ fn assigning_to_an_unknown_tier_or_with_an_unknown_label_is_refused_and_changes_
     let bad_tier = assign_label_to_tier(&path, 1, 999).unwrap_err();
     let bad_label = assign_label_to_tier(&path, 9999, city).unwrap_err();
 
-    assert!(matches!(bad_tier, EngineError::TierNotFound(999)), "got {bad_tier:?}");
-    assert!(matches!(bad_label, EngineError::LabelNotFound(9999)), "got {bad_label:?}");
+    assert!(
+        matches!(bad_tier, EngineError::TierNotFound(999)),
+        "got {bad_tier:?}"
+    );
+    assert!(
+        matches!(bad_label, EngineError::LabelNotFound(9999)),
+        "got {bad_label:?}"
+    );
     assert_eq!(list_tiers(&path).unwrap(), before);
 }
 
 fn label_id_named(path: &Path, name: &str) -> i64 {
-    list_labels(path).unwrap().into_iter().find(|l| l.name == name).unwrap_or_else(|| panic!("no label {name}")).id
+    list_labels(path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == name)
+        .unwrap_or_else(|| panic!("no label {name}"))
+        .id
 }
 
 /// A Node with the named Labels (Labels must already exist in the World).
@@ -105,7 +138,11 @@ fn node_labelled(path: &Path, title: &str, labels: &[&str]) -> i64 {
 }
 
 fn resolved(path: &Path, id: i64) -> NodeTier {
-    resolve_tiers(path, world_engine::EdgeFilter::default()).unwrap().into_iter().find(|t| t.node_id == id).expect("the Node is resolved")
+    resolve_tiers(path, world_engine::EdgeFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|t| t.node_id == id)
+        .expect("the Node is resolved")
 }
 
 fn tier_name(t: &NodeTier) -> Option<&str> {
@@ -130,7 +167,10 @@ fn a_node_takes_the_highest_tier_among_its_labels() {
     let kingsfall = node_labelled(&path, "Kingsfall", &["Town/Village", "Country"]);
 
     assert_eq!(tier_name(&resolved(&path, brackwater)), Some("City"));
-    assert_eq!(tier_name(&resolved(&path, kingsfall)), Some("Country/Kingdom"));
+    assert_eq!(
+        tier_name(&resolved(&path, kingsfall)),
+        Some("Country/Kingdom")
+    );
     assert!(!resolved(&path, brackwater).inferred);
 }
 
@@ -142,7 +182,11 @@ fn a_node_without_a_tiered_label_sits_one_band_below_its_container() {
 
     let placed = resolved(&path, mara);
 
-    assert_eq!(tier_name(&placed), Some("Town/Village"), "City is one band up from Town/Village");
+    assert_eq!(
+        tier_name(&placed),
+        Some("Town/Village"),
+        "City is one band up from Town/Village"
+    );
     assert!(placed.inferred);
     assert_eq!(placed.container_id, Some(thornhold));
     assert!(!placed.mismatch);
@@ -157,7 +201,11 @@ fn a_node_with_no_tiered_label_and_no_container_is_unplaced() {
     create_edge(&path, ghost, lonely, "haunts", true).unwrap();
 
     assert_eq!(tier_name(&resolved(&path, lonely)), None);
-    assert_eq!(tier_name(&resolved(&path, ghost)), None, "a Node inside an unplaced container is unplaced too");
+    assert_eq!(
+        tier_name(&resolved(&path, ghost)),
+        None,
+        "a Node inside an unplaced container is unplaced too"
+    );
 }
 
 #[test]
@@ -198,7 +246,10 @@ fn a_node_in_a_lower_tier_than_its_container_is_flagged_as_a_mismatch() {
     let flagged = resolved(&path, marsh);
     let normal = resolved(&path, thornhold);
 
-    assert!(flagged.mismatch, "the container is in a lower Tier than the Node");
+    assert!(
+        flagged.mismatch,
+        "the container is in a lower Tier than the Node"
+    );
     assert_eq!(flagged.container_id, Some(thornhold));
     assert!(!normal.mismatch);
     assert_eq!(normal.container_id, Some(eldermarch));
@@ -215,22 +266,36 @@ fn a_rumoured_containment_edge_places_a_node_by_default_and_not_when_rumors_are_
     let rumour = create_edge(&path, rumoured, thornhold, "may live in", true).unwrap();
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("UPDATE edges SET certainty = 'rumor' WHERE id = ?1", [rumour.id]).unwrap();
+        conn.execute(
+            "UPDATE edges SET certainty = 'rumor' WHERE id = ?1",
+            [rumour.id],
+        )
+        .unwrap();
     }
 
     let placed = resolved(&path, rumoured);
     assert_eq!(placed.container_id, Some(thornhold));
-    assert!(tier_name(&placed).is_some(), "the rumoured container places the Node by default");
+    assert!(
+        tier_name(&placed).is_some(),
+        "the rumoured container places the Node by default"
+    );
 
     let hidden = world_engine::resolve_tiers(
         &path,
-        world_engine::EdgeFilter { include_past: false, include_rumors: false },
+        world_engine::EdgeFilter {
+            include_past: false,
+            include_rumors: false,
+        },
     )
     .unwrap()
     .into_iter()
     .find(|t| t.node_id == rumoured)
     .unwrap();
-    assert_eq!(tier_name(&hidden), None, "with rumors hidden the rumoured container places nothing");
+    assert_eq!(
+        tier_name(&hidden),
+        None,
+        "with rumors hidden the rumoured container places nothing"
+    );
     assert_eq!(hidden.container_id, None);
 }
 
@@ -244,7 +309,11 @@ fn a_past_containment_edge_does_not_place_a_node() {
     let past = create_edge(&path, wanderer, thornhold, "used to live in", true).unwrap();
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("UPDATE edges SET time_state = 'past' WHERE id = ?1", [past.id]).unwrap();
+        conn.execute(
+            "UPDATE edges SET time_state = 'past' WHERE id = ?1",
+            [past.id],
+        )
+        .unwrap();
     }
 
     let placed = resolved(&path, wanderer);

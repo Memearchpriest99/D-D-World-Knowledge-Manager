@@ -1,3 +1,4 @@
+// Pins the Tier settings model: Tier order, unassigned Labels and move descriptions.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { groupLabelsByTier, moveMessage, tierIdFor } from "../../src/tiers.ts";

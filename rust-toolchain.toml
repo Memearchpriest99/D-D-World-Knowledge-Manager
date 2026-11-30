@@ -1,0 +1,5 @@
+# Track the stable channel (currently 1.99) and install the components the checks need.
+# Using channel = "stable" means no pinned version is downloaded beyond the stable release.
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]

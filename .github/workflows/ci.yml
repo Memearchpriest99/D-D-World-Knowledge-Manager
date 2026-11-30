@@ -1,0 +1,124 @@
+# CI for the DM World Knowledge Graph. Runs on pushes and pull requests to main and integration branches.
+# The app targets Windows, so every job runs on windows-latest. No secrets and no deploy steps.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, "integration/**"]
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Formatting, lints and Rust tests. rust-toolchain.toml makes rustup install clippy and rustfmt.
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  # UI tests, the Tauri version alignment check and the TypeScript build.
+  ui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check:versions
+      - run: npm run test:ui
+      - run: npm run build
+
+  # Compiles the Tauri app crate. tauri.conf.json reads frontendDist (../dist), so the frontend is built first.
+  tauri-compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p dm-world-app
+
+  # Drives the real app over WebView2's debugging port with Playwright (npm run e2e). On failure the
+  # snapshots are bundled and uploaded, so a fix can start from test-results/e2e-failure-bundle/REPORT.txt.
+  e2e:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: WebView2 runtime
+        shell: pwsh
+        run: |
+          $keys = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $v = $keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1
+          if ($v) {
+            "WebView2 runtime $v is installed"
+          } else {
+            "WebView2 runtime is missing; installing it"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
+            Start-Process "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe" -ArgumentList '/silent', '/install' -Wait
+          }
+      - run: npm run e2e:build
+      - name: Diagnose the app launch
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\wv"
+          $env:DM_WORLD_DATA_DIR = "$env:RUNNER_TEMP\data"
+          New-Item -ItemType Directory -Force "$env:DM_WORLD_DATA_DIR\worlds" | Out-Null
+          $p = Start-Process target\debug\dm-world-app.exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+          Start-Sleep -Seconds 20
+          "app alive: $(-not $p.HasExited)  exit code: $($p.ExitCode)"
+          "session id: $((Get-Process -Id $PID).SessionId); app session: $((Get-Process -Id $p.Id -ErrorAction SilentlyContinue).SessionId)"
+          "--- webview2 processes (full command lines, browser process first)"
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'msedgewebview2*' } | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" } | Select-String -NotMatch -Pattern '--type=(renderer|utility|gpu|crashpad)' 
+          "--- all listening tcp ports of the app and its webview processes"
+          $ids = @($p.Id) + @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'msedgewebview2*' } | ForEach-Object { $_.ProcessId })
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | Select-Object LocalAddress, LocalPort, OwningProcess | Format-Table
+          "--- edge and webview2 policies"
+          foreach ($k in 'HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2', 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate') { if (Test-Path $k) { "$k"; Get-ItemProperty $k | Format-List } else { "$k : absent" } }
+          "--- listening on 19222"
+          netstat -ano | Select-String ':19222'
+          "--- devtools version"
+          try { (Invoke-WebRequest http://127.0.0.1:19222/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "no answer: $($_.Exception.Message)" }
+          "--- windows"
+          Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Name, MainWindowTitle | Format-Table
+          "--- app output"
+          Get-Content "$env:RUNNER_TEMP\out.txt", "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+      - run: npm run e2e
+      - name: Bundle the failure snapshots
+        if: failure()
+        run: npm run e2e:bundle
+      - name: Upload the e2e results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: test-results/
+          if-no-files-found: ignore
+      - name: Upload the app logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-app-logs
+          path: target/e2e/runs/**/app.log
+          if-no-files-found: ignore

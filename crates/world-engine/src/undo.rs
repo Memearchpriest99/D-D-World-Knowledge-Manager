@@ -36,16 +36,45 @@ struct TableSpec {
 /// The tables that hold World content. Hop buttons (view preferences), the meta table (which holds
 /// the revision) and the full-text index (kept by its own triggers) are not journaled.
 const JOURNALED: [TableSpec; 7] = [
-    TableSpec { name: "nodes", columns: &["id", "title", "hook", "traits", "secrets"], key: &["id"] },
-    TableSpec { name: "labels", columns: &["id", "name", "builtin"], key: &["id"] },
-    TableSpec { name: "node_labels", columns: &["node_id", "label_id"], key: &["node_id", "label_id"] },
     TableSpec {
-        name: "edges",
-        columns: &["id", "source", "target", "predicate", "time_state", "certainty", "containment", "from_mention"],
+        name: "nodes",
+        columns: &["id", "title", "hook", "traits", "secrets"],
         key: &["id"],
     },
-    TableSpec { name: "tiers", columns: &["id", "name", "position", "colour_slot"], key: &["id"] },
-    TableSpec { name: "tier_labels", columns: &["label_id", "tier_id"], key: &["label_id"] },
+    TableSpec {
+        name: "labels",
+        columns: &["id", "name", "builtin"],
+        key: &["id"],
+    },
+    TableSpec {
+        name: "node_labels",
+        columns: &["node_id", "label_id"],
+        key: &["node_id", "label_id"],
+    },
+    TableSpec {
+        name: "edges",
+        columns: &[
+            "id",
+            "source",
+            "target",
+            "predicate",
+            "time_state",
+            "certainty",
+            "containment",
+            "from_mention",
+        ],
+        key: &["id"],
+    },
+    TableSpec {
+        name: "tiers",
+        columns: &["id", "name", "position", "colour_slot"],
+        key: &["id"],
+    },
+    TableSpec {
+        name: "tier_labels",
+        columns: &["label_id", "tier_id"],
+        key: &["label_id"],
+    },
     TableSpec {
         name: "dismissed_proposals",
         columns: &["session_node_id", "fingerprint"],
@@ -104,12 +133,16 @@ static CLOCK: Mutex<Option<fn() -> u64>> = Mutex::new(None);
 
 /// Replaces the clock that times edit grouping, in milliseconds. Tests use this to control time.
 pub fn set_undo_clock(clock: fn() -> u64) {
-    *CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(clock);
+    *CLOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(clock);
 }
 
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    let custom = *CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let custom = *CLOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match custom {
         Some(clock) => clock(),
         None => START.get_or_init(Instant::now).elapsed().as_millis() as u64,
@@ -133,10 +166,18 @@ fn connect_recording(path: &Path) -> Result<Connection, EngineError> {
     for spec in JOURNALED.iter() {
         let t = spec.name;
         let row = |prefix: &str| {
-            list(spec.columns.iter().map(|c| format!("'{c}', {prefix}.{c}")), ", ")
+            list(
+                spec.columns.iter().map(|c| format!("'{c}', {prefix}.{c}")),
+                ", ",
+            )
         };
         let key = |prefix: &str| {
-            list(spec.key.iter().map(|k| format!("CAST({prefix}.{k} AS TEXT)")), " || ':' || ")
+            list(
+                spec.key
+                    .iter()
+                    .map(|k| format!("CAST({prefix}.{k} AS TEXT)")),
+                " || ':' || ",
+            )
         };
         sql += &format!(
             "CREATE TEMP TRIGGER journal_{t}_insert AFTER INSERT ON {t} BEGIN
@@ -214,7 +255,16 @@ fn read_journal(tx: &Transaction, path: &Path) -> Result<Vec<Change>, EngineErro
             "update" => Op::Update,
             _ => Op::Delete,
         };
-        absorb(&mut changes, Change { table: spec.name, op, key, old, new });
+        absorb(
+            &mut changes,
+            Change {
+                table: spec.name,
+                op,
+                key,
+                old,
+                new,
+            },
+        );
     }
     Ok(changes)
 }
@@ -222,19 +272,33 @@ fn read_journal(tx: &Transaction, path: &Path) -> Result<Vec<Change>, EngineErro
 /// Adds a change to a step's list. A row already in the list keeps its first before-state and takes
 /// the latest after-state; a row that ends where it began is dropped.
 fn absorb(changes: &mut Vec<Change>, next: Change) {
-    let Some(i) = changes.iter().position(|c| c.table == next.table && c.key == next.key) else {
+    let Some(i) = changes
+        .iter()
+        .position(|c| c.table == next.table && c.key == next.key)
+    else {
         changes.push(next);
         return;
     };
     let first = changes[i].clone();
     let merged = match (first.op, next.op) {
-        (Op::Insert, Op::Update) | (Op::Update, Op::Update) => Change { new: next.new, ..first },
+        (Op::Insert, Op::Update) | (Op::Update, Op::Update) => Change {
+            new: next.new,
+            ..first
+        },
         (Op::Insert, Op::Delete) => {
             changes.remove(i);
             return;
         }
-        (Op::Update, Op::Delete) => Change { op: Op::Delete, new: None, ..first },
-        (Op::Delete, Op::Insert) => Change { op: Op::Update, new: next.new, ..first },
+        (Op::Update, Op::Delete) => Change {
+            op: Op::Delete,
+            new: None,
+            ..first
+        },
+        (Op::Delete, Op::Insert) => Change {
+            op: Op::Update,
+            new: next.new,
+            ..first
+        },
         _ => {
             changes.push(next);
             return;
@@ -247,11 +311,19 @@ fn absorb(changes: &mut Vec<Change>, next: Change) {
     }
 }
 
-fn record(history: &mut WorldHistory, label: String, changes: Vec<Change>, group: Option<&str>, now: u64) {
+fn record(
+    history: &mut WorldHistory,
+    label: String,
+    changes: Vec<Change>,
+    group: Option<&str>,
+    now: u64,
+) {
     history.redo.clear();
     if let (Some(key), true) = (group, history.merge_allowed) {
         if let Some(top) = history.undo.back_mut() {
-            if top.group.as_deref() == Some(key) && now.saturating_sub(top.edited_at) <= GROUP_WINDOW_MS {
+            if top.group.as_deref() == Some(key)
+                && now.saturating_sub(top.edited_at) <= GROUP_WINDOW_MS
+            {
                 for change in changes {
                     absorb(&mut top.changes, change);
                 }
@@ -263,7 +335,12 @@ fn record(history: &mut WorldHistory, label: String, changes: Vec<Change>, group
             }
         }
     }
-    history.undo.push_back(Step { label, changes, group: group.map(str::to_string), edited_at: now });
+    history.undo.push_back(Step {
+        label,
+        changes,
+        group: group.map(str::to_string),
+        edited_at: now,
+    });
     if history.undo.len() > UNDO_LIMIT {
         history.undo.pop_front();
     }
@@ -274,7 +351,10 @@ fn record(history: &mut WorldHistory, label: String, changes: Vec<Change>, group
 fn replay_sql(spec: &TableSpec, op: Op) -> String {
     let t = spec.name;
     let value = |c: &str| format!("json_extract(?1, '$.{c}')");
-    let keys = list(spec.key.iter().map(|k| format!("{k} = {}", value(k))), " AND ");
+    let keys = list(
+        spec.key.iter().map(|k| format!("{k} = {}", value(k))),
+        " AND ",
+    );
     match op {
         Op::Insert => format!(
             "INSERT INTO {t} ({}) VALUES ({})",
@@ -284,7 +364,10 @@ fn replay_sql(spec: &TableSpec, op: Op) -> String {
         Op::Delete => format!("DELETE FROM {t} WHERE {keys}"),
         Op::Update => format!(
             "UPDATE {t} SET {} WHERE {keys}",
-            list(spec.columns.iter().map(|c| format!("{c} = {}", value(c))), ", ")
+            list(
+                spec.columns.iter().map(|c| format!("{c} = {}", value(c))),
+                ", "
+            )
         ),
     }
 }
@@ -292,14 +375,21 @@ fn replay_sql(spec: &TableSpec, op: Op) -> String {
 /// Applies a step's changes to the file. `forward` reapplies them (redo); otherwise they are
 /// inverted and applied in reverse order (undo). Foreign keys are checked at commit, so a Node
 /// and the Edges that point at it can come back in either order.
-fn replay(tx: &Transaction, path: &Path, changes: &[Change], forward: bool) -> Result<(), EngineError> {
-    tx.execute_batch("PRAGMA defer_foreign_keys = ON").map_err(|e| classify(path, e))?;
+fn replay(
+    tx: &Transaction,
+    path: &Path,
+    changes: &[Change],
+    forward: bool,
+) -> Result<(), EngineError> {
+    tx.execute_batch("PRAGMA defer_foreign_keys = ON")
+        .map_err(|e| classify(path, e))?;
     let mut ordered: Vec<&Change> = changes.iter().collect();
     if !forward {
         ordered.reverse();
     }
     for change in ordered {
-        let spec = spec_of(change.table).ok_or_else(|| EngineError::CorruptWorld(path.to_path_buf()))?;
+        let spec =
+            spec_of(change.table).ok_or_else(|| EngineError::CorruptWorld(path.to_path_buf()))?;
         let (op, state) = match (forward, change.op) {
             (true, Op::Insert) | (true, Op::Update) => (change.op, change.new.as_deref()),
             (true, Op::Delete) => (Op::Delete, change.old.as_deref()),
@@ -344,9 +434,16 @@ fn move_step(path: &Path, forward: bool) -> Result<History, EngineError> {
     let mut histories = lock_history();
     checkpoint::before_write(path);
     let history = histories.entry(path.to_path_buf()).or_default();
-    let WorldHistory { undo, redo, merge_allowed } = history;
-    let (from, to): (&mut VecDeque<Step>, &mut VecDeque<Step>) =
-        if forward { (&mut *redo, &mut *undo) } else { (&mut *undo, &mut *redo) };
+    let WorldHistory {
+        undo,
+        redo,
+        merge_allowed,
+    } = history;
+    let (from, to): (&mut VecDeque<Step>, &mut VecDeque<Step>) = if forward {
+        (&mut *redo, &mut *undo)
+    } else {
+        (&mut *undo, &mut *redo)
+    };
     let Some(step) = from.pop_back() else {
         return Ok(labels_of(undo, redo));
     };

@@ -6,7 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test:ui": "node --test tests/ui/tabScope.test.ts tests/ui/tokens.test.ts tests/ui/containment.test.ts tests/ui/revision.test.ts tests/ui/predicateLayout.test.ts tests/ui/hopRange.test.ts tests/ui/tierSettings.test.ts tests/ui/viewMode.test.ts tests/ui/treeModel.test.ts tests/ui/undo.test.ts tests/ui/checkpointLabel.test.ts tests/ui/flush.test.ts tests/ui/reloadKey.test.ts tests/ui/edgeFilter.test.ts tests/ui/edgeState.test.ts tests/ui/proposals.test.ts",
+    "test:ui": "node --test \"tests/ui/*.test.ts\"",
+    "check:versions": "node scripts/check-tauri-versions.mjs",
+    "test:e2e-lib": "node --test \"tests/e2e/lib/*.test.ts\"",
+    "e2e:build": "node scripts/e2e-build.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "e2e:bundle": "node scripts/e2e-bundle.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
@@ -21,6 +26,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tauri-apps/cli": "~2.12.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

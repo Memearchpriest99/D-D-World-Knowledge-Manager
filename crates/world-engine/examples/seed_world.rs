@@ -1,0 +1,220 @@
+//! Seeds a deterministic World for the end-to-end harness (npm run e2e), and for manual checks.
+//!
+//! Usage: cargo run -p world-engine --example seed_world -- <out.world> <hierarchy|small|large> [--recent <recent-worlds.json>]
+//!
+//! Every Node, Edge, Label and Tier change goes through the public engine commands, so the seeds
+//! stay valid as the engine evolves. The output path must not exist yet. With --recent the World
+//! is also added to that recent-Worlds list, so the app's start screen offers it.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use world_engine::{
+    create_child_node, create_edge, create_node, create_world, list_labels, record_recent_world,
+    set_edge_certainty, set_edge_time_state, set_node_labels, set_node_text, update_node,
+    Certainty, EngineError, NodeContent, TextField, TimeState, WorldInfo,
+};
+
+type Seeded<T> = Result<T, String>;
+
+const USAGE: &str =
+    "usage: seed_world <out.world> <hierarchy|small|large> [--recent <recent-worlds.json>]";
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1).collect()) {
+        Ok(path) => {
+            println!("{}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("seed_world: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: Vec<String>) -> Seeded<PathBuf> {
+    let mut positional = Vec::new();
+    let mut recent = None;
+    let mut rest = args.into_iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--recent" {
+            recent = Some(PathBuf::from(rest.next().ok_or(USAGE)?));
+        } else {
+            positional.push(arg);
+        }
+    }
+    let [out, scenario] = positional.as_slice() else {
+        return Err(USAGE.to_string());
+    };
+    let out = PathBuf::from(out);
+    let info = match scenario.as_str() {
+        "hierarchy" => hierarchy(&out)?,
+        "small" => small(&out)?,
+        "large" => large(&out)?,
+        other => {
+            return Err(format!(
+                "unknown scenario `{other}`; use hierarchy, small or large"
+            ))
+        }
+    };
+    if let Some(list) = recent {
+        ok(record_recent_world(&list, &info))?;
+    }
+    Ok(out)
+}
+
+fn ok<T>(result: Result<T, EngineError>) -> Seeded<T> {
+    result.map_err(|e| e.to_string())
+}
+
+/// The id of a built-in or custom Label by its name.
+fn label(path: &Path, name: &str) -> Seeded<i64> {
+    ok(list_labels(path))?
+        .into_iter()
+        .find(|l| l.name == name)
+        .map(|l| l.id)
+        .ok_or_else(|| format!("no Label named {name}"))
+}
+
+fn node(path: &Path, title: &str, labels: &[&str]) -> Seeded<i64> {
+    let id = ok(create_node(path, title))?.id;
+    if !labels.is_empty() {
+        let ids = labels
+            .iter()
+            .map(|name| label(path, name))
+            .collect::<Seeded<Vec<i64>>>()?;
+        ok(set_node_labels(path, id, &ids))?;
+    }
+    Ok(id)
+}
+
+/// Gives a Node its hook and trait bullets (the card's text).
+fn describe(path: &Path, id: i64, title: &str, hook: &str, traits: &[&str]) -> Seeded<()> {
+    let content = NodeContent {
+        title: title.to_string(),
+        hook: hook.to_string(),
+        traits: traits.iter().map(|t| t.to_string()).collect(),
+        secrets: String::new(),
+    };
+    ok(update_node(path, id, content, None)).map(|_| ())
+}
+
+/// An Edge from source to target. A containment Edge reads "source located in target".
+fn edge(path: &Path, source: i64, target: i64, predicate: &str, containment: bool) -> Seeded<i64> {
+    Ok(ok(create_edge(path, source, target, predicate, containment))?.id)
+}
+
+fn past(path: &Path, id: i64) -> Seeded<()> {
+    ok(set_edge_time_state(path, id, TimeState::Past)).map(|_| ())
+}
+
+fn rumor(path: &Path, id: i64) -> Seeded<()> {
+    ok(set_edge_certainty(path, id, Certainty::Rumor)).map(|_| ())
+}
+
+/// The World the e2e suite drives: a containment hierarchy in every Tier, a Node in two containers,
+/// a redundant shortcut, a Tier mismatch, a root with no Tier, an unplaced Node, a Session Log whose
+/// bullet mentions two Nodes with no Edge between them, and past, rumoured and past-rumoured Edges.
+fn hierarchy(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Eldermarch"))?;
+    let p = out;
+
+    let eldermarch = node(p, "Eldermarch", &["Planet"])?;
+    let northmarch = node(p, "Northmarch", &["Continent"])?;
+    let southreach = node(p, "Southreach", &["Continent"])?;
+    let khazan = node(p, "Khazan", &["Kingdom"])?;
+    let ashford = node(p, "Ashford", &["City"])?;
+    let port_vell = node(p, "Port Vell", &["City"])?;
+    let lord_mire = node(p, "Lord Mire", &["Person"])?;
+    let sable_isle = node(p, "Sable Isle", &["Planet"])?;
+    let shrine = node(p, "Wandering Shrine", &[])?;
+    let _lost_letter = node(p, "The Lost Letter", &[])?;
+    let king = node(p, "King Aldric", &["Person"])?;
+    let far_isles = node(p, "The Far Isles", &[])?;
+    let session = node(p, "Session 12", &["Session Log"])?;
+
+    describe(
+        p,
+        lord_mire,
+        "Lord Mire",
+        "Lord of the Mire, sworn to King Aldric.",
+        &["Keeps the causeway"],
+    )?;
+    describe(p, king, "King Aldric", "Ruler of Eldermarch.", &[])?;
+    describe(p, khazan, "Khazan", "A kingdom of salt roads.", &[])?;
+
+    // Containment: the child is the source, the container the target (ADR 0018).
+    edge(p, northmarch, eldermarch, "located in", true)?;
+    edge(p, southreach, eldermarch, "located in", true)?;
+    edge(p, khazan, northmarch, "located in", true)?;
+    edge(p, ashford, khazan, "located in", true)?;
+    edge(p, port_vell, khazan, "located in", true)?;
+    edge(p, port_vell, southreach, "located in", true)?;
+    edge(p, ashford, eldermarch, "located in", true)?;
+    edge(p, lord_mire, ashford, "located in", true)?;
+    edge(p, sable_isle, ashford, "located in", true)?;
+    edge(p, sable_isle, shrine, "located in", true)?;
+    ok(create_child_node(
+        p,
+        lord_mire,
+        "Mire Keep",
+        "is seat of",
+        true,
+    ))?;
+
+    // Ordinary Edges with Time State and Certainty.
+    edge(p, king, lord_mire, "funds", false)?;
+    edge(p, lord_mire, khazan, "trades with", false)?;
+    let spies = edge(p, king, ashford, "has spies in", false)?;
+    rumor(p, spies)?;
+    let allied = edge(p, king, far_isles, "allied with", false)?;
+    past(p, allied)?;
+    let bribed = edge(p, king, khazan, "once bribed", false)?;
+    past(p, bribed)?;
+    rumor(p, bribed)?;
+
+    // A session bullet that mentions two Nodes with no Edge between them.
+    describe(
+        p,
+        session,
+        "Session 12",
+        "The party sailed for the Far Isles.",
+        &["x"],
+    )?;
+    let mention =
+        format!("@[Lord Mire](node:{lord_mire}) rode to @[The Far Isles](node:{far_isles})");
+    ok(set_node_text(
+        p,
+        session,
+        TextField::Trait(0),
+        &mention,
+        None,
+    ))?;
+
+    Ok(info)
+}
+
+/// Three Nodes and two Edges: the smallest World with something to look at.
+fn small(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Small World"))?;
+    let p = out;
+    let alpha = node(p, "Alpha", &["Person"])?;
+    let beta = node(p, "Beta", &["Town/Village"])?;
+    let gamma = node(p, "Gamma", &[])?;
+    edge(p, alpha, beta, "allied with", false)?;
+    edge(p, beta, gamma, "trades with", false)?;
+    Ok(info)
+}
+
+/// A hub with 599 spokes: 600 Nodes in all, enough for the 500-Node batch cap and Show more.
+fn large(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Large World"))?;
+    let p = out;
+    let hub = node(p, "Hub", &["City"])?;
+    for i in 1..600 {
+        let citizen = node(p, &format!("Citizen {i:03}"), &["Person"])?;
+        edge(p, citizen, hub, "knows", false)?;
+    }
+    Ok(info)
+}

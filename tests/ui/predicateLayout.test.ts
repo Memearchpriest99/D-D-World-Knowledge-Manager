@@ -1,3 +1,4 @@
+// Pins Predicate wrapping, label room and ring spacing on the canvas.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

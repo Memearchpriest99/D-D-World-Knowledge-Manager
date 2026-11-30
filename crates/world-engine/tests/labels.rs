@@ -1,4 +1,8 @@
+//! Labels (ADR 0003): core and custom Labels, assignment to Nodes, filtering, and the version 3 upgrade.
+mod support;
+
 use std::path::{Path, PathBuf};
+use world_engine::CURRENT_SCHEMA_VERSION;
 
 use tempfile::tempdir;
 use world_engine::{
@@ -51,7 +55,10 @@ fn a_new_world_has_the_fifteen_built_in_core_labels_and_the_built_in_world_label
     let labels = list_labels(&path).unwrap();
 
     for name in CORE_LABELS {
-        let found = labels.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("missing {name}"));
+        let found = labels
+            .iter()
+            .find(|l| l.name == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
         assert!(found.builtin, "{name} should be built in");
     }
     assert_eq!(labels.iter().filter(|l| l.builtin).count(), 16);
@@ -59,26 +66,22 @@ fn a_new_world_has_the_fifteen_built_in_core_labels_and_the_built_in_world_label
 
 #[test]
 fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_nodes() {
-    checkpoints_configured();
+    support::use_temp_checkpoints();
     let dir = tempdir().unwrap();
-    let path = new_world(dir.path());
-    let node_id = create_node(&path, "The Old Inn").unwrap().id;
-    {
-        // Put the World back in the exact shape ticket 03 left it: no label tables, version 3.
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE dismissed_proposals; DROP TABLE hop_buttons; DROP TABLE tier_labels; DROP TABLE tiers; DROP TABLE edges;
-             DROP TABLE node_labels;
-             DROP TABLE labels;
-             UPDATE meta SET value = '3' WHERE key = 'schema_version';",
-        )
-        .unwrap();
-    }
+    let path = support::frozen_world(dir.path(), "campaign", 3);
+    let node_id = support::add_node(&path, "The Old Inn");
 
     let info = open_world(&path).expect("a version 3 World should migrate on open");
 
-    assert_eq!(info.schema_version, 8);
-    assert_eq!(list_labels(&path).unwrap().iter().filter(|l| l.builtin).count(), 16);
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(
+        list_labels(&path)
+            .unwrap()
+            .iter()
+            .filter(|l| l.builtin)
+            .count(),
+        CORE_LABELS.len() + 1
+    );
     assert_eq!(get_node(&path, node_id).unwrap().title, "The Old Inn");
 }
 
@@ -107,8 +110,13 @@ fn a_duplicate_label_name_is_rejected_ignoring_case() {
 
     let err = create_label(&path, "faction").unwrap_err();
 
-    assert!(matches!(err, EngineError::DuplicateLabel(ref n) if n == "faction"), "got {err:?}");
-    let err = create_label(&path, "Thieves Guild").and_then(|_| create_label(&path, "thieves guild")).unwrap_err();
+    assert!(
+        matches!(err, EngineError::DuplicateLabel(ref n) if n == "faction"),
+        "got {err:?}"
+    );
+    let err = create_label(&path, "Thieves Guild")
+        .and_then(|_| create_label(&path, "thieves guild"))
+        .unwrap_err();
     assert!(matches!(err, EngineError::DuplicateLabel(_)), "got {err:?}");
 }
 
@@ -174,9 +182,18 @@ fn labelling_with_an_unknown_label_or_a_missing_node_is_rejected_and_changes_not
     let bad_label = set_node_labels(&path, id, &[town, 9999]).unwrap_err();
     let bad_node = set_node_labels(&path, 999, &[town]).unwrap_err();
 
-    assert!(matches!(bad_label, EngineError::LabelNotFound(9999)), "got {bad_label:?}");
-    assert!(matches!(bad_node, EngineError::NodeNotFound(999)), "got {bad_node:?}");
-    assert_eq!(names_of(&get_node(&path, id).unwrap()), vec!["Town/Village"]);
+    assert!(
+        matches!(bad_label, EngineError::LabelNotFound(9999)),
+        "got {bad_label:?}"
+    );
+    assert!(
+        matches!(bad_node, EngineError::NodeNotFound(999)),
+        "got {bad_node:?}"
+    );
+    assert_eq!(
+        names_of(&get_node(&path, id).unwrap()),
+        vec!["Town/Village"]
+    );
 }
 
 #[test]
@@ -221,8 +238,16 @@ fn filtering_by_label_returns_exactly_the_nodes_carrying_it() {
     set_node_labels(&path, brackwater, &[town]).unwrap();
     set_node_labels(&path, mara, &[person, faction]).unwrap();
 
-    let factions: Vec<i64> = list_nodes_with_label(&path, faction).unwrap().iter().map(|n| n.id).collect();
-    let towns: Vec<i64> = list_nodes_with_label(&path, town).unwrap().iter().map(|n| n.id).collect();
+    let factions: Vec<i64> = list_nodes_with_label(&path, faction)
+        .unwrap()
+        .iter()
+        .map(|n| n.id)
+        .collect();
+    let towns: Vec<i64> = list_nodes_with_label(&path, town)
+        .unwrap()
+        .iter()
+        .map(|n| n.id)
+        .collect();
 
     assert_eq!(factions, vec![red_hand, mara]);
     assert_eq!(towns, vec![brackwater]);
@@ -235,12 +260,8 @@ fn filtering_by_an_unknown_label_says_it_is_not_found() {
 
     let err = list_nodes_with_label(&path, 9999).unwrap_err();
 
-    assert!(matches!(err, EngineError::LabelNotFound(9999)), "got {err:?}");
-}
-
-/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
-fn checkpoints_configured() {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
-    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
+    assert!(
+        matches!(err, EngineError::LabelNotFound(9999)),
+        "got {err:?}"
+    );
 }

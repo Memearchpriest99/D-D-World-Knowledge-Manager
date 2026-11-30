@@ -1,3 +1,4 @@
+// Pins when the World's UI key changes, so that a restore remounts the whole UI.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reloadKey } from "../../src/reloadKey.ts";

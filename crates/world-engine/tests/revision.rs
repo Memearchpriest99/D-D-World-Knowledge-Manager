@@ -1,18 +1,20 @@
+//! World revision and undo: every public command is registered, writes bump the revision, and writes undo exactly.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_historical_event, create_label, create_node, dismiss_proposal, dismiss_proposals, session_proposals,
-    create_world, default_world_path, delete_edge, delete_node, edges_of_node, get_edge, get_node,
+    add_hop_button, assign_label_to_tier, checkpoint_on_open, clear_undo_history, close_world,
+    create_child_node, create_edge, create_historical_event, create_label, create_node,
+    create_world, default_world_path, delete_edge, delete_node, dismiss_proposal,
+    dismiss_proposals, edges_of_node, get_edge, get_node, history_labels, list_checkpoints,
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
-    list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, tree_view, HopLimit, open_world,
-    record_recent_world, recent_worlds,
-    remove_hop_button, rename_edge, resolve_tiers, search_nodes, set_edge_containment,
-    set_node_labels, set_node_text, unassign_label_from_tier, update_node, world_revision,
-    clear_undo_history, close_world, history_labels, redo, undo, EngineError, NodeContent, TextField,
-    checkpoint_on_open, list_checkpoints, restore_checkpoint, set_checkpoint_dir,
+    list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact,
+    open_world, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
+    resolve_tiers, restore_checkpoint, search_nodes, session_proposals, set_checkpoint_dir,
+    set_edge_containment, set_node_labels, set_node_text, tree_view, unassign_label_from_tier,
+    undo, update_node, world_revision, EngineError, HopLimit, NodeContent, TextField,
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
@@ -47,10 +49,31 @@ fn fixture() -> Fixture {
     let edge = create_edge(&path, a, b, "located in", false).unwrap().id;
     assign_label_to_tier(&path, label, tier_named(&path, "City")).unwrap();
     let session = create_node(&path, "Session 1").unwrap().id;
-    let session_label = list_labels(&path).unwrap().into_iter().find(|l| l.name == "Session Log").unwrap().id;
+    let session_label = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Session Log")
+        .unwrap()
+        .id;
     set_node_labels(&path, session, &[session_label]).unwrap();
-    set_node_text(&path, session, TextField::Trait(0), &format!("@[Harasia](node:{a}) and @[Sapphire](node:{b})"), None).unwrap();
-    Fixture { _dir: dir, dir: dir_path, path, a, b, label, edge, session }
+    set_node_text(
+        &path,
+        session,
+        TextField::Trait(0),
+        &format!("@[Harasia](node:{a}) and @[Sapphire](node:{b})"),
+        None,
+    )
+    .unwrap();
+    Fixture {
+        _dir: dir,
+        dir: dir_path,
+        path,
+        a,
+        b,
+        label,
+        edge,
+        session,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -81,189 +104,461 @@ struct Command {
 fn commands() -> Vec<Command> {
     use Kind::*;
     vec![
-        Command { name: "session_proposals", kind: Reads, run: |f| {
-            session_proposals(&f.path, f.session).unwrap();
-        } },
-        Command { name: "dismiss_proposal", kind: Writes, run: |f| {
-            dismiss_proposal(&f.path, f.session, "new:0000000000000000:1:2").unwrap();
-        } },
-        Command { name: "dismiss_proposals", kind: Writes, run: |f| {
-            dismiss_proposals(&f.path, f.session, &["new:0000000000000000:1:2".to_string(), "convert:0".to_string()]).unwrap();
-        } },
-        Command { name: "create_historical_event", kind: Writes, run: |f| {
-            create_historical_event(&f.path, f.session, None).unwrap();
-        } },
-        Command { name: "graph_cache_loads", kind: NoWorldData, run: |f| {
-            world_engine::graph_cache_loads(&f.path);
-        } },
-        Command { name: "create_world", kind: NoWorldData, run: |f| {
-            create_world(&f.dir.join("second.world"), "Second").unwrap();
-        } },
-        Command { name: "open_world", kind: NoWorldData, run: |f| {
-            open_world(&f.path).unwrap();
-        } },
-        Command { name: "default_world_path", kind: NoWorldData, run: |f| {
-            default_world_path(&f.dir, "Second").unwrap();
-        } },
-        Command { name: "recent_worlds", kind: NoWorldData, run: |f| {
-            recent_worlds(&f.dir.join("recent.json")).unwrap();
-        } },
-        Command { name: "record_recent_world", kind: NoWorldData, run: |f| {
-            let info = open_world(&f.path).unwrap();
-            record_recent_world(&f.dir.join("recent.json"), &info).unwrap();
-        } },
-        Command { name: "add_hop_button", kind: NoWorldData, run: |f| {
-            add_hop_button(&f.path, 3).unwrap();
-        } },
-        Command { name: "remove_hop_button", kind: NoWorldData, run: |f| {
-            add_hop_button(&f.path, 3).unwrap();
-            remove_hop_button(&f.path, 3).unwrap();
-        } },
-        Command { name: "undo", kind: History, run: |f| {
-            create_node(&f.path, "Undone").unwrap();
-            undo(&f.path).unwrap();
-        } },
-        Command { name: "redo", kind: History, run: |f| {
-            create_node(&f.path, "Redone").unwrap();
-            undo(&f.path).unwrap();
-            redo(&f.path).unwrap();
-        } },
-        Command { name: "set_checkpoint_dir", kind: NoWorldData, run: |f| {
-            set_checkpoint_dir(&f.dir.join("checkpoints"));
-        } },
-        Command { name: "checkpoint_on_open", kind: NoWorldData, run: |f| {
-            set_checkpoint_dir(&f.dir.join("checkpoints"));
-            checkpoint_on_open(&f.path);
-        } },
-        Command { name: "list_checkpoints", kind: Reads, run: |f| {
-            set_checkpoint_dir(&f.dir.join("checkpoints"));
-            checkpoint_on_open(&f.path);
-            list_checkpoints(&f.path).unwrap();
-        } },
-        Command { name: "restore_checkpoint", kind: Restores, run: |f| {
-            set_checkpoint_dir(&f.dir.join("checkpoints"));
-            checkpoint_on_open(&f.path);
-            let id = list_checkpoints(&f.path).unwrap()[0].id.clone();
-            restore_checkpoint(&f.path, &id).unwrap();
-        } },
-        Command { name: "history_labels", kind: NoWorldData, run: |f| {
-            history_labels(&f.path).unwrap();
-        } },
-        Command { name: "close_world", kind: NoWorldData, run: |f| {
-            close_world(&f.path);
-        } },
-        Command { name: "clear_undo_history", kind: NoWorldData, run: |f| {
-            clear_undo_history(&f.path);
-        } },
-        Command { name: "world_revision", kind: Reads, run: |f| {
-            world_revision(&f.path).unwrap();
-        } },
-        Command { name: "get_node", kind: Reads, run: |f| {
-            get_node(&f.path, f.a).unwrap();
-        } },
-        Command { name: "node_deletion_impact", kind: Reads, run: |f| {
-            node_deletion_impact(&f.path, f.a).unwrap();
-        } },
-        Command { name: "list_stubs", kind: Reads, run: |f| {
-            list_stubs(&f.path).unwrap();
-        } },
-        Command { name: "list_nodes", kind: Reads, run: |f| {
-            list_nodes(&f.path).unwrap();
-        } },
-        Command { name: "list_nodes_with_label", kind: Reads, run: |f| {
-            list_nodes_with_label(&f.path, f.label).unwrap();
-        } },
-        Command { name: "list_labels", kind: Reads, run: |f| {
-            list_labels(&f.path).unwrap();
-        } },
-        Command { name: "get_edge", kind: Reads, run: |f| {
-            get_edge(&f.path, f.edge).unwrap();
-        } },
-        Command { name: "edges_of_node", kind: Reads, run: |f| {
-            edges_of_node(&f.path, f.a).unwrap();
-        } },
-        Command { name: "neighbourhood_uncapped", kind: Reads, run: |f| {
-            neighbourhood_uncapped(&f.path, f.a, HopLimit::All, world_engine::EdgeFilter::default()).unwrap();
-        } },
-        Command { name: "neighbourhood_page", kind: Reads, run: |f| {
-            neighbourhood_page(&f.path, f.a, HopLimit::All, 0, world_engine::EdgeFilter::default()).unwrap();
-        } },
-        Command { name: "neighbourhood", kind: Reads, run: |f| {
-            neighbourhood(&f.path, f.a, 2).unwrap();
-        } },
-        Command { name: "search_nodes", kind: Reads, run: |f| {
-            search_nodes(&f.path, "Harasia", None).unwrap();
-        } },
-        Command { name: "list_tiers", kind: Reads, run: |f| {
-            list_tiers(&f.path).unwrap();
-        } },
-        Command { name: "resolve_tiers", kind: Reads, run: |f| {
-            resolve_tiers(&f.path, world_engine::EdgeFilter::default()).unwrap();
-        } },
-        Command { name: "tree_view", kind: Reads, run: |f| {
-            tree_view(&f.path, Some(f.a), HopLimit::All, 0, true, world_engine::EdgeFilter::default()).unwrap();
-        } },
-        Command { name: "list_unplaced", kind: Reads, run: |f| {
-            list_unplaced(&f.path, 0, world_engine::EdgeFilter::default()).unwrap();
-        } },
-        Command { name: "list_hop_buttons", kind: Reads, run: |f| {
-            list_hop_buttons(&f.path).unwrap();
-        } },
-        Command { name: "create_node", kind: Writes, run: |f| {
-            create_node(&f.path, "A new Node").unwrap();
-        } },
-        Command { name: "update_node", kind: Writes, run: |f| {
-            update_node(&f.path, f.a, NodeContent {
-                title: "Harasia".into(),
-                hook: "A changed hook".into(),
-                ..Default::default()
-            }, None).unwrap();
-        } },
-        Command { name: "set_node_text", kind: Writes, run: |f| {
-            set_node_text(&f.path, f.a, TextField::Hook, "A changed hook", None).unwrap();
-        } },
-        Command { name: "delete_node", kind: Writes, run: |f| {
-            delete_node(&f.path, f.b).unwrap();
-        } },
-        Command { name: "create_label", kind: Writes, run: |f| {
-            create_label(&f.path, "Shrine").unwrap();
-        } },
-        Command { name: "set_node_labels", kind: Writes, run: |f| {
-            set_node_labels(&f.path, f.a, &[f.label]).unwrap();
-        } },
-        Command { name: "create_edge", kind: Writes, run: |f| {
-            create_edge(&f.path, f.b, f.a, "rules", false).unwrap();
-        } },
-        Command { name: "create_child_node", kind: Writes, run: |f| {
-            create_child_node(&f.path, f.b, "A child", "located in", true).unwrap();
-        } },
-        Command { name: "rename_edge", kind: Writes, run: |f| {
-            rename_edge(&f.path, f.edge, "borders").unwrap();
-        } },
-        Command { name: "set_edge_containment", kind: Writes, run: |f| {
-            set_edge_containment(&f.path, f.edge, true).unwrap();
-        } },
-        Command { name: "set_edge_time_state", kind: Writes, run: |f| {
-            world_engine::set_edge_time_state(&f.path, f.edge, world_engine::TimeState::Past).unwrap();
-        } },
-        Command { name: "set_edge_certainty", kind: Writes, run: |f| {
-            world_engine::set_edge_certainty(&f.path, f.edge, world_engine::Certainty::Rumor).unwrap();
-        } },
-        Command { name: "set_edges_time_state", kind: Writes, run: |f| {
-            world_engine::set_edges_time_state(&f.path, &[f.edge], world_engine::TimeState::Past).unwrap();
-        } },
-        Command { name: "set_edges_certainty", kind: Writes, run: |f| {
-            world_engine::set_edges_certainty(&f.path, &[f.edge], world_engine::Certainty::Rumor).unwrap();
-        } },
-        Command { name: "delete_edge", kind: Writes, run: |f| {
-            delete_edge(&f.path, f.edge).unwrap();
-        } },
-        Command { name: "assign_label_to_tier", kind: Writes, run: |f| {
-            assign_label_to_tier(&f.path, f.label, tier_named(&f.path, "Town/Village")).unwrap();
-        } },
-        Command { name: "unassign_label_from_tier", kind: Writes, run: |f| {
-            unassign_label_from_tier(&f.path, f.label).unwrap();
-        } },
+        Command {
+            name: "session_proposals",
+            kind: Reads,
+            run: |f| {
+                session_proposals(&f.path, f.session).unwrap();
+            },
+        },
+        Command {
+            name: "dismiss_proposal",
+            kind: Writes,
+            run: |f| {
+                dismiss_proposal(&f.path, f.session, "new:0000000000000000:1:2").unwrap();
+            },
+        },
+        Command {
+            name: "dismiss_proposals",
+            kind: Writes,
+            run: |f| {
+                dismiss_proposals(
+                    &f.path,
+                    f.session,
+                    &[
+                        "new:0000000000000000:1:2".to_string(),
+                        "convert:0".to_string(),
+                    ],
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "create_historical_event",
+            kind: Writes,
+            run: |f| {
+                create_historical_event(&f.path, f.session, None).unwrap();
+            },
+        },
+        Command {
+            name: "graph_cache_loads",
+            kind: NoWorldData,
+            run: |f| {
+                world_engine::graph_cache_loads(&f.path);
+            },
+        },
+        Command {
+            name: "create_world",
+            kind: NoWorldData,
+            run: |f| {
+                create_world(&f.dir.join("second.world"), "Second").unwrap();
+            },
+        },
+        Command {
+            name: "open_world",
+            kind: NoWorldData,
+            run: |f| {
+                open_world(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "default_world_path",
+            kind: NoWorldData,
+            run: |f| {
+                default_world_path(&f.dir, "Second").unwrap();
+            },
+        },
+        Command {
+            name: "recent_worlds",
+            kind: NoWorldData,
+            run: |f| {
+                recent_worlds(&f.dir.join("recent.json")).unwrap();
+            },
+        },
+        Command {
+            name: "record_recent_world",
+            kind: NoWorldData,
+            run: |f| {
+                let info = open_world(&f.path).unwrap();
+                record_recent_world(&f.dir.join("recent.json"), &info).unwrap();
+            },
+        },
+        Command {
+            name: "add_hop_button",
+            kind: NoWorldData,
+            run: |f| {
+                add_hop_button(&f.path, 3).unwrap();
+            },
+        },
+        Command {
+            name: "remove_hop_button",
+            kind: NoWorldData,
+            run: |f| {
+                add_hop_button(&f.path, 3).unwrap();
+                remove_hop_button(&f.path, 3).unwrap();
+            },
+        },
+        Command {
+            name: "undo",
+            kind: History,
+            run: |f| {
+                create_node(&f.path, "Undone").unwrap();
+                undo(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "redo",
+            kind: History,
+            run: |f| {
+                create_node(&f.path, "Redone").unwrap();
+                undo(&f.path).unwrap();
+                redo(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "set_checkpoint_dir",
+            kind: NoWorldData,
+            run: |f| {
+                set_checkpoint_dir(&f.dir.join("checkpoints"));
+            },
+        },
+        Command {
+            name: "checkpoint_on_open",
+            kind: NoWorldData,
+            run: |f| {
+                set_checkpoint_dir(&f.dir.join("checkpoints"));
+                checkpoint_on_open(&f.path);
+            },
+        },
+        Command {
+            name: "list_checkpoints",
+            kind: Reads,
+            run: |f| {
+                set_checkpoint_dir(&f.dir.join("checkpoints"));
+                checkpoint_on_open(&f.path);
+                list_checkpoints(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "restore_checkpoint",
+            kind: Restores,
+            run: |f| {
+                set_checkpoint_dir(&f.dir.join("checkpoints"));
+                checkpoint_on_open(&f.path);
+                let id = list_checkpoints(&f.path).unwrap()[0].id.clone();
+                restore_checkpoint(&f.path, &id).unwrap();
+            },
+        },
+        Command {
+            name: "history_labels",
+            kind: NoWorldData,
+            run: |f| {
+                history_labels(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "close_world",
+            kind: NoWorldData,
+            run: |f| {
+                close_world(&f.path);
+            },
+        },
+        Command {
+            name: "clear_undo_history",
+            kind: NoWorldData,
+            run: |f| {
+                clear_undo_history(&f.path);
+            },
+        },
+        Command {
+            name: "world_revision",
+            kind: Reads,
+            run: |f| {
+                world_revision(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "get_node",
+            kind: Reads,
+            run: |f| {
+                get_node(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
+            name: "node_deletion_impact",
+            kind: Reads,
+            run: |f| {
+                node_deletion_impact(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
+            name: "list_stubs",
+            kind: Reads,
+            run: |f| {
+                list_stubs(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "list_nodes",
+            kind: Reads,
+            run: |f| {
+                list_nodes(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "list_nodes_with_label",
+            kind: Reads,
+            run: |f| {
+                list_nodes_with_label(&f.path, f.label).unwrap();
+            },
+        },
+        Command {
+            name: "list_labels",
+            kind: Reads,
+            run: |f| {
+                list_labels(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "get_edge",
+            kind: Reads,
+            run: |f| {
+                get_edge(&f.path, f.edge).unwrap();
+            },
+        },
+        Command {
+            name: "edges_of_node",
+            kind: Reads,
+            run: |f| {
+                edges_of_node(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
+            name: "neighbourhood_uncapped",
+            kind: Reads,
+            run: |f| {
+                neighbourhood_uncapped(
+                    &f.path,
+                    f.a,
+                    HopLimit::All,
+                    world_engine::EdgeFilter::default(),
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "neighbourhood_page",
+            kind: Reads,
+            run: |f| {
+                neighbourhood_page(
+                    &f.path,
+                    f.a,
+                    HopLimit::All,
+                    0,
+                    world_engine::EdgeFilter::default(),
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "neighbourhood",
+            kind: Reads,
+            run: |f| {
+                neighbourhood(&f.path, f.a, 2).unwrap();
+            },
+        },
+        Command {
+            name: "search_nodes",
+            kind: Reads,
+            run: |f| {
+                search_nodes(&f.path, "Harasia", None).unwrap();
+            },
+        },
+        Command {
+            name: "list_tiers",
+            kind: Reads,
+            run: |f| {
+                list_tiers(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "resolve_tiers",
+            kind: Reads,
+            run: |f| {
+                resolve_tiers(&f.path, world_engine::EdgeFilter::default()).unwrap();
+            },
+        },
+        Command {
+            name: "tree_view",
+            kind: Reads,
+            run: |f| {
+                tree_view(
+                    &f.path,
+                    Some(f.a),
+                    HopLimit::All,
+                    0,
+                    true,
+                    world_engine::EdgeFilter::default(),
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "list_unplaced",
+            kind: Reads,
+            run: |f| {
+                list_unplaced(&f.path, 0, world_engine::EdgeFilter::default()).unwrap();
+            },
+        },
+        Command {
+            name: "list_hop_buttons",
+            kind: Reads,
+            run: |f| {
+                list_hop_buttons(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "create_node",
+            kind: Writes,
+            run: |f| {
+                create_node(&f.path, "A new Node").unwrap();
+            },
+        },
+        Command {
+            name: "update_node",
+            kind: Writes,
+            run: |f| {
+                update_node(
+                    &f.path,
+                    f.a,
+                    NodeContent {
+                        title: "Harasia".into(),
+                        hook: "A changed hook".into(),
+                        ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "set_node_text",
+            kind: Writes,
+            run: |f| {
+                set_node_text(&f.path, f.a, TextField::Hook, "A changed hook", None).unwrap();
+            },
+        },
+        Command {
+            name: "delete_node",
+            kind: Writes,
+            run: |f| {
+                delete_node(&f.path, f.b).unwrap();
+            },
+        },
+        Command {
+            name: "create_label",
+            kind: Writes,
+            run: |f| {
+                create_label(&f.path, "Shrine").unwrap();
+            },
+        },
+        Command {
+            name: "set_node_labels",
+            kind: Writes,
+            run: |f| {
+                set_node_labels(&f.path, f.a, &[f.label]).unwrap();
+            },
+        },
+        Command {
+            name: "create_edge",
+            kind: Writes,
+            run: |f| {
+                create_edge(&f.path, f.b, f.a, "rules", false).unwrap();
+            },
+        },
+        Command {
+            name: "create_child_node",
+            kind: Writes,
+            run: |f| {
+                create_child_node(&f.path, f.b, "A child", "located in", true).unwrap();
+            },
+        },
+        Command {
+            name: "rename_edge",
+            kind: Writes,
+            run: |f| {
+                rename_edge(&f.path, f.edge, "borders").unwrap();
+            },
+        },
+        Command {
+            name: "set_edge_containment",
+            kind: Writes,
+            run: |f| {
+                set_edge_containment(&f.path, f.edge, true).unwrap();
+            },
+        },
+        Command {
+            name: "set_edge_time_state",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_edge_time_state(&f.path, f.edge, world_engine::TimeState::Past)
+                    .unwrap();
+            },
+        },
+        Command {
+            name: "set_edge_certainty",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_edge_certainty(&f.path, f.edge, world_engine::Certainty::Rumor)
+                    .unwrap();
+            },
+        },
+        Command {
+            name: "set_edges_time_state",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_edges_time_state(
+                    &f.path,
+                    &[f.edge],
+                    world_engine::TimeState::Past,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "set_edges_certainty",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_edges_certainty(
+                    &f.path,
+                    &[f.edge],
+                    world_engine::Certainty::Rumor,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "delete_edge",
+            kind: Writes,
+            run: |f| {
+                delete_edge(&f.path, f.edge).unwrap();
+            },
+        },
+        Command {
+            name: "assign_label_to_tier",
+            kind: Writes,
+            run: |f| {
+                assign_label_to_tier(&f.path, f.label, tier_named(&f.path, "Town/Village"))
+                    .unwrap();
+            },
+        },
+        Command {
+            name: "unassign_label_from_tier",
+            kind: Writes,
+            run: |f| {
+                unassign_label_from_tier(&f.path, f.label).unwrap();
+            },
+        },
     ]
 }
 
@@ -301,13 +596,21 @@ fn public_path_functions() -> BTreeSet<String> {
     names
 }
 
+/// The public path functions missing from the registered names, and registered names with no such function.
+fn registration_gaps(
+    public: &BTreeSet<String>,
+    registered: &BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    (
+        public.difference(registered).cloned().collect(),
+        registered.difference(public).cloned().collect(),
+    )
+}
+
 #[test]
 fn every_public_engine_function_that_takes_a_path_is_registered_in_the_command_table() {
     let registered: BTreeSet<String> = commands().iter().map(|c| c.name.to_string()).collect();
-    let public = public_path_functions();
-
-    let unregistered: Vec<&String> = public.difference(&registered).collect();
-    let stale: Vec<&String> = registered.difference(&public).collect();
+    let (unregistered, stale) = registration_gaps(&public_path_functions(), &registered);
 
     assert!(
         unregistered.is_empty() && stale.is_empty(),
@@ -315,6 +618,20 @@ fn every_public_engine_function_that_takes_a_path_is_registered_in_the_command_t
          table entries with no such public function: {stale:?}. \
          Add each new command to commands() in tests/revision.rs as Writes, Reads or NoWorldData."
     );
+}
+
+#[test]
+fn the_command_table_check_fails_when_a_writing_command_is_missing() {
+    // The scan above must not pass by accident: with one command taken out of the table, it reports that command.
+    let public = public_path_functions();
+    let mut registered: BTreeSet<String> = commands().iter().map(|c| c.name.to_string()).collect();
+    assert_eq!(registration_gaps(&public, &registered), (vec![], vec![]));
+
+    registered.remove("dismiss_proposal");
+
+    let (unregistered, stale) = registration_gaps(&public, &registered);
+    assert_eq!(unregistered, vec!["dismiss_proposal".to_string()]);
+    assert!(stale.is_empty());
 }
 
 #[test]
@@ -343,7 +660,12 @@ fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
                 command.name
             ),
             Kind::History => {}
-            Kind::Restores => assert_eq!(after, before + 1, "{} numbers the restored World one above the replaced one", command.name),
+            Kind::Restores => assert_eq!(
+                after,
+                before + 1,
+                "{} numbers the restored World one above the replaced one",
+                command.name
+            ),
             Kind::Reads | Kind::NoWorldData => assert_eq!(
                 after, before,
                 "{} must not change the revision",
@@ -368,26 +690,38 @@ fn a_refused_write_leaves_the_revision_unchanged() {
 /// Also checks the full-text index against the Nodes, which undo must keep in step.
 fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
     let conn = Connection::open(path).unwrap();
-    conn.execute("INSERT INTO node_fts (node_fts, rank) VALUES ('integrity-check', 1)", [])
-        .expect("the full-text index matches the Nodes");
-    ["nodes", "labels", "node_labels", "edges", "tiers", "tier_labels", "dismissed_proposals"]
-        .iter()
-        .map(|table| {
-            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
-            let columns = stmt.column_count();
-            let mut rows: Vec<String> = stmt
-                .query_map([], |row| {
-                    let cells: Vec<String> =
-                        (0..columns).map(|i| format!("{:?}", row.get::<_, Value>(i).unwrap())).collect();
-                    Ok(cells.join("|"))
-                })
-                .unwrap()
-                .map(|r| r.unwrap())
-                .collect();
-            rows.sort();
-            (table.to_string(), rows)
-        })
-        .collect()
+    conn.execute(
+        "INSERT INTO node_fts (node_fts, rank) VALUES ('integrity-check', 1)",
+        [],
+    )
+    .expect("the full-text index matches the Nodes");
+    [
+        "nodes",
+        "labels",
+        "node_labels",
+        "edges",
+        "tiers",
+        "tier_labels",
+        "dismissed_proposals",
+    ]
+    .iter()
+    .map(|table| {
+        let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let columns = stmt.column_count();
+        let mut rows: Vec<String> = stmt
+            .query_map([], |row| {
+                let cells: Vec<String> = (0..columns)
+                    .map(|i| format!("{:?}", row.get::<_, Value>(i).unwrap()))
+                    .collect();
+                Ok(cells.join("|"))
+            })
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        rows.sort();
+        (table.to_string(), rows)
+    })
+    .collect()
 }
 
 #[test]
@@ -398,7 +732,11 @@ fn every_writing_command_undoes_and_redoes_the_world_exactly() {
 
         (command.run)(&f);
         let after = snapshot(&f.path);
-        assert_ne!(before, after, "{} changed nothing in the fixture, so its undo cannot be checked", command.name);
+        assert_ne!(
+            before, after,
+            "{} changed nothing in the fixture, so its undo cannot be checked",
+            command.name
+        );
         let labels = history_labels(&f.path).unwrap();
         assert!(
             labels.undo_label.is_some(),
@@ -407,11 +745,26 @@ fn every_writing_command_undoes_and_redoes_the_world_exactly() {
         );
 
         undo(&f.path).unwrap();
-        assert_eq!(snapshot(&f.path), before, "undoing {} restores the World exactly", command.name);
+        assert_eq!(
+            snapshot(&f.path),
+            before,
+            "undoing {} restores the World exactly",
+            command.name
+        );
         redo(&f.path).unwrap();
-        assert_eq!(snapshot(&f.path), after, "redoing {} restores the World exactly", command.name);
+        assert_eq!(
+            snapshot(&f.path),
+            after,
+            "redoing {} restores the World exactly",
+            command.name
+        );
         undo(&f.path).unwrap();
-        assert_eq!(snapshot(&f.path), before, "undoing {} again restores the World exactly", command.name);
+        assert_eq!(
+            snapshot(&f.path),
+            before,
+            "undoing {} again restores the World exactly",
+            command.name
+        );
     }
 }
 
@@ -423,9 +776,17 @@ fn only_the_shared_write_path_moves_the_revision() {
     let graph = include_str!("../src/graph.rs");
     let mentions = include_str!("../src/mentions.rs");
     let search = include_str!("../src/search.rs");
-    for (name, source) in [("lib.rs", lib), ("graph.rs", graph), ("mentions.rs", mentions), ("search.rs", search)] {
+    for (name, source) in [
+        ("lib.rs", lib),
+        ("graph.rs", graph),
+        ("mentions.rs", mentions),
+        ("search.rs", search),
+    ] {
         let calls = source.matches("bump_revision(").count();
         let definition = usize::from(name == "lib.rs");
-        assert_eq!(calls, definition, "{name} bumps the revision outside the shared write path");
+        assert_eq!(
+            calls, definition,
+            "{name} bumps the revision outside the shared write path"
+        );
     }
 }

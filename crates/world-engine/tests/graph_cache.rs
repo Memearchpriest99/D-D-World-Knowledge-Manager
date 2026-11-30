@@ -1,6 +1,4 @@
-//! The revision-keyed graph cache (ADR 0008, ticket 15). Every assertion goes through the
-//! public commands: neighbourhood queries and the writes that change the World. The load
-//! counter is a test hook, used only to check when the graph is rebuilt.
+//! The revision-keyed graph cache (ADR 0008): rebuilt once per revision, never served stale, bounded per process.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +17,9 @@ use world_engine::{
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn new_world(dir: &Path, name: &str) -> PathBuf {
@@ -51,7 +51,11 @@ fn repeated_queries_on_an_unchanged_world_do_not_rebuild_the_graph() {
     let (focus, _, _) = seeded(&path);
 
     let first = neighbourhood(&path, focus, 2).unwrap();
-    assert_eq!(graph_cache_loads(&path), 1, "the first query loads the graph once");
+    assert_eq!(
+        graph_cache_loads(&path),
+        1,
+        "the first query loads the graph once"
+    );
 
     for _ in 0..5 {
         let again = neighbourhood(&path, focus, 2).unwrap();
@@ -73,24 +77,43 @@ fn the_first_query_after_each_write_reflects_it_and_rebuilds_once() {
     let third = create_node(&path, "The Red Hand").unwrap().id;
     create_edge(&path, focus, third, "trades with", false).unwrap();
     let hood = neighbourhood(&path, focus, 1).unwrap();
-    assert!(hood.nodes.iter().any(|n| n.node.id == third), "new Node is visible");
+    assert!(
+        hood.nodes.iter().any(|n| n.node.id == third),
+        "new Node is visible"
+    );
     assert_eq!(predicates(&hood), vec!["funds", "trades with"]);
-    assert_eq!(graph_cache_loads(&path), loads + 1, "one rebuild after the write");
+    assert_eq!(
+        graph_cache_loads(&path),
+        loads + 1,
+        "one rebuild after the write"
+    );
     loads += 1;
     neighbourhood(&path, focus, 1).unwrap();
-    assert_eq!(graph_cache_loads(&path), loads, "no rebuild without a write");
+    assert_eq!(
+        graph_cache_loads(&path),
+        loads,
+        "no rebuild without a write"
+    );
 
     // Renamed Edge.
     rename_edge(&path, funds, "bankrolls").unwrap();
     let hood = neighbourhood(&path, focus, 1).unwrap();
-    assert_eq!(predicates(&hood), vec!["bankrolls", "trades with"], "rename is visible");
+    assert_eq!(
+        predicates(&hood),
+        vec!["bankrolls", "trades with"],
+        "rename is visible"
+    );
     assert_eq!(graph_cache_loads(&path), loads + 1);
     loads += 1;
 
     // Containment flag flipped.
     set_edge_containment(&path, funds, true).unwrap();
     let hood = neighbourhood(&path, focus, 1).unwrap();
-    let flipped = hood.edges.iter().find(|e| e.id == funds).expect("edge is still walked");
+    let flipped = hood
+        .edges
+        .iter()
+        .find(|e| e.id == funds)
+        .expect("edge is still walked");
     assert!(flipped.containment, "containment flag is visible");
     assert_eq!(graph_cache_loads(&path), loads + 1);
     loads += 1;
@@ -98,7 +121,11 @@ fn the_first_query_after_each_write_reflects_it_and_rebuilds_once() {
     // Deleted Edge.
     delete_edge(&path, funds).unwrap();
     let hood = neighbourhood(&path, focus, 1).unwrap();
-    assert_eq!(predicates(&hood), vec!["trades with"], "deleted Edge is gone");
+    assert_eq!(
+        predicates(&hood),
+        vec!["trades with"],
+        "deleted Edge is gone"
+    );
     assert_eq!(graph_cache_loads(&path), loads + 1);
 }
 
@@ -117,9 +144,17 @@ fn a_write_to_one_world_leaves_another_worlds_cache_alone() {
     create_edge(&a, a_focus, extra, "rules", false).unwrap();
 
     neighbourhood(&b, b_focus, 1).unwrap();
-    assert_eq!(graph_cache_loads(&b), 1, "Beta is unchanged, so it is not rebuilt");
+    assert_eq!(
+        graph_cache_loads(&b),
+        1,
+        "Beta is unchanged, so it is not rebuilt"
+    );
     let hood_a = neighbourhood(&a, a_focus, 1).unwrap();
-    assert_eq!(graph_cache_loads(&a), 2, "Alpha is rebuilt once after its write");
+    assert_eq!(
+        graph_cache_loads(&a),
+        2,
+        "Alpha is rebuilt once after its write"
+    );
     assert!(hood_a.nodes.iter().any(|n| n.node.id == extra));
 }
 
@@ -132,7 +167,10 @@ fn a_replaced_world_file_is_not_served_from_the_cache_even_at_the_same_revision(
     let original = new_world(dir.path(), "Original");
     let (focus, _, funds) = seeded(&original);
     rename_edge(&original, funds, "funds").unwrap();
-    assert_eq!(predicates(&neighbourhood(&original, focus, 1).unwrap()), vec!["funds"]);
+    assert_eq!(
+        predicates(&neighbourhood(&original, focus, 1).unwrap()),
+        vec!["funds"]
+    );
 
     let twin_dir = tempdir().unwrap();
     let twin = new_world(twin_dir.path(), "Twin");
@@ -147,20 +185,29 @@ fn a_replaced_world_file_is_not_served_from_the_cache_even_at_the_same_revision(
 
     fs::copy(&twin, &original).unwrap();
     let hood = neighbourhood(&original, focus, 1).unwrap();
-    assert_eq!(predicates(&hood), vec!["fears"], "the replaced file is read, not the cached one");
+    assert_eq!(
+        predicates(&hood),
+        vec!["fears"],
+        "the replaced file is read, not the cached one"
+    );
 }
 
 #[test]
 fn the_cache_holds_a_bounded_number_of_worlds() {
     let _serial = serial();
     let dir = tempdir().unwrap();
-    let worlds: Vec<PathBuf> = (0..6).map(|i| new_world(dir.path(), &format!("World{i}"))).collect();
+    let worlds: Vec<PathBuf> = (0..6)
+        .map(|i| new_world(dir.path(), &format!("World{i}")))
+        .collect();
     let mut focus_ids = Vec::new();
     for path in &worlds {
         let (focus, _, _) = seeded(path);
         focus_ids.push(focus);
         neighbourhood(path, focus, 1).unwrap();
-        assert!(graph_cache_size() <= 4, "at most a few Worlds are kept at once");
+        assert!(
+            graph_cache_size() <= 4,
+            "at most a few Worlds are kept at once"
+        );
     }
     assert_eq!(graph_cache_loads(&worlds[0]), 1);
     // The first World has been evicted by the later ones, so it is rebuilt on its next query.
@@ -181,7 +228,11 @@ fn threads_with_their_own_worlds_see_each_write_on_the_next_query() {
                     let other = create_node(&path, &format!("Node {round}")).unwrap().id;
                     create_edge(&path, focus, other, "links to", false).unwrap();
                     let hood = neighbourhood(&path, focus, 1).unwrap();
-                    assert_eq!(hood.nodes.len(), round + 2, "every write is visible to the next query");
+                    assert_eq!(
+                        hood.nodes.len(),
+                        round + 2,
+                        "every write is visible to the next query"
+                    );
                 }
             })
         })

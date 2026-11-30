@@ -1,3 +1,4 @@
+// Pins how Session proposals are grouped, labelled and accepted in the UI model.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

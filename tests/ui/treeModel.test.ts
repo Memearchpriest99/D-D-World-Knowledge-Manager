@@ -1,3 +1,4 @@
+// Pins the tree view model: bands, outline rows, keyboard movement, edge routing and paging counts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

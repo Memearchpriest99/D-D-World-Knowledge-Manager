@@ -1,18 +1,21 @@
-# Markdown and agent/rule files stay local
+# Markdown and agent/rule files stay local unless listed below
 *.md
 !README.md
-CLAUDE.md
+!CLAUDE.md
+!GLOSSARY.md
+!CODING_STANDARDS.md
+!docs/**/*.md
 AGENTS.md
 .claude/
 .cursor/
 .cursorrules
 .github/copilot-instructions.md
 .scratch/
-docs/agents/
 
 # Common build/dependency output
 node_modules/
 dist/
 target/
 *.world
+test-results/
 src-tauri/gen/

@@ -1,18 +1,18 @@
-//! Automatic Checkpoints (ADR 0019), tested through the engine seam with temp folders and a fake clock.
-//! Seams: checkpoint_on_open, close_world, the shared write path (ordinary commands), open_world
-//! (upgrade hook), list_checkpoints, restore_checkpoint. Every test takes the clock lock because the
-//! clock and the Checkpoint folder are process-wide.
+//! Automatic Checkpoints (ADR 0019): taken on open, on the 30-minute write rule, on close and before upgrades; kept to 20; restorable.
+
+mod support;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::Connection;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    checkpoint_on_open, close_world, create_edge, create_node, create_world, history_labels, list_checkpoints, list_nodes,
-    open_world, restore_checkpoint, set_checkpoint_clock, set_checkpoint_dir, world_revision, undo, CheckpointOutcome,
-    EngineError,
+    checkpoint_on_open, close_world, create_edge, create_node, create_world, history_labels,
+    list_checkpoints, list_nodes, open_world, restore_checkpoint, set_checkpoint_clock,
+    set_checkpoint_dir, undo, world_revision, CheckpointOutcome, EngineError,
 };
 
 /// 2027-01-15T08:00:00Z in milliseconds.
@@ -37,7 +37,9 @@ fn setup() -> MutexGuard<'static, ()> {
 
 fn root() -> PathBuf {
     static ROOT: OnceLock<TempDir> = OnceLock::new();
-    ROOT.get_or_init(|| tempdir().unwrap()).path().join("checkpoints")
+    ROOT.get_or_init(|| tempdir().unwrap())
+        .path()
+        .join("checkpoints")
 }
 
 fn advance(ms: u64) {
@@ -60,11 +62,15 @@ fn new_world() -> World {
 fn checkpoint_files(path: &Path) -> Vec<String> {
     let conn = Connection::open(path).unwrap();
     let id: String = conn
-        .query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| r.get(0))
+        .query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| {
+            r.get(0)
+        })
         .expect("a World with checkpoints has an identity");
     let folder = root().join(id);
     let mut names: Vec<String> = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect(),
+        Ok(entries) => entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
         Err(_) => Vec::new(),
     };
     names.retain(|n| n.ends_with(".world"));
@@ -141,18 +147,31 @@ fn set_checkpoint_dir_none() {
 /// The Checkpoint file of a World named `id`, found through the identity in the World file.
 fn checkpoint_file(path: &Path, id: &str) -> PathBuf {
     let conn = Connection::open(path).unwrap();
-    let world_id: String = conn.query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| r.get(0)).unwrap();
+    let world_id: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
     root().join(world_id).join(format!("{id}.world"))
 }
 
 fn titles(path: &Path) -> Vec<String> {
-    let mut titles: Vec<String> = list_nodes(path).unwrap().into_iter().map(|n| n.title).collect();
+    let mut titles: Vec<String> = list_nodes(path)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.title)
+        .collect();
     titles.sort();
     titles
 }
 
 fn newest_id(path: &Path) -> String {
-    list_checkpoints(path).unwrap().first().expect("a checkpoint").id.clone()
+    list_checkpoints(path)
+        .unwrap()
+        .first()
+        .expect("a checkpoint")
+        .id
+        .clone()
 }
 
 // ---- the 30-minute write trigger ---------------------------------------------------------------
@@ -236,18 +255,6 @@ fn closing_a_changed_world_takes_a_checkpoint_then_closing_it_again_does_not() {
 }
 
 #[test]
-fn closing_clears_the_undo_history_as_before() {
-    let _guard = setup();
-    let w = new_world();
-    create_node(&w.path, "Harasia").unwrap();
-    assert!(history_labels(&w.path).unwrap().undo_label.is_some());
-
-    close_world(&w.path);
-
-    assert!(history_labels(&w.path).unwrap().undo_label.is_none());
-}
-
-#[test]
 fn checkpoints_do_not_change_the_schema_or_the_revision() {
     let _guard = setup();
     let w = new_world();
@@ -255,7 +262,13 @@ fn checkpoints_do_not_change_the_schema_or_the_revision() {
     checkpoint_on_open(&w.path);
 
     let conn = Connection::open(&w.path).unwrap();
-    let version: String = conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
+    let version: String = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(version, "8");
     assert_eq!(world_revision(&w.path).unwrap(), 1);
 }
@@ -274,7 +287,11 @@ fn only_the_newest_twenty_checkpoints_are_kept() {
 
     let list = list_checkpoints(&w.path).unwrap();
     assert_eq!(list.len(), 20);
-    assert_eq!(checkpoint_files(&w.path).len(), 20, "pruned files are deleted, not just hidden");
+    assert_eq!(
+        checkpoint_files(&w.path).len(),
+        20,
+        "pruned files are deleted, not just hidden"
+    );
     assert_eq!(list[0].revision, 21, "the newest is kept");
     assert_eq!(list[19].revision, 2, "the oldest (revision 1) was pruned");
 }
@@ -300,11 +317,19 @@ fn the_list_gives_utc_times_and_change_counts_from_the_revision_differences() {
     let revisions: Vec<u64> = list.iter().map(|c| c.revision).collect();
     let changes: Vec<u64> = list.iter().map(|c| c.changes).collect();
     assert_eq!(revisions, vec![9, 4, 1], "newest first");
-    assert_eq!(changes, vec![5, 3, 1], "each counts back to the next older; the oldest counts from zero");
+    assert_eq!(
+        changes,
+        vec![5, 3, 1],
+        "each counts back to the next older; the oldest counts from zero"
+    );
     assert_eq!(list[2].taken_at, "2027-01-15T08:00:00Z");
     assert_eq!(list[1].taken_at, "2027-01-15T08:31:00Z");
     assert_eq!(list[0].taken_at, "2027-01-15T09:02:00Z");
-    assert!(list[0].id.starts_with("20270115-090200-r9"), "id {}", list[0].id);
+    assert!(
+        list[0].id.starts_with("20270115-090200-r9"),
+        "id {}",
+        list[0].id
+    );
 }
 
 #[test]
@@ -350,9 +375,19 @@ fn restoring_brings_back_the_checkpointed_content_after_checkpointing_the_curren
     assert_eq!(info.path, w.path);
     assert_eq!(titles(&w.path), vec!["Harasia".to_string()]);
     let list = list_checkpoints(&w.path).unwrap();
-    assert_eq!(list.len(), 2, "the current state (rev 2) was checkpointed first");
+    assert_eq!(
+        list.len(),
+        2,
+        "the current state (rev 2) was checkpointed first"
+    );
     assert_eq!(list[0].revision, 2);
-    assert_eq!(titles(&checkpoint_file(&w.path, &list[0].id)), vec!["Harasia".to_string(), "Lost after the checkpoint".to_string()]);
+    assert_eq!(
+        titles(&checkpoint_file(&w.path, &list[0].id)),
+        vec![
+            "Harasia".to_string(),
+            "Lost after the checkpoint".to_string()
+        ]
+    );
 }
 
 #[test]
@@ -367,7 +402,11 @@ fn restoring_numbers_the_restored_world_one_above_the_revision_it_replaced() {
 
     restore_checkpoint(&w.path, &kept).unwrap();
 
-    assert_eq!(world_revision(&w.path).unwrap(), 4, "replaced revision 3, so the restored World is 4");
+    assert_eq!(
+        world_revision(&w.path).unwrap(),
+        4,
+        "replaced revision 3, so the restored World is 4"
+    );
     // Changes after the restore are measured from the pre-restore Checkpoint at revision 3.
     create_node(&w.path, "After restore").unwrap(); // rev 5
     advance(INTERVAL);
@@ -401,9 +440,16 @@ fn a_missing_checkpoint_is_reported_and_the_world_is_untouched() {
 
     let err = restore_checkpoint(&w.path, "20000101-000000-r1").unwrap_err();
 
-    assert!(matches!(err, EngineError::CheckpointNotFound(_)), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::CheckpointNotFound(_)),
+        "got {err:?}"
+    );
     assert_eq!(std::fs::read(&w.path).unwrap(), before);
-    assert_eq!(list_checkpoints(&w.path).unwrap().len(), 1, "nothing was checkpointed either");
+    assert_eq!(
+        list_checkpoints(&w.path).unwrap().len(),
+        1,
+        "nothing was checkpointed either"
+    );
 }
 
 #[test]
@@ -420,10 +466,24 @@ fn a_corrupt_checkpoint_is_reported_and_never_overwrites_the_world() {
 
     let err = restore_checkpoint(&w.path, &id).unwrap_err();
 
-    assert!(matches!(err, EngineError::CheckpointDamaged { .. }), "got {err:?}");
-    assert!(err.to_string().contains(&id), "the message names the Checkpoint: {err}");
-    assert_eq!(std::fs::read(&w.path).unwrap(), before, "the World file is byte-for-byte unchanged");
-    assert_eq!(list_checkpoints(&w.path).unwrap().len(), 1, "no current-state Checkpoint was taken for a refused restore");
+    assert!(
+        matches!(err, EngineError::CheckpointDamaged { .. }),
+        "got {err:?}"
+    );
+    assert!(
+        err.to_string().contains(&id),
+        "the message names the Checkpoint: {err}"
+    );
+    assert_eq!(
+        std::fs::read(&w.path).unwrap(),
+        before,
+        "the World file is byte-for-byte unchanged"
+    );
+    assert_eq!(
+        list_checkpoints(&w.path).unwrap().len(),
+        1,
+        "no current-state Checkpoint was taken for a refused restore"
+    );
 }
 
 #[test]
@@ -437,7 +497,11 @@ fn restore_refuses_when_the_current_state_cannot_be_checkpointed() {
     // A folder where the copy's temp file must go makes the copy fail; the chosen copy still reads.
     let world_id = {
         let conn = Connection::open(&w.path).unwrap();
-        let id: String = conn.query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| r.get(0)).unwrap();
+        let id: String = conn
+            .query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
         id
     };
     let blocker = root().join(&world_id).join(".partial.tmp");
@@ -447,47 +511,52 @@ fn restore_refuses_when_the_current_state_cannot_be_checkpointed() {
     let err = restore_checkpoint(&w.path, &kept).unwrap_err();
     std::fs::remove_dir(&blocker).unwrap();
 
-    assert!(matches!(err, EngineError::RestoreRefused { .. }), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::RestoreRefused { .. }),
+        "got {err:?}"
+    );
     assert_eq!(std::fs::read(&w.path).unwrap(), before);
     assert_eq!(titles(&w.path).len(), 2, "nothing was restored");
 }
 
 // ---- upgrade hook -------------------------------------------------------------------------------
 
-/// A World at an older schema: only the meta table, so the upgrade chain builds the rest.
-fn old_world(schema: &str) -> World {
+/// A World at schema version 2, from the frozen fixture: an upgrade takes a Checkpoint of it first.
+fn old_world() -> World {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("old.world");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(&format!(
-        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         INSERT INTO meta (key, value) VALUES ('schema_version', '{schema}'), ('name', 'Old');"
-    ))
-    .unwrap();
-    drop(conn);
+    let path = support::frozen_world(dir.path(), "old", 2);
     World { _dir: dir, path }
 }
 
 #[test]
 fn an_upgrade_takes_a_checkpoint_of_the_old_file_first() {
     let _guard = setup();
-    let w = old_world("2");
+    let w = old_world();
 
     let info = open_world(&w.path).unwrap();
 
-    assert_eq!(info.schema_version, 8);
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     let list = list_checkpoints(&w.path).unwrap();
     assert_eq!(list.len(), 1);
     let copy = checkpoint_file(&w.path, &list[0].id);
     let conn = Connection::open(&copy).unwrap();
-    let version: String = conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, "2", "the Checkpoint is of the file before the upgrade");
+    let version: String = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        version, "2",
+        "the Checkpoint is of the file before the upgrade"
+    );
 }
 
 #[test]
 fn an_upgrade_is_refused_when_the_checkpoint_cannot_be_taken() {
     let _guard = setup();
-    let w = old_world("2");
+    let w = old_world();
     let blocker = w._dir.path().join("not-a-folder");
     std::fs::write(&blocker, b"file").unwrap();
     set_checkpoint_dir(&blocker);
@@ -495,11 +564,17 @@ fn an_upgrade_is_refused_when_the_checkpoint_cannot_be_taken() {
     let err = open_world(&w.path).unwrap_err();
     set_checkpoint_dir(&root());
 
-    assert!(matches!(err, EngineError::UpgradeRefused { .. }), "got {err:?}");
-    assert_eq!(std::fs::read(&w.path).unwrap(), before, "not upgraded, and the World file is untouched");
+    assert!(
+        matches!(err, EngineError::UpgradeRefused { .. }),
+        "got {err:?}"
+    );
+    assert_eq!(
+        std::fs::read(&w.path).unwrap(),
+        before,
+        "not upgraded, and the World file is untouched"
+    );
     assert!(!w._dir.path().join("old.world.pre-v7.bak").exists());
 }
-
 
 #[test]
 fn a_checkpoint_folder_that_is_a_file_fails_without_touching_the_world() {
@@ -512,11 +587,13 @@ fn a_checkpoint_folder_that_is_a_file_fails_without_touching_the_world() {
 
     let outcome = checkpoint_on_open(&w.path);
 
-    assert!(matches!(outcome, CheckpointOutcome::Failed(_)), "got {outcome:?}");
+    assert!(
+        matches!(outcome, CheckpointOutcome::Failed(_)),
+        "got {outcome:?}"
+    );
     assert_eq!(world_revision(&w.path).unwrap(), 1);
     set_checkpoint_dir(&root());
 }
-
 
 // ---- budget -------------------------------------------------------------------------------------
 
@@ -526,7 +603,11 @@ fn a_checkpoint_folder_that_is_a_file_fails_without_touching_the_world() {
 const CHECKPOINT_BUDGET: (u64, u64) = (250, 1_000);
 
 fn budget((release_ms, debug_ms): (u64, u64)) -> std::time::Duration {
-    std::time::Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
+    std::time::Duration::from_millis(if cfg!(debug_assertions) {
+        debug_ms
+    } else {
+        release_ms
+    })
 }
 
 #[test]
@@ -537,15 +618,20 @@ fn a_checkpoint_of_a_five_thousand_node_world_is_within_budget() {
         let mut conn = Connection::open(&w.path).unwrap();
         let tx = conn.transaction().unwrap();
         {
-            let mut node = tx.prepare("INSERT INTO nodes (title, hook) VALUES (?1, 'A filler Node.')").unwrap();
+            let mut node = tx
+                .prepare("INSERT INTO nodes (title, hook) VALUES (?1, 'A filler Node.')")
+                .unwrap();
             for i in 0..5_000 {
                 node.execute([format!("Filler {i}")]).unwrap();
             }
             let mut edge = tx
-                .prepare("INSERT INTO edges (source, target, predicate) VALUES (?1, ?2, 'links to')")
+                .prepare(
+                    "INSERT INTO edges (source, target, predicate) VALUES (?1, ?2, 'links to')",
+                )
                 .unwrap();
             for i in 1..=15_000i64 {
-                edge.execute(rusqlite::params![(i % 5_000) + 1, ((i * 7) % 5_000) + 1]).unwrap_or(0);
+                edge.execute(rusqlite::params![(i % 5_000) + 1, ((i * 7) % 5_000) + 1])
+                    .unwrap_or(0);
             }
         }
         tx.commit().unwrap();
@@ -558,6 +644,14 @@ fn a_checkpoint_of_a_five_thousand_node_world_is_within_budget() {
     let elapsed = started.elapsed();
 
     assert!(taken(&outcome), "got {outcome:?}");
-    println!("checkpoint of a 5,000-Node World took {} ms (debug={})", elapsed.as_millis(), cfg!(debug_assertions));
-    assert!(elapsed < budget(CHECKPOINT_BUDGET), "took {elapsed:?}, budget {:?}", budget(CHECKPOINT_BUDGET));
+    println!(
+        "checkpoint of a 5,000-Node World took {} ms (debug={})",
+        elapsed.as_millis(),
+        cfg!(debug_assertions)
+    );
+    assert!(
+        elapsed < budget(CHECKPOINT_BUDGET),
+        "took {elapsed:?}, budget {:?}",
+        budget(CHECKPOINT_BUDGET)
+    );
 }

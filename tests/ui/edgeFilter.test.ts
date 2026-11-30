@@ -1,3 +1,4 @@
+// Pins the default Edge filter (past hidden, rumors shown) and its query parameters.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_EDGE_FILTER, filterForWorld, filterParams, rememberFilter, setToggle } from "../../src/edgeFilter.ts";
