@@ -1,0 +1,131 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+// Design tokens are plain CSS custom properties. This test reads the token file, resolves the
+// custom properties the browser would use for each colour scheme and contrast preference, and
+// checks the WCAG contrast ratios the design requires. Expected thresholds come from WCAG 2.2:
+// 4.5:1 for text, 3:1 for non-text UI (input borders, graph lines, tooltip border, focus ring).
+
+const tokensCss = readFileSync(new URL("../../src/tokens.css", import.meta.url), "utf8");
+const stylesCss = readFileSync(new URL("../../src/styles.css", import.meta.url), "utf8");
+
+type Env = { scheme: "light" | "dark"; contrast: "no-preference" | "more" };
+
+// Every :root block in document order, with the media query it sits under (if any).
+function rootBlocks(css: string): { query: string | null; body: string }[] {
+  const re = /(?:@media\s*([^{]+)\{\s*)?:root\s*\{([^}]*)\}\s*(\})?/g;
+  const blocks: { query: string | null; body: string }[] = [];
+  for (const m of css.matchAll(re)) {
+    blocks.push({ query: m[1]?.trim() ?? null, body: m[2] });
+  }
+  return blocks;
+}
+
+// True when every (feature: value) condition in the media query holds for this environment.
+function queryMatches(query: string | null, env: Env): boolean {
+  if (query === null) return true;
+  const conditions = [...query.matchAll(/\(\s*([a-z-]+)\s*:\s*([a-z-]+)\s*\)/g)];
+  if (conditions.length === 0) throw new Error("unsupported media query: " + query);
+  return conditions.every(([, feature, value]) => {
+    if (feature === "prefers-color-scheme") return value === env.scheme;
+    if (feature === "prefers-contrast") return value === env.contrast;
+    throw new Error("unsupported media feature: " + feature);
+  });
+}
+
+// The resolved token values for one environment: later matching blocks win, as in the cascade.
+function resolveTokens(css: string, env: Env): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const block of rootBlocks(css)) {
+    if (!queryMatches(block.query, env)) continue;
+    for (const [, name, value] of block.body.matchAll(/--([a-z-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g)) {
+      vars[name] = value;
+    }
+  }
+  return vars;
+}
+
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((i) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// [foreground token, background token, minimum ratio, what it is]
+const PAIRS: [string, string, number, string][] = [
+  ["content", "surface", 4.5, "body text"],
+  ["content", "surface-raised", 4.5, "text on raised surface and tooltip"],
+  ["content", "surface-hover", 4.5, "text on hovered control"],
+  ["content", "surface-active", 4.5, "text on pressed control"],
+  ["content", "surface-selected", 4.5, "text on selected row or toggle"],
+  ["content-muted", "surface", 4.5, "muted text"],
+  ["content-muted", "surface-raised", 4.5, "muted text on raised surface"],
+  ["content-muted", "surface-active", 4.5, "muted text on pressed control"],
+  ["content-muted", "surface-hover", 4.5, "muted text on hovered row or control"],
+  ["content-muted", "surface-selected", 4.5, "muted text on selected control"],
+  ["accent-ink", "surface", 4.5, "accent used as text"],
+  ["accent-ink", "surface-raised", 4.5, "accent used as text on raised surface"],
+  ["link", "surface", 4.5, "link text"],
+  ["link", "surface-raised", 4.5, "link text on raised surface"],
+  ["danger", "surface", 4.5, "error text"],
+  ["danger", "surface-raised", 4.5, "error text on raised surface"],
+  ["border-control", "surface", 3, "input borders on surface"],
+  ["border-control", "surface-raised", 3, "input borders and tooltip border on raised"],
+  ["focus", "surface", 3, "focus ring on surface"],
+  ["focus", "surface-raised", 3, "focus ring on raised surface"],
+  ["graph-edge", "surface", 3, "graph lines"],
+  ["node", "surface", 3, "graph node fill"],
+  ["accent", "surface", 3, "focus node fill"],
+];
+
+const REQUIRED = [
+  "surface", "surface-raised", "surface-hover", "surface-active", "surface-selected",
+  "border", "border-control", "content", "content-muted", "accent", "accent-ink", "link",
+  "node", "danger", "focus", "graph-edge",
+];
+
+const ENVIRONMENTS: Env[] = [
+  { scheme: "light", contrast: "no-preference" },
+  { scheme: "dark", contrast: "no-preference" },
+  { scheme: "light", contrast: "more" },
+  { scheme: "dark", contrast: "more" },
+];
+
+for (const env of ENVIRONMENTS) {
+  const label = `${env.scheme} scheme, contrast ${env.contrast}`;
+
+  test(`every required token is defined for ${label}`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const name of REQUIRED) {
+      assert.ok(vars[name], `missing --${name}`);
+    }
+  });
+
+  for (const [fg, bg, min, what] of PAIRS) {
+    test(`${what}: --${fg} on --${bg} >= ${min}:1 (${label})`, () => {
+      const vars = resolveTokens(tokensCss, env);
+      const ratio = contrastRatio(vars[fg], vars[bg]);
+      assert.ok(ratio >= min, `${fg} ${vars[fg]} on ${bg} ${vars[bg]} is ${ratio.toFixed(2)}:1`);
+    });
+  }
+}
+
+test("the stylesheet has a global focus-visible ring and reduced-motion handling", () => {
+  assert.match(stylesCss, /:focus-visible\s*\{[^}]*outline:\s*2px/);
+  assert.match(stylesCss, /outline-offset:\s*2px/);
+  assert.match(stylesCss, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test("the stylesheet has no font size below 11px", () => {
+  const sizes = [...stylesCss.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
+  assert.ok(sizes.length > 0);
+  for (const s of sizes) assert.ok(s >= 11, `font-size ${s}px is below 11px`);
+});

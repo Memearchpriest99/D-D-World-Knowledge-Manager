@@ -1,0 +1,90 @@
+/* Design tokens: the only colours the app uses. Hex values so tests/ui/tokens.test.ts can read them.
+   Light is the default. prefers-color-scheme: dark swaps the palette; prefers-contrast: more
+   strengthens borders, muted text and the focus ring. Blocks are applied in document order. */
+:root {
+  /* Colour roles, light scheme (cool neutrals, not cream) */
+  --surface: #f2f4f8;
+  --surface-raised: #ffffff;
+  --surface-hover: #e6ebf2;
+  --surface-active: #d9e0ea;
+  --surface-selected: #dce6f4;
+  --border: #d5dbe5;
+  --border-control: #7a8496;
+  --content: #1b2230;
+  --content-muted: #4f5a6b;
+  --accent: #9a6400;
+  --accent-ink: #8a5a00;
+  --link: #2f5fa8;
+  --node: #2f5fa8;
+  --danger: #b3261e;
+  --focus: #9a6400;
+  --graph-edge: #7a8496;
+
+  /* Spacing: 4px base */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  /* Type: system UI for controls and body; serif only for the World title and Node card title */
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 15px;
+  --text-title: 24px;
+
+  /* Pane widths */
+  --sidebar-width: 280px;
+  --card-width: 380px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #14181f;
+    --surface-raised: #1b212b;
+    --surface-hover: #232b38;
+    --surface-active: #2a3342;
+    --surface-selected: #263447;
+    --border: #2c3442;
+    --border-control: #6b7689;
+    --content: #e6e9ef;
+    --content-muted: #9aa4b5;
+    --accent: #e0a84a;
+    --accent-ink: #e0a84a;
+    --link: #7fa6e0;
+    --node: #7fa6e0;
+    --danger: #e5736b;
+    --focus: #e0a84a;
+    --graph-edge: #6b7689;
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: light) {
+  :root {
+    --border: #9aa4b5;
+    --border-control: #4f5a6b;
+    --content-muted: #2e3848;
+    --graph-edge: #4f5a6b;
+    --focus: #6b4300;
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    --border: #5a6478;
+    --border-control: #9aa4b5;
+    --content-muted: #c3cad6;
+    --graph-edge: #9aa4b5;
+    --focus: #f0c060;
+  }
+}

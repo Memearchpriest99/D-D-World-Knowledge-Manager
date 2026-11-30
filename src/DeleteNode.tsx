@@ -38,7 +38,7 @@ export function DeleteNode({
   if (edgeCount === null) {
     return (
       <div>
-        <button id="delete-node" type="button" onClick={() => void askFirst()}>
+        <button id="delete-node" type="button" className="danger" onClick={() => void askFirst()}>
           Delete Node
         </button>
         {error && <p role="alert">{error}</p>}
@@ -56,8 +56,8 @@ export function DeleteNode({
       <p>
         Delete &quot;{node.title}&quot;? {edgeText} This cannot be undone.
       </p>
-      <button type="button" onClick={() => void confirm()}>
-        Yes, delete Node
+      <button type="button" className="danger" onClick={() => void confirm()}>
+        Yes, Delete Node
       </button>{" "}
       <button type="button" onClick={() => setEdgeCount(null)}>
         Cancel

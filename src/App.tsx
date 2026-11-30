@@ -15,6 +15,13 @@ interface RecentWorld {
   name: string;
 }
 
+// A path the DM can recognise: the last two folders and the file, not the whole disk path.
+export function friendlyPath(path: string): string {
+  const sep = path.includes("\\") ? "\\" : "/";
+  const parts = path.split(/[\\/]/).filter((p) => p !== "");
+  return parts.length <= 3 ? parts.join(sep) : `…${sep}${parts.slice(-2).join(sep)}`;
+}
+
 // The only place the UI talks to the World Engine: through named Tauri commands.
 export function App() {
   const [world, setWorld] = useState<WorldInfo | null>(null);
@@ -63,25 +70,36 @@ export function App() {
   }
 
   if (world) {
-    return (
-      <main>
-        <h1>{world.name}</h1>
-        <p role="status">
-          Open at schema version {world.schema_version}: {world.path}
-        </p>
-        <button onClick={() => setWorld(null)}>Close World</button>
+    // The sidebar head: World title and close, then search. Nodes renders the rest of the panes.
+    const head = (
+      <>
+        <header className="world-head">
+          <div>
+            <h1>{world.name}</h1>
+            <p role="status" title={world.path}>
+              {world.name} · {friendlyPath(world.path)}
+            </p>
+          </div>
+          <button onClick={() => setWorld(null)}>Close World</button>
+        </header>
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
-        <Nodes worldPath={world.path} jump={jump} />
         {error && <p role="alert">{error}</p>}
+      </>
+    );
+    return (
+      <main className="world">
+        <Nodes worldPath={world.path} jump={jump} head={head} />
       </main>
     );
   }
 
   return (
-    <main>
+    <main className="start">
+      <h1>DM World Knowledge Graph</h1>
       <section>
         <h2>New World</h2>
         <input
+          aria-label="World name"
           value={newName}
           placeholder="World name"
           onChange={(e) => setNewName(e.target.value)}
@@ -95,11 +113,14 @@ export function App() {
       </section>
       <section>
         <h2>Recent Worlds</h2>
-        {recent.length === 0 && <p>No recent Worlds yet.</p>}
-        <ul>
+        {recent.length === 0 && <p className="muted">No recent Worlds yet.</p>}
+        <ul className="recent">
           {recent.map((w) => (
             <li key={w.path}>
               <button onClick={() => openPath(w.path)}>{w.name}</button>
+              <span className="muted" title={w.path}>
+                {friendlyPath(w.path)}
+              </span>
             </li>
           ))}
         </ul>

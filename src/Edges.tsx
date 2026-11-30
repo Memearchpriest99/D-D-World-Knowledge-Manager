@@ -138,7 +138,7 @@ function EdgeRow({
   const to = outgoing ? edge.other_title : ownTitle;
 
   return (
-    <li>
+    <li className="edge-row">
       <span>{outgoing ? "Outgoing" : "Incoming"}: </span>
       <span>
         {from} —{edge.predicate}→ {to}
@@ -156,7 +156,7 @@ function EdgeRow({
         Rename
       </button>{" "}
       <button type="button" onClick={() => void onDelete()}>
-        Delete edge
+        Delete Edge
       </button>
     </li>
   );
