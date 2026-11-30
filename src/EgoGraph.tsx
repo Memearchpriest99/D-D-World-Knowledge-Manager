@@ -18,9 +18,12 @@ import { ModeToggle } from "./ModeToggle";
 import { TreeMode } from "./TreeMode";
 import type { ViewMode } from "./viewMode";
 import { mergeBatches, type HopRange } from "./hopRange";
+import { filterForWorld, filterParams, rememberFilter, setToggle, type EdgeFilter, type FilterMemory } from "./edgeFilter";
+import { edgeClasses, edgeLabel } from "./edgeState";
+import { EdgeActionBar, type SelectedEdge } from "./EdgeActionBar";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
-// source -> target; the engine has already filtered to current, canon Edges.
+// source -> target; the engine has applied the canvas filter (past and rumored Edges as chosen).
 interface GraphEdge {
   id: number;
   source: number;
@@ -84,6 +87,12 @@ export function EgoGraph({
   const { revision } = useWorldRevision();
   // The hop range, picked in the switcher. The canvas redraws whenever it changes.
   const [range, setRange] = useState<HopRange>(1);
+  // The canvas filter (Show past, Show rumors). Remembered per World path while this World is open; not saved to the file.
+  const [filterMemory, setFilterMemory] = useState<FilterMemory>({});
+  const filter = filterForWorld(filterMemory, worldPath);
+  const filterKey = `${filter.includePast}|${filter.includeRumors}`;
+  // The Edge tapped on the canvas, for the action bar. Cleared when the focus moves.
+  const [selectedEdge, setSelectedEdge] = useState<SelectedEdge | null>(null);
   // Graph or tree. The range and the focus are kept when the mode changes.
   const [mode, setMode] = useState<ViewMode>("graph");
   // The last loaded answer and the request it answers. The canvas keeps drawing it until the next range arrives.
@@ -91,7 +100,7 @@ export function EgoGraph({
   const [loadingMore, setLoadingMore] = useState(false);
   // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
   const generation = useRef(0);
-  const requestKey = `${worldPath}|${focusId}|${range}|${revision}`;
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${filterKey}`;
   const hood = loaded?.data ?? null;
   // Show more only applies while the loaded batches answer the current request.
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
@@ -121,7 +130,7 @@ export function EgoGraph({
       return;
     }
     const key = requestKey;
-    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range })
+    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, ...filterParams(filter) })
       .then((result) => {
         if (current !== generation.current) return;
         setLoaded({ key, data: result });
@@ -130,7 +139,16 @@ export function EgoGraph({
       .catch((e) => {
         if (current === generation.current) setError(String(e));
       });
-  }, [worldPath, focusId, range, revision, mode]);
+  }, [worldPath, focusId, range, revision, mode, filterKey]);
+
+  // A new focus Node makes the tapped Edge stale.
+  useEffect(() => {
+    setSelectedEdge(null);
+  }, [focusId]);
+
+  function setFilter(next: EdgeFilter) {
+    setFilterMemory((prev) => rememberFilter(prev, worldPath, next));
+  }
 
   // Show more: the next batch, offset by the Nodes already loaded, unioned into what is on the canvas.
   function loadMore() {
@@ -138,7 +156,13 @@ export function EgoGraph({
     const current = generation.current;
     const key = requestKey;
     setLoadingMore(true);
-    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, offset: hood.nodes.length })
+    invoke<Neighbourhood>("neighbourhood", {
+      worldPath,
+      focusId,
+      hops: range,
+      offset: hood.nodes.length,
+      ...filterParams(filter),
+    })
       .then((batch) => {
         if (current !== generation.current) return;
         setLoaded((prev) => {
@@ -240,6 +264,19 @@ export function EgoGraph({
     cy.on("tap", "node", (evt) => {
       callbacks.current.onRecentre(Number(evt.target.id()));
     });
+    // Tapping an Edge selects it for the action bar; tapping the empty canvas clears it.
+    cy.on("tap", "edge", (evt) => {
+      const edge = evt.target;
+      setSelectedEdge({
+        id: edge.data("edgeId"),
+        source: Number(edge.source().id()),
+        sourceTitle: edge.source().data("title"),
+        targetTitle: edge.target().data("title"),
+      });
+    });
+    cy.on("tap", (evt) => {
+      if (evt.target === cy) setSelectedEdge(null);
+    });
     cy.on("mouseover", "node", (evt) => {
       const node = evt.target;
       // Hovering brings the Node, its neighbours and their Edges back to full strength.
@@ -286,9 +323,37 @@ export function EgoGraph({
       <div className="graph-toolbar graph-range-row">
         <ModeToggle mode={mode} onModeChange={setMode} />
         <HopSwitcher worldPath={worldPath} range={range} onRangeChange={setRange} />
+        <div role="group" aria-label="Edge filter" className="filter-toggles">
+          <label>
+            <input
+              type="checkbox"
+              checked={filter.includePast}
+              onChange={(ev) => setFilter(setToggle(filter, "past", ev.target.checked))}
+            />
+            Show past
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={filter.includeRumors}
+              onChange={(ev) => setFilter(setToggle(filter, "rumors", ev.target.checked))}
+            />
+            Show rumors
+          </label>
+        </div>
       </div>
+      {selectedEdge && (
+        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
+      )}
       {mode === "tree" ? (
-        <TreeMode worldPath={worldPath} focusId={focusId} range={range} onSelect={onRecentre} />
+        <TreeMode
+          worldPath={worldPath}
+          focusId={focusId}
+          range={range}
+          filter={filter}
+          onSelect={onRecentre}
+          onSelectEdge={setSelectedEdge}
+        />
       ) : (
       <>
       {hood?.truncated && pagingCurrent && (
@@ -330,10 +395,10 @@ export function EgoGraph({
           <span className="legend-dim" aria-hidden="true" /> Dimmed: further away
         </li>
         <li>
-          <span className="legend-past" aria-hidden="true" /> Dashed: past (later phases)
+          <span className="legend-past" aria-hidden="true" /> Dashed, "(past)": past
         </li>
         <li>
-          <span className="legend-rumor" aria-hidden="true" /> Dotted: rumored (later phases)
+          <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
         <li>Click a Node to re-centre</li>
       </ul>
@@ -378,8 +443,8 @@ function ringOf(hopOf: Map<number, number>, edge: GraphEdge): number {
 }
 
 function labelText(e: GraphEdge): string {
-  // Rumors carry a "?" marker in the label. Phase 1 only returns current, canon Edges.
-  return e.certainty === "rumor" ? `${e.predicate} ?` : e.predicate;
+  // Past and rumored Edges carry text cues in the label: "(past)" and "?".
+  return edgeLabel(e.predicate, e);
 }
 
 // True when no Edge label box touches a Node box or another label box.
@@ -434,6 +499,7 @@ function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[]
       source: String(e.source),
       target: String(e.target),
       predicate: e.predicate,
+      edgeId: e.id,
       // Wrapped onto as many lines as the text needs, never cut; Cytoscape breaks on the newlines.
       label: layoutPredicate(labelText(e)).lines.join("\n"),
       // Only a Predicate past the wrap guard is cut; its full text is shown on hover.
@@ -442,8 +508,7 @@ function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[]
     },
     classes: [
       far.has(e.source) || far.has(e.target) ? "far" : "",
-      e.time_state === "past" ? "past" : "",
-      e.certainty === "rumor" ? "rumor" : "",
+      ...edgeClasses(e),
       labelsOn ? "" : "hide-label",
     ]
       .filter(Boolean)

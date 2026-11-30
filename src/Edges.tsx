@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { containmentHint } from "./containment";
 import { useWorldRevision } from "./WorldRevision";
+import { EdgeStateControls } from "./EdgeControls";
+import { edgeStateWords } from "./edgeState";
 
 export interface EdgeData {
   id: number;
@@ -165,9 +167,8 @@ function EdgeRow({
         />{" "}
         Containment
       </label>{" "}
-      <span>
-        {edge.time_state}, {edge.certainty}
-      </span>{" "}
+      <span>{edgeStateWords(edge)}</span>{" "}
+      <EdgeStateControls edge={edge} />{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

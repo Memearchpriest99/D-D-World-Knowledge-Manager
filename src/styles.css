@@ -469,6 +469,42 @@ dd {
   width: auto;
 }
 
+.edge-state-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.edge-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--content);
+}
+
+.edge-action-bar p {
+  margin: 0;
+}
+
+.filter-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.filter-toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .child-creator {
   padding: var(--space-3);
   border: 1px solid var(--border);

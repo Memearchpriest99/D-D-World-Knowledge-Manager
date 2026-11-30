@@ -205,3 +205,32 @@ test("each Tier colour swatch takes its band colour from data-slot", () => {
     assert.match(stylesCss, new RegExp(`\\.tier-swatch\\[data-slot="${slot}"\\][^{]*\\{[^}]*var\\(--band-${slot}\\)`));
   }
 });
+// Ghosted Edges (ticket 28): past Edges draw their line and label in content-muted, rumored Edges
+// keep graph-edge with a dotted line. Lines need 3:1 and labels 4.5:1 against the surface and every band.
+for (const env of ENVIRONMENTS) {
+  const label = `${env.scheme} scheme, contrast ${env.contrast}`;
+
+  test(`past Edge lines (content-muted) meet 3:1 on every band and the surface (${label})`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const bg of [...BANDS, "surface", "surface-raised"]) {
+      const ratio = contrastRatio(vars["content-muted"], vars[bg]);
+      assert.ok(ratio >= 3, `past line on ${bg} is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  test(`past Edge labels (content-muted) meet 4.5:1 on every band and the surface (${label})`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const bg of [...BANDS, "surface", "surface-raised"]) {
+      const ratio = contrastRatio(vars["content-muted"], vars[bg]);
+      assert.ok(ratio >= 4.5, `past label on ${bg} is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  test(`rumor Edge lines (graph-edge) and labels (content) meet their ratios on every band (${label})`, () => {
+    const vars = resolveTokens(tokensCss, env);
+    for (const bg of BANDS) {
+      assert.ok(contrastRatio(vars["graph-edge"], vars[bg]) >= 3, `rumor line on ${bg}`);
+      assert.ok(contrastRatio(vars.content, vars[bg]) >= 4.5, `rumor label on ${bg}`);
+    }
+  });
+}
