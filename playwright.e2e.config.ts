@@ -8,6 +8,8 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   retries: 0,
+  // On CI stop at the first failure: a broken launch fails all 24 tests the same way and each waits 30 s.
+  maxFailures: process.env.CI ? 1 : 0,
   timeout: 90_000,
   globalSetup: "./tests/e2e/global-setup.ts",
   outputDir: "target/e2e/playwright-output",
