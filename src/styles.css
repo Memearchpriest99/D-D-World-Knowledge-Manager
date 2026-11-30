@@ -943,3 +943,39 @@ dialog.tier-settings h3 {
   padding: 0;
   list-style: none;
 }
+
+/* World header controls and the "Restore an earlier version" dialog (ticket 30). */
+.world-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+dialog.restore-dialog {
+  width: min(480px, calc(100vw - 32px));
+  max-height: 80vh;
+  overflow: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--content);
+}
+
+dialog.restore-dialog::backdrop {
+  background: var(--surface-hover);
+  opacity: 0.7;
+}
+
+.checkpoint-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.checkpoint-list button {
+  width: 100%;
+  text-align: left;
+}
