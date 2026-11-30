@@ -40,13 +40,13 @@ fn a_focus_shows_itself_and_n_levels_of_what_it_contains_but_not_its_containers(
     contains(&path, town, inn);
     contains(&path, inn, cellar);
 
-    let one = tree_view(&path, Some(focus), HopLimit::Hops(1), 0, false).unwrap();
+    let one = tree_view(&path, Some(focus), HopLimit::Hops(1), 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(depths(&one), BTreeMap::from([(focus, 0), (town, 1)]));
 
-    let two = tree_view(&path, Some(focus), HopLimit::Hops(2), 0, false).unwrap();
+    let two = tree_view(&path, Some(focus), HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(depths(&two), BTreeMap::from([(focus, 0), (town, 1), (inn, 2)]));
 
-    let all = tree_view(&path, Some(focus), HopLimit::All, 0, false).unwrap();
+    let all = tree_view(&path, Some(focus), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(depths(&all), BTreeMap::from([(focus, 0), (town, 1), (inn, 2), (cellar, 3)]));
     assert!(!all.nodes.iter().any(|n| n.node.id == container), "the focus's own container is not shown");
     assert_eq!(all.total, 4);
@@ -76,13 +76,13 @@ fn with_no_focus_the_top_levels_of_every_tree_are_shown_largest_tree_first() {
         contains(&path, big, kid);
     }
 
-    let top = tree_view(&path, None, HopLimit::Hops(1), 0, false).unwrap();
+    let top = tree_view(&path, None, HopLimit::Hops(1), 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(ids(&top), vec![big, medium, small], "roots, largest tree first");
     assert!(top.nodes.iter().all(|n| n.depth == 0));
     assert!(!top.truncated);
     assert_eq!(top.total, 3);
 
-    let two = tree_view(&path, None, HopLimit::Hops(2), 0, false).unwrap();
+    let two = tree_view(&path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(two.total, 3 + 1 + 3 + 6, "roots plus their children");
     let expected_depths = BTreeMap::from([
         (big, 0), (medium, 0), (small, 0),
@@ -106,7 +106,7 @@ fn a_node_with_two_containers_sits_under_the_earlier_one_and_both_edges_are_retu
     let earlier = contains(&path, first, shared);
     let later = contains(&path, second, shared);
 
-    let view = tree_view(&path, None, HopLimit::Hops(2), 0, false).unwrap();
+    let view = tree_view(&path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).unwrap();
 
     let quay = view.nodes.iter().find(|n| n.node.id == shared).expect("the shared Node is shown once");
     assert_eq!(view.nodes.iter().filter(|n| n.node.id == shared).count(), 1);
@@ -127,7 +127,7 @@ fn a_redundant_shortcut_is_returned_like_any_other_containment_edge() {
     let e_town = contains(&path, province, town);
     let e_shortcut = contains(&path, realm, town);
 
-    let view = tree_view(&path, Some(realm), HopLimit::All, 0, false).unwrap();
+    let view = tree_view(&path, Some(realm), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
 
     assert_eq!(view.total, 3);
     let mut edge_ids: Vec<i64> = view.edges.iter().map(|e| e.id).collect();
@@ -150,12 +150,12 @@ fn the_unplaced_count_and_list_cover_nodes_in_no_containment_relationship() {
     let plain_partner = create_node(&path, "The Wandering Bard").unwrap().id;
     create_edge(&path, rumour_only, plain_partner, "is linked to", false).unwrap();
 
-    let focused = tree_view(&path, Some(realm), HopLimit::All, 0, false).unwrap();
-    let top = tree_view(&path, None, HopLimit::Hops(1), 0, false).unwrap();
+    let focused = tree_view(&path, Some(realm), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
+    let top = tree_view(&path, None, HopLimit::Hops(1), 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(focused.unplaced_count, 3, "counted over the whole World, whatever the focus");
     assert_eq!(top.unplaced_count, 3);
 
-    let page = list_unplaced(&path, 0).unwrap();
+    let page = list_unplaced(&path, 0, world_engine::EdgeFilter::default()).unwrap();
     let listed: BTreeSet<i64> = page.nodes.iter().map(|n| n.id).collect();
     assert_eq!(listed, BTreeSet::from([loner, rumour_only, plain_partner]));
     assert_eq!((page.total, page.returned, page.truncated), (3, 3, false));
@@ -174,10 +174,10 @@ fn other_links_are_returned_only_when_asked_for() {
     let outsider = create_node(&path, "The Distant Isle").unwrap().id;
     create_edge(&path, town, outsider, "trades with", false).unwrap();
 
-    let without = tree_view(&path, Some(realm), HopLimit::All, 0, false).unwrap();
+    let without = tree_view(&path, Some(realm), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(without.edges.iter().map(|e| e.id).collect::<Vec<_>>(), vec![containment]);
 
-    let with = tree_view(&path, Some(realm), HopLimit::All, 0, true).unwrap();
+    let with = tree_view(&path, Some(realm), HopLimit::All, 0, true, world_engine::EdgeFilter::default()).unwrap();
     let mut ids: Vec<i64> = with.edges.iter().map(|e| e.id).collect();
     ids.sort();
     assert_eq!(ids, vec![containment, rule], "the link to a Node outside the tree is never drawn");
@@ -207,8 +207,8 @@ fn each_node_carries_its_tier_inferred_flag_and_mismatch_warning() {
     world_engine::set_node_labels(&path, throne, &[sanctum]).unwrap();
     contains(&path, cellar, throne);
 
-    let view = tree_view(&path, Some(top), HopLimit::All, 0, false).unwrap();
-    let truth = resolve_tiers(&path).unwrap();
+    let view = tree_view(&path, Some(top), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
+    let truth = resolve_tiers(&path, world_engine::EdgeFilter::default()).unwrap();
     for shown in &view.nodes {
         let expected = truth.iter().find(|t| t.node_id == shown.node.id).unwrap();
         assert_eq!(shown.tier, expected.tier, "{} has the Tier the Tiers resolve to", shown.node.title);
@@ -235,8 +235,8 @@ fn the_cap_pages_through_a_large_tree_and_each_edge_is_returned_once() {
         edges.push(contains(&path, hub, kid));
     }
 
-    let first = tree_view(&path, Some(hub), HopLimit::Hops(1), 0, false).unwrap();
-    let second = tree_view(&path, Some(hub), HopLimit::Hops(1), NODE_CAP, false).unwrap();
+    let first = tree_view(&path, Some(hub), HopLimit::Hops(1), 0, false, world_engine::EdgeFilter::default()).unwrap();
+    let second = tree_view(&path, Some(hub), HopLimit::Hops(1), NODE_CAP, false, world_engine::EdgeFilter::default()).unwrap();
 
     assert_eq!((first.total, first.returned, first.truncated, first.offset), (601, 500, true, 0));
     assert_eq!((second.total, second.returned, second.truncated, second.offset), (601, 101, false, 500));
@@ -271,9 +271,9 @@ fn a_damaged_containment_loop_still_answers_without_looping() {
         }
     }
 
-    let focused = tree_view(&path, Some(a), HopLimit::All, 0, false).unwrap();
+    let focused = tree_view(&path, Some(a), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(focused.total, 2);
-    let forest = tree_view(&path, None, HopLimit::All, 0, false).unwrap();
+    let forest = tree_view(&path, None, HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(forest.total, 0, "a loop has no root");
     assert_eq!(forest.unplaced_count, 0);
 }
@@ -288,7 +288,7 @@ fn parent_id_prefers_a_container_that_is_in_the_result_over_an_earlier_one_outsi
     contains(&path, outside, shared);
     contains(&path, focus, shared);
 
-    let view = tree_view(&path, Some(focus), HopLimit::All, 0, false).unwrap();
+    let view = tree_view(&path, Some(focus), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
 
     let clerk = view.nodes.iter().find(|n| n.node.id == shared).unwrap();
     assert_eq!(clerk.parent_id, Some(focus), "the container in the result is preferred");
@@ -303,11 +303,11 @@ fn the_unplaced_list_pages_at_the_cap() {
         create_node(&path, &format!("Stray {i}")).unwrap();
     }
 
-    let first = list_unplaced(&path, 0).unwrap();
-    let second = list_unplaced(&path, NODE_CAP).unwrap();
+    let first = list_unplaced(&path, 0, world_engine::EdgeFilter::default()).unwrap();
+    let second = list_unplaced(&path, NODE_CAP, world_engine::EdgeFilter::default()).unwrap();
 
     assert_eq!((first.total, first.returned, first.truncated), (NODE_CAP + 100, NODE_CAP, true));
     assert_eq!((second.total, second.returned, second.truncated), (NODE_CAP + 100, 100, false));
-    let view = tree_view(&path, None, HopLimit::All, 0, false).unwrap();
+    let view = tree_view(&path, None, HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(view.unplaced_count, NODE_CAP + 100, "the count is not capped");
 }

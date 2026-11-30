@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use world_engine::{delete_node, edges_of_node, get_node, redo, set_node_text, undo, TextField};
 
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
@@ -36,6 +37,10 @@ const NEIGHBOURHOOD_BUDGET: (u64, u64) = (100, 500);
 const ALL_HOPS_BUDGET: (u64, u64) = (100, 500);
 /// Search runs on each keystroke, so it gets a tighter release budget.
 const SEARCH_BUDGET: (u64, u64) = (50, 250);
+/// A bulk write (a hub delete, its undo or redo) with thousands of rows, in release and debug.
+const BULK_WRITE_BUDGET: (u64, u64) = (500, 2500);
+/// One text edit while typing, on average.
+const TEXT_EDIT_BUDGET: (u64, u64) = (20, 150);
 /// The first All-hops query after a write rebuilds the cached graph before it answers, so it gets
 /// a larger budget than a warm query. Each batch of a show-more walk is a warm query (100 ms, 500 ms).
 const CACHE_REBUILD_BUDGET: (u64, u64) = (250, 1000);
@@ -277,7 +282,7 @@ fn all_hops_from_the_two_thousand_spoke_hub_returns_the_nearest_batch_within_bud
     let fixture = seed_world(dir.path());
     let expected = reference_reach(&fixture.edges, fixture.hub, u32::MAX);
 
-    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("All-hops query should succeed"));
+    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("All-hops query should succeed"));
 
     assert_eq!(hood.total, expected.len(), "All hops reports every Node in the World's component");
     assert_eq!(reached(&hood), expected_batch(&expected), "All hops returns the nearest batch");
@@ -298,7 +303,7 @@ fn all_hops_from_a_typical_node_returns_the_nearest_batch_within_budget() {
     let focus = fixture.edges[7].0;
     let expected = reference_reach(&fixture.edges, focus, u32::MAX);
 
-    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, focus, HopLimit::All, 0).expect("All-hops query should succeed"));
+    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, focus, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("All-hops query should succeed"));
 
     assert_eq!(hood.total, expected.len(), "All hops reports every Node in the focus's component");
     assert_eq!(reached(&hood), expected_batch(&expected), "All hops from a typical Node returns the nearest batch");
@@ -317,7 +322,7 @@ fn a_capped_all_hops_query_loads_only_the_batch_node_rows() {
     let fixture = seed_world(dir.path());
 
     let before = neighbourhood_node_rows_loaded();
-    let hood = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("All-hops query should succeed");
+    let hood = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("All-hops query should succeed");
 
     assert_eq!(hood.nodes.len(), NODE_CAP);
     assert_eq!(neighbourhood_node_rows_loaded() - before, NODE_CAP as u64, "only the returned batch's rows are loaded");
@@ -338,7 +343,7 @@ fn all_hops_show_more_walks_every_batch_once_and_covers_the_whole_component_with
     let mut worst = Duration::ZERO;
     loop {
         let start = Instant::now();
-        let page = neighbourhood_page(&fixture.path, focus, HopLimit::All, offset).expect("show-more batch should succeed");
+        let page = neighbourhood_page(&fixture.path, focus, HopLimit::All, offset, world_engine::EdgeFilter::default()).expect("show-more batch should succeed");
         let elapsed = start.elapsed();
         worst = worst.max(elapsed);
         batches += 1;
@@ -371,7 +376,7 @@ fn the_first_all_hops_query_after_each_write_rebuilds_the_graph_within_budget() 
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
     let base_total = reference_reach(&fixture.edges, fixture.hub, u32::MAX).len();
-    neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("warm-up query should succeed");
+    neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("warm-up query should succeed");
 
     let mut times = Vec::with_capacity(3);
     for round in 0..3 {
@@ -380,7 +385,7 @@ fn the_first_all_hops_query_after_each_write_rebuilds_the_graph_within_budget() 
         create_edge(&fixture.path, fixture.hub, newcomer, "joins", false).unwrap();
 
         let start = Instant::now();
-        let page = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("first query after a write should succeed");
+        let page = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("first query after a write should succeed");
         times.push(start.elapsed());
 
         assert_eq!(graph_cache_loads(&fixture.path), loads_before + 1, "the write forces exactly one rebuild");
@@ -396,4 +401,50 @@ fn the_first_all_hops_query_after_each_write_rebuilds_the_graph_within_budget() 
         "first query after a write took {median:?}, budget {:?}",
         budget(CACHE_REBUILD_BUDGET)
     );
+}
+
+/// Deleting the hub removes every spoke Edge in one step; undo and redo bring them back and take
+/// them away again. Timed as one bulk write each, so the journal's cost on bulk writes is visible.
+#[test]
+fn deleting_the_hub_and_undoing_and_redoing_it_stays_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+
+    let started = Instant::now();
+    let removed = delete_node(&fixture.path, fixture.hub).unwrap();
+    let deleted = started.elapsed();
+    eprintln!("hub delete {deleted:?}");
+    assert_eq!(removed, SPOKES, "every spoke Edge goes with the hub");
+
+    let started = Instant::now();
+    undo(&fixture.path).unwrap();
+    let undone = started.elapsed();
+    assert_eq!(edges_of_node(&fixture.path, fixture.hub).unwrap().len(), SPOKES, "the spokes are back");
+
+    let started = Instant::now();
+    redo(&fixture.path).unwrap();
+    let redone = started.elapsed();
+    assert!(get_node(&fixture.path, fixture.hub).is_err(), "redo deletes the hub again");
+
+    eprintln!("hub delete {deleted:?}, undo {undone:?}, redo {redone:?}");
+    assert!(deleted < budget(BULK_WRITE_BUDGET), "deleting the hub took {deleted:?}");
+    assert!(undone < budget(BULK_WRITE_BUDGET), "undoing the hub delete took {undone:?}");
+    assert!(redone < budget(BULK_WRITE_BUDGET), "redoing the hub delete took {redone:?}");
+}
+
+/// Typing: many rapid edits to one field with one group key on a five-thousand-Node World.
+#[test]
+fn rapid_text_edits_on_a_five_thousand_node_world_stay_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+    let started = Instant::now();
+    for keystroke in 0..200 {
+        let text = format!("A tavern with {keystroke} keystrokes.");
+        set_node_text(&fixture.path, fixture.gilded, TextField::Hook, &text, Some("hook")).unwrap();
+    }
+    let elapsed = started.elapsed();
+    eprintln!("200 grouped text edits took {elapsed:?} ({:?} each)", elapsed / 200);
+    assert!(elapsed / 200 < budget(TEXT_EDIT_BUDGET), "a text edit took {:?} on average", elapsed / 200);
 }

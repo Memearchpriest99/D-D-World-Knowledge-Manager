@@ -4,7 +4,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Nodes } from "./Nodes";
 import { Search } from "./Search";
 import { TierSettings } from "./TierSettings";
+import { UndoRedo } from "./UndoRedo";
 import { WorldRevisionProvider } from "./WorldRevision";
+import { WorldMenu } from "./WorldMenu";
+import type { RestoredWorld } from "./RestoreDialog";
+import { reloadKey } from "./reloadKey";
+import { restoredNotice } from "./checkpointLabel";
 
 interface WorldInfo {
   path: string;
@@ -34,6 +39,10 @@ export function App() {
   const [error, setError] = useState("");
   // Set by a search jump; Nodes focuses the Node when this changes.
   const [jump, setJump] = useState<{ nodeId: number } | null>(null);
+  // Counts restores. The World's whole UI is keyed by it, so a restore remounts everything (no stale state).
+  const [restores, setRestores] = useState(0);
+  // A short non-blocking status after a restore.
+  const [notice, setNotice] = useState("");
 
   async function refreshRecent() {
     setRecent(await invoke<RecentWorld[]>("recent_worlds"));
@@ -48,6 +57,7 @@ export function App() {
       const info = await action();
       setWorld(info);
       setError("");
+      setNotice("");
       await refreshRecent();
     } catch (e) {
       setError(String(e));
@@ -73,6 +83,22 @@ export function App() {
     }
   }
 
+  // Closing the World clears its undo history (the rules are session-only), then leaves the World.
+  async function closeWorld() {
+    if (world) await invoke("close_world", { worldPath: world.path }).catch(() => undefined);
+    setWorld(null);
+    setNotice("");
+  }
+
+  // After a restore the engine has replaced the file: remount the World from its new state.
+  function restored(info: RestoredWorld, when: string) {
+    setWorld(info);
+    setRestores((count) => count + 1);
+    setJump(null);
+    setError("");
+    setNotice(restoredNotice(when));
+  }
+
   if (world) {
     // The sidebar head: World title and close, then search. Nodes renders the rest of the panes.
     const head = (
@@ -90,15 +116,17 @@ export function App() {
               ))}
             </p>
           </div>
-          <button onClick={() => setWorld(null)}>Close World</button>
+          <WorldMenu worldPath={world.path} onClose={closeWorld} onRestored={restored} />
         </header>
+        <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <TierSettings worldPath={world.path} />
+        {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
       </>
     );
     return (
-      <WorldRevisionProvider key={world.path} worldPath={world.path}>
+      <WorldRevisionProvider key={reloadKey(world.path, restores)} worldPath={world.path}>
         <main className="world">
           <Nodes worldPath={world.path} jump={jump} head={head} />
         </main>

@@ -133,7 +133,7 @@ fn a_two_hop_neighbourhood_reaches_neighbours_of_neighbours_and_reports_distance
 }
 
 #[test]
-fn past_and_rumor_edges_are_not_traversed_in_phase_one() {
+fn past_edges_are_hidden_and_rumors_shown_by_the_default_filter() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let focus = create_node(&path, "King Aldric").unwrap().id;
@@ -144,17 +144,29 @@ fn past_and_rumor_edges_are_not_traversed_in_phase_one() {
     let shown = create_edge(&path, focus, visible, "funds", false).unwrap();
     let past = create_edge(&path, focus, past_friend, "was allied with", false).unwrap();
     let rumour = create_edge(&path, focus, rumoured, "may have fathered", false).unwrap();
-    create_edge(&path, rumoured, behind_rumour, "is hidden by", false).unwrap();
+    let behind = create_edge(&path, rumoured, behind_rumour, "is hidden by", false).unwrap();
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute("UPDATE edges SET time_state = 'past' WHERE id = ?1", [past.id]).unwrap();
         conn.execute("UPDATE edges SET certainty = 'rumor' WHERE id = ?1", [rumour.id]).unwrap();
     }
 
+    // The default filter (ticket 25) hides the past Edge and shows the rumored one, which is walked.
     let hood = neighbourhood(&path, focus, 2).unwrap();
 
-    assert_eq!(titles(&hood), vec![("King Aldric".to_string(), 0), ("The Red Hand".to_string(), 1)]);
-    assert_eq!(hood.edges.iter().map(|e| e.id).collect::<Vec<_>>(), vec![shown.id]);
+    assert_eq!(
+        titles(&hood),
+        vec![
+            ("Behind the Rumour".to_string(), 2),
+            ("King Aldric".to_string(), 0),
+            ("Rumoured Heir".to_string(), 1),
+            ("The Red Hand".to_string(), 1),
+        ]
+    );
+    assert_eq!(hood.edges.iter().map(|e| e.id).collect::<Vec<_>>(), vec![shown.id, rumour.id, behind.id]);
+    let past_shown = world_engine::neighbourhood_page(&path, focus, world_engine::HopLimit::Hops(2), 0, world_engine::EdgeFilter { include_past: true, include_rumors: false }).unwrap();
+    assert!(past_shown.nodes.iter().any(|n| n.node.id == past_friend), "the past Edge's Node appears when past is shown");
+    assert!(past_shown.nodes.iter().all(|n| n.node.id != rumoured), "the rumored Node is hidden when rumors are not shown");
 }
 
 #[test]
@@ -196,7 +208,7 @@ fn all_hops_reaches_the_whole_connected_component_beyond_the_u8_range() {
     }
     let island = create_node(&path, "The Lone Isle").unwrap().id;
 
-    let hood = neighbourhood_page(&path, chain[0], HopLimit::All, 0).expect("All-hops query should succeed");
+    let hood = neighbourhood_page(&path, chain[0], HopLimit::All, 0, world_engine::EdgeFilter::default()).expect("All-hops query should succeed");
 
     assert_eq!(hood.hops, HopLimit::All);
     assert_eq!(hood.total, 300, "every Node in the component, and not the island");
@@ -216,8 +228,8 @@ fn the_next_batch_continues_nearest_first_without_repeating_nodes() {
         create_edge(&path, hub, spoke, "employs", false).unwrap();
     }
 
-    let first = neighbourhood_page(&path, hub, HopLimit::Hops(1), 0).unwrap();
-    let second = neighbourhood_page(&path, hub, HopLimit::Hops(1), 500).unwrap();
+    let first = neighbourhood_page(&path, hub, HopLimit::Hops(1), 0, world_engine::EdgeFilter::default()).unwrap();
+    let second = neighbourhood_page(&path, hub, HopLimit::Hops(1), 500, world_engine::EdgeFilter::default()).unwrap();
 
     assert_eq!(first.total, 601, "the hub and its 600 retainers");
     assert_eq!((first.offset, first.returned, first.truncated), (0, 500, true));
@@ -242,7 +254,7 @@ fn a_capped_batch_loads_only_the_node_rows_it_returns() {
     }
 
     let before = neighbourhood_node_rows_loaded();
-    let hood = neighbourhood_page(&path, hub, HopLimit::All, 0).unwrap();
+    let hood = neighbourhood_page(&path, hub, HopLimit::All, 0, world_engine::EdgeFilter::default()).unwrap();
 
     assert_eq!(hood.total, 601);
     assert_eq!(neighbourhood_node_rows_loaded() - before, 500, "only the batch's Node rows are loaded");
@@ -261,8 +273,8 @@ fn an_edge_crossing_a_page_boundary_appears_once_in_the_later_batch() {
         spokes.push(spoke);
     }
 
-    let first = neighbourhood_page(&path, hub, HopLimit::Hops(1), 0).unwrap();
-    let second = neighbourhood_page(&path, hub, HopLimit::Hops(1), 500).unwrap();
+    let first = neighbourhood_page(&path, hub, HopLimit::Hops(1), 0, world_engine::EdgeFilter::default()).unwrap();
+    let second = neighbourhood_page(&path, hub, HopLimit::Hops(1), 500, world_engine::EdgeFilter::default()).unwrap();
 
     let first_ids: BTreeSet<i64> = first.nodes.iter().map(|n| n.node.id).collect();
     let crossing_spoke = spokes[599];
@@ -305,14 +317,14 @@ fn the_accumulated_pages_hold_exactly_the_edges_of_one_uncapped_query() {
         expected_edges += 1;
     }
 
-    let uncapped = neighbourhood_uncapped(&path, hub, HopLimit::All).unwrap();
+    let uncapped = neighbourhood_uncapped(&path, hub, HopLimit::All, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(uncapped.total, 1_201);
     assert_eq!(uncapped.edges.len(), expected_edges, "the uncapped query walks every Edge");
 
     let mut seen_nodes = BTreeSet::new();
     let mut seen_edges = Vec::new();
     for offset in [0usize, 500, 1000] {
-        let page = neighbourhood_page(&path, hub, HopLimit::All, offset).unwrap();
+        let page = neighbourhood_page(&path, hub, HopLimit::All, offset, world_engine::EdgeFilter::default()).unwrap();
         for n in &page.nodes {
             assert!(seen_nodes.insert(n.node.id), "no Node repeats across batches");
         }

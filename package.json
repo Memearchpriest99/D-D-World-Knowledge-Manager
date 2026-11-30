@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test:ui": "node --test tests/ui/tabScope.test.ts tests/ui/tokens.test.ts tests/ui/containment.test.ts tests/ui/revision.test.ts tests/ui/predicateLayout.test.ts tests/ui/hopRange.test.ts tests/ui/tierSettings.test.ts tests/ui/viewMode.test.ts tests/ui/treeModel.test.ts",
+    "test:ui": "node --test tests/ui/tabScope.test.ts tests/ui/tokens.test.ts tests/ui/containment.test.ts tests/ui/revision.test.ts tests/ui/predicateLayout.test.ts tests/ui/hopRange.test.ts tests/ui/tierSettings.test.ts tests/ui/viewMode.test.ts tests/ui/treeModel.test.ts tests/ui/undo.test.ts tests/ui/checkpointLabel.test.ts tests/ui/flush.test.ts tests/ui/reloadKey.test.ts tests/ui/edgeFilter.test.ts tests/ui/edgeState.test.ts tests/ui/proposals.test.ts",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"

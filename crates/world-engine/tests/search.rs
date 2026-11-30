@@ -71,8 +71,8 @@ fn duplicate_titles_come_back_with_their_labels_and_hooks() {
     let poi = list_labels(&path).unwrap().into_iter().find(|l| l.name == "Dungeon/POI").unwrap().id;
     set_node_labels(&path, in_town, &[town]).unwrap();
     set_node_labels(&path, in_hills, &[poi]).unwrap();
-    update_node(&path, in_town, NodeContent { title: "The Old Inn".into(), hook: "Ale and gossip in Millbrook".into(), ..Default::default() }).unwrap();
-    update_node(&path, in_hills, NodeContent { title: "The Old Inn".into(), hook: "Ruined waystation on the pass".into(), ..Default::default() }).unwrap();
+    update_node(&path, in_town, NodeContent { title: "The Old Inn".into(), hook: "Ale and gossip in Millbrook".into(), ..Default::default() }, None).unwrap();
+    update_node(&path, in_hills, NodeContent { title: "The Old Inn".into(), hook: "Ruined waystation on the pass".into(), ..Default::default() }, None).unwrap();
 
     let hits = search_nodes(&path, "old inn", None).unwrap();
 
@@ -90,7 +90,7 @@ fn only_titles_are_searched_so_dm_secrets_and_hooks_stay_out_of_results() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "Brother Hollis").unwrap().id;
-    update_node(&path, id, NodeContent { title: "Brother Hollis".into(), hook: "Keeps the chapel bell".into(), traits: vec![], secrets: "Secretly a dragon in disguise".into() }).unwrap();
+    update_node(&path, id, NodeContent { title: "Brother Hollis".into(), hook: "Keeps the chapel bell".into(), traits: vec![], secrets: "Secretly a dragon in disguise".into() }, None).unwrap();
 
     assert!(search_nodes(&path, "dragon", None).unwrap().is_empty());
     assert!(search_nodes(&path, "chapel", None).unwrap().is_empty());

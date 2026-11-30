@@ -14,15 +14,30 @@ mod mentions;
 mod graph;
 pub use graph::{
     graph_cache_loads, graph_cache_size, list_unplaced, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page,
-    neighbourhood_uncapped, tree_view, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
+    neighbourhood_uncapped, tree_view, EdgeFilter, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
 mod search;
 pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
+mod undo;
+mod edge_states;
+pub use edge_states::{set_edge_certainty, set_edge_time_state, set_edges_certainty, set_edges_time_state};
+pub use undo::{clear_undo_history, close_world, history_labels, redo, set_undo_clock, undo, History};
+mod checkpoint;
+pub use checkpoint::{
+    checkpoint_on_open, clear_checkpoint_dir, list_checkpoints, restore_checkpoint, set_checkpoint_clock, set_checkpoint_dir,
+    Checkpoint, CheckpointOutcome, CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
+};
+mod proposals;
+pub use proposals::{
+    create_historical_event, dismiss_proposal, dismiss_proposals, session_proposals, BulletProposals, ConvertProposal, EndEdgeProposal,
+    HistoricalEvent, NewEdgeProposal, SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
+};
+use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 7;
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -105,10 +120,26 @@ pub enum EngineError {
     /// The copy made before an upgrade failed, so the World was not upgraded.
     BackupFailed { path: PathBuf, reason: String },
     TierNotFound(i64),
+    /// The Node is not a Session Log, so it has no proposals to dismiss or convert.
+    NotSessionLog(i64),
+    /// The Session Log already has a Historical Event made from it.
+    AlreadyConverted(i64),
+    /// A proposal needs the fingerprint it was offered with.
+    InvalidFingerprint,
     /// A custom hop button must be a number from 1 to 20.
     HopButtonOutOfRange(i64),
     DuplicateHopButton(i64),
     HopButtonNotFound(i64),
+    /// Checkpoints need a folder (set by the app at startup); none is configured.
+    CheckpointFolderNotSet,
+    /// No Checkpoint with this id belongs to the World.
+    CheckpointNotFound(String),
+    /// The Checkpoint exists but fails its checks, so it was not restored.
+    CheckpointDamaged { id: String, reason: String },
+    /// The World could not be checkpointed before an upgrade, so it was not upgraded.
+    UpgradeRefused { path: PathBuf, reason: String },
+    /// The World could not be checkpointed before a restore, so nothing was restored.
+    RestoreRefused { path: PathBuf, reason: String },
 }
 
 impl fmt::Display for EngineError {
@@ -152,6 +183,11 @@ impl fmt::Display for EngineError {
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
             EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood reaches at least 1 hop, not {n}."),
             EngineError::TierNotFound(id) => write!(f, "No Tier with id {id} in this World."),
+            EngineError::NotSessionLog(id) => write!(f, "Node {id} is not a Session Log. Nothing was changed."),
+            EngineError::AlreadyConverted(id) => {
+                write!(f, "Session Log {id} already has a Historical Event made from it. Nothing was created.")
+            }
+            EngineError::InvalidFingerprint => write!(f, "A proposal needs its fingerprint. Nothing was changed."),
             EngineError::HopButtonOutOfRange(n) => {
                 write!(f, "A custom hop button is a number from 1 to 20, not {n}. Nothing was saved.")
             }
@@ -160,6 +196,27 @@ impl fmt::Display for EngineError {
             EngineError::BackupFailed { path, reason } => write!(
                 f,
                 "Could not make a backup copy of {} before upgrading it, so it was not upgraded. Nothing was changed. ({reason})",
+                path.display()
+            ),
+            EngineError::CheckpointFolderNotSet => write!(
+                f,
+                "Checkpoints are not set up on this computer, so this World cannot be checkpointed or restored. Nothing was changed."
+            ),
+            EngineError::CheckpointNotFound(id) => {
+                write!(f, "There is no Checkpoint called {id} for this World. Nothing was changed.")
+            }
+            EngineError::CheckpointDamaged { id, reason } => write!(
+                f,
+                "The Checkpoint {id} is damaged and cannot be restored ({reason}). The World was left unchanged."
+            ),
+            EngineError::UpgradeRefused { path, reason } => write!(
+                f,
+                "Could not take a Checkpoint of {} before upgrading it, so it was not upgraded. Nothing was changed. ({reason})",
+                path.display()
+            ),
+            EngineError::RestoreRefused { path, reason } => write!(
+                f,
+                "Could not checkpoint the current {} before restoring, so nothing was restored. ({reason})",
                 path.display()
             ),
             EngineError::ContainmentLoop { child, container } => write!(
@@ -246,8 +303,16 @@ pub fn open_world(path: &Path) -> Result<WorldInfo, EngineError> {
     }
     if header.version < CURRENT_SCHEMA_VERSION {
         let mut upgrade_notes = Vec::new();
-        if header.version < 7 {
-            let backup = backup_before_upgrade(path)?;
+        // The copy comes first, so it is byte-for-byte the file as it was; the Checkpoint hook may
+        // add the identity row. If the hook refuses, the copy made here is removed again.
+        let backup = if header.version < 7 { Some(backup_before_upgrade(path)?) } else { None };
+        if let Err(e) = checkpoint::before_upgrade(path) {
+            if let Some(backup) = &backup {
+                let _ = fs::remove_file(backup);
+            }
+            return Err(e);
+        }
+        if let Some(backup) = backup {
             upgrade_notes.push(format!(
                 "Saved a copy of the World before upgrading it to schema {CURRENT_SCHEMA_VERSION} at {}.",
                 backup.display()
@@ -362,6 +427,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             4 => upgrade_4_to_5(&tx, path)?,
             5 => upgrade_5_to_6(&tx, path)?,
             6 => notes.extend(upgrade_6_to_7(&tx, path)?),
+            7 => upgrade_7_to_8(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -585,6 +651,19 @@ fn upgrade_6_to_7(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineEr
     Ok(notes)
 }
 
+/// Adds the table of dismissed session proposals (ticket 26). Keyed by the Session Log and the
+/// proposal's fingerprint; a Node delete removes its dismissals.
+fn upgrade_7_to_8(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE dismissed_proposals (
+             session_node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             fingerprint TEXT NOT NULL,
+             PRIMARY KEY (session_node_id, fingerprint)
+         );",
+    )
+    .map_err(|e| classify(path, e))
+}
+
 /// True when `to` is reached from `from` by following containers upwards (child to container).
 fn reaches_upwards(containers: &HashMap<i64, Vec<i64>>, from: i64, to: i64) -> bool {
     let mut seen = HashSet::from([from]);
@@ -650,44 +729,40 @@ pub(crate) fn bump_revision(tx: &Transaction, path: &Path) -> Result<(), EngineE
     Ok(())
 }
 
-/// Runs a command that changes World data in one transaction and bumps the revision inside it.
-/// If the change fails, nothing is written and the revision does not move.
-fn write_world<T>(
-    path: &Path,
-    change: impl FnOnce(&Transaction) -> Result<T, EngineError>,
-) -> Result<T, EngineError> {
-    let mut conn = connect(path)?;
-    let tx = conn.transaction().map_err(|e| classify(path, e))?;
-    let value = change(&tx)?;
-    bump_revision(&tx, path)?;
-    tx.commit().map_err(|e| classify(path, e))?;
-    Ok(value)
-}
-
 /// Puts a Label into a Tier. A Label that is already in another Tier moves, so it is never in two.
 /// Returns every Tier after the change.
 pub fn assign_label_to_tier(path: &Path, label_id: i64, tier_id: i64) -> Result<Vec<Tier>, EngineError> {
-    write_world(path, |tx| {
+    write_world(path, None, |tx| {
         require_label(tx, path, label_id)?;
         require_tier(tx, path, tier_id)?;
+        let label = name_of(tx, path, "labels", label_id)?;
+        let tier = name_of(tx, path, "tiers", tier_id)?;
         tx.execute(
-            "INSERT OR REPLACE INTO tier_labels (label_id, tier_id) VALUES (?1, ?2)",
+            "INSERT INTO tier_labels (label_id, tier_id) VALUES (?1, ?2)
+             ON CONFLICT (label_id) DO UPDATE SET tier_id = excluded.tier_id",
             params![label_id, tier_id],
         )
         .map_err(|e| classify(path, e))?;
-        list_tiers_on(tx, path)
+        Ok((list_tiers_on(tx, path)?, format!("Move Label {label} to Tier {tier}")))
     })
 }
 
 /// Takes a Label out of whichever Tier holds it. The Label itself is kept.
 /// Returns every Tier after the change.
 pub fn unassign_label_from_tier(path: &Path, label_id: i64) -> Result<Vec<Tier>, EngineError> {
-    write_world(path, |tx| {
+    write_world(path, None, |tx| {
         require_label(tx, path, label_id)?;
+        let label = name_of(tx, path, "labels", label_id)?;
         tx.execute("DELETE FROM tier_labels WHERE label_id = ?1", params![label_id])
             .map_err(|e| classify(path, e))?;
-        list_tiers_on(tx, path)
+        Ok((list_tiers_on(tx, path)?, format!("Take Label {label} out of its Tier")))
     })
+}
+
+/// The name of a row in the labels or tiers table.
+fn name_of(conn: &Connection, path: &Path, table: &str, id: i64) -> Result<String, EngineError> {
+    conn.query_row(&format!("SELECT name FROM {table} WHERE id = ?1"), params![id], |row| row.get(0))
+        .map_err(|e| classify(path, e))
 }
 
 fn require_tier(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
@@ -775,36 +850,11 @@ pub struct NodeTier {
 /// The Tier of every Node, by Node id. A Node takes the highest-ranked Tier among its Labels;
 /// with none, it sits one band below its container (clamped to the bottom Tier), and with no
 /// tiered Label and no container it is unplaced.
-pub fn resolve_tiers(path: &Path) -> Result<Vec<NodeTier>, EngineError> {
+pub fn resolve_tiers(path: &Path, filter: EdgeFilter) -> Result<Vec<NodeTier>, EngineError> {
+    let (first_container, ids) = graph::containment_for_tiers(path, filter)?;
     let conn = connect(path)?;
     let bands = load_bands(&conn, path)?;
     let own = own_bands(&conn, path, &bands)?;
-    let mut first_container: HashMap<i64, i64> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT source, target FROM edges
-                 WHERE containment = 1 AND time_state = 'current' AND certainty = 'canon' ORDER BY id",
-            )
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-            .map_err(|e| classify(path, e))?;
-        for row in rows {
-            let (child, container) = row.map_err(|e| classify(path, e))?;
-            first_container.entry(child).or_insert(container);
-        }
-    }
-    let ids: Vec<i64> = {
-        let mut stmt = conn
-            .prepare("SELECT id FROM nodes ORDER BY id")
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| row.get(0))
-            .map_err(|e| classify(path, e))?;
-        rows.collect::<rusqlite::Result<Vec<i64>>>()
-            .map_err(|e| classify(path, e))?
-    };
     Ok(resolve_bands(&bands, &own, &first_container, &ids))
 }
 
@@ -1060,25 +1110,25 @@ fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
     })
 }
 
-/// Replaces every editable field of a Node. Returns the saved Node.
-pub fn update_node(path: &Path, id: i64, content: NodeContent) -> Result<Node, EngineError> {
+/// Replaces every editable field of a Node. Returns the saved Node. Edits that pass the same
+/// group key within a short pause are one undo step.
+pub fn update_node(path: &Path, id: i64, content: NodeContent, group: Option<&str>) -> Result<Node, EngineError> {
     let content = normalize(content)?;
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
-    let mut conn = connect(path)?;
-    let tx = conn.transaction().map_err(|e| classify(path, e))?;
-    let old_title = title_of(&tx, path, id)?;
-    tx.execute(
-        "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
-        params![content.title, content.hook, traits_json, content.secrets, id],
-    )
-    .map_err(|e| classify(path, e))?;
-    if old_title != content.title {
-        mentions::show_new_title(&tx, path, id, &content.title)?;
-    }
-    mentions::reconcile(&tx, path, id)?;
-    bump_revision(&tx, path)?;
-    tx.commit().map_err(|e| classify(path, e))?;
-    load_node(&conn, path, id)
+    write_world(path, group, |tx| {
+        let old_title = title_of(tx, path, id)?;
+        tx.execute(
+            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
+            params![content.title, content.hook, traits_json, content.secrets, id],
+        )
+        .map_err(|e| classify(path, e))?;
+        if old_title != content.title {
+            mentions::show_new_title(tx, path, id, &content.title)?;
+        }
+        mentions::reconcile(tx, path, id)?;
+        let node = load_node(tx, path, id)?;
+        Ok((node, format!("Edit Node {}", content.title)))
+    })
 }
 
 fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineError> {
@@ -1092,10 +1142,11 @@ fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineErr
 /// Creates a Node with only a title, which makes it a Stub.
 pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
     let title = validate_title(title)?;
-    write_world(path, |tx| {
+    write_world(path, None, |tx| {
         tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
             .map_err(|e| classify(path, e))?;
-        load_node(tx, path, tx.last_insert_rowid())
+        let node = load_node(tx, path, tx.last_insert_rowid())?;
+        Ok((node, format!("Create Node {title}")))
     })
 }
 
@@ -1126,16 +1177,14 @@ fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize
 /// Deletes a Node. Its Edges and Label assignments go with it (ON DELETE CASCADE),
 /// and its full-text entry is removed by trigger. Returns how many Edges were removed.
 pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
-    let mut conn = connect(path)?;
-    let tx = conn.transaction().map_err(|e| classify(path, e))?;
-    let title = title_of(&tx, path, id)?;
-    let removed = count_edges_touching(&tx, path, id)?;
-    mentions::show_as_plain_text(&tx, path, id, &title)?;
-    tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
-        .map_err(|e| classify(path, e))?;
-    bump_revision(&tx, path)?;
-    tx.commit().map_err(|e| classify(path, e))?;
-    Ok(removed)
+    write_world(path, None, |tx| {
+        let title = title_of(tx, path, id)?;
+        let removed = count_edges_touching(tx, path, id)?;
+        mentions::show_as_plain_text(tx, path, id, &title)?;
+        tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
+            .map_err(|e| classify(path, e))?;
+        Ok((removed, format!("Delete Node {title}")))
+    })
 }
 
 /// Every Node that is still a Stub (title only), oldest first.
@@ -1304,14 +1353,14 @@ pub fn list_labels(path: &Path) -> Result<Vec<Label>, EngineError> {
 /// Adds a custom Label to the catalogue. The name is trimmed and must be unique ignoring case.
 pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
     let name = validate_label_name(name)?;
-    write_world(path, |tx| {
+    write_world(path, None, |tx| {
         let inserted = tx.execute("INSERT INTO labels (name, builtin) VALUES (?1, 0)", params![name]);
         match inserted {
-            Ok(_) => Ok(Label {
-                id: tx.last_insert_rowid(),
-                name,
-                builtin: false,
-            }),
+            Ok(_) => {
+                let step = format!("Create Label {name}");
+                let label = Label { id: tx.last_insert_rowid(), name: name.clone(), builtin: false };
+                Ok((label, step))
+            }
             Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
                 Err(EngineError::DuplicateLabel(name))
             }
@@ -1323,24 +1372,23 @@ pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
 /// Replaces the Labels on a Node with exactly these Labels, so add, remove and swap are one call.
 /// Duplicate ids are stored once. Nothing changes if any id or the Node is missing.
 pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<Node, EngineError> {
-    let mut conn = connect(path)?;
-    load_node(&conn, path, node_id)?;
-    for id in label_ids {
-        require_label(&conn, path, *id)?;
-    }
-    let tx = conn.transaction().map_err(|e| classify(path, e))?;
-    tx.execute("DELETE FROM node_labels WHERE node_id = ?1", params![node_id])
-        .map_err(|e| classify(path, e))?;
-    for id in label_ids {
-        tx.execute(
-            "INSERT OR IGNORE INTO node_labels (node_id, label_id) VALUES (?1, ?2)",
-            params![node_id, *id],
-        )
-        .map_err(|e| classify(path, e))?;
-    }
-    bump_revision(&tx, path)?;
-    tx.commit().map_err(|e| classify(path, e))?;
-    load_node(&conn, path, node_id)
+    write_world(path, None, |tx| {
+        let title = title_of(tx, path, node_id)?;
+        for id in label_ids {
+            require_label(tx, path, *id)?;
+        }
+        tx.execute("DELETE FROM node_labels WHERE node_id = ?1", params![node_id])
+            .map_err(|e| classify(path, e))?;
+        for id in label_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO node_labels (node_id, label_id) VALUES (?1, ?2)",
+                params![node_id, *id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        let node = load_node(tx, path, node_id)?;
+        Ok((node, format!("Change Labels on {title}")))
+    })
 }
 
 fn require_label(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
@@ -1485,18 +1533,12 @@ pub(crate) fn require_node(conn: &Connection, path: &Path, id: i64) -> Result<()
 
 /// Connects `source` to `target` with a named, directed Edge. New Edges are
 /// current and canon. Self-loops and missing Nodes are rejected.
-pub fn create_edge(
-    path: &Path,
-    source: i64,
-    target: i64,
-    predicate: &str,
-    containment: bool,
-) -> Result<Edge, EngineError> {
+pub fn create_edge(path: &Path, source: i64, target: i64, predicate: &str, containment: bool) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;
     if source == target && !containment {
         return Err(EngineError::SelfLoop);
     }
-    write_world(path, |tx| {
+    write_world(path, None, |tx| {
         require_node(tx, path, source)?;
         require_node(tx, path, target)?;
         if containment {
@@ -1507,7 +1549,8 @@ pub fn create_edge(
             params![source, target, predicate, containment],
         )
         .map_err(|e| classify(path, e))?;
-        load_edge(tx, path, tx.last_insert_rowid())
+        let edge = load_edge(tx, path, tx.last_insert_rowid())?;
+        Ok((edge, format!("Create Edge {predicate}")))
     })
 }
 
@@ -1571,38 +1614,38 @@ pub fn create_child_node(
 ) -> Result<ChildNode, EngineError> {
     let title = validate_title(title)?;
     let predicate = validate_predicate(predicate)?;
-    let mut conn = connect(path)?;
-    let tx = conn.transaction().map_err(|e| classify(path, e))?;
-    require_node(&tx, path, parent_id)?;
-    tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+    write_world(path, None, |tx| {
+        require_node(tx, path, parent_id)?;
+        let parent = title_of(tx, path, parent_id)?;
+        tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+            .map_err(|e| classify(path, e))?;
+        let child_id = tx.last_insert_rowid();
+        if containment {
+            require_no_containment_loop(tx, path, child_id, parent_id)?;
+        }
+        tx.execute(
+            "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+            params![child_id, parent_id, predicate, containment],
+        )
         .map_err(|e| classify(path, e))?;
-    let child_id = tx.last_insert_rowid();
-    if containment {
-        require_no_containment_loop(&tx, path, child_id, parent_id)?;
-    }
-    tx.execute(
-        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
-        params![child_id, parent_id, predicate, containment],
-    )
-    .map_err(|e| classify(path, e))?;
-    let edge = load_edge(&tx, path, tx.last_insert_rowid())?;
-    let node = load_node(&tx, path, child_id)?;
-    bump_revision(&tx, path)?;
-    tx.commit().map_err(|e| classify(path, e))?;
-    Ok(ChildNode { node, edge })
+        let edge = load_edge(tx, path, tx.last_insert_rowid())?;
+        let node = load_node(tx, path, child_id)?;
+        Ok((ChildNode { node, edge }, format!("Create Node {title} inside {parent}")))
+    })
 }
 
 /// Changes the Predicate of an Edge. Returns the saved Edge.
 pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;
-    write_world(path, |tx| {
+    write_world(path, None, |tx| {
         let changed = tx
             .execute("UPDATE edges SET predicate = ?1, from_mention = 0 WHERE id = ?2", params![predicate, id])
             .map_err(|e| classify(path, e))?;
         if changed == 0 {
             return Err(EngineError::EdgeNotFound(id));
         }
-        load_edge(tx, path, id)
+        let edge = load_edge(tx, path, id)?;
+        Ok((edge, format!("Rename Edge to {predicate}")))
     })
 }
 
@@ -1616,27 +1659,35 @@ pub fn set_edge_containment(path: &Path, id: i64, containment: bool) -> Result<E
     if current.containment == containment {
         return Ok(current);
     }
-    write_world(path, |tx| {
+    write_world(path, None, |tx| {
         let edge = load_edge(tx, path, id)?;
         if containment {
             require_no_containment_loop(tx, path, edge.source, edge.target)?;
         }
         tx.execute("UPDATE edges SET containment = ?1 WHERE id = ?2", params![containment, id])
             .map_err(|e| classify(path, e))?;
-        load_edge(tx, path, id)
+        let saved = load_edge(tx, path, id)?;
+        let step = if containment {
+            format!("Make Edge {} containment", edge.predicate)
+        } else {
+            format!("Make Edge {} a plain link", edge.predicate)
+        };
+        Ok((saved, step))
     })
 }
 
 /// Removes one Edge. Its Nodes are untouched.
 pub fn delete_edge(path: &Path, id: i64) -> Result<(), EngineError> {
-    write_world(path, |tx| {
-        let changed = tx
-            .execute("DELETE FROM edges WHERE id = ?1", params![id])
+    write_world(path, None, |tx| {
+        let predicate: String = tx
+            .query_row("SELECT predicate FROM edges WHERE id = ?1", params![id], |row| row.get(0))
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => EngineError::EdgeNotFound(id),
+                e => classify(path, e),
+            })?;
+        tx.execute("DELETE FROM edges WHERE id = ?1", params![id])
             .map_err(|e| classify(path, e))?;
-        if changed == 0 {
-            return Err(EngineError::EdgeNotFound(id));
-        }
-        Ok(())
+        Ok(((), format!("Delete Edge {predicate}")))
     })
 }
 
@@ -1680,7 +1731,7 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
         .map_err(|e| classify(path, e))
 }
 
-fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
+pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
     match conn.query_row(
         "SELECT id, source, target, predicate, time_state, certainty, containment
          FROM edges WHERE id = ?1",

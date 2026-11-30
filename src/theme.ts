@@ -80,6 +80,8 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     // Past Edges: dashed and desaturated. Rumors: dotted, with a "?" in the label.
     { selector: "edge.past", style: { "line-style": "dashed", "line-color": muted, "target-arrow-color": muted, color: muted } },
     { selector: "edge.rumor", style: { "line-style": "dotted" } },
+    // The selected Edge takes the accent colour, so the action bar's Edge is easy to find.
+    { selector: "edge:selected", style: { width: 3, "line-color": accent, "target-arrow-color": accent } },
     { selector: "node.far", style: { opacity: 0.35 } },
     { selector: "edge.far", style: { opacity: 0.3 } },
     // Hovering a dimmed Node restores it, with its neighbours and their Edges.
@@ -89,13 +91,12 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
 
 // The tree-mode stylesheet: the graph style, with Nodes as plain circles (a lower-Tier container is a
 // diamond with a "(!)" label, so the warning is not colour alone), grabbing off, and labels from the
-// tree's own label text.
+// tree's own label text. Past and rumored links keep their ghosted line styles, as in graph mode.
 export function treeStyle(): cytoscape.StylesheetStyle[] {
   return [
     ...graphStyle(),
     { selector: "node", style: { label: "data(label)", shape: "ellipse", grabbable: false } as cytoscape.Css.Node },
     { selector: "node.mismatch", style: { shape: "diamond", "border-width": 2 } as cytoscape.Css.Node },
-    { selector: "edge", style: { "line-style": "solid" } as cytoscape.Css.Edge },
   ];
 }
 

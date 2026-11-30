@@ -127,7 +127,7 @@ fn all_pages(path: &Path, focus: Option<i64>, levels: HopLimit, links: bool) -> 
     let mut edges = Vec::new();
     let mut offset = 0;
     loop {
-        let page = tree_view(path, focus, levels, offset, links).expect("tree page should succeed");
+        let page = tree_view(path, focus, levels, offset, links, world_engine::EdgeFilter::default()).expect("tree page should succeed");
         nodes.extend(page.nodes.iter().map(|n| n.node.id));
         edges.extend(page.edges.iter().map(|e| e.id));
         if !page.truncated {
@@ -160,7 +160,7 @@ fn a_five_thousand_node_chain_is_walked_without_overflowing_the_stack() {
     let top = fixture.ids[0];
     let bottom = *fixture.ids.last().unwrap();
 
-    let (all, elapsed) = median_time(|| tree_view(&fixture.path, Some(top), HopLimit::All, 0, false).expect("All levels should succeed"));
+    let (all, elapsed) = median_time(|| tree_view(&fixture.path, Some(top), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).expect("All levels should succeed"));
     assert_eq!(all.total, NODE_COUNT, "the whole chain below the top");
     assert_eq!(all.nodes.len(), NODE_CAP, "the first batch is capped");
     assert!(all.truncated);
@@ -168,12 +168,12 @@ fn a_five_thousand_node_chain_is_walked_without_overflowing_the_stack() {
     assert_eq!(all.edges.len(), NODE_CAP - 1, "one containment Edge per step inside the batch");
     assert!(elapsed < budget(TREE_BUDGET), "All-levels chain took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
 
-    let last_page = tree_view(&fixture.path, Some(top), HopLimit::All, NODE_COUNT - NODE_CAP, false).unwrap();
+    let last_page = tree_view(&fixture.path, Some(top), HopLimit::All, NODE_COUNT - NODE_CAP, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(last_page.nodes.last().map(|n| n.node.id), Some(bottom), "the bottom of the chain is reached");
     assert_eq!(last_page.nodes.last().map(|n| n.depth), Some((NODE_COUNT - 1) as u32));
     assert!(!last_page.truncated);
 
-    let forest = tree_view(&fixture.path, None, HopLimit::All, 0, false).unwrap();
+    let forest = tree_view(&fixture.path, None, HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
     assert_eq!(forest.total, NODE_COUNT, "the top of the chain is the only root");
 }
 
@@ -197,7 +197,7 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
 
     // Top two levels of the forest: every root and its children, with the containment Edges
     // between them (one per child) and the plain links between shown Nodes when asked.
-    let (top, elapsed) = median_time(|| tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false).expect("forest query should succeed"));
+    let (top, elapsed) = median_time(|| tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).expect("forest query should succeed"));
     eprintln!("forest top 2 levels: first page {} Nodes of {} in {elapsed:?}", top.nodes.len(), top.total);
     assert!(elapsed < budget(TREE_BUDGET), "top-two-level forest took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
     assert_eq!(top.unplaced_count, 0, "every Node is in the forest");
@@ -230,7 +230,7 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
             }
         }
     }
-    let (_, elapsed) = median_time(|| tree_view(&fixture.path, Some(root), HopLimit::All, 0, false).expect("tree query should succeed"));
+    let (_, elapsed) = median_time(|| tree_view(&fixture.path, Some(root), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).expect("tree query should succeed"));
     let (got, _, total) = all_pages(&fixture.path, Some(root), HopLimit::All, false);
     assert_eq!(total, subtree.len(), "All levels from a root is its whole tree");
     assert_eq!(got.iter().copied().collect::<BTreeSet<i64>>(), subtree);
@@ -254,7 +254,7 @@ fn a_five_thousand_node_forest_walked_with_show_more_shows_every_node_once_withi
     let mut worst = Duration::ZERO;
     loop {
         let start = Instant::now();
-        let page = tree_view(&fixture.path, None, HopLimit::All, offset, true).expect("forest batch should succeed");
+        let page = tree_view(&fixture.path, None, HopLimit::All, offset, true, world_engine::EdgeFilter::default()).expect("forest batch should succeed");
         let elapsed = start.elapsed();
         worst = worst.max(elapsed);
         batches += 1;
@@ -289,7 +289,7 @@ fn a_focused_tree_with_other_links_answers_within_budget() {
     let fixture = seed_forest(dir.path());
     let root = fixture.ids[0];
 
-    let (view, elapsed) = median_time(|| tree_view(&fixture.path, Some(root), HopLimit::All, 0, true).expect("focused tree should succeed"));
+    let (view, elapsed) = median_time(|| tree_view(&fixture.path, Some(root), HopLimit::All, 0, true, world_engine::EdgeFilter::default()).expect("focused tree should succeed"));
 
     assert_eq!(view.focus_id, Some(root));
     assert!(view.total >= 1 && view.total <= NODE_CAP);
@@ -302,7 +302,7 @@ fn the_first_tree_query_after_each_write_rebuilds_the_graph_within_budget() {
     let _serial = serial();
     let dir = tempdir().unwrap();
     let fixture = seed_forest(dir.path());
-    let _ = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false).expect("warm-up should succeed");
+    let _ = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).expect("warm-up should succeed");
 
     let mut times = Vec::with_capacity(3);
     for round in 0..3 {
@@ -311,7 +311,7 @@ fn the_first_tree_query_after_each_write_rebuilds_the_graph_within_budget() {
         create_edge(&fixture.path, fixture.ids[0], newcomer, "located in", true).unwrap();
 
         let start = Instant::now();
-        let view = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false).expect("first tree query after a write should succeed");
+        let view = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).expect("first tree query after a write should succeed");
         times.push(start.elapsed());
 
         assert_eq!(graph_cache_loads(&fixture.path), loads_before + 1, "the write forces exactly one rebuild");

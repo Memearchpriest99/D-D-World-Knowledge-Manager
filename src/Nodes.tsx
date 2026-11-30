@@ -8,7 +8,11 @@ import { Stubs } from "./Stubs";
 import { ChildCreator } from "./ChildCreator";
 import { ShortcutHint } from "./ShortcutHint";
 import { tabStartsChild } from "./tabScope";
+import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
 import { useWorldRevision } from "./WorldRevision";
+import { useRegisterFlush } from "./FlushContext";
+import { SessionProposalsSection } from "./SessionProposals";
+import { isSessionLog } from "./proposals";
 
 export interface LabelData {
   id: number;
@@ -62,17 +66,23 @@ export function Nodes({
   // Every view reloads when the World revision moves; writes go through mutate.
   const { revision, mutate } = useWorldRevision();
 
+  // The newest refresh wins, so an answer to an earlier revision cannot overwrite a later one.
+  const latestRefresh = useRef(0);
   async function refresh() {
-    setLabels(await invoke<LabelData[]>("list_labels", { worldPath }));
-    if (filterLabelId === null) {
-      const everyNode = await invoke<NodeData[]>("list_nodes", { worldPath });
-      setNodes(everyNode);
-      setAllNodes(everyNode);
-      return;
-    }
+    const mine = ++latestRefresh.current;
+    const labelList = await invoke<LabelData[]>("list_labels", { worldPath });
     // The Label filter only narrows the list; the card and the canvas still see every Node.
-    setNodes(await invoke<NodeData[]>("list_nodes_with_label", { worldPath, labelId: filterLabelId }));
-    setAllNodes(await invoke<NodeData[]>("list_nodes", { worldPath }));
+    const everyNode = await invoke<NodeData[]>("list_nodes", { worldPath });
+    const narrowed =
+      filterLabelId === null
+        ? everyNode
+        : await invoke<NodeData[]>("list_nodes_with_label", { worldPath, labelId: filterLabelId });
+    if (mine !== latestRefresh.current) return;
+    setLabels(labelList);
+    setNodes(narrowed);
+    setAllNodes(everyNode);
+    // An undone creation or a deletion (including by undo of a deletion's inverse) can leave the selection on a gone Node.
+    setSelectedId((previous) => selectionAfterReload(previous, everyNode.map((n) => n.id)));
   }
 
   useEffect(() => {
@@ -250,6 +260,7 @@ export function Nodes({
             labels={labels}
             others={allNodes.filter((n) => n.id !== selected.id)}
             worldPath={worldPath}
+            onOpenNode={openCard}
             onDeleted={async () => {
               setSelectedId(null);
             }}
@@ -266,12 +277,14 @@ function NodeCard({
   labels,
   others,
   worldPath,
+  onOpenNode,
   onDeleted,
 }: {
   node: NodeData;
   labels: LabelData[];
   others: NodeData[];
   worldPath: string;
+  onOpenNode: (id: number) => void;
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
@@ -284,22 +297,32 @@ function NodeCard({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
-  const content = { title, hook, traits: traits.split("\n"), secrets };
-  const key = JSON.stringify(content);
+  const text: CardText = { title, hook, traits, secrets };
+  const key = JSON.stringify(text);
   // The newest text, read by the save paths that run outside a render (the timer and unmount).
-  const latest = useRef({ content, key });
-  latest.current = { content, key };
+  const latest = useRef({ text, key });
+  latest.current = { text, key };
   // The text the engine last accepted. It starts as the text the card was opened with.
-  const accepted = useRef(key);
+  const accepted = useRef({ text: cardText(node), key: JSON.stringify(cardText(node)) });
   const gone = useRef(false);
 
-  async function persist() {
+  // Saves run one after another. A flush that starts during an autosave waits for it, then saves what is still unsaved.
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  function persist(): Promise<void> {
+    const next = saveQueue.current.then(savePending);
+    saveQueue.current = next;
+    return next;
+  }
+
+  async function savePending() {
     const current = latest.current;
-    if (gone.current || current.key === accepted.current) return;
+    if (gone.current || current.key === accepted.current.key) return;
     setStatus("Saving…");
     try {
-      const saved = await mutate<NodeData>("update_node", { id: node.id, content: current.content });
-      accepted.current = current.key;
+      // Typing in one field then pausing is one undo step: the group key names the field that changed.
+      const group = autosaveGroup(node.id, accepted.current.text, current.text) ?? null;
+      const saved = await mutate<NodeData>("update_node", { id: node.id, content: toContent(current.text), group });
+      accepted.current = current;
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
@@ -311,10 +334,27 @@ function NodeCard({
 
   // Autosave: once typing pauses, save the card.
   useEffect(() => {
-    if (key === accepted.current) return;
+    if (key === accepted.current.key) return;
     const timer = setTimeout(() => void persist(), AUTOSAVE_MS);
     return () => clearTimeout(timer);
   }, [key]);
+
+  // An undo or redo (or any write that changes this Node) shows on the card. Unsaved edits here win:
+  // the autosave saves them over the new text.
+  useEffect(() => {
+    const fromNode = cardText(node);
+    const fromNodeKey = JSON.stringify(fromNode);
+    if (fromNodeKey === accepted.current.key || key !== accepted.current.key) return;
+    accepted.current = { text: fromNode, key: fromNodeKey };
+    setTitle(fromNode.title);
+    setHook(fromNode.hook);
+    setTraits(fromNode.traits);
+    setSecrets(fromNode.secrets);
+    setNudge(node.over_trait_nudge);
+  }, [node]);
+
+  // Undo, Redo, Restore, Close World and window close save pending typing first (see FlushContext).
+  useRegisterFlush(() => persist());
 
   // Closing the card (selecting another Node, or closing the World) saves what is still pending.
   useEffect(() => {
@@ -339,7 +379,14 @@ function NodeCard({
   }, [hook]);
 
   return (
-    <article id="index-card" className="card">
+    <article
+      id="index-card"
+      className="card"
+      onBlur={(e) => {
+        // Leaving the card (focus moves outside it) saves pending typing.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void persist();
+      }}
+    >
       <h3>Index card</h3>
       <label>
         Title
@@ -360,6 +407,9 @@ function NodeCard({
         excludeId={node.id}
       />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
+      {isSessionLog(node.labels) && (
+        <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
+      )}
       <details>
         <summary>DM Secrets</summary>
         <MentionEditor
@@ -372,9 +422,6 @@ function NodeCard({
         />
       </details>
       <LabelPicker node={node} labels={labels} />
-      <button type="button" onClick={() => void persist()}>
-        Save Now
-      </button>
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <Edges node={node} worldPath={worldPath} others={others} />
@@ -389,6 +436,16 @@ function NodeCard({
       />
     </article>
   );
+}
+
+// The card's text as the engine stores it, with traits one per line.
+function cardText(node: NodeData): CardText {
+  return { title: node.title, hook: node.hook, traits: node.traits.join("\n"), secrets: node.secrets };
+}
+
+// The content update_node takes: traits as a list.
+function toContent(text: CardText) {
+  return { title: text.title, hook: text.hook, traits: text.traits.split("\n"), secrets: text.secrets };
 }
 
 // Labels are plain tags: toggling one just saves the Node's new Label set.

@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use world_engine::{
     Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, NodePage, RecentWorld,
     SearchHit, TextChange, TextField, TimeState, Tier, TierRef, NodeTier, TreeNode, TreeView, WorldInfo,
@@ -382,19 +384,87 @@ fn remember(app: &AppHandle, info: &WorldInfo) -> Result<(), String> {
     world_engine::record_recent_world(&recent_list_file(app)?, info).map_err(to_message)
 }
 
+/// Window close (ticket 30). The shell tracks the World the window has open (set by create_world and
+/// open_world, cleared by close_world). With a World open, the close request is held: the shell emits
+/// "app-closing" so the front end saves pending card typing and answers through close_flush_done (waited
+/// for up to FLUSH_WAIT). Then the engine takes the close Checkpoint on a worker thread, bounded by
+/// CHECKPOINT_WAIT. The window is destroyed whatever happened, so a failed or slow Checkpoint never traps
+/// the DM: the failure is logged with eprintln, and no UI remains to show it. With no World open, the
+/// window closes at once.
+const FLUSH_WAIT: Duration = Duration::from_secs(2);
+const CHECKPOINT_WAIT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct OpenWorld(Mutex<Option<String>>);
+
+#[derive(Default)]
+struct FlushAck(Mutex<Option<mpsc::Sender<()>>>);
+
+fn set_open_world(app: &AppHandle, path: &str) {
+    *app.state::<OpenWorld>().0.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_string());
+}
+
+fn clear_open_world(app: &AppHandle) {
+    *app.state::<OpenWorld>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn log_close_checkpoint(outcome: world_engine::CheckpointOutcome) {
+    if let world_engine::CheckpointOutcome::Failed(reason) = outcome {
+        eprintln!("Checkpoint at close failed: {reason}");
+    }
+}
+
+fn finish_close(app: AppHandle, window: tauri::Window, path: String) {
+    let (ack_tx, ack_rx) = mpsc::channel();
+    *app.state::<FlushAck>().0.lock().unwrap_or_else(|e| e.into_inner()) = Some(ack_tx);
+    let _ = app.emit("app-closing", ());
+    if ack_rx.recv_timeout(FLUSH_WAIT).is_err() {
+        eprintln!("Pending edits were not confirmed saved within {} seconds; closing anyway.", FLUSH_WAIT.as_secs());
+    }
+    *app.state::<FlushAck>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(world_engine::close_world(Path::new(&path)));
+    });
+    match done_rx.recv_timeout(CHECKPOINT_WAIT) {
+        Ok(outcome) => log_close_checkpoint(outcome),
+        Err(_) => eprintln!(
+            "Checkpoint at close did not finish within {} seconds; closing anyway.",
+            CHECKPOINT_WAIT.as_secs()
+        ),
+    }
+    clear_open_world(&app);
+    let _ = window.destroy();
+}
+
+#[tauri::command]
+fn close_flush_done(app: AppHandle) {
+    if let Some(tx) = app.state::<FlushAck>().0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = tx.send(());
+    }
+}
+
 #[tauri::command]
 fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
     let path = world_engine::default_world_path(&data_dir(&app)?, &name).map_err(to_message)?;
     let info = world_engine::create_world(&path, &name).map_err(to_message)?;
+    world_engine::checkpoint_on_open(&path);
     remember(&app, &info)?;
-    Ok(info.into())
+    let dto: WorldInfoDto = info.into();
+    set_open_world(&app, &dto.path);
+    Ok(dto)
 }
 
 #[tauri::command]
 fn open_world(app: AppHandle, path: String) -> Result<WorldInfoDto, String> {
     let info = world_engine::open_world(Path::new(&path)).map_err(to_message)?;
+    // Checkpoints are invisible: a changed World is protected on open; a failure never blocks opening.
+    world_engine::checkpoint_on_open(Path::new(&path));
     remember(&app, &info)?;
-    Ok(info.into())
+    let dto: WorldInfoDto = info.into();
+    set_open_world(&app, &dto.path);
+    Ok(dto)
 }
 
 #[tauri::command]
@@ -416,14 +486,21 @@ fn create_node(world_path: String, title: String) -> Result<NodeDto, String> {
 }
 
 #[tauri::command]
-fn update_node(world_path: String, id: i64, content: NodeContentDto) -> Result<NodeDto, String> {
-    let node = world_engine::update_node(Path::new(&world_path), id, content.into()).map_err(to_message)?;
+fn update_node(world_path: String, id: i64, content: NodeContentDto, group: Option<String>) -> Result<NodeDto, String> {
+    let node = world_engine::update_node(Path::new(&world_path), id, content.into(), group.as_deref()).map_err(to_message)?;
     Ok(node.into())
 }
 
 #[tauri::command]
-fn set_node_text(world_path: String, id: i64, field: TextField, text: String) -> Result<TextChangeDto, String> {
-    let change = world_engine::set_node_text(Path::new(&world_path), id, field, &text).map_err(to_message)?;
+fn set_node_text(
+    world_path: String,
+    id: i64,
+    field: TextField,
+    text: String,
+    group: Option<String>,
+) -> Result<TextChangeDto, String> {
+    let change =
+        world_engine::set_node_text(Path::new(&world_path), id, field, &text, group.as_deref()).map_err(to_message)?;
     Ok(change.into())
 }
 
@@ -522,10 +599,18 @@ fn neighbourhood(
     focus_id: i64,
     hops: HopsArg,
     offset: Option<usize>,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
 ) -> Result<NeighbourhoodDto, String> {
     let range = hops.into_limit()?;
-    let hood = world_engine::neighbourhood_page(Path::new(&world_path), focus_id, range, offset.unwrap_or(0))
-        .map_err(to_message)?;
+    let hood = world_engine::neighbourhood_page(
+        Path::new(&world_path),
+        focus_id,
+        range,
+        offset.unwrap_or(0),
+        edge_filter(include_past, include_rumors),
+    )
+    .map_err(to_message)?;
     Ok(hood.into())
 }
 
@@ -537,6 +622,8 @@ fn tree_view(
     levels: HopsArg,
     offset: Option<usize>,
     include_other_links: Option<bool>,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
 ) -> Result<TreeViewDto, String> {
     let range = levels.into_limit()?;
     let view = world_engine::tree_view(
@@ -545,6 +632,7 @@ fn tree_view(
         range,
         offset.unwrap_or(0),
         include_other_links.unwrap_or(false),
+        edge_filter(include_past, include_rumors),
     )
     .map_err(to_message)?;
     Ok(view.into())
@@ -552,9 +640,71 @@ fn tree_view(
 
 /// The Nodes in no containment relationship, one page at a time.
 #[tauri::command]
-fn list_unplaced(world_path: String, offset: Option<usize>) -> Result<NodePageDto, String> {
-    let page = world_engine::list_unplaced(Path::new(&world_path), offset.unwrap_or(0)).map_err(to_message)?;
+fn list_unplaced(
+    world_path: String,
+    offset: Option<usize>,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
+) -> Result<NodePageDto, String> {
+    let page = world_engine::list_unplaced(
+        Path::new(&world_path),
+        offset.unwrap_or(0),
+        edge_filter(include_past, include_rumors),
+    )
+    .map_err(to_message)?;
     Ok(page.into())
+}
+
+/// The query filter from the optional UI flags. Absent flags take the engine default: past Edges
+/// hidden, rumored Edges shown.
+fn edge_filter(include_past: Option<bool>, include_rumors: Option<bool>) -> world_engine::EdgeFilter {
+    let default = world_engine::EdgeFilter::default();
+    world_engine::EdgeFilter {
+        include_past: include_past.unwrap_or(default.include_past),
+        include_rumors: include_rumors.unwrap_or(default.include_rumors),
+    }
+}
+
+fn time_state_arg(state: &str) -> Result<world_engine::TimeState, String> {
+    match state {
+        "current" => Ok(world_engine::TimeState::Current),
+        "past" => Ok(world_engine::TimeState::Past),
+        other => Err(format!("Unknown Time State {other}: use current or past.")),
+    }
+}
+
+fn certainty_arg(state: &str) -> Result<world_engine::Certainty, String> {
+    match state {
+        "canon" => Ok(world_engine::Certainty::Canon),
+        "rumor" => Ok(world_engine::Certainty::Rumor),
+        other => Err(format!("Unknown Certainty {other}: use canon or rumor.")),
+    }
+}
+
+#[tauri::command]
+fn set_edge_time_state(world_path: String, id: i64, state: String) -> Result<EdgeDto, String> {
+    let edge = world_engine::set_edge_time_state(Path::new(&world_path), id, time_state_arg(&state)?).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
+fn set_edge_certainty(world_path: String, id: i64, state: String) -> Result<EdgeDto, String> {
+    let edge = world_engine::set_edge_certainty(Path::new(&world_path), id, certainty_arg(&state)?).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
+fn set_edges_time_state(world_path: String, ids: Vec<i64>, state: String) -> Result<Vec<EdgeDto>, String> {
+    let edges = world_engine::set_edges_time_state(Path::new(&world_path), &ids, time_state_arg(&state)?)
+        .map_err(to_message)?;
+    Ok(edges.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn set_edges_certainty(world_path: String, ids: Vec<i64>, state: String) -> Result<Vec<EdgeDto>, String> {
+    let edges = world_engine::set_edges_certainty(Path::new(&world_path), &ids, certainty_arg(&state)?)
+        .map_err(to_message)?;
+    Ok(edges.into_iter().map(Into::into).collect())
 }
 
 #[tauri::command]
@@ -662,8 +812,13 @@ fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<Tie
 }
 
 #[tauri::command]
-fn resolve_tiers(world_path: String) -> Result<Vec<NodeTierDto>, String> {
-    let list = world_engine::resolve_tiers(Path::new(&world_path)).map_err(to_message)?;
+fn resolve_tiers(
+    world_path: String,
+    include_past: Option<bool>,
+    include_rumors: Option<bool>,
+) -> Result<Vec<NodeTierDto>, String> {
+    let list = world_engine::resolve_tiers(Path::new(&world_path), edge_filter(include_past, include_rumors))
+        .map_err(to_message)?;
     Ok(list.into_iter().map(Into::into).collect())
 }
 
@@ -687,9 +842,94 @@ fn world_revision(world_path: String) -> Result<u64, String> {
     world_engine::world_revision(Path::new(&world_path)).map_err(to_message)
 }
 
+#[tauri::command]
+fn undo(world_path: String) -> Result<world_engine::History, String> {
+    world_engine::undo(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn redo(world_path: String) -> Result<world_engine::History, String> {
+    world_engine::redo(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn history_labels(world_path: String) -> Result<world_engine::History, String> {
+    world_engine::history_labels(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn close_world(app: AppHandle, world_path: String) {
+    log_close_checkpoint(world_engine::close_world(Path::new(&world_path)));
+    clear_open_world(&app);
+}
+
+#[tauri::command]
+fn list_checkpoints(world_path: String) -> Result<Vec<world_engine::Checkpoint>, String> {
+    world_engine::list_checkpoints(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn restore_checkpoint(world_path: String, id: String) -> Result<WorldInfoDto, String> {
+    let info = world_engine::restore_checkpoint(Path::new(&world_path), &id).map_err(to_message)?;
+    Ok(info.into())
+}
+
+#[derive(Serialize)]
+struct HistoricalEventDto {
+    node: NodeDto,
+    edges: Vec<EdgeDto>,
+}
+
+impl From<world_engine::HistoricalEvent> for HistoricalEventDto {
+    fn from(e: world_engine::HistoricalEvent) -> Self {
+        HistoricalEventDto { node: e.node.into(), edges: e.edges.into_iter().map(Into::into).collect() }
+    }
+}
+
+/// The session proposals are returned as the engine's camelCase shape (see SessionProposals).
+#[tauri::command]
+fn session_proposals(world_path: String, session_node_id: i64) -> Result<world_engine::SessionProposals, String> {
+    world_engine::session_proposals(Path::new(&world_path), session_node_id).map_err(to_message)
+}
+
+#[tauri::command]
+fn dismiss_proposal(world_path: String, session_node_id: i64, fingerprint: String) -> Result<(), String> {
+    world_engine::dismiss_proposal(Path::new(&world_path), session_node_id, &fingerprint).map_err(to_message)
+}
+
+/// Several fingerprints at once, as one undo step (an Edge row that several bullets raised).
+#[tauri::command]
+fn dismiss_proposals(world_path: String, session_node_id: i64, fingerprints: Vec<String>) -> Result<(), String> {
+    world_engine::dismiss_proposals(Path::new(&world_path), session_node_id, &fingerprints).map_err(to_message)
+}
+
+#[tauri::command]
+fn create_historical_event(world_path: String, session_node_id: i64, title: Option<String>) -> Result<HistoricalEventDto, String> {
+    let event = world_engine::create_historical_event(Path::new(&world_path), session_node_id, title.as_deref())
+        .map_err(to_message)?;
+    Ok(event.into())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(OpenWorld::default())
+        .manage(FlushAck::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle().clone();
+                let open = app.state::<OpenWorld>().0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(path) = open {
+                    api.prevent_close();
+                    let window = window.clone();
+                    std::thread::spawn(move || finish_close(app, window, path));
+                }
+            }
+        })
+        .setup(|app| {
+            world_engine::set_checkpoint_dir(&app.path().app_data_dir()?.join("checkpoints"));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             create_world,
             open_world,
@@ -706,6 +946,10 @@ fn main() {
             create_child_node,
             rename_edge,
             set_edge_containment,
+            set_edge_time_state,
+            set_edge_certainty,
+            set_edges_time_state,
+            set_edges_certainty,
             delete_edge,
             node_edges,
             neighbourhood,
@@ -723,7 +967,18 @@ fn main() {
             resolve_tiers,
             list_hop_buttons,
             add_hop_button,
-            remove_hop_button
+            remove_hop_button,
+            undo,
+            redo,
+            history_labels,
+            close_world,
+            list_checkpoints,
+            restore_checkpoint,
+            session_proposals,
+            dismiss_proposal,
+            dismiss_proposals,
+            create_historical_event,
+            close_flush_done
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

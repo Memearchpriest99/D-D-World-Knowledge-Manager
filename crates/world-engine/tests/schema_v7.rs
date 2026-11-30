@@ -12,7 +12,7 @@ fn v6_world(dir: &Path, stem: &str) -> PathBuf {
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE hop_buttons;
+            "DROP TABLE dismissed_proposals; DROP TABLE hop_buttons;
              DROP TABLE tier_labels;
              DROP TABLE tiers;
              DELETE FROM labels WHERE name = 'World';
@@ -25,6 +25,7 @@ fn v6_world(dir: &Path, stem: &str) -> PathBuf {
 
 #[test]
 fn upgrading_a_version_six_world_keeps_a_pre_v7_copy_of_the_original_file() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = v6_world(dir.path(), "campaign");
     let original = fs::read(&path).unwrap();
@@ -37,6 +38,7 @@ fn upgrading_a_version_six_world_keeps_a_pre_v7_copy_of_the_original_file() {
 
 #[test]
 fn a_custom_world_label_is_adopted_as_the_built_in_one_with_its_node_assignments_intact() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = v6_world(dir.path(), "campaign");
     let (custom_id, node_id) = {
@@ -111,6 +113,7 @@ fn a_new_world_has_the_default_tiers_with_their_labels() {
 
 #[test]
 fn an_upgraded_world_gets_the_default_tiers_and_the_built_in_world_label() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = v6_world(dir.path(), "campaign");
 
@@ -123,6 +126,7 @@ fn an_upgraded_world_gets_the_default_tiers_and_the_built_in_world_label() {
 
 #[test]
 fn a_containment_loop_in_an_older_world_becomes_a_plain_link_and_is_reported() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = v6_world(dir.path(), "campaign");
     {
@@ -158,6 +162,7 @@ fn a_containment_loop_in_an_older_world_becomes_a_plain_link_and_is_reported() {
 
 #[test]
 fn an_existing_pre_v7_backup_is_never_overwritten_and_the_copy_takes_the_next_free_name() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = v6_world(dir.path(), "campaign");
     let original = fs::read(&path).unwrap();
@@ -184,4 +189,11 @@ fn a_brand_new_world_and_an_already_current_world_make_no_backup() {
         .filter(|name| name.contains(".bak"))
         .collect();
     assert!(backups.is_empty(), "no backup for a new or current World, got {backups:?}");
+}
+
+/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
+fn checkpoints_configured() {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

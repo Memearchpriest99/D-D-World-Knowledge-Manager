@@ -166,13 +166,14 @@ fn a_node_lists_its_outgoing_and_incoming_edges_with_direction_and_the_other_end
 
 #[test]
 fn a_world_from_schema_version_three_gets_edges_after_it_is_opened() {
+    checkpoints_configured();
     let dir = tempdir().unwrap();
     let path = dir.path().join("Ticket Three.world");
     create_world(&path, "Ticket Three").unwrap();
     {
         // Put the file back to what ticket 03 wrote: schema 3, Nodes but no Labels or Edges tables.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch("DROP TABLE hop_buttons; DROP TABLE tier_labels; DROP TABLE tiers; DROP TABLE edges; DROP TABLE node_labels; DROP TABLE labels; UPDATE meta SET value = '3' WHERE key = 'schema_version';")
+        conn.execute_batch("DROP TABLE dismissed_proposals; DROP TABLE hop_buttons; DROP TABLE tier_labels; DROP TABLE tiers; DROP TABLE edges; DROP TABLE node_labels; DROP TABLE labels; UPDATE meta SET value = '3' WHERE key = 'schema_version';")
             .unwrap();
     }
     let king = create_node(&path, "King Aldric").unwrap().id;
@@ -181,6 +182,13 @@ fn a_world_from_schema_version_three_gets_edges_after_it_is_opened() {
     let edge = create_edge(&path, king, hand, "secretly funds", false)
         .expect("a version 3 World should migrate and accept Edges");
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 7);
+    assert_eq!(open_world(&path).unwrap().schema_version, 8);
     assert_eq!(get_edge(&path, edge.id).unwrap(), edge);
+}
+
+/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
+fn checkpoints_configured() {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }
