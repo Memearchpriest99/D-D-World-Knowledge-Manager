@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use world_engine::{
     Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, RecentWorld,
-    TimeState, WorldInfo,
+    SearchHit, TimeState, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -102,6 +102,25 @@ impl From<NodeContentDto> for NodeContent {
             hook: c.hook,
             traits: c.traits,
             secrets: c.secrets,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SearchHitDto {
+    id: i64,
+    title: String,
+    hook: String,
+    labels: Vec<LabelDto>,
+}
+
+impl From<SearchHit> for SearchHitDto {
+    fn from(h: SearchHit) -> Self {
+        SearchHitDto {
+            id: h.id,
+            title: h.title,
+            hook: h.hook,
+            labels: h.labels.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -311,6 +330,22 @@ fn neighbourhood(world_path: String, focus_id: i64, hops: u8) -> Result<Neighbou
     Ok(hood.into())
 }
 
+#[tauri::command]
+fn search_nodes(world_path: String, query: String, label_id: Option<i64>) -> Result<Vec<SearchHitDto>, String> {
+    let hits = world_engine::search_nodes(Path::new(&world_path), &query, label_id).map_err(to_message)?;
+    Ok(hits.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn node_deletion_impact(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::node_deletion_impact(Path::new(&world_path), id).map_err(to_message)
+}
+
+#[tauri::command]
+fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -329,7 +364,10 @@ fn main() {
             rename_edge,
             delete_edge,
             node_edges,
-            neighbourhood
+            neighbourhood,
+            search_nodes,
+            node_deletion_impact,
+            delete_node
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

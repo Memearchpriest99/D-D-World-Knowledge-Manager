@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 mod graph;
 pub use graph::{neighbourhood, NeighbourNode, Neighbourhood};
+mod search;
+pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
@@ -477,6 +479,37 @@ pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
 pub fn get_node(path: &Path, id: i64) -> Result<Node, EngineError> {
     let conn = connect(path)?;
     load_node(&conn, path, id)
+}
+
+/// How many Edges deleting this Node would remove. The UI shows this before asking for confirmation.
+pub fn node_deletion_impact(path: &Path, id: i64) -> Result<usize, EngineError> {
+    let conn = connect(path)?;
+    require_node(&conn, path, id)?;
+    count_edges_touching(&conn, path, id)
+}
+
+fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize, EngineError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM edges WHERE source = ?1 OR target = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    Ok(count as usize)
+}
+
+/// Deletes a Node. Its Edges and Label assignments go with it (ON DELETE CASCADE),
+/// and its full-text entry is removed by trigger. Returns how many Edges were removed.
+pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    require_node(&tx, path, id)?;
+    let removed = count_edges_touching(&tx, path, id)?;
+    tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
+        .map_err(|e| classify(path, e))?;
+    tx.commit().map_err(|e| classify(path, e))?;
+    Ok(removed)
 }
 
 /// Every Node in the World, oldest first, each with its Labels. Duplicate titles are all listed.

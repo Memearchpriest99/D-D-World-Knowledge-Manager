@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Edges } from "./Edges";
 import { EgoGraph } from "./EgoGraph";
+import { DeleteNode } from "./DeleteNode";
 
 export interface LabelData {
   id: number;
@@ -25,7 +26,7 @@ const HOOK_LIMIT = 200;
 
 // The Node list and index card editor. All rules (limits, Stub detection, trait
 // nudge) come back from the World Engine; the UI only displays them.
-export function Nodes({ worldPath }: { worldPath: string }) {
+export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId: number } | null }) {
   const [nodes, setNodes] = useState<NodeData[]>([]);
   const [labels, setLabels] = useState<LabelData[]>([]);
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
@@ -45,6 +46,14 @@ export function Nodes({ worldPath }: { worldPath: string }) {
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
   }, [worldPath, filterLabelId]);
+
+  // A jump opens the Node's card, clearing the Label filter so the Node is listed.
+  useEffect(() => {
+    if (jump) {
+      setFilterLabelId(null);
+      setSelectedId(jump.nodeId);
+    }
+  }, [jump]);
 
   async function createNode() {
     try {
@@ -130,6 +139,10 @@ export function Nodes({ worldPath }: { worldPath: string }) {
           onSaved={async () => {
             await refresh();
           }}
+          onDeleted={async () => {
+            setSelectedId(null);
+            await refresh();
+          }}
         />
       )}
       {error && <p role="alert">{error}</p>}
@@ -143,12 +156,14 @@ function NodeCard({
   others,
   worldPath,
   onSaved,
+  onDeleted,
 }: {
   node: NodeData;
   labels: LabelData[];
   others: NodeData[];
   worldPath: string;
   onSaved: () => Promise<void>;
+  onDeleted: () => Promise<void>;
 }) {
   const [title, setTitle] = useState(node.title);
   const [hook, setHook] = useState(node.hook);
@@ -208,6 +223,7 @@ function NodeCard({
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <Edges node={node} worldPath={worldPath} others={others} />
+      <DeleteNode node={node} worldPath={worldPath} onDeleted={onDeleted} />
     </article>
   );
 }

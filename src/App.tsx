@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Nodes } from "./Nodes";
+import { Search } from "./Search";
 
 interface WorldInfo {
   path: string;
@@ -20,6 +21,8 @@ export function App() {
   const [recent, setRecent] = useState<RecentWorld[]>([]);
   const [newName, setNewName] = useState("");
   const [error, setError] = useState("");
+  // Set by a search jump; Nodes focuses the Node when this changes.
+  const [jump, setJump] = useState<{ nodeId: number } | null>(null);
 
   async function refreshRecent() {
     setRecent(await invoke<RecentWorld[]>("recent_worlds"));
@@ -67,7 +70,8 @@ export function App() {
           Open at schema version {world.schema_version}: {world.path}
         </p>
         <button onClick={() => setWorld(null)}>Close World</button>
-        <Nodes worldPath={world.path} />
+        <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
+        <Nodes worldPath={world.path} jump={jump} />
         {error && <p role="alert">{error}</p>}
       </main>
     );
