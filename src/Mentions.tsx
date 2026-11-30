@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
+import { useWorldRevision } from "./WorldRevision";
 
 export interface SearchHitData {
   id: number;
@@ -52,6 +53,7 @@ export function MentionEditor({
 }) {
   const [query, setQuery] = useState<Query | null>(null);
   const [hits, setHits] = useState<SearchHitData[]>([]);
+  const { revision, mutate } = useWorldRevision();
   const [error, setError] = useState("");
 
   const queryText = query?.text ?? null;
@@ -67,7 +69,7 @@ export function MentionEditor({
     return () => {
       live = false;
     };
-  }, [queryText, worldPath]);
+  }, [queryText, worldPath, revision]);
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
     const next = e.target.value;
@@ -85,7 +87,7 @@ export function MentionEditor({
   async function createStub() {
     if (!query) return;
     try {
-      const node = await invoke<NodeData>("create_node", { worldPath, title: query.text.trim() });
+      const node = await mutate<NodeData>("create_node", { title: query.text.trim() });
       insert(mentionToken(node.id, node.title));
     } catch (e) {
       setError(String(e));

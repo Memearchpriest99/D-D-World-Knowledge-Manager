@@ -523,12 +523,18 @@ fn remove_hop_button(world_path: String, number: i64) -> Result<Vec<u8>, String>
     world_engine::remove_hop_button(Path::new(&world_path), number).map_err(to_message)
 }
 
+#[tauri::command]
+fn world_revision(world_path: String) -> Result<u64, String> {
+    world_engine::world_revision(Path::new(&world_path)).map_err(to_message)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             create_world,
             open_world,
+            world_revision,
             recent_worlds,
             list_nodes,
             create_node,

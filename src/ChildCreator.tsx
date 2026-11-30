@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { DEFAULT_CHILD_PREDICATE, predicateSuggestions } from "./containment";
+import { useWorldRevision } from "./WorldRevision";
 
 // Inline Tab child creation: a title and a Predicate typed on the spot, no form page.
 // The engine creates the child Node and its Edge together; this component only sends them.
@@ -13,9 +13,10 @@ export function ChildCreator({
 }: {
   parent: NodeData;
   worldPath: string;
-  onCreated: (child: NodeData) => Promise<void>;
+  onCreated: (child: NodeData) => void;
   onCancel: () => void;
 }) {
+  const { mutate } = useWorldRevision();
   const [title, setTitle] = useState("");
   const [predicate, setPredicate] = useState(DEFAULT_CHILD_PREDICATE);
   const [containment, setContainment] = useState(true);
@@ -30,15 +31,14 @@ export function ChildCreator({
   async function submit() {
     setBusy(true);
     try {
-      const created = await invoke<{ node: NodeData }>("create_child_node", {
-        worldPath,
+      const created = await mutate<{ node: NodeData }>("create_child_node", {
         parentId: parent.id,
         title,
         predicate,
         containment,
       });
       setError("");
-      await onCreated(created.node);
+      onCreated(created.node);
     } catch (e) {
       setError(String(e));
     } finally {

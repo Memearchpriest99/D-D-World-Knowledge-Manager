@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Nodes } from "./Nodes";
 import { Search } from "./Search";
+import { WorldRevisionProvider } from "./WorldRevision";
 
 interface WorldInfo {
   path: string;
@@ -95,9 +96,11 @@ export function App() {
       </>
     );
     return (
-      <main className="world">
-        <Nodes worldPath={world.path} jump={jump} head={head} />
-      </main>
+      <WorldRevisionProvider key={world.path} worldPath={world.path}>
+        <main className="world">
+          <Nodes worldPath={world.path} jump={jump} head={head} />
+        </main>
+      </WorldRevisionProvider>
     );
   }
 

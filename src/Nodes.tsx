@@ -8,6 +8,7 @@ import { Stubs } from "./Stubs";
 import { ChildCreator } from "./ChildCreator";
 import { ShortcutHint } from "./ShortcutHint";
 import { tabStartsChild } from "./tabScope";
+import { useWorldRevision } from "./WorldRevision";
 
 export interface LabelData {
   id: number;
@@ -58,6 +59,8 @@ export function Nodes({
   // True while the inline child creator is open under the selected Node.
   const [childOpen, setChildOpen] = useState(false);
   const [error, setError] = useState("");
+  // Every view reloads when the World revision moves; writes go through mutate.
+  const { revision, mutate } = useWorldRevision();
 
   async function refresh() {
     setLabels(await invoke<LabelData[]>("list_labels", { worldPath }));
@@ -74,7 +77,7 @@ export function Nodes({
 
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
-  }, [worldPath, filterLabelId]);
+  }, [worldPath, filterLabelId, revision]);
 
   // A jump opens the Node's card, clearing the Label filter so the Node is listed.
   useEffect(() => {
@@ -86,10 +89,9 @@ export function Nodes({
 
   async function createNode() {
     try {
-      const node = await invoke<NodeData>("create_node", { worldPath, title: newTitle });
+      const node = await mutate<NodeData>("create_node", { title: newTitle });
       setNewTitle("");
       setError("");
-      await refresh();
       setSelectedId(node.id);
     } catch (e) {
       setError(String(e));
@@ -112,13 +114,10 @@ export function Nodes({
   }
 
   // The child is listed and selected; the canvas re-centres on it through its focus Node.
-  async function childCreated(child: NodeData) {
+  function childCreated(child: NodeData) {
     setChildOpen(false);
-    if (filterLabelId === null) {
-      await refresh();
-    } else {
-      setFilterLabelId(null);
-    }
+    // A Label filter could hide the new child, so it is cleared. The lists reload with the revision.
+    setFilterLabelId(null);
     setSelectedId(child.id);
   }
 
@@ -224,7 +223,7 @@ export function Nodes({
             </li>
           ))}
         </ul>
-        <Stubs worldPath={worldPath} refreshKey={nodes} onOpen={(id) => setSelectedId(id)} />
+        <Stubs worldPath={worldPath} onOpen={(id) => setSelectedId(id)} />
         {error && <p role="alert">{error}</p>}
       </section>
       <div className="pane pane-canvas">
@@ -234,7 +233,6 @@ export function Nodes({
             focusId={selectedId}
             onRecentre={(id) => setSelectedId(id)}
             onOpenCard={openCard}
-            refreshKey={allNodes}
           />
         ) : (
           <p className="empty">Select a Node to see its neighbourhood.</p>
@@ -255,14 +253,9 @@ export function Nodes({
             node={selected}
             labels={labels}
             others={allNodes.filter((n) => n.id !== selected.id)}
-            refreshKey={allNodes}
             worldPath={worldPath}
-            onSaved={async () => {
-              await refresh();
-            }}
             onDeleted={async () => {
               setSelectedId(null);
-              await refresh();
             }}
           />
         ) : (
@@ -276,19 +269,16 @@ function NodeCard({
   node,
   labels,
   others,
-  refreshKey,
   worldPath,
-  onSaved,
   onDeleted,
 }: {
   node: NodeData;
   labels: LabelData[];
   others: NodeData[];
-  refreshKey: unknown;
   worldPath: string;
-  onSaved: () => Promise<void>;
   onDeleted: () => Promise<void>;
 }) {
+  const { mutate } = useWorldRevision();
   const [title, setTitle] = useState(node.title);
   const [hook, setHook] = useState(node.hook);
   const [traits, setTraits] = useState(node.traits.join("\n"));
@@ -306,20 +296,17 @@ function NodeCard({
   // The text the engine last accepted. It starts as the text the card was opened with.
   const accepted = useRef(key);
   const gone = useRef(false);
-  const savedCallback = useRef(onSaved);
-  savedCallback.current = onSaved;
 
   async function persist() {
     const current = latest.current;
     if (gone.current || current.key === accepted.current) return;
     setStatus("Saving…");
     try {
-      const saved = await invoke<NodeData>("update_node", { worldPath, id: node.id, content: current.content });
+      const saved = await mutate<NodeData>("update_node", { id: node.id, content: current.content });
       accepted.current = current.key;
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
-      await savedCallback.current();
     } catch (e) {
       setStatus("");
       setError(String(e));
@@ -388,13 +375,13 @@ function NodeCard({
           excludeId={node.id}
         />
       </details>
-      <LabelPicker node={node} labels={labels} worldPath={worldPath} onChanged={onSaved} />
+      <LabelPicker node={node} labels={labels} />
       <button type="button" onClick={() => void persist()}>
         Save Now
       </button>
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
-      <Edges node={node} worldPath={worldPath} others={others} refreshKey={refreshKey} />
+      <Edges node={node} worldPath={worldPath} others={others} />
       <DeleteNode
         node={node}
         worldPath={worldPath}
@@ -409,26 +396,16 @@ function NodeCard({
 }
 
 // Labels are plain tags: toggling one just saves the Node's new Label set.
-function LabelPicker({
-  node,
-  labels,
-  worldPath,
-  onChanged,
-}: {
-  node: NodeData;
-  labels: LabelData[];
-  worldPath: string;
-  onChanged: () => Promise<void>;
-}) {
+function LabelPicker({ node, labels }: { node: NodeData; labels: LabelData[] }) {
+  const { mutate } = useWorldRevision();
   const [newLabel, setNewLabel] = useState("");
   const [error, setError] = useState("");
   const onNode = new Set(node.labels.map((l) => l.id));
 
   async function setLabelIds(ids: number[]) {
     try {
-      await invoke<NodeData>("set_node_labels", { worldPath, id: node.id, labelIds: ids });
+      await mutate("set_node_labels", { id: node.id, labelIds: ids });
       setError("");
-      await onChanged();
     } catch (e) {
       setError(String(e));
     }
@@ -436,7 +413,7 @@ function LabelPicker({
 
   async function createAndAdd() {
     try {
-      const created = await invoke<LabelData>("create_label", { worldPath, name: newLabel });
+      const created = await mutate<LabelData>("create_label", { name: newLabel });
       setNewLabel("");
       await setLabelIds([...onNode, created.id]);
     } catch (e) {

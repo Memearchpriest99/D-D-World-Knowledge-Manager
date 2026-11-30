@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
+import { useWorldRevision } from "./WorldRevision";
 
 // Deleting a Node is two steps: the engine reports how many Edges would go with it,
 // and nothing is deleted until the DM confirms that count.
@@ -13,6 +14,7 @@ export function DeleteNode({
   worldPath: string;
   onDeleted: () => Promise<void>;
 }) {
+  const { mutate } = useWorldRevision();
   const [edgeCount, setEdgeCount] = useState<number | null>(null);
   const [error, setError] = useState("");
 
@@ -27,7 +29,7 @@ export function DeleteNode({
 
   async function confirm() {
     try {
-      await invoke<number>("delete_node", { worldPath, id: node.id });
+      await mutate<number>("delete_node", { id: node.id });
       setEdgeCount(null);
       await onDeleted();
     } catch (e) {

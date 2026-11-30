@@ -617,28 +617,74 @@ pub struct Tier {
     pub labels: Vec<Label>,
 }
 
+const REVISION_KEY: &str = "revision";
+
+/// The World's revision: a counter that goes up by one in the same transaction as every command
+/// that changes World data, so views can tell when to reload. A World with no writes yet is at
+/// revision 0; the row is created by the first write.
+pub fn world_revision(path: &Path) -> Result<u64, EngineError> {
+    let conn = connect(path)?;
+    revision_on(&conn, path)
+}
+
+fn revision_on(conn: &Connection, path: &Path) -> Result<u64, EngineError> {
+    match read_meta(conn, REVISION_KEY).map_err(|e| classify(path, e))? {
+        None => Ok(0),
+        Some(text) => text
+            .parse()
+            .map_err(|_| EngineError::CorruptWorld(path.to_path_buf())),
+    }
+}
+
+/// Moves the revision on by one. Called inside the transaction of every command that changes World data.
+pub(crate) fn bump_revision(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
+        params![REVISION_KEY],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
+}
+
+/// Runs a command that changes World data in one transaction and bumps the revision inside it.
+/// If the change fails, nothing is written and the revision does not move.
+fn write_world<T>(
+    path: &Path,
+    change: impl FnOnce(&Transaction) -> Result<T, EngineError>,
+) -> Result<T, EngineError> {
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    let value = change(&tx)?;
+    bump_revision(&tx, path)?;
+    tx.commit().map_err(|e| classify(path, e))?;
+    Ok(value)
+}
+
 /// Puts a Label into a Tier. A Label that is already in another Tier moves, so it is never in two.
 /// Returns every Tier after the change.
 pub fn assign_label_to_tier(path: &Path, label_id: i64, tier_id: i64) -> Result<Vec<Tier>, EngineError> {
-    let conn = connect(path)?;
-    require_label(&conn, path, label_id)?;
-    require_tier(&conn, path, tier_id)?;
-    conn.execute(
-        "INSERT OR REPLACE INTO tier_labels (label_id, tier_id) VALUES (?1, ?2)",
-        params![label_id, tier_id],
-    )
-    .map_err(|e| classify(path, e))?;
-    list_tiers_on(&conn, path)
+    write_world(path, |tx| {
+        require_label(tx, path, label_id)?;
+        require_tier(tx, path, tier_id)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO tier_labels (label_id, tier_id) VALUES (?1, ?2)",
+            params![label_id, tier_id],
+        )
+        .map_err(|e| classify(path, e))?;
+        list_tiers_on(tx, path)
+    })
 }
 
 /// Takes a Label out of whichever Tier holds it. The Label itself is kept.
 /// Returns every Tier after the change.
 pub fn unassign_label_from_tier(path: &Path, label_id: i64) -> Result<Vec<Tier>, EngineError> {
-    let conn = connect(path)?;
-    require_label(&conn, path, label_id)?;
-    conn.execute("DELETE FROM tier_labels WHERE label_id = ?1", params![label_id])
-        .map_err(|e| classify(path, e))?;
-    list_tiers_on(&conn, path)
+    write_world(path, |tx| {
+        require_label(tx, path, label_id)?;
+        tx.execute("DELETE FROM tier_labels WHERE label_id = ?1", params![label_id])
+            .map_err(|e| classify(path, e))?;
+        list_tiers_on(tx, path)
+    })
 }
 
 fn require_tier(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
@@ -998,6 +1044,7 @@ pub fn update_node(path: &Path, id: i64, content: NodeContent) -> Result<Node, E
         mentions::show_new_title(&tx, path, id, &content.title)?;
     }
     mentions::reconcile(&tx, path, id)?;
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     load_node(&conn, path, id)
 }
@@ -1013,10 +1060,11 @@ fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineErr
 /// Creates a Node with only a title, which makes it a Stub.
 pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
     let title = validate_title(title)?;
-    let conn = connect(path)?;
-    conn.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
-        .map_err(|e| classify(path, e))?;
-    load_node(&conn, path, conn.last_insert_rowid())
+    write_world(path, |tx| {
+        tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+            .map_err(|e| classify(path, e))?;
+        load_node(tx, path, tx.last_insert_rowid())
+    })
 }
 
 /// The Node with this id.
@@ -1053,6 +1101,7 @@ pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     mentions::show_as_plain_text(&tx, path, id, &title)?;
     tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
         .map_err(|e| classify(path, e))?;
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     Ok(removed)
 }
@@ -1223,22 +1272,20 @@ pub fn list_labels(path: &Path) -> Result<Vec<Label>, EngineError> {
 /// Adds a custom Label to the catalogue. The name is trimmed and must be unique ignoring case.
 pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
     let name = validate_label_name(name)?;
-    let conn = connect(path)?;
-    let inserted = conn.execute(
-        "INSERT INTO labels (name, builtin) VALUES (?1, 0)",
-        params![name],
-    );
-    match inserted {
-        Ok(_) => Ok(Label {
-            id: conn.last_insert_rowid(),
-            name,
-            builtin: false,
-        }),
-        Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
-            Err(EngineError::DuplicateLabel(name))
+    write_world(path, |tx| {
+        let inserted = tx.execute("INSERT INTO labels (name, builtin) VALUES (?1, 0)", params![name]);
+        match inserted {
+            Ok(_) => Ok(Label {
+                id: tx.last_insert_rowid(),
+                name,
+                builtin: false,
+            }),
+            Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+                Err(EngineError::DuplicateLabel(name))
+            }
+            Err(e) => Err(classify(path, e)),
         }
-        Err(e) => Err(classify(path, e)),
-    }
+    })
 }
 
 /// Replaces the Labels on a Node with exactly these Labels, so add, remove and swap are one call.
@@ -1259,6 +1306,7 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
         )
         .map_err(|e| classify(path, e))?;
     }
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     load_node(&conn, path, node_id)
 }
@@ -1416,18 +1464,19 @@ pub fn create_edge(
     if source == target && !containment {
         return Err(EngineError::SelfLoop);
     }
-    let conn = connect(path)?;
-    require_node(&conn, path, source)?;
-    require_node(&conn, path, target)?;
-    if containment {
-        require_no_containment_loop(&conn, path, source, target)?;
-    }
-    conn.execute(
-        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
-        params![source, target, predicate, containment],
-    )
-    .map_err(|e| classify(path, e))?;
-    load_edge(&conn, path, conn.last_insert_rowid())
+    write_world(path, |tx| {
+        require_node(tx, path, source)?;
+        require_node(tx, path, target)?;
+        if containment {
+            require_no_containment_loop(tx, path, source, target)?;
+        }
+        tx.execute(
+            "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+            params![source, target, predicate, containment],
+        )
+        .map_err(|e| classify(path, e))?;
+        load_edge(tx, path, tx.last_insert_rowid())
+    })
 }
 
 /// True when making `child` contained by `container` would close a loop: the container is the
@@ -1506,6 +1555,7 @@ pub fn create_child_node(
     .map_err(|e| classify(path, e))?;
     let edge = load_edge(&tx, path, tx.last_insert_rowid())?;
     let node = load_node(&tx, path, child_id)?;
+    bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))?;
     Ok(ChildNode { node, edge })
 }
@@ -1513,42 +1563,49 @@ pub fn create_child_node(
 /// Changes the Predicate of an Edge. Returns the saved Edge.
 pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;
-    let conn = connect(path)?;
-    let changed = conn
-        .execute("UPDATE edges SET predicate = ?1, from_mention = 0 WHERE id = ?2", params![predicate, id])
-        .map_err(|e| classify(path, e))?;
-    if changed == 0 {
-        return Err(EngineError::EdgeNotFound(id));
-    }
-    load_edge(&conn, path, id)
+    write_world(path, |tx| {
+        let changed = tx
+            .execute("UPDATE edges SET predicate = ?1, from_mention = 0 WHERE id = ?2", params![predicate, id])
+            .map_err(|e| classify(path, e))?;
+        if changed == 0 {
+            return Err(EngineError::EdgeNotFound(id));
+        }
+        load_edge(tx, path, id)
+    })
 }
 
 /// Sets or clears an Edge's containment flag. The Edge keeps its direction (source to target).
 /// Turning containment on is refused, and nothing changes, if it would close a loop.
 pub fn set_edge_containment(path: &Path, id: i64, containment: bool) -> Result<Edge, EngineError> {
-    let conn = connect(path)?;
-    let edge = load_edge(&conn, path, id)?;
-    if edge.containment == containment {
-        return Ok(edge);
+    let current = {
+        let conn = connect(path)?;
+        load_edge(&conn, path, id)?
+    };
+    if current.containment == containment {
+        return Ok(current);
     }
-    if containment {
-        require_no_containment_loop(&conn, path, edge.source, edge.target)?;
-    }
-    conn.execute("UPDATE edges SET containment = ?1 WHERE id = ?2", params![containment, id])
-        .map_err(|e| classify(path, e))?;
-    load_edge(&conn, path, id)
+    write_world(path, |tx| {
+        let edge = load_edge(tx, path, id)?;
+        if containment {
+            require_no_containment_loop(tx, path, edge.source, edge.target)?;
+        }
+        tx.execute("UPDATE edges SET containment = ?1 WHERE id = ?2", params![containment, id])
+            .map_err(|e| classify(path, e))?;
+        load_edge(tx, path, id)
+    })
 }
 
 /// Removes one Edge. Its Nodes are untouched.
 pub fn delete_edge(path: &Path, id: i64) -> Result<(), EngineError> {
-    let conn = connect(path)?;
-    let changed = conn
-        .execute("DELETE FROM edges WHERE id = ?1", params![id])
-        .map_err(|e| classify(path, e))?;
-    if changed == 0 {
-        return Err(EngineError::EdgeNotFound(id));
-    }
-    Ok(())
+    write_world(path, |tx| {
+        let changed = tx
+            .execute("DELETE FROM edges WHERE id = ?1", params![id])
+            .map_err(|e| classify(path, e))?;
+        if changed == 0 {
+            return Err(EngineError::EdgeNotFound(id));
+        }
+        Ok(())
+    })
 }
 
 /// The Edge with this id.

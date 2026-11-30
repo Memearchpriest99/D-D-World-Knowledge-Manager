@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { containmentHint } from "./containment";
+import { useWorldRevision } from "./WorldRevision";
 
 export interface EdgeData {
   id: number;
@@ -18,37 +19,42 @@ export interface EdgeData {
 
 // The Edges section of an index card. Rules (self-loops, blank predicates, defaults)
 // come from the World Engine; this section only displays results and sends commands.
+// Writes go through the World revision context, so every open view reloads, not only this list.
 export function Edges({
   node,
   worldPath,
   others,
-  refreshKey,
 }: {
   node: NodeData;
   worldPath: string;
   others: NodeData[];
-  // Changes whenever the Node list reloads, so Edges made by a save show up.
-  refreshKey?: unknown;
 }) {
+  const { revision, mutate } = useWorldRevision();
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
   const [targetId, setTargetId] = useState<number | "">("");
   const [predicate, setPredicate] = useState("");
   const [containment, setContainment] = useState(false);
 
-  async function refresh() {
-    setEdges(await invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id }));
-  }
-
   useEffect(() => {
-    refresh().catch((e) => setError(String(e)));
-  }, [node.id, worldPath, refreshKey]);
+    let current = true;
+    invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id })
+      .then((found) => {
+        if (current) setEdges(found);
+      })
+      .catch((e) => {
+        if (current) setError(String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [node.id, worldPath, revision]);
 
-  async function run(action: () => Promise<unknown>) {
+  // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
+  async function run(command: string, args: Record<string, unknown>) {
     try {
-      await action();
+      await mutate(command, args);
       setError("");
-      await refresh();
       return true;
     } catch (e) {
       setError(String(e));
@@ -57,15 +63,12 @@ export function Edges({
   }
 
   async function addEdge() {
-    const added = await run(() =>
-      invoke("create_edge", {
-        worldPath,
-        source: node.id,
-        target: targetId,
-        predicate,
-        containment,
-      }),
-    );
+    const added = await run("create_edge", {
+      source: node.id,
+      target: targetId,
+      predicate,
+      containment,
+    });
     if (added) {
       setTargetId("");
       setPredicate("");
@@ -83,9 +86,9 @@ export function Edges({
             key={e.id}
             edge={e}
             ownTitle={node.title}
-            onRename={(p) => run(() => invoke("rename_edge", { worldPath, id: e.id, predicate: p }))}
-            onDelete={() => run(() => invoke("delete_edge", { worldPath, id: e.id }))}
-            onContainmentChange={(on) => run(() => invoke("set_edge_containment", { worldPath, id: e.id, containment: on }))}
+            onRename={(p) => run("rename_edge", { id: e.id, predicate: p })}
+            onDelete={() => run("delete_edge", { id: e.id })}
+            onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
           />
         ))}
       </ul>

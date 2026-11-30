@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import type { NodeData } from "./Nodes";
 import { graphStyle, watchTheme } from "./theme";
+import { useWorldRevision } from "./WorldRevision";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
 // source -> target; the engine has already filtered to current, canon Edges.
@@ -38,15 +39,14 @@ export function EgoGraph({
   focusId,
   onRecentre,
   onOpenCard,
-  refreshKey,
 }: {
   worldPath: string;
   focusId: number;
   onRecentre: (id: number) => void;
   onOpenCard: (id: number) => void;
-  // Changes whenever the Node list reloads, so the canvas redraws after a save or rename.
-  refreshKey?: unknown;
 }) {
+  // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
+  const { revision } = useWorldRevision();
   const [hops, setHops] = useState<1 | 2>(1);
   const [hood, setHood] = useState<Neighbourhood | null>(null);
   const [hover, setHover] = useState<HoverCard | null>(null);
@@ -75,7 +75,7 @@ export function EgoGraph({
     return () => {
       cancelled = true;
     };
-  }, [worldPath, focusId, hops, refreshKey]);
+  }, [worldPath, focusId, hops, revision]);
 
   useEffect(() => {
     if (!hood || !containerRef.current) return;
