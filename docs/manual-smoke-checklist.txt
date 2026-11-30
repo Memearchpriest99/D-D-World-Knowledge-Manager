@@ -70,3 +70,32 @@ Tier settings panel (Phase 1.5, ticket 21)
   [ ] Turn on "Increase contrast" (Windows) and check that borders, focus rings and muted text are stronger.
   [ ] Switch the system to dark mode and reopen the panel: text and swatches stay readable.
   [ ] With the panel open, change a Label's Tier, then close it: the Node list and any tree view reflect the new Tier without a reload.
+
+
+Tree mode (ticket 20)
+---------------------
+Open a World with a few containment links (a Node and its children, one Node in two containers, a
+redundant shortcut, one Node with a Tier mismatch) and at least one Node in no containment.
+
+[ ] The Graph / Tree toggle sits left of 1 · 2 · 3 · All. Arrow keys move between Graph and Tree.
+[ ] Switching modes keeps the selected Node and the range button; the selected Node stays selected.
+[ ] In tree mode, the bands run from the highest Tier at the top; each band has its Tier name tagged at
+    its left edge, and the tag stays on the left edge while you pan and zoom.
+[ ] A root with no Tier sits in the "No Tier" band at the very top.
+[ ] Every containment link is visible and solid, including the second container of a Node and the
+    redundant shortcut; no link is dashed or hidden behind a Node or a Predicate label.
+[ ] The whole tree is fitted on first display, and again after changing mode, range or the World.
+[ ] Fit, Zoom in, Zoom out and Reset layout work in tree mode; Reset animates briefly (none with
+    reduced motion).
+[ ] 1, 2, 3, All and custom buttons mean tree levels: with a Node selected, that Node and N levels of
+    what it contains; with nothing selected, the top N levels of the forest.
+[ ] Show more appears for a large tree and adds Nodes without duplicates.
+[ ] Show other links (off by default) adds the non-containment links, drawn in the normal style.
+[ ] A Node with a Tier mismatch shows a diamond with "(!)", and the legend and outline both explain it.
+[ ] A Node with hidden children shows "(+N more)".
+[ ] The "N unplaced Nodes" button opens the list; choosing a Node selects it and the canvas moves to it.
+[ ] The outline lists the same tree: Up and Down move, Right expands or moves into children, Left
+    collapses or moves to the parent, Home and End jump, Enter selects; selecting in the outline or on
+    the canvas selects everywhere.
+[ ] Band colours are readable in light and dark schemes and with increased contrast.
+[ ] Tiers dialog: each Tier swatch shows its band colour.

@@ -140,7 +140,7 @@ export function Nodes({
         return;
       }
       const onNodeItem = el?.closest("li[data-node-item]") != null;
-      const onCanvas = el?.closest("[data-testid='ego-graph']") != null;
+      const onCanvas = el?.closest("[data-testid='ego-graph'], [data-testid='tree-canvas']") != null;
       const onBody = el === document.body;
       const startsChild = tabStartsChild({
         key: ev.key,

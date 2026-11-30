@@ -14,6 +14,9 @@ import {
   widenSpacing,
 } from "./predicateLayout";
 import { HopSwitcher } from "./HopSwitcher";
+import { ModeToggle } from "./ModeToggle";
+import { TreeMode } from "./TreeMode";
+import type { ViewMode } from "./viewMode";
 import { mergeBatches, type HopRange } from "./hopRange";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
@@ -81,6 +84,8 @@ export function EgoGraph({
   const { revision } = useWorldRevision();
   // The hop range, picked in the switcher. The canvas redraws whenever it changes.
   const [range, setRange] = useState<HopRange>(1);
+  // Graph or tree. The range and the focus are kept when the mode changes.
+  const [mode, setMode] = useState<ViewMode>("graph");
   // The last loaded answer and the request it answers. The canvas keeps drawing it until the next range arrives.
   const [loaded, setLoaded] = useState<{ key: string; data: Neighbourhood } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -108,6 +113,8 @@ export function EgoGraph({
     generation.current += 1;
     const current = generation.current;
     setLoadingMore(false);
+    // Tree mode loads its own answers (TreeMode).
+    if (mode === "tree") return;
     if (focusId === null) {
       setLoaded(null);
       setError("");
@@ -123,7 +130,7 @@ export function EgoGraph({
       .catch((e) => {
         if (current === generation.current) setError(String(e));
       });
-  }, [worldPath, focusId, range, revision]);
+  }, [worldPath, focusId, range, revision, mode]);
 
   // Show more: the next batch, offset by the Nodes already loaded, unioned into what is on the canvas.
   function loadMore() {
@@ -268,7 +275,7 @@ export function EgoGraph({
       controlsRef.current = null;
       cy.destroy();
     };
-  }, [hood, themeVersion]);
+  }, [hood, themeVersion, mode]);
 
   const labelsOn = hood ? labelsAlwaysVisible(hood.edges.length) : true;
   const notice = hood ? predicateNotice(hood.edges.length) : null;
@@ -277,8 +284,13 @@ export function EgoGraph({
     <section aria-label="Ego-graph" className="graph-section">
       <h3>Neighbourhood</h3>
       <div className="graph-toolbar graph-range-row">
+        <ModeToggle mode={mode} onModeChange={setMode} />
         <HopSwitcher worldPath={worldPath} range={range} onRangeChange={setRange} />
       </div>
+      {mode === "tree" ? (
+        <TreeMode worldPath={worldPath} focusId={focusId} range={range} onSelect={onRecentre} />
+      ) : (
+      <>
       {hood?.truncated && pagingCurrent && (
         <p className="graph-paging">
           Showing {hood.nodes.length} of {hood.total},{" "}
@@ -343,6 +355,8 @@ export function EgoGraph({
           </div>
         )}
       </div>
+      </>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );

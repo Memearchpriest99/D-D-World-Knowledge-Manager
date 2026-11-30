@@ -87,6 +87,18 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
   ];
 }
 
+// The tree-mode stylesheet: the graph style, with Nodes as plain circles (a lower-Tier container is a
+// diamond with a "(!)" label, so the warning is not colour alone), grabbing off, and labels from the
+// tree's own label text.
+export function treeStyle(): cytoscape.StylesheetStyle[] {
+  return [
+    ...graphStyle(),
+    { selector: "node", style: { label: "data(label)", shape: "ellipse", grabbable: false } as cytoscape.Css.Node },
+    { selector: "node.mismatch", style: { shape: "diamond", "border-width": 2 } as cytoscape.Css.Node },
+    { selector: "edge", style: { "line-style": "solid" } as cytoscape.Css.Edge },
+  ];
+}
+
 // Calls onChange when the colour scheme or the contrast preference changes.
 export function watchTheme(onChange: () => void): () => void {
   const queries = ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"].map((q) => window.matchMedia(q));
