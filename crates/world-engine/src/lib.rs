@@ -1,22 +1,42 @@
 //! World Engine: the single owner of World persistence and rules.
 //! The UI reaches it only through the command functions exposed here.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection, ErrorCode, OpenFlags, Transaction};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, Params, Transaction};
 use serde::{Deserialize, Serialize};
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
 /// More traits than this raises a soft nudge on the Node; it never blocks a save.
 pub const TRAIT_NUDGE_THRESHOLD: usize = 5;
+
+/// The Labels every World starts with. Only `Session Log` has any meaning beyond its name.
+pub const CORE_LABELS: [&str; 15] = [
+    "Planet",
+    "Continent",
+    "Country",
+    "Kingdom",
+    "City",
+    "Town/Village",
+    "Dungeon/POI",
+    "Person",
+    "Family",
+    "Faction",
+    "Pantheon/God",
+    "Magic System",
+    "Artifact/Object",
+    "Historical Event/War",
+    "Session Log",
+];
 
 /// How many entries the recent-Worlds list keeps.
 pub const RECENT_LIMIT: usize = 10;
@@ -51,6 +71,11 @@ pub enum EngineError {
     /// The hook is longer than HOOK_LIMIT characters.
     HookTooLong { length: usize, limit: usize },
     NodeNotFound(i64),
+    /// A Label needs a name.
+    InvalidLabelName,
+    /// A Label with this name (ignoring case) is already in the catalogue.
+    DuplicateLabel(String),
+    LabelNotFound(i64),
 }
 
 impl fmt::Display for EngineError {
@@ -80,6 +105,11 @@ impl fmt::Display for EngineError {
                 "The hook is {length} characters; the limit is {limit}. Nothing was saved."
             ),
             EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
+            EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
+            EngineError::DuplicateLabel(name) => {
+                write!(f, "A Label called \"{name}\" already exists. Nothing was saved.")
+            }
+            EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
         }
     }
 }
@@ -219,6 +249,7 @@ fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
         match version {
             1 => upgrade_1_to_2(&tx, path)?,
             2 => upgrade_2_to_3(&tx, path)?,
+            3 => upgrade_3_to_4(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -279,12 +310,42 @@ fn upgrade_2_to_3(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     .map_err(|e| classify(path, e))
 }
 
+/// Adds the Label catalogue and the Node-to-Label join table, then seeds the core Labels.
+/// Used for both upgraded and newly created Worlds, so the core set is defined in one place.
+fn upgrade_3_to_4(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE labels (
+             id INTEGER PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+             builtin INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE node_labels (
+             node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+             label_id INTEGER NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+             PRIMARY KEY (node_id, label_id)
+         );
+         CREATE INDEX node_labels_by_label ON node_labels (label_id);",
+    )
+    .map_err(|e| classify(path, e))?;
+    for name in CORE_LABELS {
+        tx.execute(
+            "INSERT INTO labels (name, builtin) VALUES (?1, 1)",
+            params![name],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    Ok(())
+}
+
 /// Opens a World for a write. Always goes through `open_world`, so the file is
 /// migrated and version-checked before any command touches it.
 fn connect(path: &Path) -> Result<Connection, EngineError> {
     open_world(path)?;
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|e| classify(path, e))
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| classify(path, e))?;
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .map_err(|e| classify(path, e))?;
+    Ok(conn)
 }
 
 fn validate_title(title: &str) -> Result<String, EngineError> {
@@ -296,12 +357,22 @@ fn validate_title(title: &str) -> Result<String, EngineError> {
     }
 }
 
+/// A Label from the World's catalogue. Built-in Labels ship with every World; the DM can add more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Label {
+    pub id: i64,
+    pub name: String,
+    pub builtin: bool,
+}
+
 /// A Node as the DM sees its index card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub id: i64,
     pub title: String,
     pub hook: String,
+    /// The Labels on this Node, sorted by name.
+    pub labels: Vec<Label>,
     pub traits: Vec<String>,
     pub secrets: String,
     /// True while the Node has a title and nothing else.
@@ -372,29 +443,55 @@ pub fn get_node(path: &Path, id: i64) -> Result<Node, EngineError> {
     load_node(&conn, path, id)
 }
 
-/// Every Node in the World, oldest first. Duplicate titles are all listed.
+/// Every Node in the World, oldest first, each with its Labels. Duplicate titles are all listed.
 pub fn list_nodes(path: &Path) -> Result<Vec<Node>, EngineError> {
     let conn = connect(path)?;
-    let mut stmt = conn
-        .prepare("SELECT id, title, hook, traits, secrets FROM nodes ORDER BY id")
-        .map_err(|e| classify(path, e))?;
+    collect_nodes(
+        &conn,
+        path,
+        "SELECT id, title, hook, traits, secrets FROM nodes ORDER BY id",
+        [],
+    )
+}
+
+/// Every Node carrying this Label, oldest first. Fails if the Label does not exist.
+pub fn list_nodes_with_label(path: &Path, label_id: i64) -> Result<Vec<Node>, EngineError> {
+    let conn = connect(path)?;
+    require_label(&conn, path, label_id)?;
+    collect_nodes(
+        &conn,
+        path,
+        "SELECT n.id, n.title, n.hook, n.traits, n.secrets
+         FROM nodes n JOIN node_labels nl ON nl.node_id = n.id
+         WHERE nl.label_id = ?1 ORDER BY n.id",
+        params![label_id],
+    )
+}
+
+fn collect_nodes(conn: &Connection, path: &Path, sql: &str, args: impl Params) -> Result<Vec<Node>, EngineError> {
+    let mut stmt = conn.prepare(sql).map_err(|e| classify(path, e))?;
     let rows = stmt
-        .query_map([], node_from_row)
+        .query_map(args, node_from_row)
         .map_err(|e| classify(path, e))?;
-    rows.collect::<rusqlite::Result<Vec<Node>>>()
-        .map_err(|e| classify(path, e))
+    let mut nodes = rows
+        .collect::<rusqlite::Result<Vec<Node>>>()
+        .map_err(|e| classify(path, e))?;
+    attach_labels(conn, path, &mut nodes)?;
+    Ok(nodes)
 }
 
 fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node, EngineError> {
-    match conn.query_row(
+    let mut node = match conn.query_row(
         "SELECT id, title, hook, traits, secrets FROM nodes WHERE id = ?1",
         params![id],
         node_from_row,
     ) {
-        Ok(node) => Ok(node),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::NodeNotFound(id)),
-        Err(e) => Err(classify(path, e)),
-    }
+        Ok(node) => node,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Err(EngineError::NodeNotFound(id)),
+        Err(e) => return Err(classify(path, e)),
+    };
+    node.labels = labels_of(conn, path, id)?;
+    Ok(node)
 }
 
 fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
@@ -402,17 +499,149 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
     let traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();
     let hook: String = row.get(2)?;
     let secrets: String = row.get(4)?;
+    // Labels are classification, not content, so they do not make a Node stop being a Stub.
     let stub = hook.is_empty() && traits.is_empty() && secrets.is_empty();
     let over_trait_nudge = traits.len() > TRAIT_NUDGE_THRESHOLD;
     Ok(Node {
         id: row.get(0)?,
         title: row.get(1)?,
         hook,
+        labels: Vec::new(),
         traits,
         secrets,
         stub,
         over_trait_nudge,
     })
+}
+
+fn label_from_row(row: &rusqlite::Row) -> rusqlite::Result<Label> {
+    Ok(Label {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        builtin: row.get::<_, i64>(2)? != 0,
+    })
+}
+
+fn labels_of(conn: &Connection, path: &Path, node_id: i64) -> Result<Vec<Label>, EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT l.id, l.name, l.builtin FROM node_labels nl
+             JOIN labels l ON l.id = nl.label_id
+             WHERE nl.node_id = ?1 ORDER BY l.name",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![node_id], label_from_row)
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<Label>>>()
+        .map_err(|e| classify(path, e))
+}
+
+/// Fills in the Labels of many Nodes with one query.
+fn attach_labels(conn: &Connection, path: &Path, nodes: &mut [Node]) -> Result<(), EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT nl.node_id, l.id, l.name, l.builtin FROM node_labels nl
+             JOIN labels l ON l.id = nl.label_id ORDER BY l.name",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                Label {
+                    id: row.get(1)?,
+                    name: row.get(2)?,
+                    builtin: row.get::<_, i64>(3)? != 0,
+                },
+            ))
+        })
+        .map_err(|e| classify(path, e))?;
+    let mut by_node: HashMap<i64, Vec<Label>> = HashMap::new();
+    for row in rows {
+        let (node_id, label) = row.map_err(|e| classify(path, e))?;
+        by_node.entry(node_id).or_default().push(label);
+    }
+    for node in nodes.iter_mut() {
+        node.labels = by_node.remove(&node.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// Every Label in the catalogue, built-in and custom, by name.
+pub fn list_labels(path: &Path) -> Result<Vec<Label>, EngineError> {
+    let conn = connect(path)?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, builtin FROM labels ORDER BY name")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], label_from_row)
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<Label>>>()
+        .map_err(|e| classify(path, e))
+}
+
+/// Adds a custom Label to the catalogue. The name is trimmed and must be unique ignoring case.
+pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
+    let name = validate_label_name(name)?;
+    let conn = connect(path)?;
+    let inserted = conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES (?1, 0)",
+        params![name],
+    );
+    match inserted {
+        Ok(_) => Ok(Label {
+            id: conn.last_insert_rowid(),
+            name,
+            builtin: false,
+        }),
+        Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+            Err(EngineError::DuplicateLabel(name))
+        }
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Replaces the Labels on a Node with exactly these Labels, so add, remove and swap are one call.
+/// Duplicate ids are stored once. Nothing changes if any id or the Node is missing.
+pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<Node, EngineError> {
+    let mut conn = connect(path)?;
+    load_node(&conn, path, node_id)?;
+    for id in label_ids {
+        require_label(&conn, path, *id)?;
+    }
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    tx.execute("DELETE FROM node_labels WHERE node_id = ?1", params![node_id])
+        .map_err(|e| classify(path, e))?;
+    for id in label_ids {
+        tx.execute(
+            "INSERT OR IGNORE INTO node_labels (node_id, label_id) VALUES (?1, ?2)",
+            params![node_id, *id],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    tx.commit().map_err(|e| classify(path, e))?;
+    load_node(&conn, path, node_id)
+}
+
+fn require_label(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+    let found: i64 = conn
+        .query_row("SELECT COUNT(*) FROM labels WHERE id = ?1", params![id], |row| row.get(0))
+        .map_err(|e| classify(path, e))?;
+    if found == 0 {
+        Err(EngineError::LabelNotFound(id))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_label_name(name: &str) -> Result<String, EngineError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        Err(EngineError::InvalidLabelName)
+    } else {
+        Ok(trimmed.to_string())
+    }
 }
 
 /// Where a new World named \`name\` goes by default: the worlds folder inside the OS user-data directory.

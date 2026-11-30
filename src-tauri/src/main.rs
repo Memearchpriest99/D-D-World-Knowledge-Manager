@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
-use world_engine::{Node, NodeContent, RecentWorld, WorldInfo};
+use world_engine::{Label, Node, NodeContent, RecentWorld, WorldInfo};
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
 
@@ -41,10 +41,28 @@ impl From<RecentWorld> for RecentWorldDto {
 }
 
 #[derive(Serialize)]
+struct LabelDto {
+    id: i64,
+    name: String,
+    builtin: bool,
+}
+
+impl From<Label> for LabelDto {
+    fn from(l: Label) -> Self {
+        LabelDto {
+            id: l.id,
+            name: l.name,
+            builtin: l.builtin,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct NodeDto {
     id: i64,
     title: String,
     hook: String,
+    labels: Vec<LabelDto>,
     traits: Vec<String>,
     secrets: String,
     stub: bool,
@@ -57,6 +75,7 @@ impl From<Node> for NodeDto {
             id: n.id,
             title: n.title,
             hook: n.hook,
+            labels: n.labels.into_iter().map(Into::into).collect(),
             traits: n.traits,
             secrets: n.secrets,
             stub: n.stub,
@@ -139,6 +158,30 @@ fn update_node(world_path: String, id: i64, content: NodeContentDto) -> Result<N
     Ok(node.into())
 }
 
+#[tauri::command]
+fn list_labels(world_path: String) -> Result<Vec<LabelDto>, String> {
+    let list = world_engine::list_labels(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn create_label(world_path: String, name: String) -> Result<LabelDto, String> {
+    let label = world_engine::create_label(Path::new(&world_path), &name).map_err(to_message)?;
+    Ok(label.into())
+}
+
+#[tauri::command]
+fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<NodeDto, String> {
+    let node = world_engine::set_node_labels(Path::new(&world_path), id, &label_ids).map_err(to_message)?;
+    Ok(node.into())
+}
+
+#[tauri::command]
+fn list_nodes_with_label(world_path: String, label_id: i64) -> Result<Vec<NodeDto>, String> {
+    let list = world_engine::list_nodes_with_label(Path::new(&world_path), label_id).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -148,7 +191,11 @@ fn main() {
             recent_worlds,
             list_nodes,
             create_node,
-            update_node
+            update_node,
+            list_labels,
+            create_label,
+            set_node_labels,
+            list_nodes_with_label
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

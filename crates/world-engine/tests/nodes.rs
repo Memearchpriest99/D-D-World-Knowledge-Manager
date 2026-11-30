@@ -247,7 +247,7 @@ fn a_world_from_schema_version_two_gets_nodes_after_it_is_opened() {
 
     let id = create_node(&path, "The Old Inn").expect("a version 2 World should migrate and accept Nodes").id;
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 3);
+    assert_eq!(open_world(&path).unwrap().schema_version, 4);
     assert_eq!(get_node(&path, id).unwrap().title, "The Old Inn");
 }
 

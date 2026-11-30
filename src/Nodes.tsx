@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
+export interface LabelData {
+  id: number;
+  name: string;
+  builtin: boolean;
+}
+
 export interface NodeData {
   id: number;
   title: string;
   hook: string;
+  labels: LabelData[];
   traits: string[];
   secrets: string;
   stub: boolean;
@@ -18,17 +25,24 @@ const HOOK_LIMIT = 200;
 // nudge) come back from the World Engine; the UI only displays them.
 export function Nodes({ worldPath }: { worldPath: string }) {
   const [nodes, setNodes] = useState<NodeData[]>([]);
+  const [labels, setLabels] = useState<LabelData[]>([]);
+  const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [error, setError] = useState("");
 
   async function refresh() {
-    setNodes(await invoke<NodeData[]>("list_nodes", { worldPath }));
+    setLabels(await invoke<LabelData[]>("list_labels", { worldPath }));
+    setNodes(
+      filterLabelId === null
+        ? await invoke<NodeData[]>("list_nodes", { worldPath })
+        : await invoke<NodeData[]>("list_nodes_with_label", { worldPath, labelId: filterLabelId }),
+    );
   }
 
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
-  }, [worldPath]);
+  }, [worldPath, filterLabelId]);
 
   async function createNode() {
     try {
@@ -62,7 +76,21 @@ export function Nodes({ worldPath }: { worldPath: string }) {
           Create Node
         </button>
       </form>
-      {nodes.length === 0 && <p>No Nodes yet.</p>}
+      <label>
+        Show Nodes with Label{" "}
+        <select
+          value={filterLabelId ?? ""}
+          onChange={(e) => setFilterLabelId(e.target.value === "" ? null : Number(e.target.value))}
+        >
+          <option value="">All Nodes</option>
+          {labels.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
       <ul>
         {nodes.map((n) => (
           <li key={n.id}>
@@ -70,6 +98,9 @@ export function Nodes({ worldPath }: { worldPath: string }) {
               {n.title}
             </button>{" "}
             {n.stub && <span>(Stub)</span>}
+            {n.labels.map((l) => (
+              <span key={l.id}> [{l.name}]</span>
+            ))}
             {n.hook && <span> {n.hook}</span>}
           </li>
         ))}
@@ -78,6 +109,7 @@ export function Nodes({ worldPath }: { worldPath: string }) {
         <NodeCard
           key={selected.id}
           node={selected}
+          labels={labels}
           worldPath={worldPath}
           onSaved={async () => {
             await refresh();
@@ -91,10 +123,12 @@ export function Nodes({ worldPath }: { worldPath: string }) {
 
 function NodeCard({
   node,
+  labels,
   worldPath,
   onSaved,
 }: {
   node: NodeData;
+  labels: LabelData[];
   worldPath: string;
   onSaved: () => Promise<void>;
 }) {
@@ -151,9 +185,78 @@ function NodeCard({
         <summary>DM Secrets</summary>
         <textarea value={secrets} onChange={(e) => setSecrets(e.target.value)} />
       </details>
+      <LabelPicker node={node} labels={labels} worldPath={worldPath} onChanged={onSaved} />
       <button onClick={save}>Save</button>
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
     </article>
+  );
+}
+
+// Labels are plain tags: toggling one just saves the Node's new Label set.
+function LabelPicker({
+  node,
+  labels,
+  worldPath,
+  onChanged,
+}: {
+  node: NodeData;
+  labels: LabelData[];
+  worldPath: string;
+  onChanged: () => Promise<void>;
+}) {
+  const [newLabel, setNewLabel] = useState("");
+  const [error, setError] = useState("");
+  const onNode = new Set(node.labels.map((l) => l.id));
+
+  async function setLabelIds(ids: number[]) {
+    try {
+      await invoke<NodeData>("set_node_labels", { worldPath, id: node.id, labelIds: ids });
+      setError("");
+      await onChanged();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function createAndAdd() {
+    try {
+      const created = await invoke<LabelData>("create_label", { worldPath, name: newLabel });
+      setNewLabel("");
+      await setLabelIds([...onNode, created.id]);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  return (
+    <fieldset>
+      <legend>Labels</legend>
+      {labels.map((l) => (
+        <label key={l.id}>
+          <input
+            type="checkbox"
+            checked={onNode.has(l.id)}
+            onChange={(e) => {
+              const ids = labels.filter((x) => (x.id === l.id ? e.target.checked : onNode.has(x.id))).map((x) => x.id);
+              void setLabelIds(ids);
+            }}
+          />{" "}
+          {l.name}
+        </label>
+      ))}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (newLabel.trim() !== "") void createAndAdd();
+        }}
+      >
+        <input value={newLabel} placeholder="New custom Label" onChange={(e) => setNewLabel(e.target.value)} />
+        <button type="submit" disabled={newLabel.trim() === ""}>
+          Create Label
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
   );
 }
