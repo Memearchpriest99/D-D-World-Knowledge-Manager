@@ -498,6 +498,72 @@ dd {
   inset: 0;
 }
 
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.legend-arrow {
+  color: var(--content-muted);
+  font-weight: bold;
+}
+
+.legend-dim,
+.legend-past,
+.legend-rumor {
+  display: inline-block;
+  width: 18px;
+  border-top: 2px solid var(--graph-edge);
+  vertical-align: middle;
+}
+
+.legend-dim {
+  opacity: 0.35;
+}
+
+.legend-past {
+  border-top-style: dashed;
+  border-top-color: var(--content-muted);
+}
+
+.legend-rumor {
+  border-top-style: dotted;
+}
+
+.graph-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--space-4);
+  color: var(--content-muted);
+  text-align: center;
+  pointer-events: none;
+}
+
+.graph-notice {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  max-width: 320px;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--content);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
 .graph-tooltip {
   position: absolute;
   max-width: 240px;
