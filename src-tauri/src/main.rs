@@ -170,6 +170,12 @@ impl From<Edge> for EdgeDto {
 }
 
 #[derive(Serialize)]
+struct HookLengthDto {
+    length: usize,
+    limit: usize,
+}
+
+#[derive(Serialize)]
 struct NodeEdgeDto {
     id: i64,
     source: i64,
@@ -390,6 +396,15 @@ fn search_nodes(world_path: String, query: String, label_id: Option<i64>) -> Res
     Ok(hits.into_iter().map(Into::into).collect())
 }
 
+/// The visible length of a hook being typed, and the limit the engine enforces.
+#[tauri::command]
+fn hook_length(text: String) -> HookLengthDto {
+    HookLengthDto {
+        length: world_engine::visible_hook_length(&text),
+        limit: world_engine::HOOK_LIMIT,
+    }
+}
+
 #[tauri::command]
 fn node_deletion_impact(world_path: String, id: i64) -> Result<usize, String> {
     world_engine::node_deletion_impact(Path::new(&world_path), id).map_err(to_message)
@@ -422,6 +437,7 @@ fn main() {
             neighbourhood,
             search_nodes,
             node_deletion_impact,
+            hook_length,
             delete_node,
             set_node_text,
             list_stubs

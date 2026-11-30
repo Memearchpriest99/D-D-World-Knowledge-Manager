@@ -21,10 +21,13 @@ export function Edges({
   node,
   worldPath,
   others,
+  refreshKey,
 }: {
   node: NodeData;
   worldPath: string;
   others: NodeData[];
+  // Changes whenever the Node list reloads, so Edges made by a save show up.
+  refreshKey?: unknown;
 }) {
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
@@ -38,7 +41,7 @@ export function Edges({
 
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
-  }, [node.id, worldPath]);
+  }, [node.id, worldPath, refreshKey]);
 
   async function run(action: () => Promise<unknown>) {
     try {

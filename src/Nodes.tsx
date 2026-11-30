@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Edges } from "./Edges";
 import { EgoGraph } from "./EgoGraph";
@@ -7,6 +7,7 @@ import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
 import { ChildCreator } from "./ChildCreator";
 import { ShortcutHint } from "./ShortcutHint";
+import { tabStartsChild } from "./tabScope";
 
 export interface LabelData {
   id: number;
@@ -25,13 +26,22 @@ export interface NodeData {
   over_trait_nudge: boolean;
 }
 
-// Shown beside the hook field so the 200-character limit is visible before saving.
-const HOOK_LIMIT = 200;
+// Edits save on their own this long after the DM stops typing.
+const AUTOSAVE_MS = 600;
+
+// The visible hook length and the limit, both computed by the World Engine.
+interface HookLength {
+  length: number;
+  limit: number;
+}
 
 // The Node list and index card editor. All rules (limits, Stub detection, trait
 // nudge) come back from the World Engine; the UI only displays them.
 export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId: number } | null }) {
+  // The list, narrowed by the Label filter.
   const [nodes, setNodes] = useState<NodeData[]>([]);
+  // Every Node, unfiltered: the card, the Target dropdown and the canvas use this.
+  const [allNodes, setAllNodes] = useState<NodeData[]>([]);
   const [labels, setLabels] = useState<LabelData[]>([]);
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -42,11 +52,15 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
 
   async function refresh() {
     setLabels(await invoke<LabelData[]>("list_labels", { worldPath }));
-    setNodes(
-      filterLabelId === null
-        ? await invoke<NodeData[]>("list_nodes", { worldPath })
-        : await invoke<NodeData[]>("list_nodes_with_label", { worldPath, labelId: filterLabelId }),
-    );
+    if (filterLabelId === null) {
+      const everyNode = await invoke<NodeData[]>("list_nodes", { worldPath });
+      setNodes(everyNode);
+      setAllNodes(everyNode);
+      return;
+    }
+    // The Label filter only narrows the list; the card and the canvas still see every Node.
+    setNodes(await invoke<NodeData[]>("list_nodes_with_label", { worldPath, labelId: filterLabelId }));
+    setAllNodes(await invoke<NodeData[]>("list_nodes", { worldPath }));
   }
 
   useEffect(() => {
@@ -73,7 +87,7 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
     }
   }
 
-  const selected = nodes.find((n) => n.id === selectedId) ?? null;
+  const selected = allNodes.find((n) => n.id === selectedId) ?? null;
   const selectedVisible = selected !== null;
 
   // Any selection change closes an open child creator.
@@ -99,7 +113,8 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
     setSelectedId(child.id);
   }
 
-  // Keyboard flow. Ctrl shortcuts work anywhere; Tab works unless a text field has focus;
+  // Keyboard flow. Ctrl shortcuts work anywhere. Tab creates a child only from the canvas, a
+  // Node list item or the body (see tabScope.ts); everywhere else Tab moves focus as usual.
   // Enter and Delete act on the selection only when nothing is focused.
   useEffect(() => {
     function onKey(ev: KeyboardEvent) {
@@ -116,7 +131,20 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
         }
         return;
       }
-      if (ev.key === "Tab" && !ev.shiftKey && !editing && selectedVisible && !childOpen) {
+      const onNodeItem = el?.closest("li[data-node-item]") != null;
+      const onCanvas = el?.closest("[data-testid='ego-graph']") != null;
+      const onBody = el === document.body;
+      const startsChild = tabStartsChild({
+        key: ev.key,
+        shiftKey: ev.shiftKey,
+        editing,
+        onCanvas,
+        onNodeItem,
+        onBody,
+        nodeSelected: selectedVisible,
+        childOpen,
+      });
+      if (startsChild) {
         ev.preventDefault();
         setChildOpen(true);
       } else if (ev.key === "Enter" && el === document.body && selectedId !== null) {
@@ -169,7 +197,7 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
       {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
       <ul>
         {nodes.map((n) => (
-          <li key={n.id}>
+          <li key={n.id} data-node-item="true">
             <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
               {n.title}
             </button>{" "}
@@ -188,6 +216,7 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
           focusId={selectedId}
           onRecentre={(id) => setSelectedId(id)}
           onOpenCard={openCard}
+          refreshKey={allNodes}
         />
       )}
       {selected && childOpen && (
@@ -203,7 +232,8 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
           key={selected.id}
           node={selected}
           labels={labels}
-          others={nodes.filter((n) => n.id !== selected.id)}
+          others={allNodes.filter((n) => n.id !== selected.id)}
+          refreshKey={allNodes}
           worldPath={worldPath}
           onSaved={async () => {
             await refresh();
@@ -223,6 +253,7 @@ function NodeCard({
   node,
   labels,
   others,
+  refreshKey,
   worldPath,
   onSaved,
   onDeleted,
@@ -230,6 +261,7 @@ function NodeCard({
   node: NodeData;
   labels: LabelData[];
   others: NodeData[];
+  refreshKey: unknown;
   worldPath: string;
   onSaved: () => Promise<void>;
   onDeleted: () => Promise<void>;
@@ -239,34 +271,66 @@ function NodeCard({
   const [traits, setTraits] = useState(node.traits.join("\n"));
   const [secrets, setSecrets] = useState(node.secrets);
   const [nudge, setNudge] = useState(node.over_trait_nudge);
+  const [hookLength, setHookLength] = useState<HookLength | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
-  async function save() {
+  const content = { title, hook, traits: traits.split("\n"), secrets };
+  const key = JSON.stringify(content);
+  // The newest text, read by the save paths that run outside a render (the timer and unmount).
+  const latest = useRef({ content, key });
+  latest.current = { content, key };
+  // The text the engine last accepted. It starts as the text the card was opened with.
+  const accepted = useRef(key);
+  const gone = useRef(false);
+  const savedCallback = useRef(onSaved);
+  savedCallback.current = onSaved;
+
+  async function persist() {
+    const current = latest.current;
+    if (gone.current || current.key === accepted.current) return;
+    setStatus("Saving…");
     try {
-      const saved = await invoke<NodeData>("update_node", {
-        worldPath,
-        id: node.id,
-        content: {
-          title,
-          hook,
-          traits: traits.split("\n"),
-          secrets,
-        },
-      });
+      const saved = await invoke<NodeData>("update_node", { worldPath, id: node.id, content: current.content });
+      accepted.current = current.key;
       setNudge(saved.over_trait_nudge);
-      // The engine may have rewritten mention titles; show what it stored.
-      setHook(saved.hook);
-      setTraits(saved.traits.join("\n"));
-      setSecrets(saved.secrets);
       setStatus("Saved.");
       setError("");
-      await onSaved();
+      await savedCallback.current();
     } catch (e) {
       setStatus("");
       setError(String(e));
     }
   }
+
+  // Autosave: once typing pauses, save the card.
+  useEffect(() => {
+    if (key === accepted.current) return;
+    const timer = setTimeout(() => void persist(), AUTOSAVE_MS);
+    return () => clearTimeout(timer);
+  }, [key]);
+
+  // Closing the card (selecting another Node, or closing the World) saves what is still pending.
+  useEffect(() => {
+    return () => {
+      void persist();
+    };
+  }, []);
+
+  // The hook length comes from the engine, so mention tokens count as the titles they show.
+  useEffect(() => {
+    let live = true;
+    invoke<HookLength>("hook_length", { text: hook })
+      .then((found) => {
+        if (live) setHookLength(found);
+      })
+      .catch((e) => {
+        if (live) setError(String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [hook]);
 
   return (
     <article id="index-card">
@@ -275,22 +339,48 @@ function NodeCard({
         Title
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
-      <MentionEditor label="Hook" value={hook} onChange={setHook} worldPath={worldPath} />
-      <p aria-live="polite">
-        {[...hook.trim()].length}/{HOOK_LIMIT} characters
-      </p>
-      <MentionEditor label="Traits (one per line)" multiline value={traits} onChange={setTraits} worldPath={worldPath} />
+      <MentionEditor label="Hook" value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
+      {hookLength && (
+        <p aria-live="polite">
+          {hookLength.length}/{hookLength.limit} characters
+        </p>
+      )}
+      <MentionEditor
+        label="Traits (one per line)"
+        multiline
+        value={traits}
+        onChange={setTraits}
+        worldPath={worldPath}
+        excludeId={node.id}
+      />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
       <details>
         <summary>DM Secrets</summary>
-        <MentionEditor label="Secrets" multiline value={secrets} onChange={setSecrets} worldPath={worldPath} />
+        <MentionEditor
+          label="Secrets"
+          multiline
+          value={secrets}
+          onChange={setSecrets}
+          worldPath={worldPath}
+          excludeId={node.id}
+        />
       </details>
       <LabelPicker node={node} labels={labels} worldPath={worldPath} onChanged={onSaved} />
-      <button onClick={save}>Save</button>
+      <button type="button" onClick={() => void persist()}>
+        Save now
+      </button>
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
-      <Edges node={node} worldPath={worldPath} others={others} />
-      <DeleteNode node={node} worldPath={worldPath} onDeleted={onDeleted} />
+      <Edges node={node} worldPath={worldPath} others={others} refreshKey={refreshKey} />
+      <DeleteNode
+        node={node}
+        worldPath={worldPath}
+        onDeleted={async () => {
+          // A deleted Node must not be saved again while the card unmounts.
+          gone.current = true;
+          await onDeleted();
+        }}
+      />
     </article>
   );
 }

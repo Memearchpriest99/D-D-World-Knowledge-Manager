@@ -40,12 +40,15 @@ export function MentionEditor({
   onChange,
   worldPath,
   multiline = false,
+  excludeId,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   worldPath: string;
   multiline?: boolean;
+  // The Node being edited: it is never offered, since a self-mention creates no Edge.
+  excludeId?: number;
 }) {
   const [query, setQuery] = useState<Query | null>(null);
   const [hits, setHits] = useState<SearchHitData[]>([]);
@@ -89,8 +92,9 @@ export function MentionEditor({
     }
   }
 
+  const shown = hits.filter((h) => h.id !== excludeId);
   const typed = query?.text.trim() ?? "";
-  const exactMatch = hits.some((h) => h.title.toLowerCase() === typed.toLowerCase());
+  const exactMatch = shown.some((h) => h.title.toLowerCase() === typed.toLowerCase());
 
   return (
     <div>
@@ -105,7 +109,7 @@ export function MentionEditor({
       {query && (
         // Keep focus in the field so the click lands before the list closes.
         <ul role="listbox" aria-label="Mention suggestions" onMouseDown={(e) => e.preventDefault()}>
-          {hits.map((h) => (
+          {shown.map((h) => (
             <li key={h.id}>
               <button type="button" onClick={() => insert(mentionToken(h.id, h.title))}>
                 {h.title}

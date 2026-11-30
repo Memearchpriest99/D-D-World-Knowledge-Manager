@@ -75,6 +75,8 @@ pub enum EngineError {
     InvalidName,
     /// A Node needs a title.
     InvalidTitle,
+    /// A title may not contain the mention token text `](node:`, which stores mentions.
+    TitleContainsMentionToken,
     /// The hook is longer than HOOK_LIMIT characters.
     HookTooLong { length: usize, limit: usize },
     NodeNotFound(i64),
@@ -116,6 +118,9 @@ impl fmt::Display for EngineError {
             ),
             EngineError::InvalidName => write!(f, "A World needs a name."),
             EngineError::InvalidTitle => write!(f, "A Node needs a title."),
+            EngineError::TitleContainsMentionToken => {
+                write!(f, "A title cannot contain \"](node:\" because mentions are stored with that text. Nothing was saved.")
+            }
             EngineError::HookTooLong { length, limit } => write!(
                 f,
                 "The hook is {length} characters; the limit is {limit}. Nothing was saved."
@@ -161,7 +166,7 @@ fn validate_name(name: &str) -> Result<String, EngineError> {
     }
 }
 
-/// Creates a new World file at \`path\` named \`name\`. Refuses to touch an existing file.
+/// Creates a new World file at `path` named `name`. Refuses to touch an existing file.
 pub fn create_world(path: &Path, name: &str) -> Result<WorldInfo, EngineError> {
     let name = validate_name(name)?;
     if path.exists() {
@@ -405,6 +410,8 @@ fn validate_title(title: &str) -> Result<String, EngineError> {
     let trimmed = title.trim();
     if trimmed.is_empty() {
         Err(EngineError::InvalidTitle)
+    } else if trimmed.contains(mentions::TOKEN_MIDDLE) {
+        Err(EngineError::TitleContainsMentionToken)
     } else {
         Ok(trimmed.to_string())
     }
@@ -441,6 +448,11 @@ pub struct NodeContent {
     pub hook: String,
     pub traits: Vec<String>,
     pub secrets: String,
+}
+
+/// The number of characters a hook shows: mentions count as the title they display.
+pub fn visible_hook_length(text: &str) -> usize {
+    mentions::visible_text(text.trim()).chars().count()
 }
 
 /// Trims the content and enforces the hard rules. Blank traits are dropped.
@@ -766,7 +778,7 @@ fn validate_label_name(name: &str) -> Result<String, EngineError> {
     }
 }
 
-/// Where a new World named \`name\` goes by default: the worlds folder inside the OS user-data directory.
+/// Where a new World named `name` goes by default: the worlds folder inside the OS user-data directory.
 pub fn default_world_path(data_dir: &Path, name: &str) -> Result<PathBuf, EngineError> {
     let name = validate_name(name)?;
     let stem: String = name

@@ -37,11 +37,14 @@ export function EgoGraph({
   focusId,
   onRecentre,
   onOpenCard,
+  refreshKey,
 }: {
   worldPath: string;
   focusId: number;
   onRecentre: (id: number) => void;
   onOpenCard: (id: number) => void;
+  // Changes whenever the Node list reloads, so the canvas redraws after a save or rename.
+  refreshKey?: unknown;
 }) {
   const [hops, setHops] = useState<1 | 2>(1);
   const [hood, setHood] = useState<Neighbourhood | null>(null);
@@ -67,7 +70,7 @@ export function EgoGraph({
     return () => {
       cancelled = true;
     };
-  }, [worldPath, focusId, hops]);
+  }, [worldPath, focusId, hops, refreshKey]);
 
   useEffect(() => {
     if (!hood || !containerRef.current) return;

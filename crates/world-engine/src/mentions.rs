@@ -17,10 +17,15 @@ use super::{
     classify, connect, edge_from_row, load_node, Edge, EngineError, Node, HOOK_LIMIT,
 };
 
+/// Reads a Node's trait bullets. A damaged list is an error, never silently emptied.
+fn parse_traits(json: &str, path: &Path) -> Result<Vec<String>, EngineError> {
+    serde_json::from_str(json).map_err(|_| EngineError::CorruptWorld(path.to_path_buf()))
+}
+
 /// The Predicate a mention gives its Edge until the DM renames it.
 pub const MENTION_PREDICATE: &str = "is mentioned";
 
-const TOKEN_MIDDLE: &str = "](node:";
+pub(crate) const TOKEN_MIDDLE: &str = "](node:";
 
 /// One of the editable text fields of a Node. A trait is addressed by its bullet position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +68,7 @@ pub fn set_node_text(
             rusqlite::Error::QueryReturnedNoRows => EngineError::NodeNotFound(node_id),
             e => classify(path, e),
         })?;
-    let mut traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();
+    let mut traits: Vec<String> = parse_traits(&traits_json, path)?;
     let value = text.trim();
     match field {
         TextField::Hook => {
@@ -272,8 +277,7 @@ fn rewrite_mentions_of(
         };
         let hook = only_id(&hook);
         let secrets = only_id(&secrets);
-        let traits: Vec<String> = serde_json::from_str::<Vec<String>>(&traits_json)
-            .unwrap_or_default()
+        let traits: Vec<String> = parse_traits(&traits_json, path)?
             .iter()
             .map(|t| only_id(t))
             .collect();
@@ -296,7 +300,7 @@ fn texts_of(tx: &Transaction, path: &Path, id: i64) -> Result<Vec<String>, Engin
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|e| classify(path, e))?;
-    let traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();
+    let traits: Vec<String> = parse_traits(&traits_json, path)?;
     let mut texts = vec![hook, secrets];
     texts.extend(traits);
     Ok(texts)

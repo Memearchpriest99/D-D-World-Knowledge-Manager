@@ -4,8 +4,8 @@ use rusqlite::Connection;
 use tempfile::tempdir;
 use world_engine::{
     create_edge, create_node, create_world, delete_edge, delete_node, edges_of_node, get_node,
-    list_stubs, open_world, rename_edge, set_node_text, update_node, EdgeDirection, EngineError,
-    NodeContent, TextField,
+    list_nodes, list_stubs, open_world, rename_edge, set_node_text, update_node, visible_hook_length,
+    EdgeDirection, EngineError, NodeContent, TextField,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -249,4 +249,51 @@ fn a_world_from_schema_version_five_gets_the_mention_flag_and_keeps_its_edges() 
 
     assert_eq!(change.created.len(), 1, "mentions work on an upgraded World");
     assert_eq!(edges_of_node(&path, king).unwrap()[0].edge.predicate, "is mentioned");
+}
+
+#[test]
+fn a_title_containing_the_mention_token_text_is_refused_and_nothing_is_saved() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let inn = create_node(&path, "The Old Inn").unwrap().id;
+
+    let err = create_node(&path, "Mire](node:5)").expect_err("the token text cannot be in a title");
+    assert!(matches!(err, EngineError::TitleContainsMentionToken));
+    assert!(list_nodes(&path).unwrap().iter().all(|n| n.title != "Mire](node:5)"));
+
+    let renamed = NodeContent { title: "Old](node:9)".to_string(), ..Default::default() };
+    let err = update_node(&path, inn, renamed).expect_err("a rename cannot put the token text in a title");
+    assert!(matches!(err, EngineError::TitleContainsMentionToken));
+    assert_eq!(get_node(&path, inn).unwrap().title, "The Old Inn");
+}
+
+#[test]
+fn a_damaged_trait_list_stops_a_rename_instead_of_wiping_the_bullets() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let inn = create_node(&path, "The Old Inn").unwrap().id;
+    let king = create_node(&path, "King Aldric").unwrap().id;
+    set_node_text(&path, king, TextField::Trait(0), &format!("Drinks at {}", mention(inn, "The Old Inn")))
+        .unwrap();
+    // Damage the trait list on disk so it no longer parses as JSON, but still holds the mention.
+    let damaged = format!(r#"["Drinks at @[The Old Inn](node:{inn})""#);
+    Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE nodes SET traits = ?1 WHERE id = ?2", rusqlite::params![damaged, king])
+        .unwrap();
+
+    let renamed = NodeContent { title: "The New Inn".to_string(), ..Default::default() };
+    assert!(update_node(&path, inn, renamed).is_err(), "a damaged Node must stop the rename");
+
+    let raw: String = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT traits FROM nodes WHERE id = ?1", rusqlite::params![king], |row| row.get(0))
+        .unwrap();
+    assert_eq!(raw, damaged, "the damaged bullets must be left exactly as they were");
+}
+
+#[test]
+fn the_hook_length_counts_what_a_mention_shows_not_its_stored_token() {
+    let text = format!("Visit {} at dusk", mention(7, "The Far Isles"));
+    assert_eq!(visible_hook_length(&text), "Visit The Far Isles at dusk".chars().count());
 }
