@@ -2,6 +2,8 @@
 //! seen by the next query, the re-open, and the v6 to v7 upgrade. Every step goes through the World
 //! Engine commands the UI calls. Canvas, outline and dialog behaviour is in docs/manual-smoke-checklist.txt.
 
+mod support;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -294,36 +296,24 @@ fn a_dm_builds_a_hierarchy_with_tiers_and_sees_every_change_in_both_views() {
 }
 
 /// A version 6 World with a custom "world" Label on a Node and a containment loop (Cedar in Alder closes
-/// Alder in Birch in Cedar), built in the test. Schema 6 has no Tier or hop button tables.
+/// Alder in Birch in Cedar), built from the frozen version 6 fixture.
 fn v6_world_with_custom_world_label_and_a_loop(dir: &Path) -> std::path::PathBuf {
-    let path = dir.join("eldermarch.world");
-    create_world(&path, "Eldermarch").unwrap();
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE dismissed_proposals; DROP TABLE hop_buttons;
-             DROP TABLE tier_labels;
-             DROP TABLE tiers;
-             DELETE FROM labels WHERE name = 'World';
-             INSERT INTO labels (name, builtin) VALUES ('world', 0);
-             INSERT INTO nodes (id, title) VALUES (1, 'Alder Hall'), (2, 'Birch Town'), (3, 'Cedar Keep');
-             INSERT INTO node_labels (node_id, label_id)
-                 SELECT 1, id FROM labels WHERE name = 'world';
-             INSERT INTO edges (id, source, target, predicate, containment) VALUES
-                 (1, 1, 2, 'located in', 1),
-                 (2, 2, 3, 'located in', 1),
-                 (3, 3, 1, 'located in', 1),
-                 (4, 1, 3, 'located in', 1);
-             UPDATE meta SET value = '6' WHERE key = 'schema_version';",
-        )
-        .unwrap();
-    }
+    let path = support::frozen_world(dir, "eldermarch", 6);
+    let custom = support::add_label(&path, "world");
+    let alder = support::add_node(&path, "Alder Hall");
+    let birch = support::add_node(&path, "Birch Town");
+    let cedar = support::add_node(&path, "Cedar Keep");
+    support::label_node(&path, alder, custom);
+    support::add_edge(&path, alder, birch, "located in", true);
+    support::add_edge(&path, birch, cedar, "located in", true);
+    support::add_edge(&path, cedar, alder, "located in", true);
+    support::add_edge(&path, alder, cedar, "located in", true);
     path
 }
 
 #[test]
 fn a_version_six_world_upgrades_with_a_backup_an_adopted_label_and_a_loop_report() {
-    checkpoints_configured();
+    support::use_temp_checkpoints();
     let dir = tempdir().unwrap();
     let path = v6_world_with_custom_world_label_and_a_loop(dir.path());
     let original = fs::read(&path).unwrap();
@@ -430,11 +420,4 @@ fn a_version_six_world_upgrades_with_a_backup_an_adopted_label_and_a_loop_report
         !dir.path().join("eldermarch.world.pre-v7-2.bak").exists(),
         "no second backup on a second open"
     );
-}
-
-/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
-fn checkpoints_configured() {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
-    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

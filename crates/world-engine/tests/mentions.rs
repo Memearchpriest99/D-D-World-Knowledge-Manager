@@ -1,4 +1,7 @@
+mod support;
+
 use std::path::{Path, PathBuf};
+use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::Connection;
 use tempfile::tempdir;
@@ -344,26 +347,17 @@ fn a_mention_of_a_deleted_node_does_not_create_an_edge() {
 
 #[test]
 fn a_world_from_schema_version_five_gets_the_mention_flag_and_keeps_its_edges() {
-    checkpoints_configured();
+    support::use_temp_checkpoints();
     let dir = tempdir().unwrap();
-    let path = new_world(dir.path());
-    let (king, hand) = (
-        create_node(&path, "King Aldric").unwrap().id,
-        create_node(&path, "The Red Hand").unwrap().id,
-    );
-    let edge = create_edge(&path, king, hand, "secretly funds", false)
-        .unwrap()
-        .id;
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE dismissed_proposals; DROP TABLE hop_buttons; DROP TABLE tier_labels; DROP TABLE tiers; ALTER TABLE edges DROP COLUMN from_mention;
-             UPDATE meta SET value = '5' WHERE key = 'schema_version';",
-        )
-        .unwrap();
-    }
+    let path = support::frozen_world(dir.path(), "campaign", 5);
+    let king = support::add_node(&path, "King Aldric");
+    let hand = support::add_node(&path, "The Red Hand");
+    let edge = support::add_edge(&path, king, hand, "secretly funds", false);
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 8);
+    assert_eq!(
+        open_world(&path).unwrap().schema_version,
+        CURRENT_SCHEMA_VERSION
+    );
     assert_eq!(
         edges_of_node(&path, king).unwrap().len(),
         1,
@@ -468,11 +462,4 @@ fn the_hook_length_counts_what_a_mention_shows_not_its_stored_token() {
         visible_hook_length(&text),
         "Visit The Far Isles at dusk".chars().count()
     );
-}
-
-/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
-fn checkpoints_configured() {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
-    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

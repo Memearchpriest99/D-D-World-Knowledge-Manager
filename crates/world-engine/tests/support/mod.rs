@@ -1,0 +1,321 @@
+//! Frozen old-schema Worlds for the upgrade tests and for tests that need data written by an older build.
+//!
+//! Each step below is the DDL and seed rows one schema version added. They were copied from the upgrade
+//! functions in `crates/world-engine/src/lib.rs` and are NOT derived from them, so a later change to a
+//! migration cannot silently change what an old fixture looks like. Never edit an existing step; when a new
+//! schema version ships, add its step here. The builders never call the engine.
+//!
+//! Use from a test file with `mod support;` and then `support::frozen_world(dir, "campaign", 6)`.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use rusqlite::{params, Connection};
+use tempfile::TempDir;
+
+/// The name a frozen World is given (versions 2 and later store a name in `meta`).
+pub const FROZEN_NAME: &str = "Eldermarch";
+
+/// The Labels schema version 4 seeded (ticket 04). Frozen here; the engine's list may grow later.
+pub const CORE_LABELS_AT_V4: [&str; 15] = [
+    "Planet",
+    "Continent",
+    "Country",
+    "Kingdom",
+    "City",
+    "Town/Village",
+    "Dungeon/POI",
+    "Person",
+    "Family",
+    "Faction",
+    "Pantheon/God",
+    "Magic System",
+    "Artifact/Object",
+    "Historical Event/War",
+    "Session Log",
+];
+
+/// The Tiers schema version 7 seeded, highest first, with the Labels that start in each (ADR 0017).
+pub const DEFAULT_TIERS_AT_V7: [(&str, &[&str]); 7] = [
+    ("World", &["World"]),
+    ("Planet", &["Planet"]),
+    ("Continent", &["Continent"]),
+    ("Country/Kingdom", &["Country", "Kingdom"]),
+    ("City", &["City"]),
+    ("Town/Village", &["Town/Village"]),
+    ("Dungeon/POI", &["Dungeon/POI"]),
+];
+
+/// Schema version 1 (ticket 01): a meta table with a schema version and no name.
+const STEP_1_BASE: &str = "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+
+/// Schema version 2 (ticket 02): the name is stored in meta, which v1 did not have.
+/// Only the meta rows are written by the builder, so there is no DDL for this step.
+const STEP_2_NAME: &str = "";
+
+/// Schema version 3 (ticket 03): Nodes and the full-text index over title, hook and traits.
+const STEP_3_NODES: &str = "CREATE TABLE nodes (
+         id INTEGER PRIMARY KEY,
+         title TEXT NOT NULL,
+         hook TEXT NOT NULL DEFAULT '',
+         traits TEXT NOT NULL DEFAULT '[]',
+         secrets TEXT NOT NULL DEFAULT ''
+     );
+     CREATE VIRTUAL TABLE node_fts USING fts5(
+         title, hook, traits, content='nodes', content_rowid='id'
+     );
+     CREATE TRIGGER nodes_ai AFTER INSERT ON nodes BEGIN
+         INSERT INTO node_fts (rowid, title, hook, traits)
+         VALUES (new.id, new.title, new.hook, new.traits);
+     END;
+     CREATE TRIGGER nodes_ad AFTER DELETE ON nodes BEGIN
+         INSERT INTO node_fts (node_fts, rowid, title, hook, traits)
+         VALUES ('delete', old.id, old.title, old.hook, old.traits);
+     END;
+     CREATE TRIGGER nodes_au AFTER UPDATE ON nodes BEGIN
+         INSERT INTO node_fts (node_fts, rowid, title, hook, traits)
+         VALUES ('delete', old.id, old.title, old.hook, old.traits);
+         INSERT INTO node_fts (rowid, title, hook, traits)
+         VALUES (new.id, new.title, new.hook, new.traits);
+     END;";
+
+/// Schema version 4 (ticket 04): the Label catalogue and the Node-to-Label join table. The core
+/// Labels are seeded by the builder, one row each, built in.
+const STEP_4_LABELS: &str = "CREATE TABLE labels (
+         id INTEGER PRIMARY KEY,
+         name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+         builtin INTEGER NOT NULL DEFAULT 0
+     );
+     CREATE TABLE node_labels (
+         node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         label_id INTEGER NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+         PRIMARY KEY (node_id, label_id)
+     );
+     CREATE INDEX node_labels_by_label ON node_labels (label_id);";
+
+/// Schema version 5 (ticket 05): Edges.
+const STEP_5_EDGES: &str = "CREATE TABLE edges (
+         id INTEGER PRIMARY KEY,
+         source INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+         target INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+         predicate TEXT NOT NULL,
+         time_state TEXT NOT NULL DEFAULT 'current' CHECK (time_state IN ('current', 'past')),
+         certainty TEXT NOT NULL DEFAULT 'canon' CHECK (certainty IN ('canon', 'rumor')),
+         containment INTEGER NOT NULL DEFAULT 0 CHECK (containment IN (0, 1)),
+         CHECK (source <> target)
+     );
+     CREATE INDEX edges_source ON edges (source);
+     CREATE INDEX edges_target ON edges (target);";
+
+/// Schema version 6 (ticket 06, ADR 0005): the flag that marks Edges made by a mention.
+const STEP_6_FROM_MENTION: &str = "ALTER TABLE edges ADD COLUMN from_mention INTEGER NOT NULL DEFAULT 0 CHECK (from_mention IN (0, 1));";
+
+/// Schema version 7 (ADR 0017, hop buttons): the built-in World Label (a custom 'world' Label is adopted
+/// with its id), the Tier tables, the saved hop buttons. The Tier rows are seeded by `seed_tiers_v7`.
+/// The containment repair of the real upgrade is engine logic and is not repeated here.
+const STEP_7_TIERS: &str =
+    "UPDATE labels SET name = 'World', builtin = 1 WHERE name = 'World' COLLATE NOCASE;
+     INSERT INTO labels (name, builtin)
+     SELECT 'World', 1 WHERE NOT EXISTS (SELECT 1 FROM labels WHERE name = 'World' COLLATE NOCASE);
+     CREATE TABLE tiers (
+         id INTEGER PRIMARY KEY,
+         name TEXT NOT NULL UNIQUE,
+         position INTEGER NOT NULL UNIQUE CHECK (position >= 0),
+         colour_slot INTEGER NOT NULL UNIQUE CHECK (colour_slot BETWEEN 0 AND 7)
+     );
+     CREATE TABLE tier_labels (
+         label_id INTEGER PRIMARY KEY REFERENCES labels (id) ON DELETE CASCADE,
+         tier_id INTEGER NOT NULL REFERENCES tiers (id) ON DELETE CASCADE
+     );
+     CREATE INDEX tier_labels_by_tier ON tier_labels (tier_id);
+     CREATE TABLE hop_buttons (
+         number INTEGER PRIMARY KEY CHECK (number BETWEEN 1 AND 20)
+     );";
+
+/// Schema version 8 (ticket 26): the dismissed session proposals.
+const STEP_8_DISMISSALS: &str = "CREATE TABLE dismissed_proposals (
+         session_node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+         fingerprint TEXT NOT NULL,
+         PRIMARY KEY (session_node_id, fingerprint)
+     );";
+
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=8;
+
+/// Builds a World file at `version` (1 to 8) in `dir`, named `<stem>.world`, and returns its path.
+/// The file is what that version of the app left on disk: no engine call is made, so it does not
+/// upgrade on the way. Open it with `open_world` to test the upgrade.
+pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
+    assert!(
+        FROZEN_VERSIONS.contains(&version),
+        "no frozen World at schema version {version}"
+    );
+    let path = dir.join(format!("{stem}.world"));
+    let conn = Connection::open(&path).expect("frozen World should be created");
+    conn.execute_batch(STEP_1_BASE).unwrap();
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+        params!["1"],
+    )
+    .unwrap();
+    if version >= 2 {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('name', ?1)",
+            params![FROZEN_NAME],
+        )
+        .unwrap();
+    }
+    for next in 2..=version {
+        apply_step(&conn, next);
+        conn.execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+            params![next.to_string()],
+        )
+        .unwrap();
+    }
+    path
+}
+
+fn apply_step(conn: &Connection, to: u32) {
+    match to {
+        2 => {} // STEP_2_NAME: the name row is written above
+        3 => conn.execute_batch(STEP_3_NODES).unwrap(),
+        4 => {
+            conn.execute_batch(STEP_4_LABELS).unwrap();
+            for name in CORE_LABELS_AT_V4 {
+                conn.execute(
+                    "INSERT INTO labels (name, builtin) VALUES (?1, 1)",
+                    params![name],
+                )
+                .unwrap();
+            }
+        }
+        5 => conn.execute_batch(STEP_5_EDGES).unwrap(),
+        6 => conn.execute_batch(STEP_6_FROM_MENTION).unwrap(),
+        7 => {
+            conn.execute_batch(STEP_7_TIERS).unwrap();
+            seed_tiers_v7(conn);
+        }
+        8 => conn.execute_batch(STEP_8_DISMISSALS).unwrap(),
+        _ => unreachable!("step {to} is checked by frozen_world"),
+    }
+}
+
+fn seed_tiers_v7(conn: &Connection) {
+    for (position, (name, labels)) in DEFAULT_TIERS_AT_V7.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO tiers (name, position, colour_slot) VALUES (?1, ?2, ?2)",
+            params![*name, position as i64],
+        )
+        .unwrap();
+        let tier_id = conn.last_insert_rowid();
+        for label in labels.iter() {
+            conn.execute(
+                "INSERT INTO tier_labels (label_id, tier_id)
+                 SELECT id, ?1 FROM labels WHERE name = ?2 COLLATE NOCASE",
+                params![tier_id, *label],
+            )
+            .unwrap();
+        }
+    }
+}
+
+/// Adds a custom Label (not built in) and returns its id. Names are unique without regard to case.
+pub fn add_label(path: &Path, name: &str) -> i64 {
+    let conn = open(path);
+    conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES (?1, 0)",
+        params![name],
+    )
+    .unwrap();
+    conn.last_insert_rowid()
+}
+
+/// Adds a Node with only a title and returns its id. Needs a World at version 3 or later.
+pub fn add_node(path: &Path, title: &str) -> i64 {
+    let conn = open(path);
+    conn.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+        .unwrap();
+    conn.last_insert_rowid()
+}
+
+/// Puts a Node under a Label. Needs a World at version 4 or later.
+pub fn label_node(path: &Path, node_id: i64, label_id: i64) {
+    open(path)
+        .execute(
+            "INSERT INTO node_labels (node_id, label_id) VALUES (?1, ?2)",
+            params![node_id, label_id],
+        )
+        .unwrap();
+}
+
+/// Adds an Edge as the engine stores it (source to target). Needs a World at version 5 or later.
+pub fn add_edge(path: &Path, source: i64, target: i64, predicate: &str, containment: bool) -> i64 {
+    let conn = open(path);
+    conn.execute(
+        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+        params![source, target, predicate, containment as i64],
+    )
+    .unwrap();
+    conn.last_insert_rowid()
+}
+
+/// Adds a containment Edge in the direction Tab child creation used before ADR 0018: the container is
+/// the source and the child is the target. ADR 0018 says existing Edges are not rewritten, so such Edges
+/// survive in Worlds from that era and the tier warning flags them.
+pub fn add_tab_era_containment(path: &Path, container: i64, child: i64) -> i64 {
+    add_edge(path, container, child, "located in", true)
+}
+
+/// The id of the Label with this name, read straight from the file (the engine would upgrade it first).
+pub fn label_id(path: &Path, name: &str) -> i64 {
+    open(path)
+        .query_row(
+            "SELECT id FROM labels WHERE name = ?1 COLLATE NOCASE",
+            params![name],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// The value stored under a meta key.
+pub fn meta(path: &Path, key: &str) -> String {
+    open(path)
+        .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+            r.get(0)
+        })
+        .unwrap()
+}
+
+/// True when the file has a table (or virtual table) with this name.
+pub fn has_table(path: &Path, name: &str) -> bool {
+    let count: i64 = open(path)
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![name],
+            |r| r.get(0),
+        )
+        .unwrap();
+    count == 1
+}
+
+/// Opens a World file for direct inspection or a raw fixture change. Tests must not write a World this
+/// way except to build a fixture the engine cannot make.
+pub fn open(path: &Path) -> Connection {
+    Connection::open(path).expect("World file should open")
+}
+
+/// Points Checkpoints at a temporary folder and returns that folder. Upgrades take a Checkpoint first and
+/// need a folder to put it in. The folder is process-wide, so every test in a binary shares it.
+pub fn use_temp_checkpoints() -> &'static Path {
+    static ROOT: OnceLock<TempDir> = OnceLock::new();
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    let folder = FOLDER.get_or_init(|| {
+        ROOT.get_or_init(|| tempfile::tempdir().unwrap())
+            .path()
+            .join("checkpoints")
+    });
+    world_engine::set_checkpoint_dir(folder);
+    folder
+}

@@ -1,4 +1,7 @@
+mod support;
+
 use std::path::{Path, PathBuf};
+use world_engine::CURRENT_SCHEMA_VERSION;
 
 use tempfile::tempdir;
 use world_engine::{
@@ -348,24 +351,18 @@ fn updating_or_reading_a_missing_node_says_it_is_not_found() {
 
 #[test]
 fn a_world_from_schema_version_two_gets_nodes_after_it_is_opened() {
-    checkpoints_configured();
+    support::use_temp_checkpoints();
     let dir = tempdir().unwrap();
-    let path = dir.path().join("Ticket Two.world");
-    {
-        // Exactly what ticket 02 wrote: a meta table at schema version 2, no Nodes.
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             INSERT INTO meta (key, value) VALUES ('schema_version', '2'), ('name', 'Ticket Two');",
-        )
-        .unwrap();
-    }
+    let path = support::frozen_world(dir.path(), "Ticket Two", 2);
 
     let id = create_node(&path, "The Old Inn")
         .expect("a version 2 World should migrate and accept Nodes")
         .id;
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 8);
+    assert_eq!(
+        open_world(&path).unwrap().schema_version,
+        CURRENT_SCHEMA_VERSION
+    );
     assert_eq!(get_node(&path, id).unwrap().title, "The Old Inn");
 }
 
@@ -374,11 +371,4 @@ fn content(title: &str) -> NodeContent {
         title: title.to_string(),
         ..Default::default()
     }
-}
-
-/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
-fn checkpoints_configured() {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
-    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

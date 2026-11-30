@@ -1,5 +1,8 @@
+mod support;
+
 use std::fs;
 use std::path::Path;
+use world_engine::CURRENT_SCHEMA_VERSION;
 
 use tempfile::tempdir;
 use world_engine::{
@@ -10,16 +13,6 @@ const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 
 fn bytes(path: &Path) -> Vec<u8> {
     fs::read(path).expect("file should be readable")
-}
-
-/// Builds a file exactly as schema version 1 (the ticket 01 format) wrote it.
-fn write_v1_world(path: &Path) {
-    let conn = rusqlite::Connection::open(path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         INSERT INTO meta (key, value) VALUES ('schema_version', '1');",
-    )
-    .unwrap();
 }
 
 fn write_meta_world(path: &Path, schema_version: &str) {
@@ -40,7 +33,7 @@ fn create_world_writes_a_sqlite_file_at_schema_version_two_with_its_name() {
     let info = create_world(&path, "Eldermarch").expect("create should succeed on a new path");
 
     assert_eq!(info.name, "Eldermarch");
-    assert_eq!(info.schema_version, 8);
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     assert!(
         bytes(&path).starts_with(SQLITE_MAGIC),
         "world file must be a SQLite database"
@@ -56,7 +49,7 @@ fn created_world_reopens_with_the_same_name_and_version() {
     let reopened = open_world(&path).expect("open should succeed");
 
     assert_eq!(reopened.name, created.name);
-    assert_eq!(reopened.schema_version, 8);
+    assert_eq!(reopened.schema_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(reopened.path, path);
 }
 
@@ -184,7 +177,7 @@ fn opening_a_world_from_a_newer_app_version_is_refused_and_left_unchanged() {
             found, supported, ..
         } => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 8);
+            assert_eq!(supported, CURRENT_SCHEMA_VERSION);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -193,20 +186,19 @@ fn opening_a_world_from_a_newer_app_version_is_refused_and_left_unchanged() {
 
 #[test]
 fn opening_an_older_schema_version_migrates_it_to_the_current_one() {
-    checkpoints_configured();
+    support::use_temp_checkpoints();
     let dir = tempdir().unwrap();
-    let path = dir.path().join("Old Campaign.world");
-    write_v1_world(&path);
+    let path = support::frozen_world(dir.path(), "Old Campaign", 1);
 
     let info = open_world(&path).expect("a version 1 world should migrate on open");
 
-    assert_eq!(info.schema_version, 8);
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(
         info.name, "Old Campaign",
         "unnamed v1 worlds take their file name"
     );
     let again = open_world(&path).unwrap();
-    assert_eq!(again.schema_version, 8);
+    assert_eq!(again.schema_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(again.name, "Old Campaign");
 }
 
@@ -286,11 +278,4 @@ fn a_damaged_recent_list_is_treated_as_empty() {
     let recent = recent_worlds(&list).expect("a damaged list must not stop the app starting");
 
     assert!(recent.is_empty());
-}
-
-/// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.
-fn checkpoints_configured() {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
-    world_engine::set_checkpoint_dir(&root.path().join("checkpoints"));
 }

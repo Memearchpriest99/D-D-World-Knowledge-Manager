@@ -3,9 +3,12 @@
 //! (upgrade hook), list_checkpoints, restore_checkpoint. Every test takes the clock lock because the
 //! clock and the Checkpoint folder are process-wide.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::Connection;
 use tempfile::{tempdir, TempDir};
@@ -533,28 +536,21 @@ fn restore_refuses_when_the_current_state_cannot_be_checkpointed() {
 
 // ---- upgrade hook -------------------------------------------------------------------------------
 
-/// A World at an older schema: only the meta table, so the upgrade chain builds the rest.
-fn old_world(schema: &str) -> World {
+/// A World at schema version 2, from the frozen fixture: an upgrade takes a Checkpoint of it first.
+fn old_world() -> World {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("old.world");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(&format!(
-        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         INSERT INTO meta (key, value) VALUES ('schema_version', '{schema}'), ('name', 'Old');"
-    ))
-    .unwrap();
-    drop(conn);
+    let path = support::frozen_world(dir.path(), "old", 2);
     World { _dir: dir, path }
 }
 
 #[test]
 fn an_upgrade_takes_a_checkpoint_of_the_old_file_first() {
     let _guard = setup();
-    let w = old_world("2");
+    let w = old_world();
 
     let info = open_world(&w.path).unwrap();
 
-    assert_eq!(info.schema_version, 8);
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     let list = list_checkpoints(&w.path).unwrap();
     assert_eq!(list.len(), 1);
     let copy = checkpoint_file(&w.path, &list[0].id);
@@ -575,7 +571,7 @@ fn an_upgrade_takes_a_checkpoint_of_the_old_file_first() {
 #[test]
 fn an_upgrade_is_refused_when_the_checkpoint_cannot_be_taken() {
     let _guard = setup();
-    let w = old_world("2");
+    let w = old_world();
     let blocker = w._dir.path().join("not-a-folder");
     std::fs::write(&blocker, b"file").unwrap();
     set_checkpoint_dir(&blocker);

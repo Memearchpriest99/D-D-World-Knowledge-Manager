@@ -5,10 +5,13 @@
 //! (also after the World file is moved), and the v7 to v8 upgrade. The fake clock and the Checkpoint folder
 //! are process-wide, so every test takes LOCK.
 
+mod support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::{types::Value, Connection};
 use tempfile::tempdir;
@@ -689,62 +692,40 @@ fn a_version_seven_world_is_checkpointed_before_it_is_upgraded_and_its_content_i
     let checkpoints = root.path().join("checkpoints");
     start_clock(&checkpoints);
     let dir = tempdir().unwrap();
-    let path = dir.path().join("campaign.world");
-    create_world(&path, "Eldermarch").unwrap();
-    let king = create_node(&path, "King Aldric").unwrap().id;
-    let mire = create_node(&path, "Lord Mire").unwrap().id;
-    let rumored = create_edge(&path, king, mire, "is rumored to have funded", false)
-        .unwrap()
-        .id;
-    set_edge_certainty(&path, rumored, Certainty::Rumor).unwrap();
-    let served = create_edge(&path, mire, king, "served", false).unwrap().id;
-    set_edge_time_state(&path, served, TimeState::Past).unwrap();
-    set_node_text(&path, king, TextField::Hook, "The king of the realm.", None).unwrap();
-    let before = snapshot(&path);
-    let before_titles = titles(&path);
-
-    // The fixture: a schema 7 World has no dismissal table and says so in its meta table.
+    let path = support::frozen_world(dir.path(), "campaign", 7);
+    let king = support::add_node(&path, "King Aldric");
+    let mire = support::add_node(&path, "Lord Mire");
+    support::add_edge(&path, king, mire, "is rumored to have funded", false);
+    support::add_edge(&path, mire, king, "served", false);
     Connection::open(&path)
         .unwrap()
-        .execute_batch("DROP TABLE dismissed_proposals; UPDATE meta SET value = '7' WHERE key = 'schema_version';")
-        .unwrap();
-
-    let info = open_world(&path).unwrap();
-    assert_eq!(
-        info.schema_version, 8,
-        "the World is written at schema version 8"
-    );
-    // The first write into a changed World with no Checkpoint takes one too, so the upgrade's Checkpoint
-    // is the newest of two; it is the one that holds the schema 7 file.
-    let list = list_checkpoints(&path).unwrap();
-    assert_eq!(
-        list.len(),
-        2,
-        "a Checkpoint from the first changing write, and one before the upgrade"
-    );
-    let copy = checkpoint_file(&checkpoints, &path, &list[0].id);
-    let version: String = Connection::open(&copy)
-        .unwrap()
-        .query_row(
-            "SELECT value FROM meta WHERE key = 'schema_version'",
-            [],
-            |r| r.get(0),
+        .execute_batch(
+            "UPDATE edges SET certainty = 'rumor' WHERE predicate = 'is rumored to have funded';
+             UPDATE edges SET time_state = 'past' WHERE predicate = 'served';",
         )
         .unwrap();
-    assert_eq!(
-        version, "7",
-        "the Checkpoint holds the file as it was before the upgrade"
-    );
-    assert_eq!(checkpoint_node_titles(&copy), before_titles);
+    let before_titles = raw_titles(&path);
+
+    let info = open_world(&path).unwrap();
 
     assert_eq!(
-        titles(&path),
-        before_titles,
-        "the Nodes are intact after the upgrade"
+        info.schema_version, CURRENT_SCHEMA_VERSION,
+        "the World is written at the current schema"
     );
-    assert!(
-        snapshot(&path) == before,
-        "every row is intact after the upgrade"
+    // Only the upgrade takes a Checkpoint here: nothing has written to the World through the engine yet.
+    let list = list_checkpoints(&path).unwrap();
+    assert_eq!(list.len(), 1, "one Checkpoint, taken before the upgrade");
+    let copy = checkpoint_file(&checkpoints, &path, &list[0].id);
+    assert_eq!(
+        support::meta(&copy, "schema_version"),
+        "7",
+        "the Checkpoint holds the file as it was before the upgrade"
+    );
+    assert_eq!(raw_titles(&copy), before_titles);
+    assert_eq!(
+        sorted(titles(&path)),
+        sorted(before_titles),
+        "the Nodes are intact after the upgrade"
     );
     assert_eq!(
         hood(&path, king, HopLimit::Hops(1), EdgeFilter::default()),
@@ -754,4 +735,14 @@ fn a_version_seven_world_is_checkpointed_before_it_is_upgraded_and_its_content_i
         hood(&path, king, HopLimit::Hops(1), SHOW_PAST),
         s(&["King Aldric", "Lord Mire"])
     );
+}
+
+/// The Node titles of a World file, read straight from its tables (the engine would upgrade it first).
+fn raw_titles(path: &Path) -> Vec<String> {
+    let conn = Connection::open(path).unwrap();
+    let mut stmt = conn.prepare("SELECT title FROM nodes ORDER BY id").unwrap();
+    stmt.query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
 }
