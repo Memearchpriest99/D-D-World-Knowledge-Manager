@@ -4,7 +4,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "integration/**"]
+    branches: [main]
   pull_request:
     branches: [main, "integration/**"]
 
@@ -75,6 +75,31 @@ jobs:
             Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
             Start-Process "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe" -ArgumentList '/silent', '/install' -Wait
           }
+      - run: npm run e2e:build
+      - name: Diagnose the app launch
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+          $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\wv"
+          $env:DM_WORLD_DATA_DIR = "$env:RUNNER_TEMP\data"
+          New-Item -ItemType Directory -Force "$env:DM_WORLD_DATA_DIR\worlds" | Out-Null
+          $p = Start-Process target\debug\dm-world-app.exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+          Start-Sleep -Seconds 20
+          "app alive: $(-not $p.HasExited)  exit code: $($p.ExitCode)"
+          "session id: $((Get-Process -Id $PID).SessionId); app session: $((Get-Process -Id $p.Id -ErrorAction SilentlyContinue).SessionId)"
+          "--- webview2 processes"
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'msedgewebview2*' } | Select-Object -First 3 ProcessId, @{n='cmd';e={$_.CommandLine.Substring(0, [Math]::Min(300, $_.CommandLine.Length))}} | Format-List
+          "--- listening on 9333"
+          netstat -ano | Select-String ':9333'
+          "--- devtools version"
+          try { (Invoke-WebRequest http://127.0.0.1:9333/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "no answer: $($_.Exception.Message)" }
+          "--- windows"
+          Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Name, MainWindowTitle | Format-Table
+          "--- app output"
+          Get-Content "$env:RUNNER_TEMP\out.txt", "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
       - run: npm run e2e
       - name: Bundle the failure snapshots
         if: failure()
