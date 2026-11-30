@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use world_engine::{
     Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, RecentWorld,
-    SearchHit, TextChange, TextField, TimeState, WorldInfo,
+    SearchHit, TextChange, TextField, TimeState, Tier, TierRef, NodeTier, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -16,6 +16,7 @@ struct WorldInfoDto {
     path: String,
     name: String,
     schema_version: u32,
+    upgrade_notes: Vec<String>,
 }
 
 impl From<WorldInfo> for WorldInfoDto {
@@ -24,6 +25,7 @@ impl From<WorldInfo> for WorldInfoDto {
             path: info.path.to_string_lossy().into_owned(),
             name: info.name,
             schema_version: info.schema_version,
+            upgrade_notes: info.upgrade_notes,
         }
     }
 }
@@ -421,6 +423,106 @@ fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
     world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
 }
 
+#[derive(Serialize)]
+struct TierDto {
+    id: i64,
+    name: String,
+    position: u8,
+    colour_slot: u8,
+    labels: Vec<LabelDto>,
+}
+
+impl From<Tier> for TierDto {
+    fn from(t: Tier) -> Self {
+        TierDto {
+            id: t.id,
+            name: t.name,
+            position: t.position,
+            colour_slot: t.colour_slot,
+            labels: t.labels.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TierRefDto {
+    id: i64,
+    name: String,
+    position: u8,
+    colour_slot: u8,
+}
+
+impl From<TierRef> for TierRefDto {
+    fn from(t: TierRef) -> Self {
+        TierRefDto {
+            id: t.id,
+            name: t.name,
+            position: t.position,
+            colour_slot: t.colour_slot,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct NodeTierDto {
+    node_id: i64,
+    tier: Option<TierRefDto>,
+    inferred: bool,
+    container_id: Option<i64>,
+    mismatch: bool,
+}
+
+impl From<NodeTier> for NodeTierDto {
+    fn from(n: NodeTier) -> Self {
+        NodeTierDto {
+            node_id: n.node_id,
+            tier: n.tier.map(Into::into),
+            inferred: n.inferred,
+            container_id: n.container_id,
+            mismatch: n.mismatch,
+        }
+    }
+}
+
+#[tauri::command]
+fn list_tiers(world_path: String) -> Result<Vec<TierDto>, String> {
+    let list = world_engine::list_tiers(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn assign_label_to_tier(world_path: String, label_id: i64, tier_id: i64) -> Result<Vec<TierDto>, String> {
+    let list = world_engine::assign_label_to_tier(Path::new(&world_path), label_id, tier_id).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<TierDto>, String> {
+    let list = world_engine::unassign_label_from_tier(Path::new(&world_path), label_id).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn resolve_tiers(world_path: String) -> Result<Vec<NodeTierDto>, String> {
+    let list = world_engine::resolve_tiers(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn list_hop_buttons(world_path: String) -> Result<Vec<u8>, String> {
+    world_engine::list_hop_buttons(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn add_hop_button(world_path: String, number: i64) -> Result<Vec<u8>, String> {
+    world_engine::add_hop_button(Path::new(&world_path), number).map_err(to_message)
+}
+
+#[tauri::command]
+fn remove_hop_button(world_path: String, number: i64) -> Result<Vec<u8>, String> {
+    world_engine::remove_hop_button(Path::new(&world_path), number).map_err(to_message)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -447,7 +549,14 @@ fn main() {
             hook_length,
             delete_node,
             set_node_text,
-            list_stubs
+            list_stubs,
+            list_tiers,
+            assign_label_to_tier,
+            unassign_label_from_tier,
+            resolve_tiers,
+            list_hop_buttons,
+            add_hop_button,
+            remove_hop_button
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

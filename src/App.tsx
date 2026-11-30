@@ -8,6 +8,8 @@ interface WorldInfo {
   path: string;
   name: string;
   schema_version: number;
+  // What opening this World upgraded (backup copy, demoted loops); empty when nothing changed.
+  upgrade_notes: string[];
 }
 
 interface RecentWorld {
@@ -78,6 +80,12 @@ export function App() {
             <h1>{world.name}</h1>
             <p role="status" title={world.path}>
               {world.name} · {friendlyPath(world.path)}
+              {world.upgrade_notes.map((note) => (
+                <span key={note} className="upgrade-note">
+                  {" "}
+                  {note}
+                </span>
+              ))}
             </p>
           </div>
           <button onClick={() => setWorld(null)}>Close World</button>

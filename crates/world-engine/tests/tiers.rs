@@ -1,0 +1,205 @@
+use std::path::{Path, PathBuf};
+
+use tempfile::tempdir;
+use world_engine::{
+    assign_label_to_tier, create_edge, create_label, create_node, create_world, list_labels, list_tiers,
+    open_world, resolve_tiers, set_node_labels, unassign_label_from_tier, EngineError, NodeTier, Tier,
+};
+
+fn new_world(dir: &Path) -> PathBuf {
+    let path = dir.join("campaign.world");
+    create_world(&path, "Eldermarch").expect("world should be created");
+    path
+}
+
+fn tier<'a>(tiers: &'a [Tier], name: &str) -> &'a Tier {
+    tiers.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no tier {name}"))
+}
+
+fn label_names(tier: &Tier) -> Vec<String> {
+    tier.labels.iter().map(|l| l.name.clone()).collect()
+}
+
+#[test]
+fn a_custom_label_can_be_assigned_to_a_tier_and_is_listed_there() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let guild = create_label(&path, "Thieves Guild").unwrap();
+    let city = tier(&list_tiers(&path).unwrap(), "City").id;
+
+    let tiers = assign_label_to_tier(&path, guild.id, city).expect("a custom Label can join a Tier");
+
+    assert!(label_names(tier(&tiers, "City")).contains(&"Thieves Guild".to_string()));
+    assert!(label_names(tier(&list_tiers(&path).unwrap(), "City")).contains(&"Thieves Guild".to_string()));
+}
+
+#[test]
+fn assigning_a_label_that_is_already_tiered_moves_it_to_the_new_tier() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let guild = create_label(&path, "Thieves Guild").unwrap();
+    let (city, planet) = {
+        let tiers = list_tiers(&path).unwrap();
+        (tier(&tiers, "City").id, tier(&tiers, "Planet").id)
+    };
+    assign_label_to_tier(&path, guild.id, city).unwrap();
+
+    let tiers = assign_label_to_tier(&path, guild.id, planet).unwrap();
+
+    assert!(!label_names(tier(&tiers, "City")).contains(&"Thieves Guild".to_string()));
+    assert!(label_names(tier(&tiers, "Planet")).contains(&"Thieves Guild".to_string()));
+    let holders = tiers.iter().filter(|t| label_names(t).contains(&"Thieves Guild".to_string())).count();
+    assert_eq!(holders, 1, "a Label belongs to at most one Tier");
+}
+
+#[test]
+fn unassigning_a_label_takes_it_out_of_every_tier_and_keeps_the_label() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let town = world_engine::list_labels(&path).unwrap().into_iter().find(|l| l.name == "Town/Village").unwrap();
+
+    let tiers = unassign_label_from_tier(&path, town.id).expect("unassigning should succeed");
+
+    assert!(tiers.iter().all(|t| !label_names(t).contains(&"Town/Village".to_string())));
+    assert!(world_engine::list_labels(&path).unwrap().iter().any(|l| l.name == "Town/Village"));
+}
+
+#[test]
+fn tier_assignments_survive_reopening_the_world() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let guild = create_label(&path, "Thieves Guild").unwrap();
+    let town = tier(&list_tiers(&path).unwrap(), "Town/Village").id;
+    assign_label_to_tier(&path, guild.id, town).unwrap();
+
+    open_world(&path).unwrap();
+
+    assert!(label_names(tier(&list_tiers(&path).unwrap(), "Town/Village")).contains(&"Thieves Guild".to_string()));
+}
+
+#[test]
+fn assigning_to_an_unknown_tier_or_with_an_unknown_label_is_refused_and_changes_nothing() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let before = list_tiers(&path).unwrap();
+    let city = tier(&before, "City").id;
+
+    let bad_tier = assign_label_to_tier(&path, 1, 999).unwrap_err();
+    let bad_label = assign_label_to_tier(&path, 9999, city).unwrap_err();
+
+    assert!(matches!(bad_tier, EngineError::TierNotFound(999)), "got {bad_tier:?}");
+    assert!(matches!(bad_label, EngineError::LabelNotFound(9999)), "got {bad_label:?}");
+    assert_eq!(list_tiers(&path).unwrap(), before);
+}
+
+fn label_id_named(path: &Path, name: &str) -> i64 {
+    list_labels(path).unwrap().into_iter().find(|l| l.name == name).unwrap_or_else(|| panic!("no label {name}")).id
+}
+
+/// A Node with the named Labels (Labels must already exist in the World).
+fn node_labelled(path: &Path, title: &str, labels: &[&str]) -> i64 {
+    let id = create_node(path, title).unwrap().id;
+    let ids: Vec<i64> = labels.iter().map(|n| label_id_named(path, n)).collect();
+    set_node_labels(path, id, &ids).unwrap();
+    id
+}
+
+fn resolved(path: &Path, id: i64) -> NodeTier {
+    resolve_tiers(path).unwrap().into_iter().find(|t| t.node_id == id).expect("the Node is resolved")
+}
+
+fn tier_name(t: &NodeTier) -> Option<&str> {
+    t.tier.as_ref().map(|tier| tier.name.as_str())
+}
+
+/// A small World: Thornhold is a City in Eldermarch (World), Mara Vell is a Person in Thornhold.
+fn tiered_world(path: &Path) -> (i64, i64, i64) {
+    let eldermarch = node_labelled(path, "Eldermarch", &["World"]);
+    let thornhold = node_labelled(path, "Thornhold", &["City"]);
+    let mara = node_labelled(path, "Mara Vell", &["Person"]);
+    create_edge(path, thornhold, eldermarch, "located in", true).unwrap();
+    create_edge(path, mara, thornhold, "located in", true).unwrap();
+    (eldermarch, thornhold, mara)
+}
+
+#[test]
+fn a_node_takes_the_highest_tier_among_its_labels() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let brackwater = node_labelled(&path, "Brackwater", &["Town/Village", "City"]);
+    let kingsfall = node_labelled(&path, "Kingsfall", &["Town/Village", "Country"]);
+
+    assert_eq!(tier_name(&resolved(&path, brackwater)), Some("City"));
+    assert_eq!(tier_name(&resolved(&path, kingsfall)), Some("Country/Kingdom"));
+    assert!(!resolved(&path, brackwater).inferred);
+}
+
+#[test]
+fn a_node_without_a_tiered_label_sits_one_band_below_its_container() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (_, thornhold, mara) = tiered_world(&path);
+
+    let placed = resolved(&path, mara);
+
+    assert_eq!(tier_name(&placed), Some("Town/Village"), "City is one band up from Town/Village");
+    assert!(placed.inferred);
+    assert_eq!(placed.container_id, Some(thornhold));
+    assert!(!placed.mismatch);
+}
+
+#[test]
+fn a_node_with_no_tiered_label_and_no_container_is_unplaced() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let lonely = node_labelled(&path, "Lonely Relic", &[]);
+    let ghost = node_labelled(&path, "Ghost", &[]);
+    create_edge(&path, ghost, lonely, "haunts", true).unwrap();
+
+    assert_eq!(tier_name(&resolved(&path, lonely)), None);
+    assert_eq!(tier_name(&resolved(&path, ghost)), None, "a Node inside an unplaced container is unplaced too");
+}
+
+#[test]
+fn a_node_under_the_container_uses_its_first_containment_edge() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (eldermarch, thornhold, _) = tiered_world(&path);
+    let two_homes = node_labelled(&path, "Two Homes", &[]);
+    create_edge(&path, two_homes, thornhold, "located in", true).unwrap();
+    create_edge(&path, two_homes, eldermarch, "located in", true).unwrap();
+
+    let found = resolved(&path, two_homes);
+
+    assert_eq!(found.container_id, Some(thornhold));
+    assert_eq!(tier_name(&found), Some("Town/Village"));
+}
+
+#[test]
+fn a_node_below_the_bottom_tier_stays_on_the_bottom_tier() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let warren = node_labelled(&path, "Warren", &["Dungeon/POI"]);
+    let rat = node_labelled(&path, "Giant Rat", &["Person"]);
+    create_edge(&path, rat, warren, "located in", true).unwrap();
+
+    assert_eq!(tier_name(&resolved(&path, rat)), Some("Dungeon/POI"));
+}
+
+#[test]
+fn a_node_in_a_lower_tier_than_its_container_is_flagged_as_a_mismatch() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (eldermarch, thornhold, _) = tiered_world(&path);
+    // A Continent inside a City: the child is higher than its container.
+    let marsh = node_labelled(&path, "Marsh", &["Continent"]);
+    create_edge(&path, marsh, thornhold, "located in", true).unwrap();
+    // A City inside the World is the normal way round.
+    let flagged = resolved(&path, marsh);
+    let normal = resolved(&path, thornhold);
+
+    assert!(flagged.mismatch, "the container is in a lower Tier than the Node");
+    assert_eq!(flagged.container_id, Some(thornhold));
+    assert!(!normal.mismatch);
+    assert_eq!(normal.container_id, Some(eldermarch));
+}
