@@ -166,7 +166,23 @@ F. Upgrade notes and .pre-v7.bak on a v6 World (optional, 2 minutes, needs a sch
       link in the Edges list. Nothing else changed.
   [ ] Close the World and reopen it: the upgrade line is gone and no second .pre-v7-2.bak appears.
 
-Finish (1 minute)
+Undo and redo (ticket 27)
+  Needs a World with some Nodes, Edges and a Label. Ctrl+Z and Ctrl+Y act outside text fields only.
+  [ ] The Undo and Redo buttons sit under the World title. With nothing to undo or redo, both are
+      disabled. Make an edit: the button reads "Undo: <what you did>" (for example "Undo: Create Node
+      Fenwick") and is enabled. The Tab moves focus to it and Enter or Space activates it.
+  [ ] Click Undo: the edit goes away on every view at once (Nodes list, card, canvas, Edges, Stubs,
+      tree mode). Redo reads "Redo: <same wording>" and brings it back.
+  [ ] Click into the Title field and press Ctrl+Z: the text inside the field is undone as usual, and
+      the graph is not undone.
+  [ ] Click the empty canvas (no field focused) and press Ctrl+Z: the last graph change is undone.
+      Ctrl+Y and Ctrl+Shift+Z redo it.
+  [ ] Type a sentence into the Hook of a card, pause for two seconds, then press Ctrl+Z outside the
+      field: the whole sentence goes in one step, not one letter at a time.
+  [ ] Create a Node, select it, then press Ctrl+Z: the Node disappears, nothing is left selected,
+      and the app shows no error. Ctrl+Y brings it back.
+  [ ] Delete a Node with Edges, then Ctrl+Z: the Node returns with its Edges and Labels.
+  [ ] Close World, then reopen the same World: Undo is disabled (the history is cleared on close).
   [ ] Close the window. Reopen the app and the World from the recent list: Nodes, Edges, Tiers and
       hop buttons are all still there.
   [ ] Quit the app. Check Task Manager: no "dm-world-app" or "node" process from this session remains.
