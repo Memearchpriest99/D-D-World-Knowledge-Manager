@@ -270,6 +270,16 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, Stri
     Ok(list.into_iter().map(Into::into).collect())
 }
 
+#[tauri::command]
+fn node_deletion_impact(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::node_deletion_impact(Path::new(&world_path), id).map_err(to_message)
+}
+
+#[tauri::command]
+fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -287,7 +297,9 @@ fn main() {
             create_edge,
             rename_edge,
             delete_edge,
-            node_edges
+            node_edges,
+            node_deletion_impact,
+            delete_node
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
