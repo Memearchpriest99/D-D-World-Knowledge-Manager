@@ -1,0 +1,223 @@
+//! Scale: several thousand Nodes keep neighbourhood and search responsive (spec: Testing Decisions).
+//! Fixtures are seeded with one bulk SQL transaction because driving ~20,000 commands would
+//! dominate test time. Every asserted result comes through the public commands.
+//! Budgets are wall-clock limits: a release build must answer within the release budget, and a
+//! debug build (what plain cargo test runs) within the larger debug budget. See ADR 0008 for the
+//! 200 to 10,000 Node target this covers.
+
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rusqlite::{params, Connection};
+use tempfile::tempdir;
+use world_engine::{create_world, neighbourhood, search_nodes, Neighbourhood, SEARCH_LIMIT};
+
+const NODE_COUNT: usize = 5_000;
+const EDGE_COUNT: usize = 15_000;
+const SPOKES: usize = 2_000;
+
+/// Neighbourhood re-centres the canvas on a click: 100 ms is the threshold at which a response
+/// still feels immediate. Debug builds run the same code several times slower, hence 500 ms.
+const NEIGHBOURHOOD_BUDGET: (u64, u64) = (100, 500);
+/// Search runs on each keystroke, so it gets a tighter release budget.
+const SEARCH_BUDGET: (u64, u64) = (50, 250);
+
+fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
+    Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
+}
+
+/// Deterministic xorshift, so every run sees the same World.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+struct Fixture {
+    path: PathBuf,
+    /// Every Edge as (source, target), in insertion order: the reference for expected results.
+    edges: Vec<(i64, i64)>,
+    hub: i64,
+    gilded: i64,
+}
+
+/// Builds a World with NODE_COUNT random Nodes and EDGE_COUNT random Edges, a hub with SPOKES
+/// spokes, and one Node whose title is known for the search test.
+fn seed_world(dir: &Path) -> Fixture {
+    let path = dir.join("scale.world");
+    create_world(&path, "Scale").expect("world should be created");
+    let mut conn = Connection::open(&path).unwrap();
+    let tx = conn.transaction().unwrap();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut node_ids = Vec::new();
+    {
+        let mut insert_node = tx.prepare("INSERT INTO nodes (title, hook) VALUES (?1, ?2)").unwrap();
+        let mut label = tx.prepare("INSERT INTO node_labels (node_id, label_id) VALUES (?1, ?2)").unwrap();
+        let words = ["Stone", "Ash", "Mire", "Vale", "Thorn", "Ember", "Gate", "Hollow", "Crow", "Reach"];
+        for i in 0..NODE_COUNT {
+            let title = format!("{} {} {}", words[rng.below(words.len())], words[rng.below(words.len())], i);
+            insert_node.execute(params![title, "A filler Node."]).unwrap();
+            let id = tx.last_insert_rowid();
+            node_ids.push(id);
+            // Roughly a third of Nodes carry a built-in Label (label ids 1 to 15 are seeded).
+            if rng.below(3) == 0 {
+                label.execute(params![id, 1 + rng.below(15) as i64]).unwrap();
+            }
+        }
+        insert_node.execute(params!["The Gilded Lantern", "A tavern on the old road."]).unwrap();
+        let gilded = tx.last_insert_rowid();
+        node_ids.push(gilded);
+        insert_node.execute(params!["Hub Node", "The hub of the scale test."]).unwrap();
+        let hub = tx.last_insert_rowid();
+        node_ids.push(hub);
+
+        let mut insert_edge = tx
+            .prepare("INSERT INTO edges (source, target, predicate) VALUES (?1, ?2, 'links to')")
+            .unwrap();
+        let mut edges = Vec::new();
+        // Random edges among filler Nodes only, so the hub's neighbourhood is exactly its spokes.
+        while edges.len() < EDGE_COUNT {
+            let a = node_ids[rng.below(NODE_COUNT)];
+            let b = node_ids[rng.below(NODE_COUNT)];
+            if a != b {
+                insert_edge.execute(params![a, b]).unwrap();
+                edges.push((a, b));
+            }
+        }
+        for &spoke in &node_ids[..SPOKES] {
+            insert_edge.execute(params![hub, spoke]).unwrap();
+            edges.push((hub, spoke));
+        }
+        drop(insert_edge);
+        drop(label);
+        drop(insert_node);
+        tx.commit().unwrap();
+        Fixture { path, edges, hub, gilded }
+    }
+}
+
+/// Reference answer: BFS over the seeded Edges, independent of the engine.
+fn reference_reach(edges: &[(i64, i64)], focus: i64, hops: u8) -> HashMap<i64, u8> {
+    let mut adjacency: HashMap<i64, Vec<i64>> = HashMap::new();
+    for &(a, b) in edges {
+        adjacency.entry(a).or_default().push(b);
+        adjacency.entry(b).or_default().push(a);
+    }
+    let mut distance = HashMap::from([(focus, 0u8)]);
+    let mut queue = VecDeque::from([focus]);
+    while let Some(id) = queue.pop_front() {
+        let d = distance[&id];
+        if d >= hops {
+            continue;
+        }
+        for &other in adjacency.get(&id).into_iter().flatten() {
+            if !distance.contains_key(&other) {
+                distance.insert(other, d + 1);
+                queue.push_back(other);
+            }
+        }
+    }
+    distance
+}
+
+/// Runs `f` five times and returns its last result with the median elapsed time, so one cold
+/// read or a noisy neighbour cannot fail a budget on its own.
+fn median_time<T>(mut f: impl FnMut() -> T) -> (T, Duration) {
+    let mut times = Vec::with_capacity(5);
+    let mut last = None;
+    for _ in 0..5 {
+        let start = Instant::now();
+        let value = f();
+        times.push(start.elapsed());
+        last = Some(value);
+    }
+    times.sort();
+    (last.unwrap(), times[2])
+}
+
+fn reached(hood: &Neighbourhood) -> BTreeSet<(i64, u8)> {
+    hood.nodes.iter().map(|n| (n.node.id, n.hops)).collect()
+}
+
+fn expected_set(distance: &HashMap<i64, u8>) -> BTreeSet<(i64, u8)> {
+    distance.iter().map(|(&id, &d)| (id, d)).collect()
+}
+
+#[test]
+fn a_five_thousand_node_world_answers_neighbourhood_queries_within_budget() {
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+    let focus_ids: Vec<i64> = fixture.edges.iter().take(10).map(|e| e.0).collect();
+
+    for &focus in &focus_ids {
+        for hops in [1u8, 2] {
+            let start = Instant::now();
+            let hood = neighbourhood(&fixture.path, focus, hops).expect("neighbourhood should succeed");
+            let elapsed = start.elapsed();
+            eprintln!("{hops}-hop from {focus}: {} Nodes in {elapsed:?}", hood.nodes.len());
+
+            let expected = reference_reach(&fixture.edges, focus, hops);
+            assert_eq!(reached(&hood), expected_set(&expected), "{hops}-hop from {focus} returns the reference set");
+            assert!(
+                elapsed < budget(NEIGHBOURHOOD_BUDGET),
+                "{hops}-hop neighbourhood of {} Nodes took {elapsed:?}, budget {:?}",
+                hood.nodes.len(),
+                budget(NEIGHBOURHOOD_BUDGET)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hub_with_two_thousand_spokes_expands_within_budget() {
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+
+    let (hood, elapsed) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 1).expect("hub neighbourhood should succeed"));
+
+    assert_eq!(hood.nodes.len(), SPOKES + 1, "the hub and all its spokes");
+    assert_eq!(hood.edges.len(), SPOKES, "every spoke Edge is returned");
+    eprintln!("1-hop hub ({SPOKES} spokes): {elapsed:?}");
+    assert!(
+        elapsed < budget(NEIGHBOURHOOD_BUDGET),
+        "2,000-spoke hub took {elapsed:?}, budget {:?}",
+        budget(NEIGHBOURHOOD_BUDGET)
+    );
+
+    // Two hops from the hub reach the spokes' own neighbours, most of the World.
+    let (wide, elapsed) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 2).expect("2-hop hub neighbourhood should succeed"));
+    let expected = reference_reach(&fixture.edges, fixture.hub, 2);
+    assert_eq!(reached(&wide), expected_set(&expected), "2-hop from the hub returns the reference set");
+    eprintln!("2-hop hub ({} Nodes): {elapsed:?}", wide.nodes.len());
+    assert!(
+        elapsed < budget(NEIGHBOURHOOD_BUDGET),
+        "2-hop neighbourhood of the hub ({} Nodes) took {elapsed:?}, budget {:?}",
+        wide.nodes.len(),
+        budget(NEIGHBOURHOOD_BUDGET)
+    );
+}
+
+#[test]
+fn searching_five_thousand_titles_stays_within_budget_and_finds_a_typo() {
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+
+    let (hits, elapsed) = median_time(|| search_nodes(&fixture.path, "lantrn", None).expect("search should succeed"));
+
+    assert_eq!(hits.first().map(|h| h.id), Some(fixture.gilded), "the typo still ranks the right Node first");
+    assert!(hits.len() <= SEARCH_LIMIT);
+    eprintln!("search over {NODE_COUNT} Nodes: {elapsed:?}");
+    assert!(
+        elapsed < budget(SEARCH_BUDGET),
+        "search over {NODE_COUNT} Nodes took {elapsed:?}, budget {:?}",
+        budget(SEARCH_BUDGET)
+    );
+}

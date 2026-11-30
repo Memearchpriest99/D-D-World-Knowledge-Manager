@@ -596,6 +596,26 @@ pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node,
     Ok(node)
 }
 
+/// Loads many Nodes, Labels included, with one query per chunk of ids plus one Label query.
+/// The result is in no particular order; callers match Nodes by id.
+pub(crate) fn load_nodes(conn: &Connection, path: &Path, ids: &[i64]) -> Result<Vec<Node>, EngineError> {
+    const CHUNK: usize = 500;
+    let mut nodes = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!("SELECT id, title, hook, traits, secrets FROM nodes WHERE id IN ({marks})");
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), node_from_row)
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            nodes.push(row.map_err(|e| classify(path, e))?);
+        }
+    }
+    attach_labels(conn, path, &mut nodes)?;
+    Ok(nodes)
+}
+
 fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
     let traits_json: String = row.get(3)?;
     let traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();

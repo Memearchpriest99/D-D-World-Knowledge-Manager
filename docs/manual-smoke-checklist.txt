@@ -1,0 +1,30 @@
+Manual smoke checklist (Phase 1, ticket 11)
+=============================================
+
+Automated coverage is the World Engine suite (cargo test --workspace), which includes
+tests/scale.rs (5,000-Node budgets) and tests/journey.rs (the same commands the UI calls).
+This checklist covers what no automated check reaches: the Tauri window, Cytoscape canvas,
+hover-card, keyboard flow and the Windows file dialog.
+
+Setup
+  1. npm install
+  2. npm run tauri:dev  (wait for the window; leave it open while you work)
+
+Steps (tick each one; note anything odd)
+  [ ] Create a World from the start screen with a name. The World opens with the core Labels available.
+  [ ] Add three Nodes from the add control: "King Aldric", "Lord Mire", "The Far Isles". Each saves as a card.
+  [ ] Open "King Aldric" and add the Label "Person". Filter the Node list by "Person" and it appears.
+  [ ] Link "King Aldric" to "Lord Mire" with the predicate "funds". The Edge appears on the canvas with its direction.
+  [ ] On "Lord Mire", press Tab on a new line to create a child Node "Mire Keep". It is linked by the typed predicate.
+  [ ] In "The Far Isles" hook, type @ and pick "Lord Mire". A default "is mentioned" Edge appears; removing the mention removes it.
+  [ ] Click "King Aldric" on the canvas. It is centred with its 1-hop neighbours; the 2-hop toggle shows "Mire Keep" and "The Far Isles".
+  [ ] Click "Lord Mire". The view re-centres on it without a page reload.
+  [ ] Hover a neighbour: the hover-card shows title, Labels and hook. Open its full card from there.
+  [ ] Search "far isl" and choose the result. The canvas jumps to "The Far Isles".
+  [ ] Close the window, reopen the app and the World from the recent list. Nodes, Edges and mentions are all still there.
+  [ ] Quit the app. Check Task Manager: no "dm-world-app" or "node" process from this session remains.
+
+Scale feel (optional, on a large World)
+  [ ] With a World of several thousand Nodes, a click on a hub re-centres within about a second, and typing in search shows results without a visible lag.
+
+Record: date, commit, Windows version, and any step that failed with what you saw.

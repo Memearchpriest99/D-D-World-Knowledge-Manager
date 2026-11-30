@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::{classify, connect, edge_from_row, load_node, require_node, Edge, EngineError, Node};
+use crate::{classify, connect, edge_from_row, load_nodes, require_node, Edge, EngineError, Node};
 
 /// A Node in a neighbourhood and how many hops it is from the focus (0 for the focus itself).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,13 +41,17 @@ pub fn neighbourhood(path: &Path, focus_id: i64, hops: u8) -> Result<Neighbourho
 
     let mut ordered: Vec<(u8, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
     ordered.sort();
+    // One batched load for the whole neighbourhood, not one query per Node.
+    let ids: Vec<i64> = ordered.iter().map(|&(_, id)| id).collect();
+    let mut loaded: HashMap<i64, Node> = load_nodes(&conn, path, &ids)?
+        .into_iter()
+        .map(|node| (node.id, node))
+        .collect();
     let nodes = ordered
         .into_iter()
         .map(|(d, id)| {
-            Ok(NeighbourNode {
-                node: load_node(&conn, path, id)?,
-                hops: d,
-            })
+            let node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
+            Ok(NeighbourNode { node, hops: d })
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
     let edges = walked.into_iter().map(|i| graph.edges[i].clone()).collect();
