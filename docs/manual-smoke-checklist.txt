@@ -42,3 +42,18 @@ Canvas chrome and Predicate layout (Phase 1.5, ticket 18)
   [ ] Over-threshold view (more than 40 Edges in the hop range): the status notice reads "Predicates shown on hover because this view has N links". Predicates appear on hovering a Node and when zooming in past about 1.4x, and not otherwise.
 
 Record: date, commit, Windows version, and any step that failed with what you saw.
+
+Tier settings panel (Phase 1.5, ticket 21)
+  [ ] Open a World. In the sidebar, under the search box, press the "Tiers" button. A dialog titled "Tiers" opens and the focus moves into it.
+  [ ] The Tiers are listed top to bottom (World, Planet, Continent, Country/Kingdom, City, Town/Village, Dungeon/POI). Each Tier shows its name next to a swatch and its Labels as chips.
+  [ ] "Labels in no Tier" lists every Label that is not in a Tier, including any custom Label you created.
+  [ ] Create a custom Label "Guild" on a Node. It appears under "Labels in no Tier".
+  [ ] With the keyboard only (Tab to the "Tier for Guild" select, then arrow keys and Enter), choose "Town/Village". The status reads "Assigned Guild to Town/Village", and "Guild" moves under Town/Village.
+  [ ] Move "City" to another Tier: the status reads "Moved City to <Tier>" and the old Tier no longer lists it.
+  [ ] Choose "No Tier" for a Label: the status reads "Removed <Tier> ..." and the Label moves to "Labels in no Tier".
+  [ ] A Label is never listed under two Tiers at once.
+  [ ] Press Escape: the dialog closes and focus returns to the "Tiers" button. Reopen it and press Close: the same happens.
+  [ ] Tab order inside the dialog is logical; every select has a name ("Tier for <Label>") in a screen reader.
+  [ ] Turn on "Increase contrast" (Windows) and check that borders, focus rings and muted text are stronger.
+  [ ] Switch the system to dark mode and reopen the panel: text and swatches stay readable.
+  [ ] With the panel open, change a Label's Tier, then close it: the Node list and any tree view reflect the new Tier without a reload.
