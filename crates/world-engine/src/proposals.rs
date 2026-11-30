@@ -7,6 +7,7 @@
 //! - a new-Edge proposal is `new:<hash>:<source id>:<target id>`;
 //! - an end-Edge proposal is `end:<hash>:<edge id>`;
 //! - the conversion is `convert:<Session Log id>`.
+//!
 //! The hash is FNV-1a (64-bit, hex) of the bullet's text with each mention reduced to its Node id, so a
 //! rename does not change it but an edit does. Editing a bullet therefore makes its proposals new (old
 //! dismissals of them stop applying) and leaves the dismissals of other bullets in place.

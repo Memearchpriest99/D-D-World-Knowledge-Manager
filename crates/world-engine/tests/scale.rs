@@ -172,8 +172,8 @@ fn reference_reach(edges: &[(i64, i64)], focus: i64, hops: u32) -> HashMap<i64, 
             continue;
         }
         for &other in adjacency.get(&id).into_iter().flatten() {
-            if !distance.contains_key(&other) {
-                distance.insert(other, d + 1);
+            if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(other) {
+                slot.insert(d + 1);
                 queue.push_back(other);
             }
         }

@@ -385,8 +385,8 @@ impl Graph {
                 } else {
                     edge.source
                 };
-                if !distance.contains_key(&other) {
-                    distance.insert(other, d + 1);
+                if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(other) {
+                    slot.insert(d + 1);
                     queue.push_back(other);
                 }
             }
@@ -675,8 +675,8 @@ impl View {
         let mut reach: HashMap<i64, (u32, usize)> = HashMap::new();
         let mut frontier: Vec<i64> = Vec::new();
         for (rank, &root) in roots.iter().enumerate() {
-            if !reach.contains_key(&root) {
-                reach.insert(root, (0, rank));
+            if let std::collections::hash_map::Entry::Vacant(slot) = reach.entry(root) {
+                slot.insert((0, rank));
                 frontier.push(root);
             }
         }

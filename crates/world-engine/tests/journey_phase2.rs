@@ -207,9 +207,7 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
     states.push(snapshot(&path));
 
     // Containment Edges point child to container (ADR 0018).
-    create_edge(&path, northmarch, eldermarch, "is in", true)
-        .unwrap()
-        .id;
+    create_edge(&path, northmarch, eldermarch, "is in", true).unwrap();
     states.push(snapshot(&path));
     let khazan_in = create_edge(&path, khazan, northmarch, "is in", true)
         .unwrap()
@@ -407,10 +405,10 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
     );
 
     // Redo through every step, again comparing content.
-    for i in 1..states.len() {
+    for (i, expected) in states.iter().enumerate().skip(1) {
         redo(&path).unwrap_or_else(|e| panic!("redo to step {i}: {e}"));
         assert!(
-            snapshot(&path) == states[i],
+            snapshot(&path) == *expected,
             "content after redo to step {i} matches"
         );
     }

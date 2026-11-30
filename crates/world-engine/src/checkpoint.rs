@@ -63,13 +63,14 @@ static CLOCK: Mutex<Option<fn() -> u64>> = Mutex::new(None);
 static TAKING: Mutex<()> = Mutex::new(());
 /// Per World path: the (second-truncated UTC ms, revision) of its newest Checkpoint, or None when it
 /// has none. Seeded from the folder the first time a World is seen in this process.
-static NEWEST: OnceLock<Mutex<HashMap<PathBuf, Option<(u64, u64)>>>> = OnceLock::new();
+type NewestMap = HashMap<PathBuf, Option<(u64, u64)>>;
+static NEWEST: OnceLock<Mutex<NewestMap>> = OnceLock::new();
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn newest_map() -> MutexGuard<'static, HashMap<PathBuf, Option<(u64, u64)>>> {
+fn newest_map() -> MutexGuard<'static, NewestMap> {
     NEWEST
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()

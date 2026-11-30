@@ -107,7 +107,8 @@ fn a_bullet_mentioning_two_unlinked_nodes_proposes_an_edge_from_the_first_to_the
 
 #[test]
 fn a_pair_already_linked_in_either_direction_or_through_a_past_or_rumor_edge_is_not_proposed() {
-    let cases: [(&str, fn(&World)); 4] = [
+    type Setup = fn(&World);
+    let cases: [(&str, Setup); 4] = [
         ("current, forward", |w| {
             create_edge(&w.path, w.a, w.b, "located in", false).unwrap();
         }),

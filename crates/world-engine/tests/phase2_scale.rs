@@ -218,8 +218,8 @@ fn reference_reach(edges: &[Seeded], start: i64, f: EdgeFilter) -> HashMap<i64, 
     while let Some(id) = queue.pop_front() {
         let d = distance[&id];
         for &next in adjacency.get(&id).into_iter().flatten() {
-            if !distance.contains_key(&next) {
-                distance.insert(next, d + 1);
+            if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(next) {
+                slot.insert(d + 1);
                 queue.push_back(next);
             }
         }
@@ -238,8 +238,8 @@ fn reference_tree(edges: &[Seeded], root: i64, f: EdgeFilter) -> HashMap<i64, u3
     while let Some(id) = queue.pop_front() {
         let d = depth[&id];
         for &child in children.get(&id).into_iter().flatten() {
-            if !depth.contains_key(&child) {
-                depth.insert(child, d + 1);
+            if let std::collections::hash_map::Entry::Vacant(slot) = depth.entry(child) {
+                slot.insert(d + 1);
                 queue.push_back(child);
             }
         }
