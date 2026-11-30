@@ -16,7 +16,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use super::mentions::{self, MENTION_PREDICATE};
@@ -313,7 +313,7 @@ pub fn create_historical_event(
 }
 
 fn insert_edge(
-    tx: &Connection,
+    tx: &Transaction,
     path: &Path,
     source: i64,
     target: i64,

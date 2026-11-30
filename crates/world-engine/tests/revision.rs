@@ -596,13 +596,21 @@ fn public_path_functions() -> BTreeSet<String> {
     names
 }
 
+/// The public path functions missing from the registered names, and registered names with no such function.
+fn registration_gaps(
+    public: &BTreeSet<String>,
+    registered: &BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    (
+        public.difference(registered).cloned().collect(),
+        registered.difference(public).cloned().collect(),
+    )
+}
+
 #[test]
 fn every_public_engine_function_that_takes_a_path_is_registered_in_the_command_table() {
     let registered: BTreeSet<String> = commands().iter().map(|c| c.name.to_string()).collect();
-    let public = public_path_functions();
-
-    let unregistered: Vec<&String> = public.difference(&registered).collect();
-    let stale: Vec<&String> = registered.difference(&public).collect();
+    let (unregistered, stale) = registration_gaps(&public_path_functions(), &registered);
 
     assert!(
         unregistered.is_empty() && stale.is_empty(),
@@ -610,6 +618,20 @@ fn every_public_engine_function_that_takes_a_path_is_registered_in_the_command_t
          table entries with no such public function: {stale:?}. \
          Add each new command to commands() in tests/revision.rs as Writes, Reads or NoWorldData."
     );
+}
+
+#[test]
+fn the_command_table_check_fails_when_a_writing_command_is_missing() {
+    // The scan above must not pass by accident: with one command taken out of the table, it reports that command.
+    let public = public_path_functions();
+    let mut registered: BTreeSet<String> = commands().iter().map(|c| c.name.to_string()).collect();
+    assert_eq!(registration_gaps(&public, &registered), (vec![], vec![]));
+
+    registered.remove("dismiss_proposal");
+
+    let (unregistered, stale) = registration_gaps(&public, &registered);
+    assert_eq!(unregistered, vec!["dismiss_proposal".to_string()]);
+    assert!(stale.is_empty());
 }
 
 #[test]

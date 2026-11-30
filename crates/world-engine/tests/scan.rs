@@ -1,0 +1,366 @@
+//! Mechanical source rules, read as text: SQL writes stay on the shared write path, the Tauri layer holds
+//! no SQL, and every Tauri command is either in the undo harness table or on the Tauri-only list.
+//! Each rule has a self-test on planted text, so a scan that stops finding violations fails too.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// SQL keywords that change the schema or the rows of a World. `UPDATE ... SET` is matched separately.
+const WRITE_KEYWORDS: [&str; 11] = [
+    "INSERT INTO",
+    "INSERT OR ",
+    "DELETE FROM",
+    "CREATE TABLE",
+    "CREATE INDEX",
+    "CREATE TRIGGER",
+    "CREATE VIRTUAL TABLE",
+    "DROP TABLE",
+    "DROP INDEX",
+    "DROP TRIGGER",
+    "ALTER TABLE",
+];
+
+/// Writes allowed outside the shared write path and the migrations: (file, enclosing function, reason).
+const ALLOWED_WRITES: [(&str, &str, &str); 4] = [
+    (
+        "checkpoint.rs",
+        "ensure_world_id",
+        "writes the World identity row in meta, so Checkpoints are found after the file moves",
+    ),
+    (
+        "checkpoint.rs",
+        "restore_checkpoint",
+        "gives a restored copy the identity row of the World it replaces",
+    ),
+    (
+        "lib.rs",
+        "add_hop_button",
+        "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
+    ),
+    (
+        "lib.rs",
+        "remove_hop_button",
+        "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
+    ),
+];
+
+/// SQL keywords that mean SQL is present in a line of Tauri code.
+const SQL_KEYWORDS: [&str; 9] = [
+    "SELECT ",
+    "INSERT INTO",
+    "UPDATE ",
+    " SET ",
+    "DELETE FROM",
+    "CREATE TABLE",
+    "DROP TABLE",
+    "PRAGMA ",
+    "ALTER TABLE",
+];
+
+/// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
+/// World write. A new Tauri command must be added to the table or here, so the scans see it.
+const TAURI_ONLY: [(&str, &str); 3] = [
+    (
+        "close_flush_done",
+        "reports that the close flush finished; touches no World data",
+    ),
+    (
+        "node_edges",
+        "reads the Edges of a Node; the Tauri name of edges_of_node",
+    ),
+    (
+        "hook_length",
+        "measures hook text for the editor; touches no World data",
+    ),
+];
+
+/// Tauri-only commands that DO write World data through the write path. Empty today: a wrapper that
+/// writes without a table entry is listed here so the UI write check still covers it.
+const TAURI_ONLY_WRITES: [&str; 0] = [];
+
+fn engine_src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn tauri_main() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/src/main.rs")
+}
+
+/// Splits text into lines the way the byte offsets count them: on \n, with a trailing \r dropped.
+fn lines_of(text: &str) -> Vec<&str> {
+    text.split('\n').map(|l| l.trim_end_matches('\r')).collect()
+}
+
+/// The name a line defines, when it starts a function.
+fn defined_fn(line: &str) -> Option<String> {
+    let t = line.trim_start();
+    // Drop a visibility such as `pub`, `pub(crate)` or `pub(super)`.
+    let rest = match t.strip_prefix("pub") {
+        Some(after) if after.starts_with('(') => after.split_once(") ").map_or(t, |(_, r)| r),
+        Some(after) => after.strip_prefix(' ').unwrap_or(t),
+        None => t,
+    };
+    let rest = rest.strip_prefix("async ").unwrap_or(rest);
+    let rest = rest.strip_prefix("fn ")?;
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Byte ranges of every `write_world(...)` call: the closures passed to it are the shared write path.
+fn write_world_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("write_world(") {
+        let open = from + i + "write_world".len();
+        spans.push((open, call_end(text, open)));
+        from = open + 1;
+    }
+    spans
+}
+
+/// The byte just after the parenthesis that closes the one at `open`. Skips string literals, character
+/// literals and line comments, so parentheses inside them do not count.
+fn call_end(text: &str, open: usize) -> usize {
+    let b = text.as_bytes();
+    let mut depth = 0i32;
+    let mut i = open;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' if i + 2 < b.len() && b[i + 2] == b'\'' => i += 2,
+            b'\'' if i + 1 < b.len() && b[i + 1] == b'\\' => {
+                i += 2;
+                while i < b.len() && b[i] != b'\'' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    b.len()
+}
+
+fn is_migration(name: &str) -> bool {
+    matches!(name, "migrate" | "create_world")
+        || (name.starts_with("upgrade_") && name.contains("_to_"))
+}
+
+fn is_write_statement(line: &str) -> bool {
+    WRITE_KEYWORDS.iter().any(|k| line.contains(k))
+        || (line.contains("UPDATE ") && line.contains(" SET "))
+}
+
+/// Every SQL write in one engine source that is not on the write path, a migration or the allow-list.
+fn write_violations(file: &str, text: &str) -> Vec<String> {
+    let spans = write_world_spans(text);
+    let lines = lines_of(text);
+    let mut violations = Vec::new();
+    let mut offset = 0;
+    // (function name, whether its signature takes a Transaction)
+    let mut current: Option<(String, bool)> = None;
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(name) = defined_fn(line) {
+            let signature: String = lines[index..]
+                .iter()
+                .take_while(|l| !l.contains('{'))
+                .chain(lines[index..].iter().find(|l| l.contains('{')))
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
+            current = Some((name, signature.contains("Transaction")));
+        }
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//") && is_write_statement(trimmed) {
+            let (name, takes_tx) = current
+                .clone()
+                .unwrap_or_else(|| ("<top level>".into(), false));
+            let inside_write_path = spans.iter().any(|(s, e)| *s <= offset && offset < *e);
+            // undo.rs is the write path itself: its journal and its replay of recorded changes.
+            let allowed = inside_write_path
+                || file == "undo.rs"
+                || takes_tx
+                || is_migration(&name)
+                || ALLOWED_WRITES
+                    .iter()
+                    .any(|(f, n, _)| *f == file && *n == name);
+            if !allowed {
+                violations.push(format!(
+                    "{file}:{}: `{trimmed}` is in {name}(), outside the shared write path",
+                    index + 1
+                ));
+            }
+        }
+        offset +=
+            line.len() + 1 + usize::from(text.as_bytes().get(offset + line.len()) == Some(&b'\r'));
+    }
+    violations
+}
+
+/// SQL and rusqlite in the Tauri layer's source.
+fn tauri_violations(text: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (index, line) in lines_of(text).iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.contains("rusqlite") {
+            violations.push(format!("main.rs:{}: `{trimmed}` uses rusqlite", index + 1));
+        } else if SQL_KEYWORDS.iter().any(|k| trimmed.contains(k)) {
+            violations.push(format!("main.rs:{}: `{trimmed}` looks like SQL", index + 1));
+        }
+    }
+    violations
+}
+
+/// The names of the Tauri commands in main.rs (every function marked #[tauri::command]).
+fn tauri_command_names(text: &str) -> BTreeSet<String> {
+    let lines = lines_of(text);
+    let mut names = BTreeSet::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim() == "#[tauri::command]" {
+            if let Some(next) = lines[i + 1..].iter().find(|l| defined_fn(l).is_some()) {
+                names.insert(defined_fn(next).unwrap());
+            }
+        }
+    }
+    names
+}
+
+fn engine_source_files() -> Vec<(String, String)> {
+    let mut files: Vec<PathBuf> = fs::read_dir(engine_src())
+        .expect("engine source folder should be readable")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read_to_string(&p).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn sql_writes_stay_on_the_shared_write_path_migrations_or_the_allow_list() {
+    let violations: Vec<String> = engine_source_files()
+        .iter()
+        .flat_map(|(file, text)| write_violations(file, text))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "rule: SQL writes belong in the shared write path (undo.rs write_world), a migration, or ALLOWED_WRITES in tests/scan.rs with a reason. Violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn the_scan_for_sql_writes_flags_a_write_planted_outside_the_write_path() {
+    let planted = "fn sneaky(conn: &Connection) {\n    conn.execute(\"DELETE FROM nodes WHERE id = 1\", []).unwrap();\n}\n";
+    let found = write_violations("planted.rs", planted);
+    assert_eq!(
+        found.len(),
+        1,
+        "one planted write is one violation, got {found:?}"
+    );
+    assert!(
+        found[0].starts_with("planted.rs:2:"),
+        "the message names the file and line: {}",
+        found[0]
+    );
+    assert!(
+        found[0].contains("sneaky()"),
+        "and the function: {}",
+        found[0]
+    );
+}
+
+#[test]
+fn the_scan_for_sql_writes_accepts_writes_inside_the_write_path_and_helpers_that_take_its_transaction(
+) {
+    let fine = "fn create(path: &Path) {\n    write_world(path, None, |tx| {\n        tx.execute(\"INSERT INTO nodes (title) VALUES (?1)\", [])\n    });\n}\nfn helper(tx: &Transaction) {\n    tx.execute(\"UPDATE nodes SET title = 'x'\", []).unwrap();\n}\n";
+    assert!(
+        write_violations("planted.rs", fine).is_empty(),
+        "{:?}",
+        write_violations("planted.rs", fine)
+    );
+}
+
+#[test]
+fn the_tauri_layer_holds_no_sql_and_does_not_import_rusqlite() {
+    let text = fs::read_to_string(tauri_main()).expect("src-tauri/src/main.rs should be readable");
+    let violations = tauri_violations(&text);
+    assert!(
+        violations.is_empty(),
+        "rule: the Tauri layer converts types and errors only; SQL and rusqlite live in crates/world-engine. Violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn the_tauri_layer_scan_flags_sql_and_rusqlite_when_they_appear() {
+    assert_eq!(
+        tauri_violations("let n = conn.execute(\"INSERT INTO nodes VALUES (1)\", []);").len(),
+        1
+    );
+    assert_eq!(tauri_violations("use rusqlite::Connection;").len(), 1);
+    assert!(tauri_violations("// INSERT INTO nodes is discussed in a comment").is_empty());
+}
+
+#[test]
+fn every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list() {
+    let text = fs::read_to_string(tauri_main()).unwrap();
+    let registered: BTreeSet<String> = include_str!("revision.rs")
+        .split("name: \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next().map(str::to_string))
+        .collect();
+    let tauri_only: BTreeSet<&str> = TAURI_ONLY.iter().map(|(n, _)| *n).collect();
+    let unlisted: Vec<String> = tauri_command_names(&text)
+        .into_iter()
+        .filter(|n| !registered.contains(n) && !tauri_only.contains(n.as_str()))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "Tauri commands with no undo harness entry and no TAURI_ONLY entry: {unlisted:?}. Add each to commands() in tests/revision.rs, or to TAURI_ONLY here with a reason."
+    );
+    let commands_found = tauri_command_names(&text);
+    assert!(
+        commands_found.len() > 40,
+        "the command scan should find the Tauri commands"
+    );
+    for name in TAURI_ONLY_WRITES {
+        assert!(
+            commands_found.contains(name),
+            "{name} is listed as a Tauri-only write but is not a Tauri command"
+        );
+    }
+}
