@@ -1,278 +1,269 @@
-Manual smoke checklist: Phase 1.5 walkthrough (tickets 18 to 22)
-=================================================================
+Manual smoke checklist: the whole app (Phases 1, 1.5 and 2)
+==========================================================
 
-Run this in order, once, on a fresh build. About twenty minutes: sections A to E take about
-eighteen and the optional v6 upgrade (F) about two more. Tick each box; where a step fails, write down what you saw.
+One ordered walkthrough, run once on a fresh build, in about thirty minutes. Run the sections in
+order: later sections use the Nodes, Edges and Labels that earlier ones create. Tick each box; where
+a step fails, write down what you saw. Use a new World for this run, not a World you care about.
 
-Automated coverage is the World Engine suite (cargo test --workspace): tests/scale.rs and
-tests/tree_scale.rs (5,000 Nodes, 15,000 Edges, release and debug budgets), tests/journey.rs and
-tests/journey_views.rs (the same commands the UI calls, including the v6 to v7 upgrade).
-This checklist covers what no automated check reaches: the Tauri window, the Cytoscape canvas,
-hover-cards, keyboard flow, the outline, dialogs and the Windows file dialog.
+What the automated suite covers (cargo test --workspace, and the release scale tests): every
+engine command, the filters and their budgets at 5,000 Nodes and 15,000 Edges (tests/scale.rs,
+tree_scale.rs, edge_state_scale.rs, phase2_scale.rs, session_proposals_scale.rs), the undo and redo of
+every writing command (tests/revision.rs, undo.rs), Checkpoints (tests/checkpoints.rs), the journeys
+(tests/journey.rs, journey_views.rs, journey_phase2.rs) and the upgrades (schema_v7.rs, schema_v8.rs).
+This checklist covers what no automated check reaches: the Tauri window, the canvas, hover-cards,
+keyboard flow, dialogs, the Windows file dialog, dark mode, contrast and motion settings.
 
-Setup (1 minute)
+Setup (about 1 minute)
   1. In the project folder run: npm install
   2. Run: npm run tauri:dev   (wait for the window; leave it open while you work)
   3. Note the date, the commit (git rev-parse --short HEAD) and your Windows version.
 
-A. Basics from Phase 1 (2 minutes)
-  [ ] Create a World from the start screen with a name. It opens with the core Labels available.
-  [ ] Add three Nodes: "King Aldric", "Lord Mire", "The Far Isles". Each saves as a card.
-  [ ] Open "King Aldric" and add the Label "Person". Filter the Node list by "Person": it appears.
-  [ ] Link "King Aldric" to "Lord Mire" with the Predicate "funds". The Edge shows with its direction.
-  [ ] On "Lord Mire", press Tab on a new line to create the child Node "Mire Keep". It is linked
-      by the typed Predicate, and "Lord Mire" is its container.
-  [ ] In the hook of "The Far Isles", type @ and pick "Lord Mire". A default "is mentioned" Edge
-      appears; removing the mention removes the Edge.
-  [ ] Hover a neighbour on the canvas: the hover-card shows title, Labels and hook. Open its full
-      card from there.
-  [ ] Search "far isl" and choose the result. The canvas jumps to "The Far Isles".
+A. World basics (2 minutes)
+  [ ] On the start screen, create a World named "Eldermarch". It opens with the core Labels
+      available, including "Session Log".
+  [ ] Tab from the World title: Undo, Redo, Restore an earlier version and Close World are each
+      reachable by keyboard.
+  [ ] Search "far isl" in the search box (you have no Nodes yet, so expect no results), then leave the
+      search empty again.
 
-B. Graph mode: canvas, hop buttons and Predicates (5 minutes)
-  Canvas chrome (ticket 18)
+B. Nodes and Labels (3 minutes)
+  [ ] Add three Nodes: "King Aldric", "Lord Mire", "The Far Isles". Each saves as a card as you type;
+      there is no save button, and none is needed.
+  [ ] Open "King Aldric" and add the Label "Person". Filter the Node list by "Person": King Aldric is
+      listed, the other two are not.
+  [ ] Add "Lord Mire" the Label "Person" too.
+  [ ] Create a custom Label "Guild" on "The Far Isles". It is accepted and shows on its card.
+  [ ] Search "far isl" and choose the result: the canvas jumps to "The Far Isles".
+
+C. Edges, containment and mentions (3 minutes)
+  [ ] Open "King Aldric" and link it to "Lord Mire" with the Predicate "funds". The Edge shows with its
+      direction: "King Aldric —funds→ Lord Mire".
+  [ ] Add a second Edge "King Aldric" has spies in "Ashford": create the Node "Ashford" first.
+  [ ] Link "Lord Mire" to "Khazan" with the Predicate "trades with": create the Node "Khazan" first.
+  [ ] Link "King Aldric" to "The Far Isles" with the Predicate "allied with". (Do not link "Lord Mire"
+      and "The Far Isles": the Session Log step needs them unlinked.)
+  [ ] On "Lord Mire", press Tab on a new line to create the child "Mire Keep" with the Predicate
+      "is seat of". "Mire Keep" is linked by that Predicate and "Lord Mire" is its container.
+  [ ] In the hook of "The Far Isles", type @ and pick "Lord Mire". A default "is mentioned" Edge
+      appears. Remove the mention: the Edge goes.
+
+D. Graph mode and hops (4 minutes)
+  Canvas
   [ ] With no Node selected, the canvas says "Select a Node to explore its connections", and Fit,
       Zoom in, Zoom out and Reset layout are disabled.
-  [ ] Select "King Aldric". It is centred with its 1-hop neighbours. The view is fitted: nothing
-      important is off screen.
-  [ ] Click "Lord Mire" on the canvas. The view re-centres on it with no page reload.
-  [ ] Drag "Lord Mire" to a new place. Its Predicates move with its Edges.
-  [ ] Fit, Zoom in, Zoom out and Reset layout each work with the mouse, and with the keyboard only
+  [ ] Select "King Aldric": it is centred with its 1-hop neighbours and the view is fitted.
+  [ ] Click "Lord Mire" on the canvas: the view re-centres on it with no page reload.
+  [ ] Hover a neighbour: the hover-card shows title, Labels and hook. Open Full Card from it.
+  [ ] Drag "Lord Mire" to a new place: its Predicates move with its Edges.
+  [ ] Fit, Zoom in, Zoom out and Reset layout each work with the mouse and with the keyboard
       (Tab to the control, Enter or Space). The focus ring is visible on each.
-  [ ] Click Reset layout. The Nodes glide back to the computed layout in about a quarter of a second.
-      Click it again while it moves: the first glide stops and the second runs cleanly.
-  [ ] Turn on "Reduce motion" in Windows (Settings > Accessibility > Visual effects > Animation
-      effects off). Reset layout then jumps straight to the layout with no glide. Turn it back on
-      afterwards if you want.
-  [ ] The legend reads: arrow from source to target, label is the Predicate, dimmed is further away,
-      dashed is past, dotted is rumoured, click to re-centre. The old help paragraph is gone.
-  [ ] Open Full Card from the canvas: it opens. Hover-card and click-to-re-centre still work.
-
-  Predicates (ticket 18)
-  [ ] Select "King Aldric". Every Predicate on the 1-hop ring is fully readable: horizontal, not cut
-      off, not under a Node or another label, on a pill background.
+  [ ] Click Reset layout: the Nodes glide back in about a quarter of a second. Click it again while
+      it moves: the first glide stops and the second runs cleanly.
+  [ ] Turn off Windows animation effects (Settings > Accessibility > Visual effects). Reset layout
+      then jumps straight to the layout. Turn the setting back on afterwards.
+  [ ] The legend reads: arrow from source to target; the label is the Predicate; dimmed is further
+      away; dashed is past; dotted is rumored; click to re-centre.
+  Predicates
+  [ ] Select "King Aldric": every Predicate on the 1-hop ring is readable, horizontal, not cut off,
+      on a pill background.
   [ ] Add an Edge with a Predicate of about 40 characters. Its label wraps onto as many lines as it
-      needs, every word is shown, and there is no "..." ending. The Nodes on that ring are spaced
-      further apart.
-  [ ] Over-threshold view (more than 40 Edges in the hop range): the status notice reads "Predicates
-      shown on hover because this view has N links". Predicates appear on hovering a Node and when
-      zooming in past about 1.4x, and not otherwise.
+      needs, every word is shown, and there is no "..." ending.
+  [ ] In a view with more than 40 Edges in range, the status notice reads "Predicates shown on hover
+      because this view has N links", and Predicates appear on hovering a Node or zooming in past
+      about 1.4x.
+  Hop range
+  [ ] The range row reads 1 · 2 · 3 · All, then any custom chips, then +N. The selected item is bold
+      with a bar under it. Fit, Zoom in, Zoom out, Reset layout and Open Full Card sit on the row below.
+  [ ] Click 1, 2, 3 and All in turn. At 1 only the Node and its direct neighbours show; at All the whole
+      connected part of the World (up to the batch cap) shows.
+  [ ] Tab into the range row: only the selected item takes focus. Right and Down move and select
+      (wrapping at the end), Left and Up move back, Home and End go to the first and last.
+  [ ] Click +N: an "Hops (1 to 20)" field opens with focus in it. Type 0, 21, "abc", a decimal, an empty
+      box, 1, 2 or 3: each shows a red message and no chip is added. Escape closes it.
+  [ ] Type 4 and press Enter: a "4" chip appears, is selected, and the canvas shows 4 hops. Type 4
+      again: it is refused as already a button.
+  [ ] Close the World and reopen it from the recent list: the "4" chip is still there. Remove it with
+      its remove control: the chip goes, and if 4 was selected the range falls back to 1.
+  [ ] Show more: only in a World with more than 500 Nodes in range (skip otherwise). Choose All:
+      "Showing 500 of N, Show more" appears; Show more adds the next batch with no duplicate Nodes or
+      Edges, and the line goes once everything is loaded. Press All, then click 1 while it is still
+      loading: the canvas shows 1 hop and no "Showing" line from the old range.
+  [ ] Add an Edge to "The Far Isles" in the Edges list: the canvas shows it without reopening the Node.
+      Delete it: it leaves the canvas at once.
 
-  Hop buttons and show more (ticket 19)
-  [ ] The range row reads 1 · 2 · 3 · All, then any saved custom chips, then +N. The selected range
-      is bold with a bar under it. Fit, Zoom in, Zoom out, Reset layout and Open Full Card sit on the
-      row below, apart from it.
-  [ ] Click 1, 2, 3 and All in turn: the canvas changes range each time and the selected item moves.
-      At 1 only the Node and its direct neighbours show; at All the whole connected part of the World
-      (up to the batch cap) shows.
-  [ ] Tab into the range row: only the selected item takes focus. Right/Down and Left/Up move and
-      select (wrapping at the ends); Home and End go to the first and last. A focus ring shows on each.
-  [ ] Click +N: an "Hops (1 to 20)" field opens with focus in it. Type 0, 21, "abc", a decimal, an
-      empty box, 1, 2 or 3: each shows a red message and no chip is added. Escape or Cancel closes it.
-  [ ] Type 4 and press Enter: a "4" chip appears, is selected, and the canvas shows 4 hops.
-  [ ] Type 4 again: it is refused as already a button.
-  [ ] Close the World and reopen it from the recent list: the "4" chip is still there.
-  [ ] Remove the "4" chip with its "Remove the 4-hop button" control: the chip goes. If 4 was
-      selected, the range falls back to 1.
-  [ ] Show more: on a World with more than 500 Nodes in range, choose All. "Showing 500 of N, Show
-      more" appears. Show more adds the next batch with no duplicate Nodes or Edges, and the line goes
-      once everything is loaded. (If your World is smaller than 500 Nodes, this step is skipped: the
-      line never appears.)
-  [ ] Press All, then click 1 while Show more is still loading: the canvas shows only 1 hop and no
-      "Showing" line from the old range appears.
-
-C. Edge changes refresh the canvas (3 minutes)
-  [ ] With "King Aldric" selected, add an Edge to "The Far Isles" in the Edges list (or an @mention
-      in a hook). The canvas shows it without reopening the Node.
-  [ ] Delete that Edge in the Edges list. It leaves the canvas at once.
-  [ ] With All and several batches loaded, rename a Node or add an Edge: the canvas reloads from
-      the first batch (no stale Nodes from the old batches).
-
-D. Tiers dialog (ticket 21, 3 minutes)
-  [ ] In the sidebar, under the search box, press the "Tiers" button. A dialog titled "Tiers" opens
-      and focus moves into it.
-  [ ] The Tiers are listed top to bottom: World, Planet, Continent, Country/Kingdom, City,
-      Town/Village, Dungeon/POI. Each Tier shows its name next to a swatch and its Labels as chips.
-  [ ] "Labels in no Tier" lists every Label not in a Tier, including custom Labels.
-  [ ] Create a custom Label "Guild" on a Node. It appears under "Labels in no Tier".
-  [ ] With the keyboard only (Tab to the "Tier for Guild" select, then arrow keys and Enter), choose
-      "Town/Village". The status reads "Assigned Guild to Town/Village" and "Guild" moves under it.
-  [ ] Move "City" to another Tier: the status reads "Moved City to <Tier>" and the old Tier no longer
-      lists it.
-  [ ] Choose "No Tier" for a Label: the status reads "Removed <Tier> ..." and the Label moves to
-      "Labels in no Tier".
-  [ ] A Label is never listed under two Tiers at once.
-  [ ] Press Escape: the dialog closes and focus returns to the "Tiers" button. Reopen it and press
-      Close: the same happens.
-  [ ] Every select has a name ("Tier for <Label>") for a screen reader.
-  [ ] Turn on "Increase contrast" (Windows): borders, focus rings and muted text are stronger.
-      Turn it off again afterwards.
-  [ ] Switch the system to dark mode and reopen the panel: text and swatches stay readable.
-  [ ] With the panel open, change a Label's Tier, then close it: the Node list and any tree view
-      reflect the new Tier without a reload.
-
-E. Tree mode (ticket 20, 5 minutes)
-  Set up first (a hierarchy in a World with Tier Labels; add the Nodes and containment links from the
-  Nodes list or with Tab and the Edges list):
+E. Tree mode, hierarchy and Tiers (4 minutes)
+  Set up the hierarchy first, in this World, with the containment links from the Edges list
+  (child, then container):
     "Eldermarch" (Planet Label) contains "Northmarch" and "Southreach" (Continent Labels).
     "Northmarch" contains "Khazan" (Kingdom Label). "Khazan" contains "Ashford" and "Port Vell" (City Labels).
     "Port Vell" is also contained by "Southreach": a Node in two containers.
     "Ashford" is also contained directly by "Eldermarch": a redundant shortcut.
-    "Lord Mire" (Person Label) is contained by "Ashford".
-    "Sable Isle" (Planet Label) is contained by "Ashford": a Tier mismatch (a higher Tier inside a City).
-    "The Lost Letter" is in no containment at all (the unplaced Node).
-
-  [ ] The Graph / Tree toggle sits left of 1 · 2 · 3 · All. Arrow keys move between Graph and Tree.
-  [ ] Switching modes keeps the selected Node and the range button; the selected Node stays selected.
-  [ ] In tree mode the bands run from the highest Tier at the top. Each band has its Tier name tagged
-      at its left edge, and the tag stays on the left edge while you pan and zoom.
-  [ ] A root with no Tier sits in the "No Tier" band at the very top. (Add a Node with no Tier Label and
-      no container, or none of the above, to see it; the set-up above has none.)
+    "Lord Mire" (Person) is contained by "Ashford".
+    "Sable Isle" (Planet Label) is contained by "Ashford": a Tier mismatch.
+    "Wandering Shrine" (no Tier Label, no container) contains "Sable Isle": a root with no Tier.
+    "The Lost Letter" is in no containment at all: the unplaced Node.
+  Tree
+  [ ] The Graph / Tree toggle sits left of the hop range. Arrow keys move between the two; switching
+      keeps the selected Node and the range.
+  [ ] In tree mode the bands run from the highest Tier at the top. Each band has its Tier name at its
+      left edge, and it stays there while you pan and zoom.
+  [ ] "Wandering Shrine" sits in the "No Tier" band at the very top.
   [ ] Every containment link is visible and solid, including the second container of "Port Vell" and
       the redundant shortcut. No link is dashed or hidden behind a Node or a Predicate label.
-  [ ] The whole tree is fitted on first display, and again after changing mode, range or the World.
-  [ ] Fit, Zoom in, Zoom out and Reset layout work in tree mode. Reset animates briefly (none with
-      reduced motion).
-  [ ] 1, 2, 3, All and custom buttons mean tree levels: with a Node selected, that Node and N levels of
-      what it contains; with nothing selected, the top N levels of the whole forest.
-  [ ] Show more appears for a large tree and adds Nodes without duplicates. The line goes when all
-      are loaded.
-  [ ] Show other links (off by default) adds the non-containment links, drawn in the normal style.
-      Turn it off again: they go.
-  [ ] A Node with a Tier mismatch shows a diamond with "(!)", and the legend and the outline both
-      explain it ("Warning: contained by a lower Tier").
-  [ ] A Node with hidden children shows "(+N more)".
-  [ ] "Ashford" shows once even though it is in two places; "Port Vell" sits under its earlier container.
-  [ ] The "N unplaced Nodes" button (with "The Lost Letter" in it: "1 unplaced Node") opens the list.
-      Choosing a Node selects it and the canvas moves to it.
+  [ ] The whole tree is fitted on first display, and again after changing mode, range or World.
+  [ ] Fit, Zoom in, Zoom out and Reset layout work in tree mode. Reset animates briefly (not with reduced
+      motion).
+  [ ] 1, 2, 3 and All mean tree levels: with a Node selected, that Node and N levels of what it
+      contains; with nothing selected, the top N levels of the whole forest.
+  [ ] Show other links (off by default) adds the non-containment links in the normal style. Turn it
+      off again: they go.
+  [ ] "Sable Isle" shows a diamond with "(!)", and the legend and the outline both explain it
+      ("Warning: contained by a lower Tier").
+  [ ] A Node with hidden children shows "(+N more)". "Ashford" shows once although it is in two places.
+  [ ] The "N unplaced Nodes" button (here: "1 unplaced Node") opens the list. Choose "The Lost Letter":
+      it is selected and the canvas moves to it.
   [ ] The outline lists the same tree: Up and Down move, Right expands or moves into children, Left
-      collapses or moves to the parent, Home and End jump, Enter selects. Selecting in the outline or
-      on the canvas selects everywhere.
-  [ ] Band colours are readable in light and dark schemes and with increased contrast.
-  [ ] Edit a Node's Tier in the Tiers dialog while tree mode is open: the bands update without a reload.
+      collapses or moves to the parent, Home and End jump, Enter selects. Selecting in the outline or on
+      the canvas selects everywhere.
+  Tiers
+  [ ] Under the search box, press "Tiers": a dialog titled "Tiers" opens and focus moves into it.
+  [ ] The Tiers are listed top to bottom: World, Planet, Continent, Country/Kingdom, City, Town/Village,
+      Dungeon/POI. Each shows its name next to a swatch and its Labels as chips.
+  [ ] "Labels in no Tier" lists every Label not in a Tier, including "Guild".
+  [ ] With the keyboard only (Tab to the "Tier for Guild" select, then arrows and Enter), choose
+      "Town/Village". The status reads "Assigned Guild to Town/Village" and "Guild" moves under it.
+  [ ] Move "City" to another Tier: the status reads "Moved City to <Tier>". Choose "No Tier" for a
+      Label: the status reads "Removed <Tier> ..." and the Label moves to "Labels in no Tier".
+  [ ] A Label is never listed under two Tiers at once.
+  [ ] Keep the Tiers dialog open, change a Label's Tier, then close it: the tree bands update without a
+      reload. Escape closes the dialog and focus returns to the "Tiers" button.
+  [ ] Every Tier select has a name ("Tier for <Label>") for a screen reader.
 
-F. Upgrade notes and .pre-v7.bak on a v6 World (optional, 2 minutes, needs a schema 6 World file)
-  Use a copy of a World saved by the Phase 1 build (schema 6). Keep the original copy somewhere else
-  so you can compare it. Put the copy in its own folder.
-  [ ] Open the v6 World from the start screen (Open or the recent list). It opens without an error.
-  [ ] The status line under the World name shows "Saved a copy of the World before upgrading it to
-      schema 7 at <folder>\<name>.world.pre-v7.bak." and any loop report beside it.
-  [ ] In the folder, a file named <name>.world.pre-v7.bak exists. Its size and bytes match the
-      original v6 copy you kept (compare with fc /b on the two files in a Command Prompt; it prints
-      "FC: no differences encountered").
-  [ ] If the World had a Label "world" typed by hand, it is now the built-in "World" Label: it is
-      listed in the Tiers dialog under World, and the Nodes that had it still have it.
-  [ ] If the World had a containment loop, the status line reads "Edge N: "<Child>" <Predicate>
-      "<Container>" closed a containment loop, so it is now a plain link." The Edge is now a plain
-      link in the Edges list. Nothing else changed.
-  [ ] Close the World and reopen it: the upgrade line is gone and no second .pre-v7-2.bak appears.
+F. Filters, ghosted styles, flipping and the Edge action bar (4 minutes)
+  Filters (both toggles sit above the canvas; defaults: Show past off, Show rumors on)
+  [ ] In the Edges section of "King Aldric", set "allied with" to Past. With Show past off (the default),
+      the Edge is hidden; "has spies in" is a rumor, so it is dotted with "?" in its label; the canon "funds"
+      Edge is solid with no marker.
+  [ ] Tick Show past: "allied with" appears dashed, with "(past)" in its label. An Edge that is both past
+      and rumored shows both "(past)" and "?" and is dotted.
+  [ ] Untick Show rumors: rumored Edges disappear and the hop counts drop with them. Tick it again:
+      they return.
+  [ ] The legend lists "Dashed, (past): past" and "Dotted, ?: rumored" in graph mode and in tree mode.
+  [ ] In Tree mode the two toggles keep their state; past and rumored links are drawn and routed, not
+      hidden behind Nodes; the Unplaced count follows the filter.
+  [ ] Change a toggle, then select a Node: the canvas reloads at the first page of results. Close the
+      World and reopen it: the toggles are back at their defaults.
+  Flipping and the Edge action bar
+  [ ] Change "has spies in" (King Aldric to Ashford) to Rumor and "allied with" back to Current in the
+      Edges section: the row's words change and the canvas updates when each change lands.
+  [ ] Select an Edge on the canvas (graph mode): the action bar appears under the toolbar with its
+      Predicate, "Source —Predicate→ Target", and its Time State and Certainty in words. Close Edge, or
+      tap an empty part of the canvas: the bar goes. Tapping a Node still re-centres on it.
+  [ ] Repeat the Edge tap in tree mode: the bar appears, and tapping a Node still selects it.
+  [ ] In the action bar, change Time State to Past with the keyboard only (Tab to the select, then arrow
+      keys): the words read "Past · ...", every view refreshes, and with Show past off the Edge leaves
+      the canvas. (Undo is in section H.)
+  [ ] With Show past and Show rumors both off, open the Edges section of a Node that has past or rumored
+      Edges: every Edge of the Node is still listed, each with words such as "Past · Rumor".
+  [ ] Turn on increased contrast (Windows: Settings > Accessibility > Contrast themes) and dark mode:
+      dashed, dotted and labelled Edges stay readable, and the action bar text and selects have a
+      visible focus ring.
+  [ ] With Windows "Show animations in Windows" turned off, the canvas and action bar change without
+      animation.
 
-Undo and redo (ticket 27)
-  Needs a World with some Nodes, Edges and a Label. Ctrl+Z and Ctrl+Y act outside text fields only.
+G. Session Log proposals (4 minutes)
+  Set up: "King Aldric" funds "Lord Mire" and "Lord Mire" trades with "Khazan" are current canon Edges;
+  "Lord Mire" and "The Far Isles" have no Edge between them. Create the Node "Session 12" and tick the
+  Label "Session Log" in its Labels list.
+  [ ] A Node without the Label shows no Proposals section on its card.
+  [ ] In the Session Log's first Trait, write "@Lord Mire rode to @The Far Isles" (pick each Node from the
+      @ list). Within about a second the Proposals count goes up. The group heading reads "Lord Mire rode
+      to The Far Isles" with a row "Lord Mire → The Far Isles", not the raw @[...] tokens.
+  [ ] Click Swap Direction: the row reads "The Far Isles → Lord Mire". Click it again to restore.
+  [ ] Accept is disabled while the Predicate is blank. Pick a suggested Predicate chip: the field fills
+      but nothing is accepted yet. Type "located in" (after swapping the direction) and press Accept. The
+      row disappears, the status reads "Edge created: The Far Isles located in Lord Mire", and the Edge is
+      in the Edges list as "The Far Isles —located in→ Lord Mire", current and canon.
+  [ ] Press Undo: the Edge is gone and the row returns with the same Predicate.
+  [ ] Second Trait: "@Lord Mire was ruined". The group for "Lord Mire" lists its two current Edges to end.
+      Click Mark All Past on the group: the status reads "Marked 2 Edges past" and both leave the list. One
+      Undo brings both back.
+  [ ] Click Mark Past on one of the two rows: the status reads "Marked 1 Edge past" and that row disappears.
+      Undo brings it back.
+  [ ] Click Dismiss on one new-Edge row: it disappears. Select another Node, then reopen the Session Log:
+      the dismissed row is still gone. Undo brings it back.
+  [ ] Edit a bullet: delete its mention. Its proposals disappear without a reload. Restore the mention and
+      they return.
+  [ ] Click Convert with the Title field changed to "The Siege of Mire": the status reads "Historical Event
+      created: The Siege of Mire" and an "Open it" button appears. Press it: the new Historical Event is
+      selected and its card opens. Back on the Session Log the Convert row is gone.
+  [ ] Undo the conversion: the Historical Event disappears and the Convert row returns with its title.
+  [ ] Keyboard only: Tab through the Proposals section. Each control is named for a screen reader (for
+      example "Accept new Edge 'A → B'"). Enter and Space activate buttons.
+  [ ] With Windows reduced motion on, the section opens and closes without animation.
+
+H. Undo and redo (2 minutes)
   [ ] The Undo and Redo buttons sit under the World title. With nothing to undo or redo, both are
-      disabled. Make an edit: the button reads "Undo: <what you did>" (for example "Undo: Create Node
-      Fenwick") and is enabled. The Tab moves focus to it and Enter or Space activates it.
-  [ ] Click Undo: the edit goes away on every view at once (Nodes list, card, canvas, Edges, Stubs,
-      tree mode). Redo reads "Redo: <same wording>" and brings it back.
-  [ ] Click into the Title field and press Ctrl+Z: the text inside the field is undone as usual, and
-      the graph is not undone.
+      disabled. Make an edit: Undo reads "Undo: <what you did>" (for example "Undo: Create Node Fenwick")
+      and is enabled. Tab to it and press Enter or Space.
+  [ ] Click Undo: the edit goes away on every view at once (Nodes list, card, canvas, Edges, Stubs, tree
+      mode). Redo reads "Redo: <the same wording>" and brings it back.
+  [ ] Click into the Title field and press Ctrl+Z: the text inside the field is undone, and the graph is
+      not.
   [ ] Click the empty canvas (no field focused) and press Ctrl+Z: the last graph change is undone.
       Ctrl+Y and Ctrl+Shift+Z redo it.
-  [ ] Type a sentence into the Hook of a card, pause for two seconds, then press Ctrl+Z outside the
-      field: the whole sentence goes in one step, not one letter at a time.
-  [ ] Create a Node, select it, then press Ctrl+Z: the Node disappears, nothing is left selected,
-      and the app shows no error. Ctrl+Y brings it back.
+  [ ] Type a sentence into a card's Hook, pause for two seconds, then press Ctrl+Z outside the field: the
+      whole sentence goes in one step, not one letter at a time.
+  [ ] Create a Node, select it, then press Ctrl+Z: the Node disappears, nothing is left selected, and no
+      error shows. Ctrl+Y brings it back.
   [ ] Delete a Node with Edges, then Ctrl+Z: the Node returns with its Edges and Labels.
-  [ ] Close World, then reopen the same World: Undo is disabled (the history is cleared on close).
-  [ ] Close the window. Reopen the app and the World from the recent list: Nodes, Edges, Tiers and
-      hop buttons are all still there.
-  [ ] Quit the app. Check Task Manager: no "dm-world-app" or "node" process from this session remains.
+  [ ] Close World, then reopen the same World: Undo is disabled (closing clears the history).
 
-Filter, ghosted styles and Edge actions (ticket 28, about 6 minutes)
-
-  [ ] Open a World with a current canon Edge, a past Edge and a rumored Edge between Nodes you can
-      see. Default: Show past is off, Show rumors is on. The past Edge is hidden; the rumor is
-      dotted with "?" in its label; the canon Edge is solid with no marker.
-  [ ] Tick Show past: the past Edge appears dashed, with "(past)" in its label. An Edge that is
-      both past and rumored shows both "(past)" and "?", and is dotted.
-  [ ] Untick Show rumors: rumored Edges disappear and the hop counts drop with them (a Node reached
-      only through a hidden Edge is gone). Tick it again and they return.
-  [ ] The legend lists "Dashed, (past): past" and "Dotted, ?: rumored" in graph mode and in tree mode.
-  [ ] Switch to Tree mode: the two toggles keep their state; past and rumored links are drawn and
-      routed, not hidden behind Nodes, and the Unplaced count follows the filter.
-  [ ] Change either toggle, then select a Node: the canvas reloads at the first page of results
-      (Show more starts again from the top). Close the World and reopen it: the toggles are back at
-      their defaults.
-  [ ] Select an Edge on the canvas (graph mode): the action bar appears under the toolbar with its
-      Predicate, "Source —Predicate→ Target" and a Time State and Certainty in words. Tap an empty
-      part of the canvas or Close Edge: the bar goes. Tapping a Node still re-centres on it.
-  [ ] Repeat the Edge tap in tree mode: the action bar appears, and tapping a Node still selects it.
-  [ ] In the action bar, change Time State to Past with the keyboard only (Tab to the select, arrow
-      keys): the words read "Past · ..." and every view refreshes; with Show past off the Edge leaves
-      the canvas. Undo reverses it (the Undo button names the change).
-  [ ] Open the Edges section of a Node with past or rumored Edges while Show past and Show rumors
-      are both off: every Edge of the Node is still listed, each with words such as "Past · Rumor".
-  [ ] In the Edges list, change Certainty to Canon and Time State to Current: each row's words change
-      and the canvas updates when the change lands.
-  [ ] Turn on increased contrast (Windows: Settings > Accessibility > Contrast themes, or the OS
-      high-contrast preference) and in dark mode: dashed, dotted and labelled Edges stay readable,
-      and the action bar text and selects have a visible focus ring.
-  [ ] With Windows "Show animations in Windows" turned off, the canvas and action bar change without
-      animation (reduced motion is respected).
-
-Checkpoints and restore (ticket 30)
-  Checkpoints are kept in the app's data folder, not next to the World file. The 30-minute Checkpoint
-  during a long session cannot be waited out in the app, so this section covers open, close and restore only.
-  Make a few edits to a World first (a Node, a Hook sentence, an Edge).
-  [ ] Open a World you changed since it was last opened, then open "Restore an earlier version…" in the
-      World header. The list is newest first, and each entry reads like "Today 14:32, 12 changes" or
-      "Yesterday 21:05, 1 change". No ids, file names or revision numbers appear.
+I. Checkpoints, restore and closing with the X (3 minutes)
+  Checkpoints are kept in the app's data folder, not next to the World file. Every change saves as you
+  type; nothing asks you to save, and no Checkpoint prompt appears at any point.
+  [ ] Open "Restore an earlier version…" from the World header. The list is newest first and each entry
+      reads like "Today 14:32, 12 changes" or "Yesterday 21:05, 1 change". No ids, file names or revision
+      numbers appear.
   [ ] Press Escape: the dialog closes and focus returns to the World header.
   [ ] On a fresh World with no changes yet, the list reads "There are no earlier versions yet."
   [ ] Make an edit, click Close World, reopen the World and open the list: a new entry from today is at the top.
-  [ ] Make an edit, then close the window with the X button. Reopen the app and the World: a new entry from
-      today is in the list, and the window closed promptly (within about ten seconds).
+  [ ] Make an edit, then close the window with the X button. Reopen the app and the World: the new entry is
+      in the list, and the window closed promptly (within about ten seconds).
   [ ] Open a World, change nothing, and close it with the X button: the list does not gain an entry.
   [ ] With no World open (the start screen), the X button closes the window at once.
   [ ] Type a sentence into a card's Hook and, within a second, click Close World. Reopen the World: the
-      sentence is there (pending typing is saved before the close).
-  [ ] Open the list and pick an older entry: the question reads "Restore the version from <time>? Your current
-      work is saved as a version first, so you can come back." Choose Back: nothing changes.
-  [ ] Choose the entry again and press Restore: the World reloads, the status line reads "Restored the version
-      from <time>.", the selection and canvas are cleared, and Undo and Redo are both disabled.
-  [ ] After the restore the list has a new top entry (the state before the restore). Restore that entry: your
-      pre-restore work comes back.
-  [ ] Type into a card, then press Undo (the button) straight away: the typed text is saved and then undone as one
-      step, with no leftover edit appearing afterwards.
-  [ ] Nowhere in the app is there a "Save Now", "Snapshot", "Backup" or "Finish Session" control, and no prompt
-      about Checkpoints appears at any point.
+      sentence is there.
+  [ ] Pick an older entry: the question reads "Restore the version from <time>? Your current work is saved
+      as a version first, so you can come back." Choose Back: nothing changes.
+  [ ] Choose the entry again and press Restore: the World reloads, the status line reads "Restored the
+      version from <time>.", the selection and canvas are cleared, and Undo and Redo are both disabled.
+  [ ] The list now has a new top entry (the state before the restore). Restore that entry: your work from
+      before the restore comes back.
+  [ ] Type into a card, then press Undo (the button) straight away: the typed text is saved and then undone
+      as one step, with no leftover edit appearing afterwards.
+  [ ] Optional, if you have half an hour to spare: leave a World open for 31 minutes, then make one edit.
+      A new entry from today appears at the top of the list without any action from you.
+  [ ] Finish: close the window with the X. Open Task Manager: no "dm-world-app" or "node" process from this
+      session remains.
 
-Session Log proposals (ticket 29)
-  Make a Session Log first: a Node with the Label "Session Log" (tick it in the card's Labels list). Create
-  "King Aldric", "Lord Mire" and "The Far Isles" with an Edge "Lord Mire" rules "The Far Isles" already in place.
-  [ ] Open a Node without the Label: no Proposals section appears on its card.
-  [ ] In the Session Log's first Trait, write "@Lord Mire rode to @The Far Isles" (pick each from the @ list).
-      Within about a second the Proposals count goes up; open it and the group heading reads
-      "Lord Mire rode to The Far Isles" with a row "Lord Mire → The Far Isles", not the raw @[...] tokens.
-  [ ] Click Swap Direction: the row reads "The Far Isles → Lord Mire". Click Swap Direction again to restore it.
-  [ ] Accept is disabled while the Predicate is blank. Pick a suggested Predicate chip: the field fills, but
-      nothing is accepted yet. Type a different Predicate, "located in", after swapping the direction, then Accept.
-      The row disappears, the status reads "Edge created: The Far Isles located in Lord Mire", and the Edge is in
-      the Edges list as "The Far Isles —located in→ Lord Mire", current and canon.
-  [ ] Press Undo: the Edge is gone and the row returns with the same Predicate.
-  [ ] Mark a Node's Edge past with "Mark Past" in its group: the status reads "Marked 1 Edge past" and the row
-      disappears. Press Undo: the row returns.
-  [ ] Make two Edges of "Lord Mire" current, then press "Mark All Past" in its group: the status reads
-      "Marked 2 Edges past", both leave the list, and one Undo brings both back.
-  [ ] Click Dismiss on one new-Edge row: it disappears. Close the card (select another Node), reopen the Session
-      Log: the dismissed row is still gone. Undo brings it back.
-  [ ] Click Convert with the Title field changed to "The Siege of Mire": the status reads
-      "Historical Event created: The Siege of Mire" and an "Open it" button appears. Press it: the new Historical
-      Event is selected and its card opens. Back on the Session Log, the Convert row is gone.
-  [ ] Undo the conversion: the Historical Event disappears and the Convert row returns with its title.
-  [ ] Edit a bullet (delete the mention): the proposals for it disappear without a reload. Restore the mention
-      and the proposals return.
-  [ ] Keyboard only: Tab through the Proposals section; every control has a name when read by a screen reader
-      (Accept new Edge "A → B", Mark All Past: 2 Edges of "Lord Mire", and so on). Enter and Space activate buttons.
-  [ ] With Windows reduced motion on, the section opens and closes without animation.
+J. Upgrade of an older World (2 minutes; needs a World file from schema 6 or 7 supplied by the tester)
+  Copy the supplied file into its own folder and keep the original somewhere else for comparison.
+  Schema 6 copy:
+  [ ] Open the copy from the start screen (Open, or the recent list). It opens without an error.
+  [ ] The status line under the World name reads "Saved a copy of the World before upgrading it to schema 7
+      at <folder>\<name>.world.pre-v7.bak." (with any loop report beside it).
+  [ ] In the folder, <name>.world.pre-v7.bak exists. In a Command Prompt, "fc /b" on it and the original
+      prints "FC: no differences encountered".
+  [ ] A Label typed by hand as "world" is now the built-in "World" Label: it is listed under World in Tiers,
+      and the Nodes that had it still have it.
+  [ ] If the World had a containment loop, the status line reports that the Edge closed a containment loop
+      and is now a plain link. The Edge is a plain link in the Edges list; nothing else changed.
+  Schema 7 copy (or the schema 6 copy after the steps above):
+  [ ] Open it. It opens without an error, and no .pre-v7.bak is written (that copy is only for schema 6).
+  [ ] "Restore an earlier version" lists an entry from now, taken before the upgrade to schema 8.
+  [ ] Nodes, Edges, Labels and Tiers match the original: count the Nodes in the Nodes list and compare with
+      the original's Nodes.
+  [ ] Close and reopen the World: no second copy appears and the upgrade status line is gone.
 
-Record: date, commit, Windows version, and any step that failed with what you saw.
+Record: the date, the commit, the Windows version, and any step that failed with what you saw.
