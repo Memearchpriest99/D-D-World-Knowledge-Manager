@@ -15,8 +15,8 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node, resolve_bands, revision_on, Certainty,
-    Edge, EngineError, Node, NodeTier, TierRef, TimeState,
+    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node,
+    resolve_bands, revision_on, Certainty, Edge, EngineError, Node, NodeTier, TierRef, TimeState,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
@@ -73,7 +73,13 @@ pub fn neighbourhood_node_rows_loaded() -> u64 {
 
 /// The Nodes within `hops` of `focus_id`, following Edges in both directions: the first batch.
 pub fn neighbourhood(path: &Path, focus_id: i64, hops: u32) -> Result<Neighbourhood, EngineError> {
-    neighbourhood_page(path, focus_id, HopLimit::Hops(hops), 0, EdgeFilter::default())
+    neighbourhood_page(
+        path,
+        focus_id,
+        HopLimit::Hops(hops),
+        0,
+        EdgeFilter::default(),
+    )
 }
 
 /// The Nodes within `range` of `focus_id`, nearest first, from `offset`, at most NODE_CAP of them.
@@ -177,7 +183,10 @@ struct FileStamp {
 impl FileStamp {
     fn read(path: &Path) -> Result<Self, EngineError> {
         let meta = fs::metadata(path)?;
-        Ok(FileStamp { len: meta.len(), modified: meta.modified().ok() })
+        Ok(FileStamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
     }
 }
 
@@ -237,7 +246,11 @@ fn cached_graph(path: &Path, conn: &mut Connection) -> Result<Arc<Graph>, Engine
     cache.entries.retain(|(p, _)| p != path);
     cache.entries.push((
         path.to_path_buf(),
-        CachedGraph { revision: loaded_revision, stamp, graph: Arc::clone(&graph) },
+        CachedGraph {
+            revision: loaded_revision,
+            stamp,
+            graph: Arc::clone(&graph),
+        },
     ));
     while cache.entries.len() > MAX_CACHED_WORLDS {
         cache.entries.remove(0);
@@ -269,7 +282,10 @@ pub struct EdgeFilter {
 
 impl Default for EdgeFilter {
     fn default() -> Self {
-        EdgeFilter { include_past: false, include_rumors: true }
+        EdgeFilter {
+            include_past: false,
+            include_rumors: true,
+        }
     }
 }
 
@@ -321,11 +337,20 @@ impl Graph {
             .collect::<rusqlite::Result<Vec<Edge>>>()
             .map_err(|e| classify(path, e))?;
         let node_ids: Vec<i64> = {
-            let mut stmt = conn.prepare("SELECT id FROM nodes ORDER BY id").map_err(|e| classify(path, e))?;
-            let rows = stmt.query_map([], |row| row.get(0)).map_err(|e| classify(path, e))?;
-            rows.collect::<rusqlite::Result<Vec<i64>>>().map_err(|e| classify(path, e))?
+            let mut stmt = conn
+                .prepare("SELECT id FROM nodes ORDER BY id")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map([], |row| row.get(0))
+                .map_err(|e| classify(path, e))?;
+            rows.collect::<rusqlite::Result<Vec<i64>>>()
+                .map_err(|e| classify(path, e))?
         };
-        Ok(Graph { edges, node_ids, views: std::array::from_fn(|_| OnceLock::new()) })
+        Ok(Graph {
+            edges,
+            node_ids,
+            views: std::array::from_fn(|_| OnceLock::new()),
+        })
     }
 
     fn view(&self, filter: EdgeFilter) -> &View {
@@ -334,7 +359,11 @@ impl Graph {
 
     /// The first container of each contained Node under `filter`.
     fn first_containers(&self, filter: EdgeFilter) -> HashMap<i64, i64> {
-        self.view(filter).containers.iter().map(|(&id, cs)| (id, cs[0])).collect()
+        self.view(filter)
+            .containers
+            .iter()
+            .map(|(&id, cs)| (id, cs[0]))
+            .collect()
     }
 
     /// Breadth-first walk from `focus` over the Edges of `view`. Returns each reached Node's
@@ -351,9 +380,13 @@ impl Graph {
             for &i in view.incident.get(&id).into_iter().flatten() {
                 walked.insert(i);
                 let edge = &self.edges[i];
-                let other = if edge.source == id { edge.target } else { edge.source };
-                if !distance.contains_key(&other) {
-                    distance.insert(other, d + 1);
+                let other = if edge.source == id {
+                    edge.target
+                } else {
+                    edge.source
+                };
+                if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(other) {
+                    slot.insert(d + 1);
                     queue.push_back(other);
                 }
             }
@@ -383,7 +416,12 @@ impl View {
             .copied()
             .filter(|id| !children.contains_key(id) && !containers.contains_key(id))
             .collect();
-        View { incident, children, containers, unplaced }
+        View {
+            incident,
+            children,
+            containers,
+            unplaced,
+        }
     }
 }
 
@@ -447,7 +485,15 @@ pub fn tree_view(
     include_other_links: bool,
     filter: EdgeFilter,
 ) -> Result<TreeView, EngineError> {
-    tree_view_batch(path, focus_id, levels, offset, include_other_links, filter, NODE_CAP)
+    tree_view_batch(
+        path,
+        focus_id,
+        levels,
+        offset,
+        include_other_links,
+        filter,
+        NODE_CAP,
+    )
 }
 
 fn tree_view_batch(
@@ -482,9 +528,16 @@ fn tree_view_batch(
 
     // The global order: trees largest first (their owner rank), then depth, then id. Batches are
     // slices of this order, so paging is stable and every Node appears once.
-    let mut order: Vec<(usize, u32, i64)> = reach.iter().map(|(&id, &(depth, owner))| (owner, depth, id)).collect();
+    let mut order: Vec<(usize, u32, i64)> = reach
+        .iter()
+        .map(|(&id, &(depth, owner))| (owner, depth, id))
+        .collect();
     order.sort();
-    let position: HashMap<i64, usize> = order.iter().enumerate().map(|(i, &(_, _, id))| (id, i)).collect();
+    let position: HashMap<i64, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(i, &(_, _, id))| (id, i))
+        .collect();
     let end = offset.saturating_add(cap).min(total);
     let batch: Vec<(usize, u32, i64)> = order[offset.min(end)..end].to_vec();
     let batch_ids: Vec<i64> = batch.iter().map(|&(_, _, id)| id).collect();
@@ -493,7 +546,10 @@ fn tree_view_batch(
         HashMap::new()
     } else {
         NODE_ROWS_LOADED.with(|c| c.set(c.get() + batch_ids.len() as u64));
-        load_nodes(&conn, path, &batch_ids)?.into_iter().map(|n| (n.id, n)).collect()
+        load_nodes(&conn, path, &batch_ids)?
+            .into_iter()
+            .map(|n| (n.id, n))
+            .collect()
     };
     let bands = load_bands(&conn, path)?;
     let own = own_bands(&conn, path, &bands)?;
@@ -556,7 +612,11 @@ fn tree_view_batch(
 }
 
 /// The Nodes in no containment relationship under `filter`, by id, one page at a time (at most NODE_CAP).
-pub fn list_unplaced(path: &Path, offset: usize, filter: EdgeFilter) -> Result<NodePage, EngineError> {
+pub fn list_unplaced(
+    path: &Path,
+    offset: usize,
+    filter: EdgeFilter,
+) -> Result<NodePage, EngineError> {
     let mut conn = connect(path)?;
     let graph = cached_graph(path, &mut conn)?;
     let unplaced = &graph.view(filter).unplaced;
@@ -571,7 +631,13 @@ pub fn list_unplaced(path: &Path, offset: usize, filter: EdgeFilter) -> Result<N
     };
     nodes.sort_by_key(|n| n.id);
     let returned = nodes.len();
-    Ok(NodePage { total, offset, returned, truncated: offset + returned < total, nodes })
+    Ok(NodePage {
+        total,
+        offset,
+        returned,
+        truncated: offset + returned < total,
+        nodes,
+    })
 }
 
 impl View {
@@ -609,8 +675,8 @@ impl View {
         let mut reach: HashMap<i64, (u32, usize)> = HashMap::new();
         let mut frontier: Vec<i64> = Vec::new();
         for (rank, &root) in roots.iter().enumerate() {
-            if !reach.contains_key(&root) {
-                reach.insert(root, (0, rank));
+            if let std::collections::hash_map::Entry::Vacant(slot) = reach.entry(root) {
+                slot.insert((0, rank));
                 frontier.push(root);
             }
         }
@@ -642,7 +708,10 @@ impl View {
 
 /// The first container of every contained Node under `filter`, and every Node id: the inputs of
 /// tier resolution (ADR 0017), read from the same filtered containment set as the tree view.
-pub(crate) fn containment_for_tiers(path: &Path, filter: EdgeFilter) -> Result<(HashMap<i64, i64>, Vec<i64>), EngineError> {
+pub(crate) fn containment_for_tiers(
+    path: &Path,
+    filter: EdgeFilter,
+) -> Result<(HashMap<i64, i64>, Vec<i64>), EngineError> {
     let mut conn = connect(path)?;
     let graph = cached_graph(path, &mut conn)?;
     Ok((graph.first_containers(filter), graph.node_ids.clone()))

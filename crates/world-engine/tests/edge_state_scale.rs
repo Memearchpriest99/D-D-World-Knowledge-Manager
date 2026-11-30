@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
 use world_engine::{
-    create_world, graph_cache_loads, list_unplaced, neighbourhood_page, resolve_tiers, set_edge_time_state, tree_view,
-    EdgeFilter, HopLimit, TimeState, NODE_CAP,
+    create_world, graph_cache_loads, list_unplaced, neighbourhood_page, resolve_tiers,
+    set_edge_time_state, tree_view, EdgeFilter, HopLimit, TimeState, NODE_CAP,
 };
 
 const NODE_COUNT: usize = 5_000;
@@ -24,7 +24,9 @@ const SPOKES: usize = 2_000;
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Warm queries get the budgets of tests/scale.rs (release, then debug, in milliseconds).
@@ -33,14 +35,30 @@ const WARM_BUDGET: (u64, u64) = (100, 500);
 const FIRST_QUERY_BUDGET: (u64, u64) = (250, 1000);
 
 fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
+    Duration::from_millis(if cfg!(debug_assertions) {
+        debug_ms
+    } else {
+        release_ms
+    })
 }
 
 const COMBINATIONS: [EdgeFilter; 4] = [
-    EdgeFilter { include_past: false, include_rumors: false },
-    EdgeFilter { include_past: false, include_rumors: true },
-    EdgeFilter { include_past: true, include_rumors: false },
-    EdgeFilter { include_past: true, include_rumors: true },
+    EdgeFilter {
+        include_past: false,
+        include_rumors: false,
+    },
+    EdgeFilter {
+        include_past: false,
+        include_rumors: true,
+    },
+    EdgeFilter {
+        include_past: true,
+        include_rumors: false,
+    },
+    EdgeFilter {
+        include_past: true,
+        include_rumors: true,
+    },
 ];
 
 /// Deterministic xorshift, so every run sees the same World.
@@ -90,14 +108,21 @@ fn seed(dir: &Path) -> Fixture {
     let tx = conn.transaction().unwrap();
     let mut fillers: Vec<i64> = Vec::new();
     {
-        let mut insert_node = tx.prepare("INSERT INTO nodes (title, hook) VALUES (?1, ?2)").unwrap();
+        let mut insert_node = tx
+            .prepare("INSERT INTO nodes (title, hook) VALUES (?1, ?2)")
+            .unwrap();
         for i in 0..NODE_COUNT {
-            insert_node.execute(params![format!("Node {i}"), "A filler Node."]).unwrap();
+            insert_node
+                .execute(params![format!("Node {i}"), "A filler Node."])
+                .unwrap();
             fillers.push(tx.last_insert_rowid());
         }
     }
-    tx.execute("INSERT INTO nodes (title, hook) VALUES ('Hub Node', 'The hub of the mixed scale test.')", [])
-        .unwrap();
+    tx.execute(
+        "INSERT INTO nodes (title, hook) VALUES ('Hub Node', 'The hub of the mixed scale test.')",
+        [],
+    )
+    .unwrap();
     let hub = tx.last_insert_rowid();
 
     let mut specs: Vec<(i64, i64, bool)> = Vec::new();
@@ -132,15 +157,29 @@ fn seed(dir: &Path) -> Fixture {
                     containment
                 ])
                 .unwrap();
-            edges.push(Seeded { source, target, past, rumor, containment });
+            edges.push(Seeded {
+                source,
+                target,
+                past,
+                rumor,
+                containment,
+            });
         }
     }
     tx.commit().unwrap();
     let edge_ids: Vec<i64> = {
         let mut stmt = conn.prepare("SELECT id FROM edges ORDER BY id").unwrap();
-        stmt.query_map([], |row| row.get(0)).unwrap().map(|r| r.unwrap()).collect()
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
     };
-    Fixture { path, edges, edge_ids, hub }
+    Fixture {
+        path,
+        edges,
+        edge_ids,
+        hub,
+    }
 }
 
 /// Reference: breadth-first distances over the admitted Edges, in both directions.
@@ -155,8 +194,8 @@ fn reference_reach(edges: &[Seeded], start: i64, f: EdgeFilter) -> HashMap<i64, 
     while let Some(id) = queue.pop_front() {
         let d = distance[&id];
         for &next in adjacency.get(&id).into_iter().flatten() {
-            if !distance.contains_key(&next) {
-                distance.insert(next, d + 1);
+            if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(next) {
+                slot.insert(d + 1);
                 queue.push_back(next);
             }
         }
@@ -175,8 +214,8 @@ fn reference_tree(edges: &[Seeded], root: i64, f: EdgeFilter) -> HashMap<i64, u3
     while let Some(id) = queue.pop_front() {
         let d = depth[&id];
         for &child in children.get(&id).into_iter().flatten() {
-            if !depth.contains_key(&child) {
-                depth.insert(child, d + 1);
+            if let std::collections::hash_map::Entry::Vacant(slot) = depth.entry(child) {
+                slot.insert(d + 1);
                 queue.push_back(child);
             }
         }
@@ -209,11 +248,15 @@ fn median_time<T>(mut query: impl FnMut() -> T) -> (T, Duration) {
 }
 
 fn node_count(path: &Path) -> usize {
-    Connection::open(path).unwrap().query_row("SELECT COUNT(*) FROM nodes", [], |row| row.get::<_, i64>(0)).unwrap() as usize
+    Connection::open(path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM nodes", [], |row| row.get::<_, i64>(0))
+        .unwrap() as usize
 }
 
 #[test]
-fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_budgets_and_matches_a_reference() {
+fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_budgets_and_matches_a_reference(
+) {
     let _serial = serial();
     let dir = tempdir().unwrap();
     let mut fx = seed(dir.path());
@@ -225,52 +268,121 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
     for f in COMBINATIONS {
         // The first query for this combination builds its index.
         let start = Instant::now();
-        let first = neighbourhood_page(&path, fx.hub, HopLimit::All, 0, f).expect("first query should succeed");
+        let first = neighbourhood_page(&path, fx.hub, HopLimit::All, 0, f)
+            .expect("first query should succeed");
         let first_time = start.elapsed();
-        assert!(first_time <= budget(FIRST_QUERY_BUDGET), "{f:?}: first query took {first_time:?}");
+        assert!(
+            first_time <= budget(FIRST_QUERY_BUDGET),
+            "{f:?}: first query took {first_time:?}"
+        );
 
         let reach = reference_reach(&fx.edges, fx.hub, f);
-        assert_eq!(first.total, reach.len(), "{f:?}: the reach matches the reference");
+        assert_eq!(
+            first.total,
+            reach.len(),
+            "{f:?}: the reach matches the reference"
+        );
         assert_eq!(first.nodes.len(), NODE_CAP.min(reach.len()));
         for n in &first.nodes {
-            assert_eq!(reach.get(&n.node.id).copied(), Some(n.hops), "{f:?}: hop count of {}", n.node.title);
+            assert_eq!(
+                reach.get(&n.node.id).copied(),
+                Some(n.hops),
+                "{f:?}: hop count of {}",
+                n.node.title
+            );
         }
-        let (warm, warm_time) = median_time(|| neighbourhood_page(&path, fx.hub, HopLimit::All, 0, f).unwrap());
-        assert_eq!(warm, first, "{f:?}: a repeated query returns the same answer");
-        assert!(warm_time <= budget(WARM_BUDGET), "{f:?}: neighbourhood took {warm_time:?}");
+        let (warm, warm_time) =
+            median_time(|| neighbourhood_page(&path, fx.hub, HopLimit::All, 0, f).unwrap());
+        assert_eq!(
+            warm, first,
+            "{f:?}: a repeated query returns the same answer"
+        );
+        assert!(
+            warm_time <= budget(WARM_BUDGET),
+            "{f:?}: neighbourhood took {warm_time:?}"
+        );
 
         let tree_reference = reference_tree(&fx.edges, fx.hub, f);
-        let (tree, tree_time) = median_time(|| tree_view(&path, Some(fx.hub), HopLimit::All, 0, false, f).unwrap());
-        assert_eq!(tree.total, tree_reference.len(), "{f:?}: the tree reach matches the reference");
+        let (tree, tree_time) =
+            median_time(|| tree_view(&path, Some(fx.hub), HopLimit::All, 0, false, f).unwrap());
+        assert_eq!(
+            tree.total,
+            tree_reference.len(),
+            "{f:?}: the tree reach matches the reference"
+        );
         for n in &tree.nodes {
-            assert_eq!(tree_reference.get(&n.node.id).copied(), Some(n.depth), "{f:?}: depth of {}", n.node.title);
+            assert_eq!(
+                tree_reference.get(&n.node.id).copied(),
+                Some(n.depth),
+                "{f:?}: depth of {}",
+                n.node.title
+            );
         }
-        assert!(tree_time <= budget(WARM_BUDGET), "{f:?}: tree took {tree_time:?}");
+        assert!(
+            tree_time <= budget(WARM_BUDGET),
+            "{f:?}: tree took {tree_time:?}"
+        );
 
         let (unplaced, unplaced_time) = median_time(|| list_unplaced(&path, 0, f).unwrap());
-        assert_eq!(unplaced.total, reference_unplaced(&fx.edges, nodes, f), "{f:?}: unplaced count matches the reference");
-        assert!(unplaced_time <= budget(WARM_BUDGET), "{f:?}: unplaced took {unplaced_time:?}");
+        assert_eq!(
+            unplaced.total,
+            reference_unplaced(&fx.edges, nodes, f),
+            "{f:?}: unplaced count matches the reference"
+        );
+        assert!(
+            unplaced_time <= budget(WARM_BUDGET),
+            "{f:?}: unplaced took {unplaced_time:?}"
+        );
 
         let (tiers, tiers_time) = median_time(|| resolve_tiers(&path, f).unwrap());
         assert_eq!(tiers.len(), nodes, "{f:?}: every Node has a tier entry");
-        assert!(tiers_time <= budget(WARM_BUDGET), "{f:?}: tiers took {tiers_time:?}");
+        assert!(
+            tiers_time <= budget(WARM_BUDGET),
+            "{f:?}: tiers took {tiers_time:?}"
+        );
 
         eprintln!(
             "{f:?}: first {first_time:?}, neighbourhood {warm_time:?}, tree {tree_time:?}, unplaced {unplaced_time:?}, tiers {tiers_time:?}"
         );
     }
-    assert_eq!(graph_cache_loads(&path) - loads_before, 1, "one graph load serves all four combinations");
+    assert_eq!(
+        graph_cache_loads(&path) - loads_before,
+        1,
+        "one graph load serves all four combinations"
+    );
 
     // A flip invalidates the cache: the next query rebuilds once and reflects the change.
-    let index = fx.edges.iter().position(|e| e.containment && !e.past).expect("a current containment Edge");
+    let index = fx
+        .edges
+        .iter()
+        .position(|e| e.containment && !e.past)
+        .expect("a current containment Edge");
     let flipped = fx.edge_ids[index];
     set_edge_time_state(&path, flipped, TimeState::Past).unwrap();
     fx.edges[index].past = true;
     let loads = graph_cache_loads(&path);
     let start = Instant::now();
-    let tree = tree_view(&path, Some(fx.hub), HopLimit::All, 0, false, EdgeFilter::default()).unwrap();
+    let tree = tree_view(
+        &path,
+        Some(fx.hub),
+        HopLimit::All,
+        0,
+        false,
+        EdgeFilter::default(),
+    )
+    .unwrap();
     let rebuild_time = start.elapsed();
-    assert_eq!(graph_cache_loads(&path), loads + 1, "the flip forces exactly one rebuild");
-    assert!(rebuild_time <= budget(FIRST_QUERY_BUDGET), "rebuild after a flip took {rebuild_time:?}");
-    assert_eq!(tree.total, reference_tree(&fx.edges, fx.hub, EdgeFilter::default()).len());
+    assert_eq!(
+        graph_cache_loads(&path),
+        loads + 1,
+        "the flip forces exactly one rebuild"
+    );
+    assert!(
+        rebuild_time <= budget(FIRST_QUERY_BUDGET),
+        "rebuild after a flip took {rebuild_time:?}"
+    );
+    assert_eq!(
+        tree.total,
+        reference_tree(&fx.edges, fx.hub, EdgeFilter::default()).len()
+    );
 }

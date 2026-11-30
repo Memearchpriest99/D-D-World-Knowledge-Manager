@@ -33,7 +33,10 @@ fn upgrading_a_version_six_world_keeps_a_pre_v7_copy_of_the_original_file() {
     open_world(&path).expect("a version 6 World should upgrade on open");
 
     let backup = dir.path().join("campaign.world.pre-v7.bak");
-    assert_eq!(fs::read(&backup).expect("the backup copy should exist"), original);
+    assert_eq!(
+        fs::read(&backup).expect("the backup copy should exist"),
+        original
+    );
 }
 
 #[test]
@@ -55,10 +58,16 @@ fn a_custom_world_label_is_adopted_as_the_built_in_one_with_its_node_assignments
         )
         .unwrap();
         let custom_id: i64 = conn
-            .query_row("SELECT id FROM labels WHERE name = 'world'", [], |row| row.get(0))
+            .query_row("SELECT id FROM labels WHERE name = 'world'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         let node_id: i64 = conn
-            .query_row("SELECT id FROM nodes WHERE title = 'The Old Capital'", [], |row| row.get(0))
+            .query_row(
+                "SELECT id FROM nodes WHERE title = 'The Old Capital'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         (custom_id, node_id)
     };
@@ -66,14 +75,23 @@ fn a_custom_world_label_is_adopted_as_the_built_in_one_with_its_node_assignments
     open_world(&path).expect("a version 6 World should upgrade on open");
 
     let labels = list_labels(&path).unwrap();
-    let worlds: Vec<_> = labels.iter().filter(|l| l.name.eq_ignore_ascii_case("world")).collect();
+    let worlds: Vec<_> = labels
+        .iter()
+        .filter(|l| l.name.eq_ignore_ascii_case("world"))
+        .collect();
     assert_eq!(worlds.len(), 1, "no duplicate World Label is created");
     assert_eq!(worlds[0].id, custom_id, "the adopted Label keeps its id");
     assert!(worlds[0].builtin, "the adopted Label becomes built in");
     let node = get_node(&path, node_id).unwrap();
     let names: Vec<&str> = node.labels.iter().map(|l| l.name.as_str()).collect();
-    assert!(names.contains(&"World"), "the Node keeps its World assignment, got {names:?}");
-    assert!(names.contains(&"City"), "the Node keeps its other assignments, got {names:?}");
+    assert!(
+        names.contains(&"World"),
+        "the Node keeps its World assignment, got {names:?}"
+    );
+    assert!(
+        names.contains(&"City"),
+        "the Node keeps its other assignments, got {names:?}"
+    );
 }
 
 const DEFAULT_TIERS: [(&str, &[&str]); 7] = [
@@ -93,7 +111,10 @@ fn assert_default_tiers(path: &Path) {
     assert_eq!(names, expected, "the Tiers are in height order");
     for (position, (tier, (_, labels))) in tiers.iter().zip(DEFAULT_TIERS.iter()).enumerate() {
         assert_eq!(tier.position as usize, position);
-        assert_eq!(tier.colour_slot as usize, position, "each Tier has its own colour slot");
+        assert_eq!(
+            tier.colour_slot as usize, position,
+            "each Tier has its own colour slot"
+        );
         let mut got: Vec<&str> = tier.labels.iter().map(|l| l.name.as_str()).collect();
         got.sort();
         let mut want: Vec<&str> = labels.to_vec();
@@ -120,7 +141,11 @@ fn an_upgraded_world_gets_the_default_tiers_and_the_built_in_world_label() {
     open_world(&path).unwrap();
 
     assert_default_tiers(&path);
-    let world = list_labels(&path).unwrap().into_iter().find(|l| l.name == "World").expect("World label");
+    let world = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "World")
+        .expect("World label");
     assert!(world.builtin);
 }
 
@@ -148,16 +173,35 @@ fn a_containment_loop_in_an_older_world_becomes_a_plain_link_and_is_reported() {
 
     assert!(get_edge(&path, 1).unwrap().containment);
     assert!(get_edge(&path, 2).unwrap().containment);
-    assert!(!get_edge(&path, 3).unwrap().containment, "the later loop-closing Edge is demoted");
-    assert!(get_edge(&path, 4).unwrap().containment, "a shortcut is not a loop and stays");
+    assert!(
+        !get_edge(&path, 3).unwrap().containment,
+        "the later loop-closing Edge is demoted"
+    );
+    assert!(
+        get_edge(&path, 4).unwrap().containment,
+        "a shortcut is not a loop and stays"
+    );
     let loop_notes: Vec<&String> = info
         .upgrade_notes
         .iter()
         .filter(|n| n.contains("containment loop"))
         .collect();
-    assert_eq!(loop_notes.len(), 1, "one report line per demoted Edge, got {:?}", info.upgrade_notes);
-    assert!(loop_notes[0].contains("Edge 3"), "the report names the Edge by id: {}", loop_notes[0]);
-    assert!(loop_notes[0].contains("Cedar") && loop_notes[0].contains("Alder"), "and both Node titles: {}", loop_notes[0]);
+    assert_eq!(
+        loop_notes.len(),
+        1,
+        "one report line per demoted Edge, got {:?}",
+        info.upgrade_notes
+    );
+    assert!(
+        loop_notes[0].contains("Edge 3"),
+        "the report names the Edge by id: {}",
+        loop_notes[0]
+    );
+    assert!(
+        loop_notes[0].contains("Cedar") && loop_notes[0].contains("Alder"),
+        "and both Node titles: {}",
+        loop_notes[0]
+    );
 }
 
 #[test]
@@ -171,9 +215,16 @@ fn an_existing_pre_v7_backup_is_never_overwritten_and_the_copy_takes_the_next_fr
 
     open_world(&path).expect("a version 6 World should upgrade on open");
 
-    assert_eq!(fs::read(&first).unwrap(), b"an earlier backup", "the earlier backup is untouched");
+    assert_eq!(
+        fs::read(&first).unwrap(),
+        b"an earlier backup",
+        "the earlier backup is untouched"
+    );
     let second = dir.path().join("campaign.world.pre-v7-2.bak");
-    assert_eq!(fs::read(&second).expect("the copy takes the next free name"), original);
+    assert_eq!(
+        fs::read(&second).expect("the copy takes the next free name"),
+        original
+    );
 }
 
 #[test]
@@ -188,7 +239,10 @@ fn a_brand_new_world_and_an_already_current_world_make_no_backup() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.contains(".bak"))
         .collect();
-    assert!(backups.is_empty(), "no backup for a new or current World, got {backups:?}");
+    assert!(
+        backups.is_empty(),
+        "no backup for a new or current World, got {backups:?}"
+    );
 }
 
 /// Upgrades take a Checkpoint first, and refuse without a Checkpoint folder: point this test at a temp one.

@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
-use world_engine::{create_edge, create_node, create_world, graph_cache_loads, tree_view, HopLimit, NODE_CAP};
+use world_engine::{
+    create_edge, create_node, create_world, graph_cache_loads, tree_view, HopLimit, NODE_CAP,
+};
 
 const NODE_COUNT: usize = 5_000;
 const EDGE_COUNT: usize = 15_000;
@@ -19,7 +21,9 @@ const TREE_SIZE: usize = 50;
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Tree queries get the same budget as neighbourhood queries: 100 ms release, 500 ms debug.
@@ -28,7 +32,11 @@ const TREE_BUDGET: (u64, u64) = (100, 500);
 const TREE_REBUILD_BUDGET: (u64, u64) = (250, 1000);
 
 fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) { debug_ms } else { release_ms })
+    Duration::from_millis(if cfg!(debug_assertions) {
+        debug_ms
+    } else {
+        release_ms
+    })
 }
 
 struct Rng(u64);
@@ -54,16 +62,24 @@ struct Fixture {
 }
 
 /// Creates the World and its Nodes in one open transaction. Returns the Node ids in order.
-fn create_with_bulk(dir: &Path, nodes: usize, seed: impl FnOnce(&Connection, &[i64])) -> (PathBuf, Vec<i64>) {
+fn create_with_bulk(
+    dir: &Path,
+    nodes: usize,
+    seed: impl FnOnce(&Connection, &[i64]),
+) -> (PathBuf, Vec<i64>) {
     let path = dir.join("tree.world");
     create_world(&path, "Tree").expect("world should be created");
     let mut conn = Connection::open(&path).unwrap();
     let tx = conn.transaction().unwrap();
     let mut ids = Vec::with_capacity(nodes);
     {
-        let mut insert = tx.prepare("INSERT INTO nodes (title, hook) VALUES (?1, ?2)").unwrap();
+        let mut insert = tx
+            .prepare("INSERT INTO nodes (title, hook) VALUES (?1, ?2)")
+            .unwrap();
         for i in 0..nodes {
-            insert.execute(params![format!("Node {i}"), "A filler Node."]).unwrap();
+            insert
+                .execute(params![format!("Node {i}"), "A filler Node."])
+                .unwrap();
             ids.push(tx.last_insert_rowid());
         }
     }
@@ -84,7 +100,12 @@ fn seed_chain(dir: &Path) -> Fixture {
             parent.insert(pair[1], pair[0]);
         }
     });
-    Fixture { path, ids, parent, links: Vec::new() }
+    Fixture {
+        path,
+        ids,
+        parent,
+        links: Vec::new(),
+    }
 }
 
 /// Groups of TREE_SIZE Nodes, each a tree (every non-root located in an earlier Node of its group),
@@ -118,16 +139,34 @@ fn seed_forest(dir: &Path) -> Fixture {
             }
         }
     });
-    Fixture { path, ids, parent, links }
+    Fixture {
+        path,
+        ids,
+        parent,
+        links,
+    }
 }
 
 /// Every page of a tree query, concatenated: the Nodes and Edges, and the total.
-fn all_pages(path: &Path, focus: Option<i64>, levels: HopLimit, links: bool) -> (Vec<i64>, Vec<i64>, usize) {
+fn all_pages(
+    path: &Path,
+    focus: Option<i64>,
+    levels: HopLimit,
+    links: bool,
+) -> (Vec<i64>, Vec<i64>, usize) {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut offset = 0;
     loop {
-        let page = tree_view(path, focus, levels, offset, links, world_engine::EdgeFilter::default()).expect("tree page should succeed");
+        let page = tree_view(
+            path,
+            focus,
+            levels,
+            offset,
+            links,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("tree page should succeed");
         nodes.extend(page.nodes.iter().map(|n| n.node.id));
         edges.extend(page.edges.iter().map(|e| e.id));
         if !page.truncated {
@@ -160,21 +199,65 @@ fn a_five_thousand_node_chain_is_walked_without_overflowing_the_stack() {
     let top = fixture.ids[0];
     let bottom = *fixture.ids.last().unwrap();
 
-    let (all, elapsed) = median_time(|| tree_view(&fixture.path, Some(top), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).expect("All levels should succeed"));
+    let (all, elapsed) = median_time(|| {
+        tree_view(
+            &fixture.path,
+            Some(top),
+            HopLimit::All,
+            0,
+            false,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("All levels should succeed")
+    });
     assert_eq!(all.total, NODE_COUNT, "the whole chain below the top");
     assert_eq!(all.nodes.len(), NODE_CAP, "the first batch is capped");
     assert!(all.truncated);
     assert_eq!(all.nodes[0].depth, 0);
-    assert_eq!(all.edges.len(), NODE_CAP - 1, "one containment Edge per step inside the batch");
-    assert!(elapsed < budget(TREE_BUDGET), "All-levels chain took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
+    assert_eq!(
+        all.edges.len(),
+        NODE_CAP - 1,
+        "one containment Edge per step inside the batch"
+    );
+    assert!(
+        elapsed < budget(TREE_BUDGET),
+        "All-levels chain took {elapsed:?}, budget {:?}",
+        budget(TREE_BUDGET)
+    );
 
-    let last_page = tree_view(&fixture.path, Some(top), HopLimit::All, NODE_COUNT - NODE_CAP, false, world_engine::EdgeFilter::default()).unwrap();
-    assert_eq!(last_page.nodes.last().map(|n| n.node.id), Some(bottom), "the bottom of the chain is reached");
-    assert_eq!(last_page.nodes.last().map(|n| n.depth), Some((NODE_COUNT - 1) as u32));
+    let last_page = tree_view(
+        &fixture.path,
+        Some(top),
+        HopLimit::All,
+        NODE_COUNT - NODE_CAP,
+        false,
+        world_engine::EdgeFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        last_page.nodes.last().map(|n| n.node.id),
+        Some(bottom),
+        "the bottom of the chain is reached"
+    );
+    assert_eq!(
+        last_page.nodes.last().map(|n| n.depth),
+        Some((NODE_COUNT - 1) as u32)
+    );
     assert!(!last_page.truncated);
 
-    let forest = tree_view(&fixture.path, None, HopLimit::All, 0, false, world_engine::EdgeFilter::default()).unwrap();
-    assert_eq!(forest.total, NODE_COUNT, "the top of the chain is the only root");
+    let forest = tree_view(
+        &fixture.path,
+        None,
+        HopLimit::All,
+        0,
+        false,
+        world_engine::EdgeFilter::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        forest.total, NODE_COUNT,
+        "the top of the chain is the only root"
+    );
 }
 
 #[test]
@@ -197,18 +280,47 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
 
     // Top two levels of the forest: every root and its children, with the containment Edges
     // between them (one per child) and the plain links between shown Nodes when asked.
-    let (top, elapsed) = median_time(|| tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).expect("forest query should succeed"));
-    eprintln!("forest top 2 levels: first page {} Nodes of {} in {elapsed:?}", top.nodes.len(), top.total);
-    assert!(elapsed < budget(TREE_BUDGET), "top-two-level forest took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
+    let (top, elapsed) = median_time(|| {
+        tree_view(
+            &fixture.path,
+            None,
+            HopLimit::Hops(2),
+            0,
+            false,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("forest query should succeed")
+    });
+    eprintln!(
+        "forest top 2 levels: first page {} Nodes of {} in {elapsed:?}",
+        top.nodes.len(),
+        top.total
+    );
+    assert!(
+        elapsed < budget(TREE_BUDGET),
+        "top-two-level forest took {elapsed:?}, budget {:?}",
+        budget(TREE_BUDGET)
+    );
     assert_eq!(top.unplaced_count, 0, "every Node is in the forest");
 
     let expected_shown: BTreeSet<i64> = roots.union(&children_of_roots).copied().collect();
     let (nodes, edges, total) = all_pages(&fixture.path, None, HopLimit::Hops(2), false);
     assert_eq!(total, expected_shown.len(), "the top two levels in all");
-    assert_eq!(nodes.iter().copied().collect::<BTreeSet<i64>>(), expected_shown, "every shown Node once across pages");
+    assert_eq!(
+        nodes.iter().copied().collect::<BTreeSet<i64>>(),
+        expected_shown,
+        "every shown Node once across pages"
+    );
     assert_eq!(nodes.len(), expected_shown.len());
-    assert_eq!(edges.len(), children_of_roots.len(), "one containment Edge per child, once across pages");
-    assert_eq!(edges.iter().copied().collect::<BTreeSet<i64>>().len(), edges.len());
+    assert_eq!(
+        edges.len(),
+        children_of_roots.len(),
+        "one containment Edge per child, once across pages"
+    );
+    assert_eq!(
+        edges.iter().copied().collect::<BTreeSet<i64>>().len(),
+        edges.len()
+    );
 
     // Other links between the shown Nodes, when asked.
     let (_, with_links, _) = all_pages(&fixture.path, None, HopLimit::Hops(2), true);
@@ -230,11 +342,29 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
             }
         }
     }
-    let (_, elapsed) = median_time(|| tree_view(&fixture.path, Some(root), HopLimit::All, 0, false, world_engine::EdgeFilter::default()).expect("tree query should succeed"));
+    let (_, elapsed) = median_time(|| {
+        tree_view(
+            &fixture.path,
+            Some(root),
+            HopLimit::All,
+            0,
+            false,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("tree query should succeed")
+    });
     let (got, _, total) = all_pages(&fixture.path, Some(root), HopLimit::All, false);
-    assert_eq!(total, subtree.len(), "All levels from a root is its whole tree");
+    assert_eq!(
+        total,
+        subtree.len(),
+        "All levels from a root is its whole tree"
+    );
     assert_eq!(got.iter().copied().collect::<BTreeSet<i64>>(), subtree);
-    assert!(elapsed < budget(TREE_BUDGET), "a whole tree took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
+    assert!(
+        elapsed < budget(TREE_BUDGET),
+        "a whole tree took {elapsed:?}, budget {:?}",
+        budget(TREE_BUDGET)
+    );
 }
 
 #[test]
@@ -254,7 +384,15 @@ fn a_five_thousand_node_forest_walked_with_show_more_shows_every_node_once_withi
     let mut worst = Duration::ZERO;
     loop {
         let start = Instant::now();
-        let page = tree_view(&fixture.path, None, HopLimit::All, offset, true, world_engine::EdgeFilter::default()).expect("forest batch should succeed");
+        let page = tree_view(
+            &fixture.path,
+            None,
+            HopLimit::All,
+            offset,
+            true,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("forest batch should succeed");
         let elapsed = start.elapsed();
         worst = worst.max(elapsed);
         batches += 1;
@@ -262,7 +400,11 @@ fn a_five_thousand_node_forest_walked_with_show_more_shows_every_node_once_withi
         assert_eq!(page.total, NODE_COUNT, "every Node is in the forest");
         shown.extend(page.nodes.iter().map(|n| n.node.id));
         for edge in &page.edges {
-            assert!(edges.insert(edge.id), "Edge {} is returned in two batches", edge.id);
+            assert!(
+                edges.insert(edge.id),
+                "Edge {} is returned in two batches",
+                edge.id
+            );
         }
         assert!(
             elapsed < budget(TREE_BUDGET),
@@ -277,8 +419,16 @@ fn a_five_thousand_node_forest_walked_with_show_more_shows_every_node_once_withi
 
     assert_eq!(shown.len(), NODE_COUNT, "every Node shown exactly once");
     assert_eq!(shown.iter().copied().collect::<BTreeSet<i64>>(), all_ids);
-    assert_eq!(edges.len(), EDGE_COUNT, "every containment Edge and every other link is returned once");
-    assert_eq!(batches, NODE_COUNT.div_ceil(NODE_CAP), "one batch per NODE_CAP Nodes");
+    assert_eq!(
+        edges.len(),
+        EDGE_COUNT,
+        "every containment Edge and every other link is returned once"
+    );
+    assert_eq!(
+        batches,
+        NODE_COUNT.div_ceil(NODE_CAP),
+        "one batch per NODE_CAP Nodes"
+    );
     eprintln!("forest All levels with other links: {batches} batches, slowest {worst:?}");
 }
 
@@ -289,12 +439,30 @@ fn a_focused_tree_with_other_links_answers_within_budget() {
     let fixture = seed_forest(dir.path());
     let root = fixture.ids[0];
 
-    let (view, elapsed) = median_time(|| tree_view(&fixture.path, Some(root), HopLimit::All, 0, true, world_engine::EdgeFilter::default()).expect("focused tree should succeed"));
+    let (view, elapsed) = median_time(|| {
+        tree_view(
+            &fixture.path,
+            Some(root),
+            HopLimit::All,
+            0,
+            true,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("focused tree should succeed")
+    });
 
     assert_eq!(view.focus_id, Some(root));
     assert!(view.total >= 1 && view.total <= NODE_CAP);
-    eprintln!("focused tree (All levels, other links): {} Nodes, {} Edges in {elapsed:?}", view.nodes.len(), view.edges.len());
-    assert!(elapsed < budget(TREE_BUDGET), "focused tree with links took {elapsed:?}, budget {:?}", budget(TREE_BUDGET));
+    eprintln!(
+        "focused tree (All levels, other links): {} Nodes, {} Edges in {elapsed:?}",
+        view.nodes.len(),
+        view.edges.len()
+    );
+    assert!(
+        elapsed < budget(TREE_BUDGET),
+        "focused tree with links took {elapsed:?}, budget {:?}",
+        budget(TREE_BUDGET)
+    );
 }
 
 #[test]
@@ -302,23 +470,52 @@ fn the_first_tree_query_after_each_write_rebuilds_the_graph_within_budget() {
     let _serial = serial();
     let dir = tempdir().unwrap();
     let fixture = seed_forest(dir.path());
-    let _ = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).expect("warm-up should succeed");
+    let _ = tree_view(
+        &fixture.path,
+        None,
+        HopLimit::Hops(2),
+        0,
+        false,
+        world_engine::EdgeFilter::default(),
+    )
+    .expect("warm-up should succeed");
 
     let mut times = Vec::with_capacity(3);
     for round in 0..3 {
         let loads_before = graph_cache_loads(&fixture.path);
-        let newcomer = create_node(&fixture.path, &format!("Latecomer {round}")).unwrap().id;
+        let newcomer = create_node(&fixture.path, &format!("Latecomer {round}"))
+            .unwrap()
+            .id;
         create_edge(&fixture.path, fixture.ids[0], newcomer, "located in", true).unwrap();
 
         let start = Instant::now();
-        let view = tree_view(&fixture.path, None, HopLimit::Hops(2), 0, false, world_engine::EdgeFilter::default()).expect("first tree query after a write should succeed");
+        let view = tree_view(
+            &fixture.path,
+            None,
+            HopLimit::Hops(2),
+            0,
+            false,
+            world_engine::EdgeFilter::default(),
+        )
+        .expect("first tree query after a write should succeed");
         times.push(start.elapsed());
 
-        assert_eq!(graph_cache_loads(&fixture.path), loads_before + 1, "the write forces exactly one rebuild");
-        assert!(view.nodes.iter().any(|n| n.node.id == newcomer), "the new child shows in the top two levels");
+        assert_eq!(
+            graph_cache_loads(&fixture.path),
+            loads_before + 1,
+            "the write forces exactly one rebuild"
+        );
+        assert!(
+            view.nodes.iter().any(|n| n.node.id == newcomer),
+            "the new child shows in the top two levels"
+        );
     }
     times.sort();
     let median = times[1];
     eprintln!("first tree query after a write (rebuild, median of 3): {median:?}");
-    assert!(median < budget(TREE_REBUILD_BUDGET), "first tree query after a write took {median:?}, budget {:?}", budget(TREE_REBUILD_BUDGET));
+    assert!(
+        median < budget(TREE_REBUILD_BUDGET),
+        "first tree query after a write took {median:?}, budget {:?}",
+        budget(TREE_REBUILD_BUDGET)
+    );
 }

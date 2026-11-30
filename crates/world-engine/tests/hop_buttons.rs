@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use tempfile::tempdir;
-use world_engine::{add_hop_button, create_world, list_hop_buttons, open_world, remove_hop_button, EngineError};
+use world_engine::{
+    add_hop_button, create_world, list_hop_buttons, open_world, remove_hop_button, EngineError,
+};
 
 fn new_world(dir: &std::path::Path) -> PathBuf {
     let path = dir.join("campaign.world");
@@ -38,7 +40,10 @@ fn a_hop_button_outside_one_to_twenty_is_refused() {
 
     for bad in [0, 21, -1] {
         let err = add_hop_button(&path, bad).unwrap_err();
-        assert!(matches!(err, EngineError::HopButtonOutOfRange(n) if n == bad), "got {err:?}");
+        assert!(
+            matches!(err, EngineError::HopButtonOutOfRange(n) if n == bad),
+            "got {err:?}"
+        );
     }
     assert!(list_hop_buttons(&path).unwrap().is_empty());
 }
@@ -51,7 +56,10 @@ fn a_hop_button_number_can_only_be_saved_once() {
 
     let err = add_hop_button(&path, 4).unwrap_err();
 
-    assert!(matches!(err, EngineError::DuplicateHopButton(4)), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::DuplicateHopButton(4)),
+        "got {err:?}"
+    );
     assert_eq!(list_hop_buttons(&path).unwrap(), vec![4]);
 }
 
@@ -66,5 +74,8 @@ fn a_custom_hop_button_can_be_removed_and_removing_it_twice_is_refused() {
 
     assert_eq!(listed, vec![20]);
     let err = remove_hop_button(&path, 1).unwrap_err();
-    assert!(matches!(err, EngineError::HopButtonNotFound(1)), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::HopButtonNotFound(1)),
+        "got {err:?}"
+    );
 }

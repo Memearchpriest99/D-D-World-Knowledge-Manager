@@ -73,7 +73,10 @@ pub fn set_node_text(
             TextField::Hook => {
                 let length = visible_text(value).chars().count();
                 if length > HOOK_LIMIT {
-                    return Err(EngineError::HookTooLong { length, limit: HOOK_LIMIT });
+                    return Err(EngineError::HookTooLong {
+                        length,
+                        limit: HOOK_LIMIT,
+                    });
                 }
                 hook = value.to_string();
             }
@@ -103,7 +106,15 @@ pub fn set_node_text(
         let mention_edges = mention_edges_of(tx, path, node_id)?;
         let node = load_node(tx, path, node_id)?;
         let step = format!("Edit Node {}", node.title);
-        Ok((TextChange { node, mention_edges, created, removed }, step))
+        Ok((
+            TextChange {
+                node,
+                mention_edges,
+                created,
+                removed,
+            },
+            step,
+        ))
     })
 }
 
@@ -126,10 +137,14 @@ pub(super) fn reconcile(
     let mut mention_edges: Vec<(i64, i64, String)> = Vec::new();
     {
         let mut stmt = tx
-            .prepare("SELECT id, target, predicate FROM edges WHERE source = ?1 AND from_mention = 1")
+            .prepare(
+                "SELECT id, target, predicate FROM edges WHERE source = ?1 AND from_mention = 1",
+            )
             .map_err(|e| classify(path, e))?;
         let rows = stmt
-            .query_map(params![source], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .query_map(params![source], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
             .map_err(|e| classify(path, e))?;
         for row in rows {
             mention_edges.push(row.map_err(|e| classify(path, e))?);
@@ -233,7 +248,10 @@ fn scan(text: &str) -> Vec<Mention> {
         };
         let title_end = title_start + rel_middle;
         let digits_start = title_end + TOKEN_MIDDLE.len();
-        let digits = text[digits_start..].bytes().take_while(|b| b.is_ascii_digit()).count();
+        let digits = text[digits_start..]
+            .bytes()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
         let digits_end = digits_start + digits;
         if digits > 0 && text[digits_end..].starts_with(')') {
             if let Ok(id) = text[digits_start..digits_end].parse::<i64>() {
@@ -282,15 +300,16 @@ fn rewrite_mentions_of(
         )
         .map_err(|e| classify(path, e))?;
     let rows: Vec<(i64, String, String, String)> = stmt
-        .query_map(params![pattern], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+        .query_map(params![pattern], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
         .map_err(|e| classify(path, e))?
         .collect::<rusqlite::Result<_>>()
         .map_err(|e| classify(path, e))?;
     drop(stmt);
     for (node_id, hook, traits_json, secrets) in rows {
-        let only_id = |text: &str| {
-            rewrite(text, |m| if m.id == id { replacement(m) } else { None })
-        };
+        let only_id =
+            |text: &str| rewrite(text, |m| if m.id == id { replacement(m) } else { None });
         let hook = only_id(&hook);
         let secrets = only_id(&secrets);
         let traits: Vec<String> = parse_traits(&traits_json, path)?
@@ -324,7 +343,11 @@ fn texts_of(tx: &Transaction, path: &Path, id: i64) -> Result<Vec<String>, Engin
 
 fn node_exists(tx: &Transaction, path: &Path, id: i64) -> Result<bool, EngineError> {
     let found: i64 = tx
-        .query_row("SELECT COUNT(*) FROM nodes WHERE id = ?1", params![id], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM nodes WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
         .map_err(|e| classify(path, e))?;
     Ok(found > 0)
 }

@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 use world_engine::{
-    create_edge, create_node, delete_edge, edges_of_node, get_edge, get_node,
-    create_world, open_world, rename_edge, Certainty, EdgeDirection, EngineError, TimeState,
+    create_edge, create_node, create_world, delete_edge, edges_of_node, get_edge, get_node,
+    open_world, rename_edge, Certainty, EdgeDirection, EngineError, TimeState,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -24,7 +24,8 @@ fn a_new_edge_defaults_to_current_and_canon_and_is_not_containment() {
     let path = new_world(dir.path());
     let (king, hand) = two_nodes(&path);
 
-    let edge = create_edge(&path, king, hand, "secretly funds", false).expect("create should succeed");
+    let edge =
+        create_edge(&path, king, hand, "secretly funds", false).expect("create should succeed");
 
     assert_eq!(edge.source, king);
     assert_eq!(edge.target, hand);
@@ -52,7 +53,9 @@ fn an_edge_predicate_can_be_renamed_and_the_rename_persists() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let (king, hand) = two_nodes(&path);
-    let id = create_edge(&path, king, hand, "is mentioned", false).unwrap().id;
+    let id = create_edge(&path, king, hand, "is mentioned", false)
+        .unwrap()
+        .id;
 
     let renamed = rename_edge(&path, id, "  openly opposes  ").expect("rename should succeed");
     open_world(&path).unwrap();
@@ -82,7 +85,9 @@ fn the_containment_flag_can_be_set_and_is_read_back_after_reopening() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let (king, hand) = two_nodes(&path);
-    let id = create_edge(&path, hand, king, "located in", true).unwrap().id;
+    let id = create_edge(&path, hand, king, "located in", true)
+        .unwrap()
+        .id;
 
     open_world(&path).unwrap();
 
@@ -109,7 +114,10 @@ fn an_edge_to_a_node_that_does_not_exist_is_rejected() {
 
     let err = create_edge(&path, king, 9999, "funds", false).unwrap_err();
 
-    assert!(matches!(err, EngineError::NodeNotFound(9999)), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::NodeNotFound(9999)),
+        "got {err:?}"
+    );
     assert!(edges_of_node(&path, king).unwrap().is_empty());
 }
 
@@ -133,8 +141,14 @@ fn renaming_or_deleting_a_missing_edge_says_so() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
 
-    assert!(matches!(rename_edge(&path, 42, "x").unwrap_err(), EngineError::EdgeNotFound(42)));
-    assert!(matches!(delete_edge(&path, 42).unwrap_err(), EngineError::EdgeNotFound(42)));
+    assert!(matches!(
+        rename_edge(&path, 42, "x").unwrap_err(),
+        EngineError::EdgeNotFound(42)
+    ));
+    assert!(matches!(
+        delete_edge(&path, 42).unwrap_err(),
+        EngineError::EdgeNotFound(42)
+    ));
 }
 
 #[test]
@@ -144,8 +158,12 @@ fn a_node_lists_its_outgoing_and_incoming_edges_with_direction_and_the_other_end
     let king = create_node(&path, "King Aldric").unwrap().id;
     let hand = create_node(&path, "The Red Hand").unwrap().id;
     let spy = create_node(&path, "Mira the Spy").unwrap().id;
-    let funds = create_edge(&path, king, hand, "secretly funds", false).unwrap().id;
-    let employs = create_edge(&path, spy, king, "reports to", false).unwrap().id;
+    let funds = create_edge(&path, king, hand, "secretly funds", false)
+        .unwrap()
+        .id;
+    let employs = create_edge(&path, spy, king, "reports to", false)
+        .unwrap()
+        .id;
 
     let on_king = edges_of_node(&path, king).unwrap();
     assert_eq!(on_king.len(), 2);

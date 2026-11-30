@@ -26,7 +26,11 @@ pub struct SearchHit {
 /// Nodes whose title matches `query`, best match first, at most SEARCH_LIMIT.
 /// An empty query matches nothing. `label_id`, when given, keeps only Nodes carrying that Label
 /// and fails if the Label does not exist.
-pub fn search_nodes(path: &Path, query: &str, label_id: Option<i64>) -> Result<Vec<SearchHit>, EngineError> {
+pub fn search_nodes(
+    path: &Path,
+    query: &str,
+    label_id: Option<i64>,
+) -> Result<Vec<SearchHit>, EngineError> {
     let conn = connect(path)?;
     if let Some(id) = label_id {
         require_label(&conn, path, id)?;
@@ -44,7 +48,8 @@ pub fn search_nodes(path: &Path, query: &str, label_id: Option<i64>) -> Result<V
             let rows = stmt
                 .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
                 .map_err(|e| classify(path, e))?;
-            rows.collect::<rusqlite::Result<_>>().map_err(|e| classify(path, e))?
+            rows.collect::<rusqlite::Result<_>>()
+                .map_err(|e| classify(path, e))?
         }
         Some(label) => {
             let mut stmt = conn
@@ -57,7 +62,8 @@ pub fn search_nodes(path: &Path, query: &str, label_id: Option<i64>) -> Result<V
             let rows = stmt
                 .query_map(params![label], |row| Ok((row.get(0)?, row.get(1)?)))
                 .map_err(|e| classify(path, e))?;
-            rows.collect::<rusqlite::Result<_>>().map_err(|e| classify(path, e))?
+            rows.collect::<rusqlite::Result<_>>()
+                .map_err(|e| classify(path, e))?
         }
     };
 
@@ -91,7 +97,11 @@ pub fn search_nodes(path: &Path, query: &str, label_id: Option<i64>) -> Result<V
 }
 
 fn normalize_query(query: &str) -> String {
-    query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// How well a title matches the (normalized, lowercase) query, or None for no match.
@@ -115,7 +125,10 @@ fn score_title(query: &str, title: &str) -> Option<u32> {
         return Some(70);
     }
     let tokens: Vec<&str> = query.split(' ').collect();
-    if tokens.iter().all(|t| words.iter().any(|w| w.starts_with(t))) {
+    if tokens
+        .iter()
+        .all(|t| words.iter().any(|w| w.starts_with(t)))
+    {
         return Some(60);
     }
     // Typo allowance: each word, and its prefix of the query's length, may differ by a few edits.

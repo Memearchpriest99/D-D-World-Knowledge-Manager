@@ -22,7 +22,10 @@ fn tab_child_creates_a_child_node_and_an_edge_from_the_child_to_the_parent() {
         .expect("child creation should succeed");
 
     assert_eq!(created.node.title, "Brother Ansel");
-    assert!(created.node.stub, "a new child is a Stub until it has content");
+    assert!(
+        created.node.stub,
+        "a new child is a Stub until it has content"
+    );
     assert_eq!(created.edge.source, created.node.id);
     assert_eq!(created.edge.target, parent);
     assert_eq!(created.edge.predicate, "is run by");
@@ -53,13 +56,17 @@ fn the_predicate_is_trimmed_and_the_child_survives_reopening() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let parent = world_engine::create_node(&path, "The Red Hand").unwrap().id;
-    let created = create_child_node(&path, parent, "  Tomas Vell  ", "  secretly leads  ", false).unwrap();
+    let created =
+        create_child_node(&path, parent, "  Tomas Vell  ", "  secretly leads  ", false).unwrap();
 
     open_world(&path).unwrap();
 
     assert_eq!(created.node.title, "Tomas Vell");
     assert_eq!(created.edge.predicate, "secretly leads");
-    assert_eq!(get_node(&path, created.node.id).unwrap().title, "Tomas Vell");
+    assert_eq!(
+        get_node(&path, created.node.id).unwrap().title,
+        "Tomas Vell"
+    );
     let edges = edges_of_node(&path, parent).unwrap();
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].edge, created.edge);
@@ -99,6 +106,9 @@ fn a_missing_parent_is_refused_and_no_child_is_left_behind() {
 
     let err = create_child_node(&path, 9999, "Orphan", "located in", true).unwrap_err();
 
-    assert!(matches!(err, EngineError::NodeNotFound(9999)), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::NodeNotFound(9999)),
+        "got {err:?}"
+    );
     assert!(list_nodes(&path).unwrap().is_empty());
 }

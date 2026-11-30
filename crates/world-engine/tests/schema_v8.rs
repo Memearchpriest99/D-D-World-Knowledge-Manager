@@ -37,12 +37,25 @@ fn a_version_seven_world_is_checkpointed_before_it_becomes_version_eight() {
     assert_eq!(list.len(), 1, "one Checkpoint is taken before the upgrade");
     let world_id: String = Connection::open(&path)
         .unwrap()
-        .query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| r.get(0))
+        .query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
-    let copy = root.path().join("checkpoints").join(world_id).join(format!("{}.world", list[0].id));
+    let copy = root
+        .path()
+        .join("checkpoints")
+        .join(world_id)
+        .join(format!("{}.world", list[0].id));
     let version: String = Connection::open(&copy)
         .unwrap()
-        .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get(0))
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
-    assert_eq!(version, "7", "the Checkpoint holds the file as it was before the upgrade");
+    assert_eq!(
+        version, "7",
+        "the Checkpoint holds the file as it was before the upgrade"
+    );
 }

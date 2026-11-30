@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 use world_engine::{
-    create_edge, create_node, create_world, delete_node, edges_of_node, get_edge, get_node,
-    list_nodes, list_nodes_with_label, node_deletion_impact, open_world, set_node_labels,
-    create_label, EngineError,
+    create_edge, create_label, create_node, create_world, delete_node, edges_of_node, get_edge,
+    get_node, list_nodes, list_nodes_with_label, node_deletion_impact, open_world, set_node_labels,
+    EngineError,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -63,7 +63,9 @@ fn deleting_a_node_removes_it_and_every_edge_touching_it_and_reports_how_many() 
     let removed = delete_node(&path, king).expect("delete should succeed");
 
     assert_eq!(removed, 2);
-    assert!(matches!(get_node(&path, king).unwrap_err(), EngineError::NodeNotFound(id) if id == king));
+    assert!(
+        matches!(get_node(&path, king).unwrap_err(), EngineError::NodeNotFound(id) if id == king)
+    );
     assert!(get_edge(&path, out.id).is_err());
     assert!(get_edge(&path, inc.id).is_err());
     assert_eq!(get_edge(&path, kept.id).unwrap(), kept);
@@ -84,7 +86,11 @@ fn other_nodes_are_unaffected_by_a_deletion_and_the_deletion_persists_after_reop
     open_world(&path).unwrap();
 
     assert_eq!(get_node(&path, hand).unwrap(), before);
-    let titles: Vec<String> = list_nodes(&path).unwrap().into_iter().map(|n| n.title).collect();
+    let titles: Vec<String> = list_nodes(&path)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.title)
+        .collect();
     assert_eq!(titles, vec!["The Red Hand".to_string()]);
     assert!(edges_of_node(&path, hand).unwrap().is_empty());
 }
@@ -100,7 +106,10 @@ fn deleting_a_node_removes_its_label_assignments_but_keeps_the_labels() {
     delete_node(&path, king).unwrap();
 
     assert!(list_nodes_with_label(&path, person).unwrap().is_empty());
-    assert!(world_engine::list_labels(&path).unwrap().iter().any(|l| l.id == person));
+    assert!(world_engine::list_labels(&path)
+        .unwrap()
+        .iter()
+        .any(|l| l.id == person));
 }
 
 #[test]
@@ -125,7 +134,10 @@ fn deleting_a_missing_node_says_so_and_changes_nothing() {
 
     let err = delete_node(&path, 9999).unwrap_err();
 
-    assert!(matches!(err, EngineError::NodeNotFound(9999)), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::NodeNotFound(9999)),
+        "got {err:?}"
+    );
     assert_eq!(list_nodes(&path).unwrap().len(), 1);
     assert_eq!(get_node(&path, king).unwrap().title, "King Aldric");
 }
