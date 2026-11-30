@@ -8,6 +8,10 @@
     "build": "tsc --noEmit && vite build",
     "test:ui": "node --test \"tests/ui/*.test.ts\"",
     "check:versions": "node scripts/check-tauri-versions.mjs",
+    "test:e2e-lib": "node --test \"tests/e2e/lib/*.test.ts\"",
+    "e2e:build": "node scripts/e2e-build.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "e2e:bundle": "node scripts/e2e-bundle.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
@@ -22,6 +26,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tauri-apps/cli": "~2.12.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
