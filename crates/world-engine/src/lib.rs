@@ -1,0 +1,1063 @@
+//! World Engine: the single owner of World persistence and rules.
+//! The UI reaches it only through the command functions exposed here.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, Params, Transaction};
+use serde::{Deserialize, Serialize};
+
+mod mentions;
+mod graph;
+pub use graph::{neighbourhood, NeighbourNode, Neighbourhood};
+mod search;
+pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
+pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
+
+/// The schema version this build writes. Older files are migrated on open;
+/// newer files are refused.
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+
+/// The most characters a Node hook may have. Counted in characters, not bytes.
+pub const HOOK_LIMIT: usize = 200;
+/// More traits than this raises a soft nudge on the Node; it never blocks a save.
+pub const TRAIT_NUDGE_THRESHOLD: usize = 5;
+
+/// The Labels every World starts with. Only `Session Log` has any meaning beyond its name.
+pub const CORE_LABELS: [&str; 15] = [
+    "Planet",
+    "Continent",
+    "Country",
+    "Kingdom",
+    "City",
+    "Town/Village",
+    "Dungeon/POI",
+    "Person",
+    "Family",
+    "Faction",
+    "Pantheon/God",
+    "Magic System",
+    "Artifact/Object",
+    "Historical Event/War",
+    "Session Log",
+];
+
+/// How many entries the recent-Worlds list keeps.
+pub const RECENT_LIMIT: usize = 10;
+
+const WORLD_EXTENSION: &str = "world";
+const WORLDS_FOLDER: &str = "worlds";
+const UNTITLED: &str = "Untitled World";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldInfo {
+    pub path: PathBuf,
+    pub name: String,
+    pub schema_version: u32,
+}
+
+#[derive(Debug)]
+pub enum EngineError {
+    /// A SQLite error that is not one of the classified cases below.
+    Sqlite(rusqlite::Error),
+    Io(io::Error),
+    NotFound(PathBuf),
+    AlreadyExists(PathBuf),
+    /// The file is not a SQLite database with World metadata (e.g. a text file or another app's database).
+    NotAWorld(PathBuf),
+    /// The file looks like a World but its contents are damaged or unreadable.
+    CorruptWorld(PathBuf),
+    /// The file was written by a newer schema than this build understands.
+    SchemaTooNew { path: PathBuf, found: u32, supported: u32 },
+    InvalidName,
+    /// A Node needs a title.
+    InvalidTitle,
+    /// A title may not contain the mention token text `](node:`, which stores mentions.
+    TitleContainsMentionToken,
+    /// The hook is longer than HOOK_LIMIT characters.
+    HookTooLong { length: usize, limit: usize },
+    NodeNotFound(i64),
+    /// A Label needs a name.
+    InvalidLabelName,
+    /// A Label with this name (ignoring case) is already in the catalogue.
+    DuplicateLabel(String),
+    LabelNotFound(i64),
+    /// An Edge needs a Predicate.
+    InvalidPredicate,
+    /// An Edge must connect two different Nodes.
+    SelfLoop,
+    EdgeNotFound(i64),
+    /// A trait bullet position that does not exist on the Node.
+    TraitNotFound(usize),
+    /// A neighbourhood reaches 1 or 2 hops; other counts are refused.
+    InvalidHopCount(u8),
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::Sqlite(e) => write!(f, "could not read the World file: {e}"),
+            EngineError::Io(e) => write!(f, "could not write the file: {e}"),
+            EngineError::NotFound(p) => write!(f, "No World file at {}.", p.display()),
+            EngineError::AlreadyExists(p) => {
+                write!(f, "A file already exists at {}. Choose another name.", p.display())
+            }
+            EngineError::NotAWorld(p) => {
+                write!(f, "{} is not a DM World file. It was left unchanged.", p.display())
+            }
+            EngineError::CorruptWorld(p) => {
+                write!(f, "{} is damaged and cannot be opened. It was left unchanged.", p.display())
+            }
+            EngineError::SchemaTooNew { path, found, supported } => write!(
+                f,
+                "{} was made by a newer version of the app (schema {found}; this version reads up to {supported}). It was left unchanged.",
+                path.display()
+            ),
+            EngineError::InvalidName => write!(f, "A World needs a name."),
+            EngineError::InvalidTitle => write!(f, "A Node needs a title."),
+            EngineError::TitleContainsMentionToken => {
+                write!(f, "A title cannot contain \"](node:\" because mentions are stored with that text. Nothing was saved.")
+            }
+            EngineError::HookTooLong { length, limit } => write!(
+                f,
+                "The hook is {length} characters; the limit is {limit}. Nothing was saved."
+            ),
+            EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
+            EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
+            EngineError::DuplicateLabel(name) => {
+                write!(f, "A Label called \"{name}\" already exists. Nothing was saved.")
+            }
+            EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
+            EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
+            EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
+            EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
+            EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
+            EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood is 1 or 2 hops, not {n}."),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+impl From<io::Error> for EngineError {
+    fn from(e: io::Error) -> Self {
+        EngineError::Io(e)
+    }
+}
+
+/// Maps a SQLite failure on a file to the clear error the user sees.
+pub(crate) fn classify(path: &Path, e: rusqlite::Error) -> EngineError {
+    match e.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase) => EngineError::NotAWorld(path.to_path_buf()),
+        Some(ErrorCode::DatabaseCorrupt) => EngineError::CorruptWorld(path.to_path_buf()),
+        _ => EngineError::Sqlite(e),
+    }
+}
+
+fn validate_name(name: &str) -> Result<String, EngineError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        Err(EngineError::InvalidName)
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+/// Creates a new World file at `path` named `name`. Refuses to touch an existing file.
+pub fn create_world(path: &Path, name: &str) -> Result<WorldInfo, EngineError> {
+    let name = validate_name(name)?;
+    if path.exists() {
+        return Err(EngineError::AlreadyExists(path.to_path_buf()));
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )
+    .map_err(|e| classify(path, e))?;
+    conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
+        .map_err(|e| classify(path, e))?;
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('schema_version', '2'), ('name', ?1)",
+        params![name],
+    )
+    .map_err(|e| classify(path, e))?;
+    drop(conn);
+    // A new World is built by the same upgrade chain as an old one, so the
+    // schema is defined in exactly one place.
+    migrate(path, 2)?;
+    Ok(WorldInfo {
+        path: path.to_path_buf(),
+        name,
+        schema_version: CURRENT_SCHEMA_VERSION,
+    })
+}
+
+/// Opens an existing World file, migrating it to the current schema if it is older.
+/// Files that are not Worlds, are damaged, or come from a newer schema are rejected
+/// without being written to.
+pub fn open_world(path: &Path) -> Result<WorldInfo, EngineError> {
+    if !path.is_file() {
+        return Err(EngineError::NotFound(path.to_path_buf()));
+    }
+    let header = read_header(path)?;
+    if header.version > CURRENT_SCHEMA_VERSION {
+        return Err(EngineError::SchemaTooNew {
+            path: path.to_path_buf(),
+            found: header.version,
+            supported: CURRENT_SCHEMA_VERSION,
+        });
+    }
+    if header.version < CURRENT_SCHEMA_VERSION {
+        migrate(path, header.version)?;
+        return open_world(path);
+    }
+    let name = header
+        .name
+        .filter(|n| !n.trim().is_empty())
+        .ok_or_else(|| EngineError::CorruptWorld(path.to_path_buf()))?;
+    Ok(WorldInfo {
+        path: path.to_path_buf(),
+        name,
+        schema_version: header.version,
+    })
+}
+
+struct Header {
+    version: u32,
+    name: Option<String>,
+}
+
+/// Reads schema version and name without writing to the file.
+fn read_header(path: &Path) -> Result<Header, EngineError> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| classify(path, e))?;
+    let has_meta: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    if has_meta == 0 {
+        return Err(EngineError::NotAWorld(path.to_path_buf()));
+    }
+    let version_text = read_meta(&conn, "schema_version").map_err(|e| classify(path, e))?;
+    let version_text = version_text.ok_or_else(|| EngineError::NotAWorld(path.to_path_buf()))?;
+    let version: u32 = version_text
+        .parse()
+        .map_err(|_| EngineError::CorruptWorld(path.to_path_buf()))?;
+    let name = read_meta(&conn, "name").map_err(|e| classify(path, e))?;
+    Ok(Header { version, name })
+}
+
+fn read_meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    match conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| row.get(0)) {
+        Ok(value) => Ok(Some(value)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Upgrades the file one schema version at a time, each step in its own transaction.
+/// Version 1 had no World name; it takes the file name.
+fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
+    let mut version = from;
+    while version < CURRENT_SCHEMA_VERSION {
+        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|e| classify(path, e))?;
+        let tx = conn.transaction().map_err(|e| classify(path, e))?;
+        match version {
+            1 => upgrade_1_to_2(&tx, path)?,
+            2 => upgrade_2_to_3(&tx, path)?,
+            3 => upgrade_3_to_4(&tx, path)?,
+            4 => upgrade_4_to_5(&tx, path)?,
+            5 => upgrade_5_to_6(&tx, path)?,
+            _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
+        }
+        version += 1;
+        tx.execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+            params![version.to_string()],
+        )
+        .map_err(|e| classify(path, e))?;
+        tx.commit().map_err(|e| classify(path, e))?;
+    }
+    Ok(())
+}
+
+fn upgrade_1_to_2(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| UNTITLED.to_string());
+    tx.execute(
+        "INSERT OR IGNORE INTO meta (key, value) VALUES ('name', ?1)",
+        params![stem],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
+}
+
+/// Adds Nodes and the full-text index over title, hook and traits.
+/// The index is an external-content FTS5 table kept in step by triggers, so
+/// every write in the same transaction updates it. DM Secrets are not indexed.
+fn upgrade_2_to_3(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE nodes (
+             id INTEGER PRIMARY KEY,
+             title TEXT NOT NULL,
+             hook TEXT NOT NULL DEFAULT '',
+             traits TEXT NOT NULL DEFAULT '[]',
+             secrets TEXT NOT NULL DEFAULT ''
+         );
+         CREATE VIRTUAL TABLE node_fts USING fts5(
+             title, hook, traits, content='nodes', content_rowid='id'
+         );
+         CREATE TRIGGER nodes_ai AFTER INSERT ON nodes BEGIN
+             INSERT INTO node_fts (rowid, title, hook, traits)
+             VALUES (new.id, new.title, new.hook, new.traits);
+         END;
+         CREATE TRIGGER nodes_ad AFTER DELETE ON nodes BEGIN
+             INSERT INTO node_fts (node_fts, rowid, title, hook, traits)
+             VALUES ('delete', old.id, old.title, old.hook, old.traits);
+         END;
+         CREATE TRIGGER nodes_au AFTER UPDATE ON nodes BEGIN
+             INSERT INTO node_fts (node_fts, rowid, title, hook, traits)
+             VALUES ('delete', old.id, old.title, old.hook, old.traits);
+             INSERT INTO node_fts (rowid, title, hook, traits)
+             VALUES (new.id, new.title, new.hook, new.traits);
+         END;",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Adds the Label catalogue and the Node-to-Label join table, then seeds the core Labels.
+/// Used for both upgraded and newly created Worlds, so the core set is defined in one place.
+fn upgrade_3_to_4(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE labels (
+             id INTEGER PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+             builtin INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE node_labels (
+             node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+             label_id INTEGER NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+             PRIMARY KEY (node_id, label_id)
+         );
+         CREATE INDEX node_labels_by_label ON node_labels (label_id);",
+    )
+    .map_err(|e| classify(path, e))?;
+    for name in CORE_LABELS {
+        tx.execute(
+            "INSERT INTO labels (name, builtin) VALUES (?1, 1)",
+            params![name],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    Ok(())
+}
+
+/// Opens a World for a write. Always goes through `open_world`, so the file is
+/// migrated and version-checked before any command touches it.
+pub(crate) fn connect(path: &Path) -> Result<Connection, EngineError> {
+    open_world(path)?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| classify(path, e))?;
+    // SQLite leaves foreign keys off per connection; Edges rely on ON DELETE CASCADE.
+    conn.pragma_update(None, "foreign_keys", true)
+        .map_err(|e| classify(path, e))?;
+    Ok(conn)
+}
+
+/// Adds Edges. Each Edge references its two Nodes with ON DELETE CASCADE, so
+/// removing a Node (ticket 06) removes its Edges with it.
+fn upgrade_4_to_5(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE edges (
+             id INTEGER PRIMARY KEY,
+             source INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             target INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             predicate TEXT NOT NULL,
+             time_state TEXT NOT NULL DEFAULT 'current' CHECK (time_state IN ('current', 'past')),
+             certainty TEXT NOT NULL DEFAULT 'canon' CHECK (certainty IN ('canon', 'rumor')),
+             containment INTEGER NOT NULL DEFAULT 0 CHECK (containment IN (0, 1)),
+             CHECK (source <> target)
+         );
+         CREATE INDEX edges_source ON edges (source);
+         CREATE INDEX edges_target ON edges (target);",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Marks Edges that were made by a mention, so removing the mention can remove them (ADR 0005).
+/// Existing Edges were all made by hand, so they default to not from a mention.
+fn upgrade_5_to_6(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "ALTER TABLE edges ADD COLUMN from_mention INTEGER NOT NULL DEFAULT 0 CHECK (from_mention IN (0, 1));",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+fn validate_title(title: &str) -> Result<String, EngineError> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        Err(EngineError::InvalidTitle)
+    } else if trimmed.contains(mentions::TOKEN_MIDDLE) {
+        Err(EngineError::TitleContainsMentionToken)
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+/// A Label from the World's catalogue. Built-in Labels ship with every World; the DM can add more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Label {
+    pub id: i64,
+    pub name: String,
+    pub builtin: bool,
+}
+
+/// A Node as the DM sees its index card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: i64,
+    pub title: String,
+    pub hook: String,
+    /// The Labels on this Node, sorted by name.
+    pub labels: Vec<Label>,
+    pub traits: Vec<String>,
+    pub secrets: String,
+    /// True while the Node has a title and nothing else.
+    pub stub: bool,
+    /// True when the Node has more traits than TRAIT_NUDGE_THRESHOLD. Saved anyway.
+    pub over_trait_nudge: bool,
+}
+
+/// The editable fields of a Node. Title is required; the rest may be empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeContent {
+    pub title: String,
+    pub hook: String,
+    pub traits: Vec<String>,
+    pub secrets: String,
+}
+
+/// The number of characters a hook shows: mentions count as the title they display.
+pub fn visible_hook_length(text: &str) -> usize {
+    mentions::visible_text(text.trim()).chars().count()
+}
+
+/// Trims the content and enforces the hard rules. Blank traits are dropped.
+fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
+    let title = validate_title(&content.title)?;
+    let hook = content.hook.trim().to_string();
+    // A mention counts as the title it shows, not as its stored token.
+    let length = mentions::visible_text(&hook).chars().count();
+    if length > HOOK_LIMIT {
+        return Err(EngineError::HookTooLong { length, limit: HOOK_LIMIT });
+    }
+    Ok(NodeContent {
+        title,
+        hook,
+        traits: content
+            .traits
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect(),
+        secrets: content.secrets.trim().to_string(),
+    })
+}
+
+/// Replaces every editable field of a Node. Returns the saved Node.
+pub fn update_node(path: &Path, id: i64, content: NodeContent) -> Result<Node, EngineError> {
+    let content = normalize(content)?;
+    let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    let old_title = title_of(&tx, path, id)?;
+    tx.execute(
+        "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
+        params![content.title, content.hook, traits_json, content.secrets, id],
+    )
+    .map_err(|e| classify(path, e))?;
+    if old_title != content.title {
+        mentions::show_new_title(&tx, path, id, &content.title)?;
+    }
+    mentions::reconcile(&tx, path, id)?;
+    tx.commit().map_err(|e| classify(path, e))?;
+    load_node(&conn, path, id)
+}
+
+fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineError> {
+    match conn.query_row("SELECT title FROM nodes WHERE id = ?1", params![id], |row| row.get(0)) {
+        Ok(title) => Ok(title),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::NodeNotFound(id)),
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Creates a Node with only a title, which makes it a Stub.
+pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
+    let title = validate_title(title)?;
+    let conn = connect(path)?;
+    conn.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+        .map_err(|e| classify(path, e))?;
+    load_node(&conn, path, conn.last_insert_rowid())
+}
+
+/// The Node with this id.
+pub fn get_node(path: &Path, id: i64) -> Result<Node, EngineError> {
+    let conn = connect(path)?;
+    load_node(&conn, path, id)
+}
+
+/// How many Edges deleting this Node would remove. The UI shows this before asking for confirmation.
+pub fn node_deletion_impact(path: &Path, id: i64) -> Result<usize, EngineError> {
+    let conn = connect(path)?;
+    require_node(&conn, path, id)?;
+    count_edges_touching(&conn, path, id)
+}
+
+fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize, EngineError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM edges WHERE source = ?1 OR target = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    Ok(count as usize)
+}
+
+/// Deletes a Node. Its Edges and Label assignments go with it (ON DELETE CASCADE),
+/// and its full-text entry is removed by trigger. Returns how many Edges were removed.
+pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    let title = title_of(&tx, path, id)?;
+    let removed = count_edges_touching(&tx, path, id)?;
+    mentions::show_as_plain_text(&tx, path, id, &title)?;
+    tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
+        .map_err(|e| classify(path, e))?;
+    tx.commit().map_err(|e| classify(path, e))?;
+    Ok(removed)
+}
+
+/// Every Node that is still a Stub (title only), oldest first.
+pub fn list_stubs(path: &Path) -> Result<Vec<Node>, EngineError> {
+    Ok(list_nodes(path)?.into_iter().filter(|n| n.stub).collect())
+}
+
+/// Every Node in the World, oldest first, each with its Labels. Duplicate titles are all listed.
+pub fn list_nodes(path: &Path) -> Result<Vec<Node>, EngineError> {
+    let conn = connect(path)?;
+    collect_nodes(
+        &conn,
+        path,
+        "SELECT id, title, hook, traits, secrets FROM nodes ORDER BY id",
+        [],
+    )
+}
+
+/// Every Node carrying this Label, oldest first. Fails if the Label does not exist.
+pub fn list_nodes_with_label(path: &Path, label_id: i64) -> Result<Vec<Node>, EngineError> {
+    let conn = connect(path)?;
+    require_label(&conn, path, label_id)?;
+    collect_nodes(
+        &conn,
+        path,
+        "SELECT n.id, n.title, n.hook, n.traits, n.secrets
+         FROM nodes n JOIN node_labels nl ON nl.node_id = n.id
+         WHERE nl.label_id = ?1 ORDER BY n.id",
+        params![label_id],
+    )
+}
+
+fn collect_nodes(conn: &Connection, path: &Path, sql: &str, args: impl Params) -> Result<Vec<Node>, EngineError> {
+    let mut stmt = conn.prepare(sql).map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(args, node_from_row)
+        .map_err(|e| classify(path, e))?;
+    let mut nodes = rows
+        .collect::<rusqlite::Result<Vec<Node>>>()
+        .map_err(|e| classify(path, e))?;
+    attach_labels(conn, path, &mut nodes)?;
+    Ok(nodes)
+}
+
+pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node, EngineError> {
+    let mut node = match conn.query_row(
+        "SELECT id, title, hook, traits, secrets FROM nodes WHERE id = ?1",
+        params![id],
+        node_from_row,
+    ) {
+        Ok(node) => node,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Err(EngineError::NodeNotFound(id)),
+        Err(e) => return Err(classify(path, e)),
+    };
+    node.labels = labels_of(conn, path, id)?;
+    Ok(node)
+}
+
+/// Loads many Nodes, Labels included, with one query per chunk of ids plus one Label query.
+/// The result is in no particular order; callers match Nodes by id.
+pub(crate) fn load_nodes(conn: &Connection, path: &Path, ids: &[i64]) -> Result<Vec<Node>, EngineError> {
+    const CHUNK: usize = 500;
+    let mut nodes = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!("SELECT id, title, hook, traits, secrets FROM nodes WHERE id IN ({marks})");
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), node_from_row)
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            nodes.push(row.map_err(|e| classify(path, e))?);
+        }
+    }
+    attach_labels(conn, path, &mut nodes)?;
+    Ok(nodes)
+}
+
+fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
+    let traits_json: String = row.get(3)?;
+    let traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();
+    let hook: String = row.get(2)?;
+    let secrets: String = row.get(4)?;
+    // Labels are classification, not content, so they do not make a Node stop being a Stub.
+    let stub = hook.is_empty() && traits.is_empty() && secrets.is_empty();
+    let over_trait_nudge = traits.len() > TRAIT_NUDGE_THRESHOLD;
+    Ok(Node {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        hook,
+        labels: Vec::new(),
+        traits,
+        secrets,
+        stub,
+        over_trait_nudge,
+    })
+}
+
+fn label_from_row(row: &rusqlite::Row) -> rusqlite::Result<Label> {
+    Ok(Label {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        builtin: row.get::<_, i64>(2)? != 0,
+    })
+}
+
+fn labels_of(conn: &Connection, path: &Path, node_id: i64) -> Result<Vec<Label>, EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT l.id, l.name, l.builtin FROM node_labels nl
+             JOIN labels l ON l.id = nl.label_id
+             WHERE nl.node_id = ?1 ORDER BY l.name",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![node_id], label_from_row)
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<Label>>>()
+        .map_err(|e| classify(path, e))
+}
+
+/// Fills in the Labels of many Nodes with one query.
+fn attach_labels(conn: &Connection, path: &Path, nodes: &mut [Node]) -> Result<(), EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT nl.node_id, l.id, l.name, l.builtin FROM node_labels nl
+             JOIN labels l ON l.id = nl.label_id ORDER BY l.name",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                Label {
+                    id: row.get(1)?,
+                    name: row.get(2)?,
+                    builtin: row.get::<_, i64>(3)? != 0,
+                },
+            ))
+        })
+        .map_err(|e| classify(path, e))?;
+    let mut by_node: HashMap<i64, Vec<Label>> = HashMap::new();
+    for row in rows {
+        let (node_id, label) = row.map_err(|e| classify(path, e))?;
+        by_node.entry(node_id).or_default().push(label);
+    }
+    for node in nodes.iter_mut() {
+        node.labels = by_node.remove(&node.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// Every Label in the catalogue, built-in and custom, by name.
+pub fn list_labels(path: &Path) -> Result<Vec<Label>, EngineError> {
+    let conn = connect(path)?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, builtin FROM labels ORDER BY name")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], label_from_row)
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<Label>>>()
+        .map_err(|e| classify(path, e))
+}
+
+/// Adds a custom Label to the catalogue. The name is trimmed and must be unique ignoring case.
+pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
+    let name = validate_label_name(name)?;
+    let conn = connect(path)?;
+    let inserted = conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES (?1, 0)",
+        params![name],
+    );
+    match inserted {
+        Ok(_) => Ok(Label {
+            id: conn.last_insert_rowid(),
+            name,
+            builtin: false,
+        }),
+        Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+            Err(EngineError::DuplicateLabel(name))
+        }
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Replaces the Labels on a Node with exactly these Labels, so add, remove and swap are one call.
+/// Duplicate ids are stored once. Nothing changes if any id or the Node is missing.
+pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<Node, EngineError> {
+    let mut conn = connect(path)?;
+    load_node(&conn, path, node_id)?;
+    for id in label_ids {
+        require_label(&conn, path, *id)?;
+    }
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    tx.execute("DELETE FROM node_labels WHERE node_id = ?1", params![node_id])
+        .map_err(|e| classify(path, e))?;
+    for id in label_ids {
+        tx.execute(
+            "INSERT OR IGNORE INTO node_labels (node_id, label_id) VALUES (?1, ?2)",
+            params![node_id, *id],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    tx.commit().map_err(|e| classify(path, e))?;
+    load_node(&conn, path, node_id)
+}
+
+fn require_label(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+    let found: i64 = conn
+        .query_row("SELECT COUNT(*) FROM labels WHERE id = ?1", params![id], |row| row.get(0))
+        .map_err(|e| classify(path, e))?;
+    if found == 0 {
+        Err(EngineError::LabelNotFound(id))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_label_name(name: &str) -> Result<String, EngineError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        Err(EngineError::InvalidLabelName)
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+/// Where a new World named `name` goes by default: the worlds folder inside the OS user-data directory.
+pub fn default_world_path(data_dir: &Path, name: &str) -> Result<PathBuf, EngineError> {
+    let name = validate_name(name)?;
+    let stem: String = name
+        .chars()
+        .map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c })
+        .collect();
+    let stem = stem.trim_end_matches(['.', ' ']);
+    if stem.is_empty() {
+        return Err(EngineError::InvalidName);
+    }
+    Ok(data_dir
+        .join(WORLDS_FOLDER)
+        .join(format!("{stem}.{WORLD_EXTENSION}")))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentWorld {
+    pub path: PathBuf,
+    pub name: String,
+}
+
+/// Recent Worlds, newest first, skipping files that no longer exist.
+/// A missing or damaged list is treated as empty so the app always starts.
+pub fn recent_worlds(list_file: &Path) -> Result<Vec<RecentWorld>, EngineError> {
+    Ok(read_recent(list_file)
+        .into_iter()
+        .filter(|w| w.path.is_file())
+        .collect())
+}
+
+/// Puts an opened World at the top of the recent list.
+pub fn record_recent_world(list_file: &Path, info: &WorldInfo) -> Result<(), EngineError> {
+    let mut list = read_recent(list_file);
+    list.retain(|w| w.path != info.path);
+    list.insert(
+        0,
+        RecentWorld {
+            path: info.path.clone(),
+            name: info.name.clone(),
+        },
+    );
+    list.truncate(RECENT_LIMIT);
+    if let Some(parent) = list_file.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    let text = serde_json::to_string_pretty(&list).map_err(io::Error::other)?;
+    fs::write(list_file, text)?;
+    Ok(())
+}
+
+fn read_recent(list_file: &Path) -> Vec<RecentWorld> {
+    fs::read_to_string(list_file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Whether an Edge is true of the World now or only used to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimeState {
+    Current,
+    Past,
+}
+
+/// Whether an Edge is established lore or unconfirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Certainty {
+    Canon,
+    Rumor,
+}
+
+/// A directed, named link between two Nodes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edge {
+    pub id: i64,
+    pub source: i64,
+    pub target: i64,
+    pub predicate: String,
+    pub time_state: TimeState,
+    pub certainty: Certainty,
+    pub containment: bool,
+}
+
+/// Which way an Edge points relative to the Node whose card lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeDirection {
+    Outgoing,
+    Incoming,
+}
+
+/// An Edge as listed on one Node's card: its direction and the Node at the other end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeEdge {
+    pub edge: Edge,
+    pub direction: EdgeDirection,
+    pub other_id: i64,
+    pub other_title: String,
+}
+
+fn validate_predicate(predicate: &str) -> Result<String, EngineError> {
+    let trimmed = predicate.trim();
+    if trimmed.is_empty() {
+        Err(EngineError::InvalidPredicate)
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+pub(crate) fn require_node(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+    match conn.query_row("SELECT 1 FROM nodes WHERE id = ?1", params![id], |_| Ok(())) {
+        Ok(()) => Ok(()),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::NodeNotFound(id)),
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Connects `source` to `target` with a named, directed Edge. New Edges are
+/// current and canon. Self-loops and missing Nodes are rejected.
+pub fn create_edge(
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+    containment: bool,
+) -> Result<Edge, EngineError> {
+    let predicate = validate_predicate(predicate)?;
+    if source == target {
+        return Err(EngineError::SelfLoop);
+    }
+    let conn = connect(path)?;
+    require_node(&conn, path, source)?;
+    require_node(&conn, path, target)?;
+    conn.execute(
+        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+        params![source, target, predicate, containment],
+    )
+    .map_err(|e| classify(path, e))?;
+    load_edge(&conn, path, conn.last_insert_rowid())
+}
+
+/// A child Node and the Edge from its parent to it, created together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChildNode {
+    pub node: Node,
+    pub edge: Edge,
+}
+
+/// Creates a Node titled `title` and an Edge from `parent_id` to it, in one transaction:
+/// either both exist afterwards or neither does. This is the Tab child-creation command.
+/// The Edge is current and canon; `containment` says whether it is a hierarchy link.
+pub fn create_child_node(
+    path: &Path,
+    parent_id: i64,
+    title: &str,
+    predicate: &str,
+    containment: bool,
+) -> Result<ChildNode, EngineError> {
+    let title = validate_title(title)?;
+    let predicate = validate_predicate(predicate)?;
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    require_node(&tx, path, parent_id)?;
+    tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+        .map_err(|e| classify(path, e))?;
+    let child_id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+        params![parent_id, child_id, predicate, containment],
+    )
+    .map_err(|e| classify(path, e))?;
+    let edge = load_edge(&tx, path, tx.last_insert_rowid())?;
+    let node = load_node(&tx, path, child_id)?;
+    tx.commit().map_err(|e| classify(path, e))?;
+    Ok(ChildNode { node, edge })
+}
+
+/// Changes the Predicate of an Edge. Returns the saved Edge.
+pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, EngineError> {
+    let predicate = validate_predicate(predicate)?;
+    let conn = connect(path)?;
+    let changed = conn
+        .execute("UPDATE edges SET predicate = ?1, from_mention = 0 WHERE id = ?2", params![predicate, id])
+        .map_err(|e| classify(path, e))?;
+    if changed == 0 {
+        return Err(EngineError::EdgeNotFound(id));
+    }
+    load_edge(&conn, path, id)
+}
+
+/// Removes one Edge. Its Nodes are untouched.
+pub fn delete_edge(path: &Path, id: i64) -> Result<(), EngineError> {
+    let conn = connect(path)?;
+    let changed = conn
+        .execute("DELETE FROM edges WHERE id = ?1", params![id])
+        .map_err(|e| classify(path, e))?;
+    if changed == 0 {
+        return Err(EngineError::EdgeNotFound(id));
+    }
+    Ok(())
+}
+
+/// The Edge with this id.
+pub fn get_edge(path: &Path, id: i64) -> Result<Edge, EngineError> {
+    let conn = connect(path)?;
+    load_edge(&conn, path, id)
+}
+
+/// Every Edge touching a Node, outgoing and incoming, oldest first, each with the
+/// Node at its other end.
+pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineError> {
+    let conn = connect(path)?;
+    require_node(&conn, path, node_id)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT e.id, e.source, e.target, e.predicate, e.time_state, e.certainty, e.containment,
+                    n.id, n.title
+             FROM edges e
+             JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
+             WHERE e.source = ?1 OR e.target = ?1
+             ORDER BY e.id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![node_id], |row| {
+            let source: i64 = row.get(1)?;
+            Ok(NodeEdge {
+                edge: edge_from_row(row)?,
+                direction: if source == node_id {
+                    EdgeDirection::Outgoing
+                } else {
+                    EdgeDirection::Incoming
+                },
+                other_id: row.get(7)?,
+                other_title: row.get(8)?,
+            })
+        })
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<NodeEdge>>>()
+        .map_err(|e| classify(path, e))
+}
+
+fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
+    match conn.query_row(
+        "SELECT id, source, target, predicate, time_state, certainty, containment
+         FROM edges WHERE id = ?1",
+        params![id],
+        edge_from_row,
+    ) {
+        Ok(edge) => Ok(edge),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::EdgeNotFound(id)),
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+/// Reads the first seven columns of an Edge row. The CHECK constraints in the
+/// schema guarantee the enum text is one of the known values.
+pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
+    let time_text: String = row.get(4)?;
+    let certainty_text: String = row.get(5)?;
+    let time_state = match time_text.as_str() {
+        "current" => TimeState::Current,
+        "past" => TimeState::Past,
+        _ => return Err(rusqlite::Error::InvalidColumnType(4, time_text, rusqlite::types::Type::Text)),
+    };
+    let certainty = match certainty_text.as_str() {
+        "canon" => Certainty::Canon,
+        "rumor" => Certainty::Rumor,
+        _ => return Err(rusqlite::Error::InvalidColumnType(5, certainty_text, rusqlite::types::Type::Text)),
+    };
+    Ok(Edge {
+        id: row.get(0)?,
+        source: row.get(1)?,
+        target: row.get(2)?,
+        predicate: row.get(3)?,
+        time_state,
+        certainty,
+        containment: row.get(6)?,
+    })
+}

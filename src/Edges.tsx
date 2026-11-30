@@ -1,0 +1,163 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { NodeData } from "./Nodes";
+
+export interface EdgeData {
+  id: number;
+  source: number;
+  target: number;
+  predicate: string;
+  time_state: "current" | "past";
+  certainty: "canon" | "rumor";
+  containment: boolean;
+  direction: "outgoing" | "incoming";
+  other_id: number;
+  other_title: string;
+}
+
+// The Edges section of an index card. Rules (self-loops, blank predicates, defaults)
+// come from the World Engine; this section only displays results and sends commands.
+export function Edges({
+  node,
+  worldPath,
+  others,
+  refreshKey,
+}: {
+  node: NodeData;
+  worldPath: string;
+  others: NodeData[];
+  // Changes whenever the Node list reloads, so Edges made by a save show up.
+  refreshKey?: unknown;
+}) {
+  const [edges, setEdges] = useState<EdgeData[]>([]);
+  const [error, setError] = useState("");
+  const [targetId, setTargetId] = useState<number | "">("");
+  const [predicate, setPredicate] = useState("");
+  const [containment, setContainment] = useState(false);
+
+  async function refresh() {
+    setEdges(await invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id }));
+  }
+
+  useEffect(() => {
+    refresh().catch((e) => setError(String(e)));
+  }, [node.id, worldPath, refreshKey]);
+
+  async function run(action: () => Promise<unknown>) {
+    try {
+      await action();
+      setError("");
+      await refresh();
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    }
+  }
+
+  async function addEdge() {
+    const added = await run(() =>
+      invoke("create_edge", {
+        worldPath,
+        source: node.id,
+        target: targetId,
+        predicate,
+        containment,
+      }),
+    );
+    if (added) {
+      setTargetId("");
+      setPredicate("");
+      setContainment(false);
+    }
+  }
+
+  return (
+    <section aria-label="Edges">
+      <h4>Edges</h4>
+      {edges.length === 0 && <p>No Edges yet.</p>}
+      <ul>
+        {edges.map((e) => (
+          <EdgeRow
+            key={e.id}
+            edge={e}
+            ownTitle={node.title}
+            onRename={(p) => run(() => invoke("rename_edge", { worldPath, id: e.id, predicate: p }))}
+            onDelete={() => run(() => invoke("delete_edge", { worldPath, id: e.id }))}
+          />
+        ))}
+      </ul>
+      <form
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          if (targetId !== "" && predicate.trim() !== "") void addEdge();
+        }}
+      >
+        <label>
+          Target Node
+          <select value={targetId} onChange={(ev) => setTargetId(ev.target.value === "" ? "" : Number(ev.target.value))}>
+            <option value="">Choose a Node</option>
+            {others.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Predicate
+          <input value={predicate} placeholder="e.g. secretly funds" onChange={(ev) => setPredicate(ev.target.value)} />
+        </label>
+        <label>
+          <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} />
+          Containment
+        </label>
+        <button type="submit" disabled={targetId === "" || predicate.trim() === ""}>
+          Add Edge
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function EdgeRow({
+  edge,
+  ownTitle,
+  onRename,
+  onDelete,
+}: {
+  edge: EdgeData;
+  ownTitle: string;
+  onRename: (predicate: string) => Promise<boolean>;
+  onDelete: () => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(edge.predicate);
+  const outgoing = edge.direction === "outgoing";
+  const from = outgoing ? ownTitle : edge.other_title;
+  const to = outgoing ? edge.other_title : ownTitle;
+
+  return (
+    <li>
+      <span>{outgoing ? "Outgoing" : "Incoming"}: </span>
+      <span>
+        {from} —{edge.predicate}→ {to}
+      </span>
+      {edge.containment && <span> (containment)</span>}{" "}
+      <span>
+        {edge.time_state}, {edge.certainty}
+      </span>{" "}
+      <input
+        aria-label={`New predicate for edge ${edge.id}`}
+        value={draft}
+        onChange={(ev) => setDraft(ev.target.value)}
+      />
+      <button type="button" disabled={draft.trim() === "" || draft.trim() === edge.predicate} onClick={() => void onRename(draft)}>
+        Rename
+      </button>{" "}
+      <button type="button" onClick={() => void onDelete()}>
+        Delete edge
+      </button>
+    </li>
+  );
+}
