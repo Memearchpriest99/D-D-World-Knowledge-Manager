@@ -63,6 +63,18 @@ jobs:
           cache: npm
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
+      - name: WebView2 runtime
+        shell: pwsh
+        run: |
+          $keys = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $v = $keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1
+          if ($v) {
+            "WebView2 runtime $v is installed"
+          } else {
+            "WebView2 runtime is missing; installing it"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
+            Start-Process "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe" -ArgumentList '/silent', '/install' -Wait
+          }
       - run: npm run e2e
       - name: Bundle the failure snapshots
         if: failure()
@@ -73,4 +85,11 @@ jobs:
         with:
           name: e2e-test-results
           path: test-results/
+          if-no-files-found: ignore
+      - name: Upload the app logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-app-logs
+          path: target/e2e/runs/**/app.log
           if-no-files-found: ignore
