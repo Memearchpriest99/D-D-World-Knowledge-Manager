@@ -1,6 +1,4 @@
-//! Mechanical source rules, read as text: SQL writes stay on the shared write path, the Tauri layer holds
-//! no SQL, and every Tauri command is either in the undo harness table or on the Tauri-only list.
-//! Each rule has a self-test on planted text, so a scan that stops finding violations fails too.
+//! Mechanical source rules: SQL writes stay on the shared write path, the Tauri layer holds no SQL, and every Tauri command is registered.
 
 use std::collections::BTreeSet;
 use std::fs;

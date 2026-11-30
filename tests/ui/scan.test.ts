@@ -1,5 +1,4 @@
-// Pins the mechanical UI rules: no colour literals outside src/tokens.css, UI writes go through mutate(),
-// and only the allow-listed Markdown files are tracked by git. Each rule has a self-test on planted text.
+// Pins the mechanical UI rules: no colour literals outside tokens.css, writes via mutate(), and the tracked Markdown allow-list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
