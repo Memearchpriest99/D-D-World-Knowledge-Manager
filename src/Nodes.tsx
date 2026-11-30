@@ -10,6 +10,7 @@ import { ShortcutHint } from "./ShortcutHint";
 import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
 import { useWorldRevision } from "./WorldRevision";
+import { useRegisterFlush } from "./FlushContext";
 
 export interface LabelData {
   id: number;
@@ -300,7 +301,15 @@ function NodeCard({
   const accepted = useRef({ text: cardText(node), key: JSON.stringify(cardText(node)) });
   const gone = useRef(false);
 
-  async function persist() {
+  // Saves run one after another. A flush that starts during an autosave waits for it, then saves what is still unsaved.
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  function persist(): Promise<void> {
+    const next = saveQueue.current.then(savePending);
+    saveQueue.current = next;
+    return next;
+  }
+
+  async function savePending() {
     const current = latest.current;
     if (gone.current || current.key === accepted.current.key) return;
     setStatus("Saving…");
@@ -339,6 +348,9 @@ function NodeCard({
     setNudge(node.over_trait_nudge);
   }, [node]);
 
+  // Undo, Redo, Restore, Close World and window close save pending typing first (see FlushContext).
+  useRegisterFlush(() => persist());
+
   // Closing the card (selecting another Node, or closing the World) saves what is still pending.
   useEffect(() => {
     return () => {
@@ -362,7 +374,14 @@ function NodeCard({
   }, [hook]);
 
   return (
-    <article id="index-card" className="card">
+    <article
+      id="index-card"
+      className="card"
+      onBlur={(e) => {
+        // Leaving the card (focus moves outside it) saves pending typing.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void persist();
+      }}
+    >
       <h3>Index card</h3>
       <label>
         Title
@@ -395,9 +414,6 @@ function NodeCard({
         />
       </details>
       <LabelPicker node={node} labels={labels} />
-      <button type="button" onClick={() => void persist()}>
-        Save Now
-      </button>
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <Edges node={node} worldPath={worldPath} others={others} />

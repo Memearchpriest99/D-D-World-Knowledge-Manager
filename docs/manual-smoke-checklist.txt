@@ -187,4 +187,63 @@ Undo and redo (ticket 27)
       hop buttons are all still there.
   [ ] Quit the app. Check Task Manager: no "dm-world-app" or "node" process from this session remains.
 
+Filter, ghosted styles and Edge actions (ticket 28, about 6 minutes)
+
+  [ ] Open a World with a current canon Edge, a past Edge and a rumored Edge between Nodes you can
+      see. Default: Show past is off, Show rumors is on. The past Edge is hidden; the rumor is
+      dotted with "?" in its label; the canon Edge is solid with no marker.
+  [ ] Tick Show past: the past Edge appears dashed, with "(past)" in its label. An Edge that is
+      both past and rumored shows both "(past)" and "?", and is dotted.
+  [ ] Untick Show rumors: rumored Edges disappear and the hop counts drop with them (a Node reached
+      only through a hidden Edge is gone). Tick it again and they return.
+  [ ] The legend lists "Dashed, (past): past" and "Dotted, ?: rumored" in graph mode and in tree mode.
+  [ ] Switch to Tree mode: the two toggles keep their state; past and rumored links are drawn and
+      routed, not hidden behind Nodes, and the Unplaced count follows the filter.
+  [ ] Change either toggle, then select a Node: the canvas reloads at the first page of results
+      (Show more starts again from the top). Close the World and reopen it: the toggles are back at
+      their defaults.
+  [ ] Select an Edge on the canvas (graph mode): the action bar appears under the toolbar with its
+      Predicate, "Source —Predicate→ Target" and a Time State and Certainty in words. Tap an empty
+      part of the canvas or Close Edge: the bar goes. Tapping a Node still re-centres on it.
+  [ ] Repeat the Edge tap in tree mode: the action bar appears, and tapping a Node still selects it.
+  [ ] In the action bar, change Time State to Past with the keyboard only (Tab to the select, arrow
+      keys): the words read "Past · ..." and every view refreshes; with Show past off the Edge leaves
+      the canvas. Undo reverses it (the Undo button names the change).
+  [ ] Open the Edges section of a Node with past or rumored Edges while Show past and Show rumors
+      are both off: every Edge of the Node is still listed, each with words such as "Past · Rumor".
+  [ ] In the Edges list, change Certainty to Canon and Time State to Current: each row's words change
+      and the canvas updates when the change lands.
+  [ ] Turn on increased contrast (Windows: Settings > Accessibility > Contrast themes, or the OS
+      high-contrast preference) and in dark mode: dashed, dotted and labelled Edges stay readable,
+      and the action bar text and selects have a visible focus ring.
+  [ ] With Windows "Show animations in Windows" turned off, the canvas and action bar change without
+      animation (reduced motion is respected).
+
+Checkpoints and restore (ticket 30)
+  Checkpoints are kept in the app's data folder, not next to the World file. The 30-minute Checkpoint
+  during a long session cannot be waited out in the app, so this section covers open, close and restore only.
+  Make a few edits to a World first (a Node, a Hook sentence, an Edge).
+  [ ] Open a World you changed since it was last opened, then open "Restore an earlier version…" in the
+      World header. The list is newest first, and each entry reads like "Today 14:32, 12 changes" or
+      "Yesterday 21:05, 1 change". No ids, file names or revision numbers appear.
+  [ ] Press Escape: the dialog closes and focus returns to the World header.
+  [ ] On a fresh World with no changes yet, the list reads "There are no earlier versions yet."
+  [ ] Make an edit, click Close World, reopen the World and open the list: a new entry from today is at the top.
+  [ ] Make an edit, then close the window with the X button. Reopen the app and the World: a new entry from
+      today is in the list, and the window closed promptly (within about ten seconds).
+  [ ] Open a World, change nothing, and close it with the X button: the list does not gain an entry.
+  [ ] With no World open (the start screen), the X button closes the window at once.
+  [ ] Type a sentence into a card's Hook and, within a second, click Close World. Reopen the World: the
+      sentence is there (pending typing is saved before the close).
+  [ ] Open the list and pick an older entry: the question reads "Restore the version from <time>? Your current
+      work is saved as a version first, so you can come back." Choose Back: nothing changes.
+  [ ] Choose the entry again and press Restore: the World reloads, the status line reads "Restored the version
+      from <time>.", the selection and canvas are cleared, and Undo and Redo are both disabled.
+  [ ] After the restore the list has a new top entry (the state before the restore). Restore that entry: your
+      pre-restore work comes back.
+  [ ] Type into a card, then press Undo (the button) straight away: the typed text is saved and then undone as one
+      step, with no leftover edit appearing afterwards.
+  [ ] Nowhere in the app is there a "Save Now", "Snapshot", "Backup" or "Finish Session" control, and no prompt
+      about Checkpoints appears at any point.
+
 Record: date, commit, Windows version, and any step that failed with what you saw.

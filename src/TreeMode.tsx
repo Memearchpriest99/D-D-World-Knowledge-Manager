@@ -24,6 +24,9 @@ import {
   type TreeItem,
 } from "./treeModel";
 import type { HopRange } from "./hopRange";
+import { filterParams, type EdgeFilter } from "./edgeFilter";
+import { edgeClasses, edgeLabel } from "./edgeState";
+import type { SelectedEdge } from "./EdgeActionBar";
 
 cytoscape.use(dagre);
 
@@ -100,22 +103,22 @@ function labelFor(item: TreeItem, loaded: ReadonlySet<number>): string {
 function elementsFor(view: TreeView, labelsOn: boolean): ElementDefinition[] {
   const ids = new Set(view.nodes.map((n) => n.node.id));
   const nodes: ElementDefinition[] = view.nodes.map((item) => ({
-    data: { id: String(item.node.id), label: labelFor(item, ids) },
+    data: { id: String(item.node.id), title: item.node.title, label: labelFor(item, ids) },
     classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : ""].filter(Boolean).join(" "),
   }));
   const edges: ElementDefinition[] = view.edges
     .filter((e) => ids.has(e.source) && ids.has(e.target))
     .map((e) => {
-      const text = e.certainty === "rumor" ? `${e.predicate} ?` : e.predicate;
       return {
         data: {
           id: `e${e.id}`,
+          edgeId: e.id,
           source: String(e.source),
           target: String(e.target),
-          label: layoutPredicate(text).lines.join("\n"),
+          label: layoutPredicate(edgeLabel(e.predicate, e)).lines.join("\n"),
           containment: e.containment,
         },
-        classes: labelsOn ? "" : "hide-label",
+        classes: [...edgeClasses(e), labelsOn ? "" : "hide-label"].filter(Boolean).join(" "),
       };
     });
   return [...nodes, ...edges];
@@ -150,7 +153,8 @@ function targetsFor(cy: Core, bandOf: Map<number, number>, bandCount: number): M
 }
 
 // Moves the Nodes to their targets and routes every link: straight between adjacent bands, through a
-// free gap in each band it crosses, and above the Nodes when both ends share a band. Links stay solid.
+// free gap in each band it crosses, and above the Nodes when both ends share a band. Routing ignores the
+// ghosted styles: past and rumored links are routed like any other link, so they stay visible.
 function moveTo(cy: Core, targets: Map<string, Point>, animate: boolean) {
   cy.nodes().forEach((n) => {
     const p = targets.get(n.id());
@@ -179,7 +183,7 @@ function moveTo(cy: Core, targets: Map<string, Point>, animate: boolean) {
       return;
     }
     const params = segmentParams(s, t, points);
-    // Bend points go through the segments curve style, so the link still reads as one solid line.
+    // Bend points go through the segments curve style, so the link still reads as one line.
     e.style({ "curve-style": "segments", "segment-weights": params.weights, "segment-distances": params.distances });
   });
 }
@@ -190,12 +194,16 @@ export function TreeMode({
   worldPath,
   focusId,
   range,
+  filter,
   onSelect,
+  onSelectEdge,
 }: {
   worldPath: string;
   focusId: number | null;
   range: HopRange;
+  filter: EdgeFilter;
   onSelect: (id: number) => void;
+  onSelectEdge: (edge: SelectedEdge | null) => void;
 }) {
   const { revision } = useWorldRevision();
   const [includeOther, setIncludeOther] = useState(false);
@@ -213,9 +221,9 @@ export function TreeMode({
   const containerRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<TreeControls | null>(null);
   const rowRefs = useRef<(HTMLLIElement | null)[]>([]);
-  const callbacks = useRef({ onSelect });
-  callbacks.current = { onSelect };
-  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}`;
+  const callbacks = useRef({ onSelect, onSelectEdge });
+  callbacks.current = { onSelect, onSelectEdge };
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}|${filter.includePast}|${filter.includeRumors}`;
   const data = loaded?.data ?? null;
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const model = useMemo(() => (data ? buildBands(data.nodes) : null), [data]);
@@ -230,7 +238,7 @@ export function TreeMode({
     const current = generation.current;
     setLoadingMore(false);
     const key = requestKey;
-    invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther })
+    invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther, ...filterParams(filter) })
       .then((result) => {
         if (current !== generation.current) return;
         setLoaded({ key, data: result });
@@ -239,7 +247,7 @@ export function TreeMode({
       .catch((e) => {
         if (current === generation.current) setError(String(e));
       });
-  }, [worldPath, focusId, range, revision, includeOther]);
+  }, [worldPath, focusId, range, revision, includeOther, filter.includePast, filter.includeRumors]);
 
   // Show more: the next batch, offset by the Nodes already loaded, unioned in by id.
   function loadMore() {
@@ -252,6 +260,7 @@ export function TreeMode({
       focusId,
       levels: range,
       includeOtherLinks: includeOther,
+      ...filterParams(filter),
       offset: data.nodes.length,
     })
       .then((batch) => {
@@ -277,7 +286,7 @@ export function TreeMode({
   useEffect(() => {
     if (!unplacedOpen) return;
     let live = true;
-    invoke<UnplacedPage>("list_unplaced", { worldPath })
+    invoke<UnplacedPage>("list_unplaced", { worldPath, ...filterParams(filter) })
       .then((page) => {
         if (live) setUnplaced(page);
       })
@@ -287,11 +296,11 @@ export function TreeMode({
     return () => {
       live = false;
     };
-  }, [unplacedOpen, revision, worldPath]);
+  }, [unplacedOpen, revision, worldPath, filter.includePast, filter.includeRumors]);
 
   function loadMoreUnplaced() {
     if (!unplaced) return;
-    invoke<UnplacedPage>("list_unplaced", { worldPath, offset: unplaced.nodes.length })
+    invoke<UnplacedPage>("list_unplaced", { worldPath, offset: unplaced.nodes.length, ...filterParams(filter) })
       .then((page) =>
         setUnplaced((prev) =>
           prev ? { ...page, nodes: [...prev.nodes, ...page.nodes], returned: prev.nodes.length + page.nodes.length } : page,
@@ -356,6 +365,18 @@ export function TreeMode({
     };
 
     cy.on("tap", "node", (evt) => callbacks.current.onSelect(Number(evt.target.id())));
+    cy.on("tap", "edge", (evt) => {
+      const edge = evt.target;
+      callbacks.current.onSelectEdge({
+        id: edge.data("edgeId"),
+        source: Number(edge.source().id()),
+        sourceTitle: edge.source().data("title"),
+        targetTitle: edge.target().data("title"),
+      });
+    });
+    cy.on("tap", (evt) => {
+      if (evt.target === cy) callbacks.current.onSelectEdge(null);
+    });
     cy.on("mouseover", "node", (evt) => {
       if (!labelsOn) evt.target.connectedEdges().addClass("show-label");
     });
@@ -452,6 +473,12 @@ export function TreeMode({
         </li>
         <li>
           <span className="legend-more" aria-hidden="true">(+N more)</span> Containment children not shown
+        </li>
+        <li>
+          <span className="legend-past" aria-hidden="true" /> Dashed, "(past)": past
+        </li>
+        <li>
+          <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
       </ul>
       <div className="graph-stage tree-stage">

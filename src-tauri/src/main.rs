@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use world_engine::{
     Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodeEdge, NodePage, RecentWorld,
     SearchHit, TextChange, TextField, TimeState, Tier, TierRef, NodeTier, TreeNode, TreeView, WorldInfo,
@@ -382,13 +384,76 @@ fn remember(app: &AppHandle, info: &WorldInfo) -> Result<(), String> {
     world_engine::record_recent_world(&recent_list_file(app)?, info).map_err(to_message)
 }
 
+/// Window close (ticket 30). The shell tracks the World the window has open (set by create_world and
+/// open_world, cleared by close_world). With a World open, the close request is held: the shell emits
+/// "app-closing" so the front end saves pending card typing and answers through close_flush_done (waited
+/// for up to FLUSH_WAIT). Then the engine takes the close Checkpoint on a worker thread, bounded by
+/// CHECKPOINT_WAIT. The window is destroyed whatever happened, so a failed or slow Checkpoint never traps
+/// the DM: the failure is logged with eprintln, and no UI remains to show it. With no World open, the
+/// window closes at once.
+const FLUSH_WAIT: Duration = Duration::from_secs(2);
+const CHECKPOINT_WAIT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct OpenWorld(Mutex<Option<String>>);
+
+#[derive(Default)]
+struct FlushAck(Mutex<Option<mpsc::Sender<()>>>);
+
+fn set_open_world(app: &AppHandle, path: &str) {
+    *app.state::<OpenWorld>().0.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_string());
+}
+
+fn clear_open_world(app: &AppHandle) {
+    *app.state::<OpenWorld>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn log_close_checkpoint(outcome: world_engine::CheckpointOutcome) {
+    if let world_engine::CheckpointOutcome::Failed(reason) = outcome {
+        eprintln!("Checkpoint at close failed: {reason}");
+    }
+}
+
+fn finish_close(app: AppHandle, window: tauri::Window, path: String) {
+    let (ack_tx, ack_rx) = mpsc::channel();
+    *app.state::<FlushAck>().0.lock().unwrap_or_else(|e| e.into_inner()) = Some(ack_tx);
+    let _ = app.emit("app-closing", ());
+    if ack_rx.recv_timeout(FLUSH_WAIT).is_err() {
+        eprintln!("Pending edits were not confirmed saved within {} seconds; closing anyway.", FLUSH_WAIT.as_secs());
+    }
+    *app.state::<FlushAck>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(world_engine::close_world(Path::new(&path)));
+    });
+    match done_rx.recv_timeout(CHECKPOINT_WAIT) {
+        Ok(outcome) => log_close_checkpoint(outcome),
+        Err(_) => eprintln!(
+            "Checkpoint at close did not finish within {} seconds; closing anyway.",
+            CHECKPOINT_WAIT.as_secs()
+        ),
+    }
+    clear_open_world(&app);
+    let _ = window.destroy();
+}
+
+#[tauri::command]
+fn close_flush_done(app: AppHandle) {
+    if let Some(tx) = app.state::<FlushAck>().0.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = tx.send(());
+    }
+}
+
 #[tauri::command]
 fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
     let path = world_engine::default_world_path(&data_dir(&app)?, &name).map_err(to_message)?;
     let info = world_engine::create_world(&path, &name).map_err(to_message)?;
     world_engine::checkpoint_on_open(&path);
     remember(&app, &info)?;
-    Ok(info.into())
+    let dto: WorldInfoDto = info.into();
+    set_open_world(&app, &dto.path);
+    Ok(dto)
 }
 
 #[tauri::command]
@@ -397,7 +462,9 @@ fn open_world(app: AppHandle, path: String) -> Result<WorldInfoDto, String> {
     // Checkpoints are invisible: a changed World is protected on open; a failure never blocks opening.
     world_engine::checkpoint_on_open(Path::new(&path));
     remember(&app, &info)?;
-    Ok(info.into())
+    let dto: WorldInfoDto = info.into();
+    set_open_world(&app, &dto.path);
+    Ok(dto)
 }
 
 #[tauri::command]
@@ -791,8 +858,9 @@ fn history_labels(world_path: String) -> Result<world_engine::History, String> {
 }
 
 #[tauri::command]
-fn close_world(world_path: String) {
-    world_engine::close_world(Path::new(&world_path));
+fn close_world(app: AppHandle, world_path: String) {
+    log_close_checkpoint(world_engine::close_world(Path::new(&world_path)));
+    clear_open_world(&app);
 }
 
 #[tauri::command]
@@ -839,6 +907,19 @@ fn create_historical_event(world_path: String, session_node_id: i64, title: Opti
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(OpenWorld::default())
+        .manage(FlushAck::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle().clone();
+                let open = app.state::<OpenWorld>().0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(path) = open {
+                    api.prevent_close();
+                    let window = window.clone();
+                    std::thread::spawn(move || finish_close(app, window, path));
+                }
+            }
+        })
         .setup(|app| {
             world_engine::set_checkpoint_dir(&app.path().app_data_dir()?.join("checkpoints"));
             Ok(())
@@ -889,7 +970,8 @@ fn main() {
             restore_checkpoint,
             session_proposals,
             dismiss_proposal,
-            create_historical_event
+            create_historical_event,
+            close_flush_done
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
