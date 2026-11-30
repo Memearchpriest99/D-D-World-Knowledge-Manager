@@ -6,12 +6,17 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection, ErrorCode, OpenFlags};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, Transaction};
 use serde::{Deserialize, Serialize};
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+
+/// The most characters a Node hook may have. Counted in characters, not bytes.
+pub const HOOK_LIMIT: usize = 200;
+/// More traits than this raises a soft nudge on the Node; it never blocks a save.
+pub const TRAIT_NUDGE_THRESHOLD: usize = 5;
 
 /// How many entries the recent-Worlds list keeps.
 pub const RECENT_LIMIT: usize = 10;
@@ -41,6 +46,11 @@ pub enum EngineError {
     /// The file was written by a newer schema than this build understands.
     SchemaTooNew { path: PathBuf, found: u32, supported: u32 },
     InvalidName,
+    /// A Node needs a title.
+    InvalidTitle,
+    /// The hook is longer than HOOK_LIMIT characters.
+    HookTooLong { length: usize, limit: usize },
+    NodeNotFound(i64),
 }
 
 impl fmt::Display for EngineError {
@@ -64,6 +74,12 @@ impl fmt::Display for EngineError {
                 path.display()
             ),
             EngineError::InvalidName => write!(f, "A World needs a name."),
+            EngineError::InvalidTitle => write!(f, "A Node needs a title."),
+            EngineError::HookTooLong { length, limit } => write!(
+                f,
+                "The hook is {length} characters; the limit is {limit}. Nothing was saved."
+            ),
+            EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
         }
     }
 }
@@ -111,10 +127,14 @@ pub fn create_world(path: &Path, name: &str) -> Result<WorldInfo, EngineError> {
     conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
         .map_err(|e| classify(path, e))?;
     conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('schema_version', ?1), ('name', ?2)",
-        params![CURRENT_SCHEMA_VERSION.to_string(), name],
+        "INSERT INTO meta (key, value) VALUES ('schema_version', '2'), ('name', ?1)",
+        params![name],
     )
     .map_err(|e| classify(path, e))?;
+    drop(conn);
+    // A new World is built by the same upgrade chain as an old one, so the
+    // schema is defined in exactly one place.
+    migrate(path, 2)?;
     Ok(WorldInfo {
         path: path.to_path_buf(),
         name,
@@ -188,32 +208,211 @@ fn read_meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     }
 }
 
-/// Upgrades one schema version at a time, in a single transaction.
+/// Upgrades the file one schema version at a time, each step in its own transaction.
 /// Version 1 had no World name; it takes the file name.
 fn migrate(path: &Path, from: u32) -> Result<(), EngineError> {
-    if from != 1 {
-        return Err(EngineError::CorruptWorld(path.to_path_buf()));
+    let mut version = from;
+    while version < CURRENT_SCHEMA_VERSION {
+        let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|e| classify(path, e))?;
+        let tx = conn.transaction().map_err(|e| classify(path, e))?;
+        match version {
+            1 => upgrade_1_to_2(&tx, path)?,
+            2 => upgrade_2_to_3(&tx, path)?,
+            _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
+        }
+        version += 1;
+        tx.execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+            params![version.to_string()],
+        )
+        .map_err(|e| classify(path, e))?;
+        tx.commit().map_err(|e| classify(path, e))?;
     }
+    Ok(())
+}
+
+fn upgrade_1_to_2(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| UNTITLED.to_string());
-    let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|e| classify(path, e))?;
-    let tx = conn.transaction().map_err(|e| classify(path, e))?;
     tx.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('name', ?1)",
         params![stem],
     )
     .map_err(|e| classify(path, e))?;
-    tx.execute(
-        "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
-        params![CURRENT_SCHEMA_VERSION.to_string()],
-    )
-    .map_err(|e| classify(path, e))?;
-    tx.commit().map_err(|e| classify(path, e))?;
     Ok(())
+}
+
+/// Adds Nodes and the full-text index over title, hook and traits.
+/// The index is an external-content FTS5 table kept in step by triggers, so
+/// every write in the same transaction updates it. DM Secrets are not indexed.
+fn upgrade_2_to_3(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE nodes (
+             id INTEGER PRIMARY KEY,
+             title TEXT NOT NULL,
+             hook TEXT NOT NULL DEFAULT '',
+             traits TEXT NOT NULL DEFAULT '[]',
+             secrets TEXT NOT NULL DEFAULT ''
+         );
+         CREATE VIRTUAL TABLE node_fts USING fts5(
+             title, hook, traits, content='nodes', content_rowid='id'
+         );
+         CREATE TRIGGER nodes_ai AFTER INSERT ON nodes BEGIN
+             INSERT INTO node_fts (rowid, title, hook, traits)
+             VALUES (new.id, new.title, new.hook, new.traits);
+         END;
+         CREATE TRIGGER nodes_ad AFTER DELETE ON nodes BEGIN
+             INSERT INTO node_fts (node_fts, rowid, title, hook, traits)
+             VALUES ('delete', old.id, old.title, old.hook, old.traits);
+         END;
+         CREATE TRIGGER nodes_au AFTER UPDATE ON nodes BEGIN
+             INSERT INTO node_fts (node_fts, rowid, title, hook, traits)
+             VALUES ('delete', old.id, old.title, old.hook, old.traits);
+             INSERT INTO node_fts (rowid, title, hook, traits)
+             VALUES (new.id, new.title, new.hook, new.traits);
+         END;",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Opens a World for a write. Always goes through `open_world`, so the file is
+/// migrated and version-checked before any command touches it.
+fn connect(path: &Path) -> Result<Connection, EngineError> {
+    open_world(path)?;
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| classify(path, e))
+}
+
+fn validate_title(title: &str) -> Result<String, EngineError> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        Err(EngineError::InvalidTitle)
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
+/// A Node as the DM sees its index card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: i64,
+    pub title: String,
+    pub hook: String,
+    pub traits: Vec<String>,
+    pub secrets: String,
+    /// True while the Node has a title and nothing else.
+    pub stub: bool,
+    /// True when the Node has more traits than TRAIT_NUDGE_THRESHOLD. Saved anyway.
+    pub over_trait_nudge: bool,
+}
+
+/// The editable fields of a Node. Title is required; the rest may be empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeContent {
+    pub title: String,
+    pub hook: String,
+    pub traits: Vec<String>,
+    pub secrets: String,
+}
+
+/// Trims the content and enforces the hard rules. Blank traits are dropped.
+fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
+    let title = validate_title(&content.title)?;
+    let hook = content.hook.trim().to_string();
+    let length = hook.chars().count();
+    if length > HOOK_LIMIT {
+        return Err(EngineError::HookTooLong { length, limit: HOOK_LIMIT });
+    }
+    Ok(NodeContent {
+        title,
+        hook,
+        traits: content
+            .traits
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect(),
+        secrets: content.secrets.trim().to_string(),
+    })
+}
+
+/// Replaces every editable field of a Node. Returns the saved Node.
+pub fn update_node(path: &Path, id: i64, content: NodeContent) -> Result<Node, EngineError> {
+    let content = normalize(content)?;
+    let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
+    let conn = connect(path)?;
+    let changed = conn
+        .execute(
+            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
+            params![content.title, content.hook, traits_json, content.secrets, id],
+        )
+        .map_err(|e| classify(path, e))?;
+    if changed == 0 {
+        return Err(EngineError::NodeNotFound(id));
+    }
+    load_node(&conn, path, id)
+}
+
+/// Creates a Node with only a title, which makes it a Stub.
+pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
+    let title = validate_title(title)?;
+    let conn = connect(path)?;
+    conn.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+        .map_err(|e| classify(path, e))?;
+    load_node(&conn, path, conn.last_insert_rowid())
+}
+
+/// The Node with this id.
+pub fn get_node(path: &Path, id: i64) -> Result<Node, EngineError> {
+    let conn = connect(path)?;
+    load_node(&conn, path, id)
+}
+
+/// Every Node in the World, oldest first. Duplicate titles are all listed.
+pub fn list_nodes(path: &Path) -> Result<Vec<Node>, EngineError> {
+    let conn = connect(path)?;
+    let mut stmt = conn
+        .prepare("SELECT id, title, hook, traits, secrets FROM nodes ORDER BY id")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], node_from_row)
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<Node>>>()
+        .map_err(|e| classify(path, e))
+}
+
+fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node, EngineError> {
+    match conn.query_row(
+        "SELECT id, title, hook, traits, secrets FROM nodes WHERE id = ?1",
+        params![id],
+        node_from_row,
+    ) {
+        Ok(node) => Ok(node),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::NodeNotFound(id)),
+        Err(e) => Err(classify(path, e)),
+    }
+}
+
+fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
+    let traits_json: String = row.get(3)?;
+    let traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();
+    let hook: String = row.get(2)?;
+    let secrets: String = row.get(4)?;
+    let stub = hook.is_empty() && traits.is_empty() && secrets.is_empty();
+    let over_trait_nudge = traits.len() > TRAIT_NUDGE_THRESHOLD;
+    Ok(Node {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        hook,
+        traits,
+        secrets,
+        stub,
+        over_trait_nudge,
+    })
 }
 
 /// Where a new World named \`name\` goes by default: the worlds folder inside the OS user-data directory.

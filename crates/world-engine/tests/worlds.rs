@@ -40,7 +40,7 @@ fn create_world_writes_a_sqlite_file_at_schema_version_two_with_its_name() {
     let info = create_world(&path, "Eldermarch").expect("create should succeed on a new path");
 
     assert_eq!(info.name, "Eldermarch");
-    assert_eq!(info.schema_version, 2);
+    assert_eq!(info.schema_version, 3);
     assert!(bytes(&path).starts_with(SQLITE_MAGIC), "world file must be a SQLite database");
 }
 
@@ -53,7 +53,7 @@ fn created_world_reopens_with_the_same_name_and_version() {
     let reopened = open_world(&path).expect("open should succeed");
 
     assert_eq!(reopened.name, created.name);
-    assert_eq!(reopened.schema_version, 2);
+    assert_eq!(reopened.schema_version, 3);
     assert_eq!(reopened.path, path);
 }
 
@@ -174,7 +174,7 @@ fn opening_a_world_from_a_newer_app_version_is_refused_and_left_unchanged() {
     match err {
         EngineError::SchemaTooNew { found, supported, .. } => {
             assert_eq!(found, 99);
-            assert_eq!(supported, 2);
+            assert_eq!(supported, 3);
         }
         other => panic!("expected SchemaTooNew, got {other:?}"),
     }
@@ -189,10 +189,10 @@ fn opening_an_older_schema_version_migrates_it_to_the_current_one() {
 
     let info = open_world(&path).expect("a version 1 world should migrate on open");
 
-    assert_eq!(info.schema_version, 2);
+    assert_eq!(info.schema_version, 3);
     assert_eq!(info.name, "Old Campaign", "unnamed v1 worlds take their file name");
     let again = open_world(&path).unwrap();
-    assert_eq!(again.schema_version, 2);
+    assert_eq!(again.schema_version, 3);
     assert_eq!(again.name, "Old Campaign");
 }
 

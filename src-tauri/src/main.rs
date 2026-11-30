@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
-use world_engine::{RecentWorld, WorldInfo};
+use world_engine::{Node, NodeContent, RecentWorld, WorldInfo};
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
 
@@ -36,6 +36,50 @@ impl From<RecentWorld> for RecentWorldDto {
         RecentWorldDto {
             path: w.path.to_string_lossy().into_owned(),
             name: w.name,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct NodeDto {
+    id: i64,
+    title: String,
+    hook: String,
+    traits: Vec<String>,
+    secrets: String,
+    stub: bool,
+    over_trait_nudge: bool,
+}
+
+impl From<Node> for NodeDto {
+    fn from(n: Node) -> Self {
+        NodeDto {
+            id: n.id,
+            title: n.title,
+            hook: n.hook,
+            traits: n.traits,
+            secrets: n.secrets,
+            stub: n.stub,
+            over_trait_nudge: n.over_trait_nudge,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct NodeContentDto {
+    title: String,
+    hook: String,
+    traits: Vec<String>,
+    secrets: String,
+}
+
+impl From<NodeContentDto> for NodeContent {
+    fn from(c: NodeContentDto) -> Self {
+        NodeContent {
+            title: c.title,
+            hook: c.hook,
+            traits: c.traits,
+            secrets: c.secrets,
         }
     }
 }
@@ -77,10 +121,35 @@ fn recent_worlds(app: AppHandle) -> Result<Vec<RecentWorldDto>, String> {
     Ok(list.into_iter().map(Into::into).collect())
 }
 
+#[tauri::command]
+fn list_nodes(world_path: String) -> Result<Vec<NodeDto>, String> {
+    let list = world_engine::list_nodes(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
+#[tauri::command]
+fn create_node(world_path: String, title: String) -> Result<NodeDto, String> {
+    let node = world_engine::create_node(Path::new(&world_path), &title).map_err(to_message)?;
+    Ok(node.into())
+}
+
+#[tauri::command]
+fn update_node(world_path: String, id: i64, content: NodeContentDto) -> Result<NodeDto, String> {
+    let node = world_engine::update_node(Path::new(&world_path), id, content.into()).map_err(to_message)?;
+    Ok(node.into())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![create_world, open_world, recent_worlds])
+        .invoke_handler(tauri::generate_handler![
+            create_world,
+            open_world,
+            recent_worlds,
+            list_nodes,
+            create_node,
+            update_node
+        ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
 }
