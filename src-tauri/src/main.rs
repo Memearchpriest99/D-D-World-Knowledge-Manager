@@ -416,14 +416,21 @@ fn create_node(world_path: String, title: String) -> Result<NodeDto, String> {
 }
 
 #[tauri::command]
-fn update_node(world_path: String, id: i64, content: NodeContentDto) -> Result<NodeDto, String> {
-    let node = world_engine::update_node(Path::new(&world_path), id, content.into()).map_err(to_message)?;
+fn update_node(world_path: String, id: i64, content: NodeContentDto, group: Option<String>) -> Result<NodeDto, String> {
+    let node = world_engine::update_node(Path::new(&world_path), id, content.into(), group.as_deref()).map_err(to_message)?;
     Ok(node.into())
 }
 
 #[tauri::command]
-fn set_node_text(world_path: String, id: i64, field: TextField, text: String) -> Result<TextChangeDto, String> {
-    let change = world_engine::set_node_text(Path::new(&world_path), id, field, &text).map_err(to_message)?;
+fn set_node_text(
+    world_path: String,
+    id: i64,
+    field: TextField,
+    text: String,
+    group: Option<String>,
+) -> Result<TextChangeDto, String> {
+    let change =
+        world_engine::set_node_text(Path::new(&world_path), id, field, &text, group.as_deref()).map_err(to_message)?;
     Ok(change.into())
 }
 
@@ -687,6 +694,26 @@ fn world_revision(world_path: String) -> Result<u64, String> {
     world_engine::world_revision(Path::new(&world_path)).map_err(to_message)
 }
 
+#[tauri::command]
+fn undo(world_path: String) -> Result<world_engine::History, String> {
+    world_engine::undo(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn redo(world_path: String) -> Result<world_engine::History, String> {
+    world_engine::redo(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn history_labels(world_path: String) -> Result<world_engine::History, String> {
+    world_engine::history_labels(Path::new(&world_path)).map_err(to_message)
+}
+
+#[tauri::command]
+fn close_world(world_path: String) {
+    world_engine::close_world(Path::new(&world_path));
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -723,7 +750,11 @@ fn main() {
             resolve_tiers,
             list_hop_buttons,
             add_hop_button,
-            remove_hop_button
+            remove_hop_button,
+            undo,
+            redo,
+            history_labels,
+            close_world
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");

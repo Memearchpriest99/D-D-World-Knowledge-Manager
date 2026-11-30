@@ -13,9 +13,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    bump_revision, classify, connect, edge_from_row, load_node, Edge, EngineError, Node, HOOK_LIMIT,
-};
+use super::{classify, edge_from_row, load_node, write_world, Edge, EngineError, Node, HOOK_LIMIT};
 
 /// Reads a Node's trait bullets. A damaged list is an error, never silently emptied.
 fn parse_traits(json: &str, path: &Path) -> Result<Vec<String>, EngineError> {
@@ -49,63 +47,64 @@ pub struct TextChange {
 }
 
 /// Saves one text field of a Node and reconciles its mention Edges. Blank trait text removes
-/// the bullet. The hook limit counts the text a mention shows, not its stored token.
+/// the bullet. The hook limit counts the text a mention shows, not its stored token. Edits that
+/// pass the same group key within a short pause are one undo step.
 pub fn set_node_text(
     path: &Path,
     node_id: i64,
     field: TextField,
     text: &str,
+    group: Option<&str>,
 ) -> Result<TextChange, EngineError> {
-    let mut conn = connect(path)?;
-    let tx = conn.transaction().map_err(|e| classify(path, e))?;
-    let (mut hook, mut secrets, traits_json): (String, String, String) = tx
-        .query_row(
-            "SELECT hook, secrets, traits FROM nodes WHERE id = ?1",
-            params![node_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => EngineError::NodeNotFound(node_id),
-            e => classify(path, e),
-        })?;
-    let mut traits: Vec<String> = parse_traits(&traits_json, path)?;
-    let value = text.trim();
-    match field {
-        TextField::Hook => {
-            let length = visible_text(value).chars().count();
-            if length > HOOK_LIMIT {
-                return Err(EngineError::HookTooLong { length, limit: HOOK_LIMIT });
-            }
-            hook = value.to_string();
-        }
-        TextField::Secrets => secrets = value.to_string(),
-        TextField::Trait(index) => {
-            let len = traits.len();
-            if index > len {
-                return Err(EngineError::TraitNotFound(index));
-            }
-            match (index < len, value.is_empty()) {
-                (true, true) => {
-                    traits.remove(index);
+    write_world(path, group, |tx| {
+        let (mut hook, mut secrets, traits_json): (String, String, String) = tx
+            .query_row(
+                "SELECT hook, secrets, traits FROM nodes WHERE id = ?1",
+                params![node_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => EngineError::NodeNotFound(node_id),
+                e => classify(path, e),
+            })?;
+        let mut traits: Vec<String> = parse_traits(&traits_json, path)?;
+        let value = text.trim();
+        match field {
+            TextField::Hook => {
+                let length = visible_text(value).chars().count();
+                if length > HOOK_LIMIT {
+                    return Err(EngineError::HookTooLong { length, limit: HOOK_LIMIT });
                 }
-                (true, false) => traits[index] = value.to_string(),
-                (false, false) => traits.push(value.to_string()),
-                (false, true) => {}
+                hook = value.to_string();
+            }
+            TextField::Secrets => secrets = value.to_string(),
+            TextField::Trait(index) => {
+                let len = traits.len();
+                if index > len {
+                    return Err(EngineError::TraitNotFound(index));
+                }
+                match (index < len, value.is_empty()) {
+                    (true, true) => {
+                        traits.remove(index);
+                    }
+                    (true, false) => traits[index] = value.to_string(),
+                    (false, false) => traits.push(value.to_string()),
+                    (false, true) => {}
+                }
             }
         }
-    }
-    let traits_json = serde_json::to_string(&traits).map_err(io::Error::other)?;
-    tx.execute(
-        "UPDATE nodes SET hook = ?1, traits = ?2, secrets = ?3 WHERE id = ?4",
-        params![hook, traits_json, secrets, node_id],
-    )
-    .map_err(|e| classify(path, e))?;
-    let (created, removed) = reconcile(&tx, path, node_id)?;
-    let mention_edges = mention_edges_of(&tx, path, node_id)?;
-    bump_revision(&tx, path)?;
-    tx.commit().map_err(|e| classify(path, e))?;
-    let node = load_node(&conn, path, node_id)?;
-    Ok(TextChange { node, mention_edges, created, removed })
+        let traits_json = serde_json::to_string(&traits).map_err(io::Error::other)?;
+        tx.execute(
+            "UPDATE nodes SET hook = ?1, traits = ?2, secrets = ?3 WHERE id = ?4",
+            params![hook, traits_json, secrets, node_id],
+        )
+        .map_err(|e| classify(path, e))?;
+        let (created, removed) = reconcile(tx, path, node_id)?;
+        let mention_edges = mention_edges_of(tx, path, node_id)?;
+        let node = load_node(tx, path, node_id)?;
+        let step = format!("Edit Node {}", node.title);
+        Ok((TextChange { node, mention_edges, created, removed }, step))
+    })
 }
 
 /// Brings the mention Edges from `source` in line with the mentions in its current text.

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_label, create_node,
@@ -10,7 +11,7 @@ use world_engine::{
     record_recent_world, recent_worlds,
     remove_hop_button, rename_edge, resolve_tiers, search_nodes, set_edge_containment,
     set_node_labels, set_node_text, unassign_label_from_tier, update_node, world_revision,
-    EngineError, NodeContent, TextField,
+    clear_undo_history, close_world, history_labels, redo, undo, EngineError, NodeContent, TextField,
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
@@ -55,6 +56,8 @@ enum Kind {
     /// Does not touch World data (view preferences, the recent list, opening or making files):
     /// the revision stays where it was.
     NoWorldData,
+    /// Undo and redo: each moves the World to an earlier or later step. tests/undo.rs checks their effect.
+    History,
 }
 
 struct Command {
@@ -93,6 +96,24 @@ fn commands() -> Vec<Command> {
         Command { name: "remove_hop_button", kind: NoWorldData, run: |f| {
             add_hop_button(&f.path, 3).unwrap();
             remove_hop_button(&f.path, 3).unwrap();
+        } },
+        Command { name: "undo", kind: History, run: |f| {
+            create_node(&f.path, "Undone").unwrap();
+            undo(&f.path).unwrap();
+        } },
+        Command { name: "redo", kind: History, run: |f| {
+            create_node(&f.path, "Redone").unwrap();
+            undo(&f.path).unwrap();
+            redo(&f.path).unwrap();
+        } },
+        Command { name: "history_labels", kind: NoWorldData, run: |f| {
+            history_labels(&f.path).unwrap();
+        } },
+        Command { name: "close_world", kind: NoWorldData, run: |f| {
+            close_world(&f.path);
+        } },
+        Command { name: "clear_undo_history", kind: NoWorldData, run: |f| {
+            clear_undo_history(&f.path);
         } },
         Command { name: "world_revision", kind: Reads, run: |f| {
             world_revision(&f.path).unwrap();
@@ -156,10 +177,10 @@ fn commands() -> Vec<Command> {
                 title: "Harasia".into(),
                 hook: "A changed hook".into(),
                 ..Default::default()
-            }).unwrap();
+            }, None).unwrap();
         } },
         Command { name: "set_node_text", kind: Writes, run: |f| {
-            set_node_text(&f.path, f.a, TextField::Hook, "A changed hook").unwrap();
+            set_node_text(&f.path, f.a, TextField::Hook, "A changed hook", None).unwrap();
         } },
         Command { name: "delete_node", kind: Writes, run: |f| {
             delete_node(&f.path, f.b).unwrap();
@@ -195,7 +216,8 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 4] = [
+const ENGINE_SOURCES: [&str; 5] = [
+    include_str!("../src/undo.rs"),
     include_str!("../src/lib.rs"),
     include_str!("../src/graph.rs"),
     include_str!("../src/mentions.rs"),
@@ -265,6 +287,7 @@ fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
                 "{} changes World data, so it must bump the revision by exactly one",
                 command.name
             ),
+            Kind::History => {}
             Kind::Reads | Kind::NoWorldData => assert_eq!(
                 after, before,
                 "{} must not change the revision",
@@ -283,4 +306,70 @@ fn a_refused_write_leaves_the_revision_unchanged() {
 
     assert!(matches!(err, EngineError::SelfLoop), "got {err:?}");
     assert_eq!(world_revision(&f.path).unwrap(), before);
+}
+
+/// The World's content tables, as text, for comparing a World before and after a change.
+/// Also checks the full-text index against the Nodes, which undo must keep in step.
+fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
+    let conn = Connection::open(path).unwrap();
+    conn.execute("INSERT INTO node_fts (node_fts, rank) VALUES ('integrity-check', 1)", [])
+        .expect("the full-text index matches the Nodes");
+    ["nodes", "labels", "node_labels", "edges", "tiers", "tier_labels"]
+        .iter()
+        .map(|table| {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = stmt.column_count();
+            let mut rows: Vec<String> = stmt
+                .query_map([], |row| {
+                    let cells: Vec<String> =
+                        (0..columns).map(|i| format!("{:?}", row.get::<_, Value>(i).unwrap())).collect();
+                    Ok(cells.join("|"))
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            rows.sort();
+            (table.to_string(), rows)
+        })
+        .collect()
+}
+
+#[test]
+fn every_writing_command_undoes_and_redoes_the_world_exactly() {
+    for command in commands().into_iter().filter(|c| c.kind == Kind::Writes) {
+        let f = fixture();
+        let before = snapshot(&f.path);
+
+        (command.run)(&f);
+        let after = snapshot(&f.path);
+        assert_ne!(before, after, "{} changed nothing in the fixture, so its undo cannot be checked", command.name);
+        let labels = history_labels(&f.path).unwrap();
+        assert!(
+            labels.undo_label.is_some(),
+            "{} recorded no undo step, so it does not go through the shared write path",
+            command.name
+        );
+
+        undo(&f.path).unwrap();
+        assert_eq!(snapshot(&f.path), before, "undoing {} restores the World exactly", command.name);
+        redo(&f.path).unwrap();
+        assert_eq!(snapshot(&f.path), after, "redoing {} restores the World exactly", command.name);
+        undo(&f.path).unwrap();
+        assert_eq!(snapshot(&f.path), before, "undoing {} again restores the World exactly", command.name);
+    }
+}
+
+#[test]
+fn only_the_shared_write_path_moves_the_revision() {
+    // The revision is bumped in the journaled write path (undo.rs) and nowhere else, so no writing
+    // command can change the World without its change being recorded.
+    let lib = include_str!("../src/lib.rs");
+    let graph = include_str!("../src/graph.rs");
+    let mentions = include_str!("../src/mentions.rs");
+    let search = include_str!("../src/search.rs");
+    for (name, source) in [("lib.rs", lib), ("graph.rs", graph), ("mentions.rs", mentions), ("search.rs", search)] {
+        let calls = source.matches("bump_revision(").count();
+        let definition = usize::from(name == "lib.rs");
+        assert_eq!(calls, definition, "{name} bumps the revision outside the shared write path");
+    }
 }

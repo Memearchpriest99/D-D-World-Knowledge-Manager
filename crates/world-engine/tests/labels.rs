@@ -132,7 +132,7 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
         traits: vec!["smells of brine".into()],
         secrets: "The mayor is a lich.".into(),
     };
-    update_node(&path, id, content.clone()).unwrap();
+    update_node(&path, id, content.clone(), None).unwrap();
     let town = label_id(&path, "Town/Village");
     let city = label_id(&path, "City");
     let person = label_id(&path, "Person");

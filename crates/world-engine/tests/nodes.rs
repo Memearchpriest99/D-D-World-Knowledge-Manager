@@ -66,7 +66,7 @@ fn every_field_of_a_node_can_be_edited_and_the_edit_persists_after_reopening() {
             traits: traits(&["smells of tar", "creaking sign"]),
             secrets: "The innkeeper is the smugglers' paymaster.".into(),
         },
-    )
+    None)
     .expect("update should succeed");
     open_world(&path).unwrap();
     let reopened = get_node(&path, id).unwrap();
@@ -85,7 +85,7 @@ fn a_hook_of_exactly_the_limit_is_saved_and_counted_in_characters_not_bytes() {
     let id = create_node(&path, "Café").unwrap().id;
     let hook = "é".repeat(HOOK_LIMIT); // 200 characters, 400 bytes
 
-    update_node(&path, id, NodeContent { title: "Café".into(), hook: hook.clone(), ..Default::default() })
+    update_node(&path, id, NodeContent { title: "Café".into(), hook: hook.clone(), ..Default::default() }, None)
         .expect("a 200-character hook is within the limit");
 
     assert_eq!(get_node(&path, id).unwrap().hook, hook);
@@ -96,14 +96,14 @@ fn a_hook_over_200_characters_is_rejected_and_the_node_keeps_its_previous_conten
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
-    update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "Keep me".into(), ..Default::default() })
+    update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "Keep me".into(), ..Default::default() }, None)
         .unwrap();
 
     let err = update_node(
         &path,
         id,
         NodeContent { title: "The Old Inn".into(), hook: "x".repeat(HOOK_LIMIT + 1), ..Default::default() },
-    )
+    None)
     .unwrap_err();
 
     match err {
@@ -124,7 +124,7 @@ fn more_than_five_traits_saves_and_raises_the_nudge() {
     let six = traits(&["a", "b", "c", "d", "e", "f"]);
     assert_eq!(six.len(), TRAIT_NUDGE_THRESHOLD + 1);
 
-    let saved = update_node(&path, id, NodeContent { title: "The Old Inn".into(), traits: six.clone(), ..Default::default() })
+    let saved = update_node(&path, id, NodeContent { title: "The Old Inn".into(), traits: six.clone(), ..Default::default() }, None)
         .expect("too many traits is a nudge, never an error");
 
     assert!(saved.over_trait_nudge);
@@ -139,7 +139,7 @@ fn exactly_five_traits_does_not_raise_the_nudge() {
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
 
-    let saved = update_node(&path, id, NodeContent { title: "The Old Inn".into(), traits: traits(&["a", "b", "c", "d", "e"]), ..Default::default() })
+    let saved = update_node(&path, id, NodeContent { title: "The Old Inn".into(), traits: traits(&["a", "b", "c", "d", "e"]), ..Default::default() }, None)
         .unwrap();
 
     assert!(!saved.over_trait_nudge);
@@ -155,7 +155,7 @@ fn blank_traits_are_dropped_and_titles_and_hooks_are_trimmed() {
         &path,
         id,
         NodeContent { title: "  The Old Inn  ".into(), hook: "  Smoky.  ".into(), traits: traits(&["  ", "Brave", ""]), secrets: "   ".into() },
-    )
+    None)
     .unwrap();
 
     assert_eq!(saved.title, "The Old Inn");
@@ -170,7 +170,7 @@ fn a_blank_title_is_rejected_on_update_and_the_node_is_unchanged() {
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
 
-    let err = update_node(&path, id, NodeContent { title: " ".into(), ..Default::default() }).unwrap_err();
+    let err = update_node(&path, id, NodeContent { title: " ".into(), ..Default::default() }, None).unwrap_err();
 
     assert!(matches!(err, EngineError::InvalidTitle), "got {err:?}");
     assert_eq!(get_node(&path, id).unwrap().title, "The Old Inn");
@@ -197,13 +197,13 @@ fn a_node_with_only_a_title_is_a_stub_until_any_content_is_added() {
     let id = create_node(&path, "The Old Inn").unwrap().id;
     assert!(get_node(&path, id).unwrap().stub);
 
-    let with_hook = update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "Smoky.".into(), ..Default::default() }).unwrap();
+    let with_hook = update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "Smoky.".into(), ..Default::default() }, None).unwrap();
     assert!(!with_hook.stub);
 
-    let with_traits = update_node(&path, id, NodeContent { title: "The Old Inn".into(), traits: traits(&["Brave"]), ..Default::default() }).unwrap();
+    let with_traits = update_node(&path, id, NodeContent { title: "The Old Inn".into(), traits: traits(&["Brave"]), ..Default::default() }, None).unwrap();
     assert!(!with_traits.stub);
 
-    let with_secrets = update_node(&path, id, NodeContent { title: "The Old Inn".into(), secrets: "Hidden.".into(), ..Default::default() }).unwrap();
+    let with_secrets = update_node(&path, id, NodeContent { title: "The Old Inn".into(), secrets: "Hidden.".into(), ..Default::default() }, None).unwrap();
     assert!(!with_secrets.stub);
 }
 
@@ -212,9 +212,9 @@ fn a_node_goes_back_to_stub_when_its_content_is_cleared_and_whitespace_is_not_co
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
-    update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "Smoky.".into(), ..Default::default() }).unwrap();
+    update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "Smoky.".into(), ..Default::default() }, None).unwrap();
 
-    let cleared = update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "   ".into(), ..Default::default() }).unwrap();
+    let cleared = update_node(&path, id, NodeContent { title: "The Old Inn".into(), hook: "   ".into(), ..Default::default() }, None).unwrap();
 
     assert!(cleared.stub);
 }
@@ -225,7 +225,7 @@ fn updating_or_reading_a_missing_node_says_it_is_not_found() {
     let path = new_world(dir.path());
 
     let read = get_node(&path, 999).unwrap_err();
-    let write = update_node(&path, 999, content("Ghost")).unwrap_err();
+    let write = update_node(&path, 999, content("Ghost"), None).unwrap_err();
 
     assert!(matches!(read, EngineError::NodeNotFound(999)), "got {read:?}");
     assert!(matches!(write, EngineError::NodeNotFound(999)), "got {write:?}");
