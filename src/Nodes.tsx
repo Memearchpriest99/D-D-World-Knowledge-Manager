@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Edges } from "./Edges";
+import { EgoGraph } from "./EgoGraph";
 import { DeleteNode } from "./DeleteNode";
 import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
@@ -118,6 +119,19 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
         ))}
       </ul>
       <Stubs worldPath={worldPath} refreshKey={nodes} onOpen={(id) => setSelectedId(id)} />
+      {selectedId !== null && (
+        <EgoGraph
+          worldPath={worldPath}
+          focusId={selectedId}
+          onRecentre={(id) => setSelectedId(id)}
+          onOpenCard={(id) => {
+            // The card only lists Nodes that pass the Label filter, so clear it to show this one.
+            setFilterLabelId(null);
+            setSelectedId(id);
+            document.getElementById("index-card")?.scrollIntoView({ behavior: "smooth" });
+          }}
+        />
+      )}
       {selected && (
         <NodeCard
           key={selected.id}
@@ -189,7 +203,7 @@ function NodeCard({
   }
 
   return (
-    <article>
+    <article id="index-card">
       <h3>Index card</h3>
       <label>
         Title

@@ -11,6 +11,8 @@ use rusqlite::{params, Connection, ErrorCode, OpenFlags, Params, Transaction};
 use serde::{Deserialize, Serialize};
 
 mod mentions;
+mod graph;
+pub use graph::{neighbourhood, NeighbourNode, Neighbourhood};
 mod search;
 pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
@@ -88,6 +90,8 @@ pub enum EngineError {
     EdgeNotFound(i64),
     /// A trait bullet position that does not exist on the Node.
     TraitNotFound(usize),
+    /// A neighbourhood reaches 1 or 2 hops; other counts are refused.
+    InvalidHopCount(u8),
 }
 
 impl fmt::Display for EngineError {
@@ -126,6 +130,7 @@ impl fmt::Display for EngineError {
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
+            EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood is 1 or 2 hops, not {n}."),
         }
     }
 }
@@ -139,7 +144,7 @@ impl From<io::Error> for EngineError {
 }
 
 /// Maps a SQLite failure on a file to the clear error the user sees.
-fn classify(path: &Path, e: rusqlite::Error) -> EngineError {
+pub(crate) fn classify(path: &Path, e: rusqlite::Error) -> EngineError {
     match e.sqlite_error_code() {
         Some(ErrorCode::NotADatabase) => EngineError::NotAWorld(path.to_path_buf()),
         Some(ErrorCode::DatabaseCorrupt) => EngineError::CorruptWorld(path.to_path_buf()),
@@ -357,7 +362,7 @@ fn upgrade_3_to_4(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
 
 /// Opens a World for a write. Always goes through `open_world`, so the file is
 /// migrated and version-checked before any command touches it.
-fn connect(path: &Path) -> Result<Connection, EngineError> {
+pub(crate) fn connect(path: &Path) -> Result<Connection, EngineError> {
     open_world(path)?;
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| classify(path, e))?;
@@ -577,7 +582,7 @@ fn collect_nodes(conn: &Connection, path: &Path, sql: &str, args: impl Params) -
     Ok(nodes)
 }
 
-fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node, EngineError> {
+pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node, EngineError> {
     let mut node = match conn.query_row(
         "SELECT id, title, hook, traits, secrets FROM nodes WHERE id = ?1",
         params![id],
@@ -853,7 +858,7 @@ fn validate_predicate(predicate: &str) -> Result<String, EngineError> {
     }
 }
 
-fn require_node(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+pub(crate) fn require_node(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
     match conn.query_row("SELECT 1 FROM nodes WHERE id = ?1", params![id], |_| Ok(())) {
         Ok(()) => Ok(()),
         Err(rusqlite::Error::QueryReturnedNoRows) => Err(EngineError::NodeNotFound(id)),
@@ -965,7 +970,7 @@ fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineErro
 
 /// Reads the first seven columns of an Edge row. The CHECK constraints in the
 /// schema guarantee the enum text is one of the known values.
-fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
+pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
     let time_text: String = row.get(4)?;
     let certainty_text: String = row.get(5)?;
     let time_state = match time_text.as_str() {
