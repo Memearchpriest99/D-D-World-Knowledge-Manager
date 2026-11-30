@@ -1,0 +1,68 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { NodeData } from "./Nodes";
+
+// Deleting a Node is two steps: the engine reports how many Edges would go with it,
+// and nothing is deleted until the DM confirms that count.
+export function DeleteNode({
+  node,
+  worldPath,
+  onDeleted,
+}: {
+  node: NodeData;
+  worldPath: string;
+  onDeleted: () => Promise<void>;
+}) {
+  const [edgeCount, setEdgeCount] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  async function askFirst() {
+    try {
+      setError("");
+      setEdgeCount(await invoke<number>("node_deletion_impact", { worldPath, id: node.id }));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function confirm() {
+    try {
+      await invoke<number>("delete_node", { worldPath, id: node.id });
+      setEdgeCount(null);
+      await onDeleted();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  if (edgeCount === null) {
+    return (
+      <div>
+        <button type="button" onClick={() => void askFirst()}>
+          Delete Node
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  }
+
+  const edgeText =
+    edgeCount === 0
+      ? "It has no Edges."
+      : `${edgeCount} Edge${edgeCount === 1 ? "" : "s"} will be removed with it.`;
+
+  return (
+    <div role="alertdialog" aria-label="Confirm Node deletion">
+      <p>
+        Delete &quot;{node.title}&quot;? {edgeText} This cannot be undone.
+      </p>
+      <button type="button" onClick={() => void confirm()}>
+        Yes, delete Node
+      </button>{" "}
+      <button type="button" onClick={() => setEdgeCount(null)}>
+        Cancel
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
