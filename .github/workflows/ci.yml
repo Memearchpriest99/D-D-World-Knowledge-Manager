@@ -1,0 +1,52 @@
+# CI for the DM World Knowledge Graph. Runs on pushes and pull requests to main and integration branches.
+# The app targets Windows, so every job runs on windows-latest. No secrets and no deploy steps.
+name: CI
+
+on:
+  push:
+    branches: [main, "integration/**"]
+  pull_request:
+    branches: [main, "integration/**"]
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Formatting, lints and Rust tests. rust-toolchain.toml makes rustup install clippy and rustfmt.
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  # UI tests, the Tauri version alignment check and the TypeScript build.
+  ui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check:versions
+      - run: npm run test:ui
+      - run: npm run build
+
+  # Compiles the Tauri app crate. tauri.conf.json reads frontendDist (../dist), so the frontend is built first.
+  tauri-compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p dm-world-app
