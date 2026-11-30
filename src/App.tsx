@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Nodes } from "./Nodes";
 import { Search } from "./Search";
+import { TierSettings } from "./TierSettings";
 import { WorldRevisionProvider } from "./WorldRevision";
 
 interface WorldInfo {
@@ -92,6 +93,7 @@ export function App() {
           <button onClick={() => setWorld(null)}>Close World</button>
         </header>
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
+        <TierSettings worldPath={world.path} />
         {error && <p role="alert">{error}</p>}
       </>
     );

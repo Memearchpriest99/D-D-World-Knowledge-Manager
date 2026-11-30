@@ -12,6 +12,9 @@ import {
   MAX_SPACING_PX,
   ALWAYS_LABEL_EDGE_LIMIT,
   longestPredicateByRing,
+  layoutPredicate,
+  predicateBoxHeight,
+  LABEL_MAX_LINES,
 } from "../../src/predicateLayout.ts";
 
 test("a longer Predicate is estimated wider than a shorter one at 11 px", () => {
@@ -29,6 +32,46 @@ test("wrapping stops at the maximum line count and marks the cut with an ellipsi
   const lines = wrapPredicate("one two three four five six seven eight nine ten eleven twelve", 60, 2);
   assert.equal(lines.length, 2);
   assert.ok(lines[1].endsWith("…"));
+});
+
+test("a long Predicate wraps onto as many lines as it needs, with no ellipsis", () => {
+  const text = "has been secretly funding the rebels of the northern marches and paying the garrison at the old keep every quarter day";
+  const lines = wrapPredicate(text);
+  assert.ok(lines.length > 3, "more than the old three-line cap");
+  assert.equal(lines.join(" "), text, "every word is kept");
+  assert.ok(!lines.some((line) => line.includes("…")), "nothing is marked as cut");
+});
+
+test("the hard line guard is 12 lines, far above realistic Predicates", () => {
+  assert.equal(LABEL_MAX_LINES, 12);
+});
+
+test("a Predicate within the guard is not cut, and the wrapped lines are the whole text", () => {
+  const { lines, cut } = layoutPredicate("is the sworn liege of the northern marches");
+  assert.equal(cut, false);
+  assert.equal(lines.join(" "), "is the sworn liege of the northern marches");
+});
+
+test("a Predicate past the hard guard is cut with an ellipsis and reports that it was cut", () => {
+  const text = Array.from({ length: 200 }, (_, i) => "word" + i).join(" ");
+  const { lines, cut } = layoutPredicate(text);
+  assert.equal(cut, true);
+  assert.equal(lines.length, LABEL_MAX_LINES);
+  assert.ok(lines[LABEL_MAX_LINES - 1].endsWith("…"));
+  assert.ok(text.startsWith(lines[0]), "the kept text is the start of the full Predicate");
+});
+
+test("a Predicate on more lines needs more room than one of the same width on fewer lines", () => {
+  const two = "abcdefgh ".repeat(4).trim(); // two words per 120 px line: 2 lines
+  const six = "abcdefgh ".repeat(12).trim(); // 6 lines
+  assert.equal(wrapPredicate(two).length, 2);
+  assert.equal(wrapPredicate(six).length, 6);
+  assert.ok(ringSpacing(six) > ringSpacing(two));
+});
+
+test("a label box grows with its line count", () => {
+  assert.ok(predicateBoxHeight(3) > predicateBoxHeight(1));
+  assert.ok(predicateBoxHeight(6) > predicateBoxHeight(3));
 });
 
 test("a short Predicate stays on one line", () => {
