@@ -622,3 +622,73 @@ dd {
     scroll-behavior: auto !important;
   }
 }
+
+/* Hop range switcher: a radio group 1 · 2 · 3 · All, custom chips, and +N with an inline form. */
+.hop-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hop-segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.hop-segments [role="radio"] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.hop-segments [role="radio"][aria-checked="true"] {
+  background: var(--surface-selected);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  font-weight: bold;
+}
+
+.hop-chip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hop-chip-remove {
+  padding: 0 var(--space-1);
+  border-color: transparent;
+  background: transparent;
+  color: var(--content-muted);
+}
+
+.hop-add {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hop-add-input {
+  width: 6em;
+}
+
+.hop-message {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
+.graph-paging {
+  margin: 0;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.graph-open-card {
+  margin-left: auto;
+}

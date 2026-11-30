@@ -1,4 +1,4 @@
-Manual smoke checklist (Phase 1, ticket 11; canvas chrome and Predicate layout, Phase 1.5 ticket 18)
+Manual smoke checklist (Phase 1, ticket 11; canvas chrome and Predicate layout, Phase 1.5 tickets 18 and 19)
 =============================================
 
 Automated coverage is the World Engine suite (cargo test --workspace), which includes
@@ -30,15 +30,28 @@ Scale feel (optional, on a large World)
 Canvas chrome and Predicate layout (Phase 1.5, ticket 18)
   [ ] Open a World with no Node selected. The canvas area is visible with "Select a Node to explore its connections"; Fit, Zoom in, Zoom out and Reset layout are disabled.
   [ ] Select "King Aldric". Every Predicate on the 1-hop ring is fully readable: horizontal, not cut off, not under a Node or another label, on a pill background.
-  [ ] Add an Edge with a long Predicate (about 40 characters). Its label wraps onto up to three lines and the Nodes on that ring are spaced further apart.
+  [ ] Add an Edge with a long Predicate (about 40 characters). Its label wraps onto as many lines as it needs, every word is shown (no ellipsis), and the Nodes on that ring are spaced further apart.
   [ ] After first display the whole view is fitted: nothing important is off screen.
   [ ] Drag "Lord Mire" to a new place. Its Predicates move with its Edges.
   [ ] Fit, Zoom in, Zoom out and Reset layout each work with the mouse. With the keyboard only (Tab to the control, Enter or Space) each works too, and the focus ring is visible.
   [ ] Click Reset layout. The Nodes glide back to the computed layout in about a quarter of a second. Click it again while it moves: the first glide stops and the second runs cleanly.
   [ ] Turn on "Reduce motion" in Windows (Settings > Accessibility > Visual effects > Animation effects off). Reset layout jumps straight to the layout with no glide.
   [ ] The legend reads: arrow from source to target, label is the Predicate, dimmed is further away, dashed is past, dotted is rumored, click to re-centre. The old help paragraph is gone.
-  [ ] Hop buttons (1 Hop, 2 Hops), Open Full Card, the hover tooltip and click-to-re-centre still work as before.
+  [ ] Open Full Card, the hover tooltip and click-to-re-centre still work as before.
   [ ] Add an Edge in the Edges list (or an @mention). The canvas shows it without reopening the Node.
   [ ] Over-threshold view (more than 40 Edges in the hop range): the status notice reads "Predicates shown on hover because this view has N links". Predicates appear on hovering a Node and when zooming in past about 1.4x, and not otherwise.
+
+View switcher (Phase 1.5, ticket 19)
+  [ ] The range row reads 1 · 2 · 3 · All, then any saved custom chips, then +N. The selected range is bold with a bar under it; Fit, Zoom in, Zoom out, Reset layout and Open Full Card sit on the row below, apart from it.
+  [ ] Click 1, 2, 3 and All in turn: the canvas changes range each time, and the selected item moves.
+  [ ] Tab into the range row: only the selected item takes focus. Right/Down and Left/Up move and select (wrapping at the ends); Home and End go to the first and last. The focus ring shows on each item.
+  [ ] Click +N: an "Hops (1 to 20)" field opens with focus in it. Type 0, 21, "abc", a decimal, an empty box, 1, 2 or 3: each shows a red message and no chip is added. Escape or Cancel closes the field.
+  [ ] Type 4 and press Enter: a "4" chip appears, is selected, and the canvas shows 4 hops. Close the World and reopen it: the "4" chip is still there.
+  [ ] Type 4 again: it is refused as already a button.
+  [ ] Remove the "4" chip with its "Remove the 4-hop button" control: the chip goes. If 4 was selected, the range falls back to 1.
+  [ ] On a World with more than 500 Nodes in range, choose All: "Showing 500 of N, Show more" appears. Show more adds the next batch to the canvas with no duplicate Nodes or Edges, and the line goes once everything is loaded.
+  [ ] Press All, then click 1 while Show more is still loading: the canvas shows only 1 hop and no "Showing" line from the old range appears.
+  [ ] With All and several batches loaded, rename a Node or add an Edge: the canvas reloads from the first batch.
+  [ ] Long Predicates (over 40 characters) are fully visible, wrapped, and never end in "…" in ordinary use.
 
 Record: date, commit, Windows version, and any step that failed with what you saw.

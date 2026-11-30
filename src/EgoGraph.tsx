@@ -9,10 +9,12 @@ import {
   longestPredicateByRing,
   predicateNotice,
   labelsAlwaysVisible,
+  layoutPredicate,
   ringSpacing,
   widenSpacing,
-  wrapPredicate,
 } from "./predicateLayout";
+import { HopSwitcher } from "./HopSwitcher";
+import { mergeBatches, type HopRange } from "./hopRange";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
 // source -> target; the engine has already filtered to current, canon Edges.
@@ -77,8 +79,17 @@ export function EgoGraph({
 }) {
   // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
   const { revision } = useWorldRevision();
-  const [hops, setHops] = useState<1 | 2>(1);
-  const [hood, setHood] = useState<Neighbourhood | null>(null);
+  // The hop range, picked in the switcher. The canvas redraws whenever it changes.
+  const [range, setRange] = useState<HopRange>(1);
+  // The last loaded answer and the request it answers. The canvas keeps drawing it until the next range arrives.
+  const [loaded, setLoaded] = useState<{ key: string; data: Neighbourhood } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
+  const generation = useRef(0);
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}`;
+  const hood = loaded?.data ?? null;
+  // Show more only applies while the loaded batches answer the current request.
+  const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const [hover, setHover] = useState<HoverCard | null>(null);
   const [error, setError] = useState("");
   // Bumped when the colour scheme or contrast preference changes, so the canvas is restyled.
@@ -93,26 +104,49 @@ export function EgoGraph({
   useEffect(() => watchTheme(() => setThemeVersion((v) => v + 1)), []);
 
   useEffect(() => {
+    // A new request makes every earlier answer stale.
+    generation.current += 1;
+    const current = generation.current;
+    setLoadingMore(false);
     if (focusId === null) {
-      setHood(null);
+      setLoaded(null);
       setError("");
       return;
     }
-    let cancelled = false;
-    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops })
+    const key = requestKey;
+    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range })
       .then((result) => {
-        if (!cancelled) {
-          setHood(result);
-          setError("");
-        }
+        if (current !== generation.current) return;
+        setLoaded({ key, data: result });
+        setError("");
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (current === generation.current) setError(String(e));
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [worldPath, focusId, hops, revision]);
+  }, [worldPath, focusId, range, revision]);
+
+  // Show more: the next batch, offset by the Nodes already loaded, unioned into what is on the canvas.
+  function loadMore() {
+    if (!hood || focusId === null || !pagingCurrent || loadingMore) return;
+    const current = generation.current;
+    const key = requestKey;
+    setLoadingMore(true);
+    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, offset: hood.nodes.length })
+      .then((batch) => {
+        if (current !== generation.current) return;
+        setLoaded((prev) => {
+          if (!prev || prev.key !== key) return prev;
+          const merged = mergeBatches(prev.data, batch);
+          return { key, data: { ...batch, nodes: merged.nodes, edges: merged.edges, returned: merged.nodes.length } };
+        });
+      })
+      .catch((e) => {
+        if (current === generation.current) setError(String(e));
+      })
+      .finally(() => {
+        if (current === generation.current) setLoadingMore(false);
+      });
+  }
 
   useEffect(() => {
     if (!hood || !containerRef.current) {
@@ -219,6 +253,13 @@ export function EgoGraph({
       if (!labelsOn) applyZoomClass();
       setHover(null);
     });
+    // A Predicate cut at the wrap guard shows its full text on hover.
+    cy.on("mouseover", "edge", (evt) => {
+      if (!evt.target.data("cut")) return;
+      const pos = evt.renderedPosition ?? { x: 0, y: 0 };
+      setHover({ title: evt.target.data("full"), labels: "", hook: "", x: pos.x, y: pos.y });
+    });
+    cy.on("mouseout", "edge", () => setHover(null));
     cy.on("zoom", applyZoomClass);
     cy.on("pan drag", () => setHover(null));
 
@@ -235,17 +276,17 @@ export function EgoGraph({
   return (
     <section aria-label="Ego-graph" className="graph-section">
       <h3>Neighbourhood</h3>
-      <div role="group" aria-label="Hop range" className="graph-toolbar">
-        <button type="button" aria-pressed={hops === 1} onClick={() => setHops(1)}>
-          1 Hop
-        </button>
-        <button type="button" aria-pressed={hops === 2} onClick={() => setHops(2)}>
-          2 Hops
-        </button>
-        <button type="button" disabled={!hood} onClick={() => callbacks.current.onOpenCard(focusId as number)}>
-          Open Full Card
-        </button>
+      <div className="graph-toolbar graph-range-row">
+        <HopSwitcher worldPath={worldPath} range={range} onRangeChange={setRange} />
       </div>
+      {hood?.truncated && pagingCurrent && (
+        <p className="graph-paging">
+          Showing {hood.nodes.length} of {hood.total},{" "}
+          <button type="button" disabled={loadingMore} onClick={loadMore}>
+            Show more
+          </button>
+        </p>
+      )}
       <div role="group" aria-label="Canvas controls" className="graph-toolbar">
         <button type="button" disabled={!hood} onClick={() => controlsRef.current?.fit()}>
           Fit
@@ -258,6 +299,14 @@ export function EgoGraph({
         </button>
         <button type="button" disabled={!hood} onClick={() => controlsRef.current?.reset()}>
           Reset layout
+        </button>
+        <button
+          type="button"
+          className="graph-open-card"
+          disabled={!hood}
+          onClick={() => callbacks.current.onOpenCard(focusId as number)}
+        >
+          Open Full Card
         </button>
       </div>
       <ul className="graph-legend" aria-label="Legend">
@@ -371,8 +420,11 @@ function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[]
       source: String(e.source),
       target: String(e.target),
       predicate: e.predicate,
-      // Wrapped onto lines so the label stays readable; Cytoscape breaks on the newlines.
-      label: wrapPredicate(labelText(e)).join("\n"),
+      // Wrapped onto as many lines as the text needs, never cut; Cytoscape breaks on the newlines.
+      label: layoutPredicate(labelText(e)).lines.join("\n"),
+      // Only a Predicate past the wrap guard is cut; its full text is shown on hover.
+      cut: layoutPredicate(labelText(e)).cut,
+      full: labelText(e),
     },
     classes: [
       far.has(e.source) || far.has(e.target) ? "far" : "",
