@@ -66,7 +66,8 @@ fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_
         // Put the World back in the exact shape ticket 03 left it: no label tables, version 3.
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE node_labels;
+            "DROP TABLE edges;
+             DROP TABLE node_labels;
              DROP TABLE labels;
              UPDATE meta SET value = '3' WHERE key = 'schema_version';",
         )
@@ -75,7 +76,7 @@ fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_
 
     let info = open_world(&path).expect("a version 3 World should migrate on open");
 
-    assert_eq!(info.schema_version, 4);
+    assert_eq!(info.schema_version, 5);
     assert_eq!(list_labels(&path).unwrap().iter().filter(|l| l.builtin).count(), 15);
     assert_eq!(get_node(&path, node_id).unwrap().title, "The Old Inn");
 }

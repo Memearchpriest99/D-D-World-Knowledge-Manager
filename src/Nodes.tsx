@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Edges } from "./Edges";
 
 export interface LabelData {
   id: number;
@@ -110,6 +111,7 @@ export function Nodes({ worldPath }: { worldPath: string }) {
           key={selected.id}
           node={selected}
           labels={labels}
+          others={nodes.filter((n) => n.id !== selected.id)}
           worldPath={worldPath}
           onSaved={async () => {
             await refresh();
@@ -124,11 +126,13 @@ export function Nodes({ worldPath }: { worldPath: string }) {
 function NodeCard({
   node,
   labels,
+  others,
   worldPath,
   onSaved,
 }: {
   node: NodeData;
   labels: LabelData[];
+  others: NodeData[];
   worldPath: string;
   onSaved: () => Promise<void>;
 }) {
@@ -189,6 +193,7 @@ function NodeCard({
       <button onClick={save}>Save</button>
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
+      <Edges node={node} worldPath={worldPath} others={others} />
     </article>
   );
 }

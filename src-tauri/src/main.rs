@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
-use world_engine::{Label, Node, NodeContent, RecentWorld, WorldInfo};
+use world_engine::{
+    Certainty, Edge, EdgeDirection, Label, Node, NodeContent, NodeEdge, RecentWorld, TimeState, WorldInfo,
+};
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
 
@@ -103,6 +105,62 @@ impl From<NodeContentDto> for NodeContent {
     }
 }
 
+#[derive(Serialize)]
+struct EdgeDto {
+    id: i64,
+    source: i64,
+    target: i64,
+    predicate: String,
+    time_state: TimeState,
+    certainty: Certainty,
+    containment: bool,
+}
+
+impl From<Edge> for EdgeDto {
+    fn from(e: Edge) -> Self {
+        EdgeDto {
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            predicate: e.predicate,
+            time_state: e.time_state,
+            certainty: e.certainty,
+            containment: e.containment,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct NodeEdgeDto {
+    id: i64,
+    source: i64,
+    target: i64,
+    predicate: String,
+    time_state: TimeState,
+    certainty: Certainty,
+    containment: bool,
+    direction: EdgeDirection,
+    other_id: i64,
+    other_title: String,
+}
+
+impl From<NodeEdge> for NodeEdgeDto {
+    fn from(n: NodeEdge) -> Self {
+        NodeEdgeDto {
+            id: n.edge.id,
+            source: n.edge.source,
+            target: n.edge.target,
+            predicate: n.edge.predicate,
+            time_state: n.edge.time_state,
+            certainty: n.edge.certainty,
+            containment: n.edge.containment,
+            direction: n.direction,
+            other_id: n.other_id,
+            other_title: n.other_title,
+        }
+    }
+}
+
 fn to_message<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
@@ -182,6 +240,36 @@ fn list_nodes_with_label(world_path: String, label_id: i64) -> Result<Vec<NodeDt
     Ok(list.into_iter().map(Into::into).collect())
 }
 
+#[tauri::command]
+fn create_edge(
+    world_path: String,
+    source: i64,
+    target: i64,
+    predicate: String,
+    containment: bool,
+) -> Result<EdgeDto, String> {
+    let edge = world_engine::create_edge(Path::new(&world_path), source, target, &predicate, containment)
+        .map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
+fn rename_edge(world_path: String, id: i64, predicate: String) -> Result<EdgeDto, String> {
+    let edge = world_engine::rename_edge(Path::new(&world_path), id, &predicate).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
+fn delete_edge(world_path: String, id: i64) -> Result<(), String> {
+    world_engine::delete_edge(Path::new(&world_path), id).map_err(to_message)
+}
+
+#[tauri::command]
+fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, String> {
+    let list = world_engine::edges_of_node(Path::new(&world_path), node_id).map_err(to_message)?;
+    Ok(list.into_iter().map(Into::into).collect())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -195,7 +283,11 @@ fn main() {
             list_labels,
             create_label,
             set_node_labels,
-            list_nodes_with_label
+            list_nodes_with_label,
+            create_edge,
+            rename_edge,
+            delete_edge,
+            node_edges
         ])
         .run(tauri::generate_context!())
         .expect("error while running DM World Knowledge Graph");
