@@ -1,14 +1,21 @@
-//! The in-memory graph: the single traversal engine (ADR 0008). It is loaded from
-//! SQLite on demand for each query, so SQL is only used to read the Edge rows.
-//! Only current, canon Edges are traversed in Phase 1.
+//! The in-memory graph: the single traversal engine (ADR 0008). The graph is loaded from SQLite
+//! once per World revision and cached in process memory; a write changes the revision, so the
+//! next query reloads. SQL is only used to read the Edge rows. Only current, canon Edges are
+//! traversed in Phase 1; containment Edges are among them, flagged by `Edge::containment`.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::SystemTime;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::{classify, connect, edge_from_row, load_nodes, require_node, Edge, EngineError, Node};
+use crate::{classify, connect, edge_from_row, load_nodes, require_node, revision_on, Edge, EngineError, Node};
+
+/// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
+const MAX_CACHED_WORLDS: usize = 4;
 
 /// A Node in a neighbourhood and how many hops it is from the focus (0 for the focus itself).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,9 +41,9 @@ pub fn neighbourhood(path: &Path, focus_id: i64, hops: u8) -> Result<Neighbourho
     if !(1..=2).contains(&hops) {
         return Err(EngineError::InvalidHopCount(hops));
     }
-    let conn = connect(path)?;
+    let mut conn = connect(path)?;
     require_node(&conn, path, focus_id)?;
-    let graph = Graph::load(&conn, path)?;
+    let graph = cached_graph(path, &mut conn)?;
     let (distance, walked) = graph.walk(focus_id, hops);
 
     let mut ordered: Vec<(u8, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
@@ -62,6 +69,93 @@ pub fn neighbourhood(path: &Path, focus_id: i64, hops: u8) -> Result<Neighbourho
         nodes,
         edges,
     })
+}
+
+/// What identifies a World file apart from its revision. A file replaced or restored by copying
+/// changes its length or modification time even when its revision number happens to match.
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Result<Self, EngineError> {
+        let meta = fs::metadata(path)?;
+        Ok(FileStamp { len: meta.len(), modified: meta.modified().ok() })
+    }
+}
+
+struct CachedGraph {
+    revision: u64,
+    stamp: FileStamp,
+    graph: Arc<Graph>,
+}
+
+#[derive(Default)]
+struct GraphCache {
+    /// Least recently used first.
+    entries: Vec<(PathBuf, CachedGraph)>,
+    /// How many times each World's graph has been loaded this session (the test hook).
+    loads: HashMap<PathBuf, u64>,
+}
+
+fn lock_cache() -> MutexGuard<'static, GraphCache> {
+    static CACHE: OnceLock<Mutex<GraphCache>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| Mutex::new(GraphCache::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The graph for the World at `path`, reused while its revision and file stamp are unchanged.
+/// The stamp is read before the revision and the load, so a file swapped mid-query is caught by
+/// the next query rather than cached under the wrong key.
+fn cached_graph(path: &Path, conn: &mut Connection) -> Result<Arc<Graph>, EngineError> {
+    let stamp = FileStamp::read(path)?;
+    let revision = revision_on(conn, path)?;
+    {
+        let mut cache = lock_cache();
+        let found = cache
+            .entries
+            .iter()
+            .position(|(p, c)| p == path && c.revision == revision && c.stamp == stamp);
+        if let Some(i) = found {
+            let entry = cache.entries.remove(i);
+            let graph = Arc::clone(&entry.1.graph);
+            cache.entries.push(entry);
+            return Ok(graph);
+        }
+    }
+    // Load the graph and the revision it belongs to in one read transaction, so they agree.
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    let loaded_revision = revision_on(&tx, path)?;
+    let graph = Arc::new(Graph::load(&tx, path)?);
+    tx.commit().map_err(|e| classify(path, e))?;
+
+    let mut cache = lock_cache();
+    cache.entries.retain(|(p, _)| p != path);
+    cache.entries.push((
+        path.to_path_buf(),
+        CachedGraph { revision: loaded_revision, stamp, graph: Arc::clone(&graph) },
+    ));
+    while cache.entries.len() > MAX_CACHED_WORLDS {
+        cache.entries.remove(0);
+    }
+    *cache.loads.entry(path.to_path_buf()).or_insert(0) += 1;
+    Ok(graph)
+}
+
+/// Test hook: how many times the graph for the World at `path` has been loaded from SQLite.
+#[doc(hidden)]
+pub fn graph_cache_loads(path: &Path) -> u64 {
+    lock_cache().loads.get(path).copied().unwrap_or(0)
+}
+
+/// Test hook: how many World graphs the cache currently holds (never more than the bound).
+#[doc(hidden)]
+pub fn graph_cache_size() -> usize {
+    lock_cache().entries.len()
 }
 
 /// Every traversable Edge, indexed by the Nodes it touches.

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 mod mentions;
 mod graph;
-pub use graph::{neighbourhood, NeighbourNode, Neighbourhood};
+pub use graph::{graph_cache_loads, graph_cache_size, neighbourhood, NeighbourNode, Neighbourhood};
 mod search;
 pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};

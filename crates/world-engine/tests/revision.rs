@@ -67,6 +67,9 @@ struct Command {
 fn commands() -> Vec<Command> {
     use Kind::*;
     vec![
+        Command { name: "graph_cache_loads", kind: NoWorldData, run: |f| {
+            world_engine::graph_cache_loads(&f.path);
+        } },
         Command { name: "create_world", kind: NoWorldData, run: |f| {
             create_world(&f.dir.join("second.world"), "Second").unwrap();
         } },

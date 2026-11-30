@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
-use world_engine::{create_world, neighbourhood, search_nodes, Neighbourhood, SEARCH_LIMIT};
+use world_engine::{create_world, graph_cache_loads, neighbourhood, search_nodes, Neighbourhood, SEARCH_LIMIT};
 
 const NODE_COUNT: usize = 5_000;
 const EDGE_COUNT: usize = 15_000;
@@ -201,6 +201,26 @@ fn a_hub_with_two_thousand_spokes_expands_within_budget() {
         elapsed < budget(NEIGHBOURHOOD_BUDGET),
         "2-hop neighbourhood of the hub ({} Nodes) took {elapsed:?}, budget {:?}",
         wide.nodes.len(),
+        budget(NEIGHBOURHOOD_BUDGET)
+    );
+}
+
+#[test]
+fn repeated_neighbourhood_queries_on_an_unchanged_five_thousand_node_world_reuse_the_graph() {
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+
+    let cold_start = Instant::now();
+    let first = neighbourhood(&fixture.path, fixture.hub, 2).expect("first 2-hop query should succeed");
+    let cold = cold_start.elapsed();
+    let (again, warm) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 2).expect("repeated query should succeed"));
+    eprintln!("2-hop hub ({} Nodes): first query {cold:?}, repeated query (median of 5) {warm:?}", first.nodes.len());
+
+    assert_eq!(again, first, "a repeated query returns the same neighbourhood");
+    assert_eq!(graph_cache_loads(&fixture.path), 1, "the unchanged World's graph is loaded once");
+    assert!(
+        warm < budget(NEIGHBOURHOOD_BUDGET),
+        "repeated 2-hop query took {warm:?}, budget {:?}",
         budget(NEIGHBOURHOOD_BUDGET)
     );
 }
