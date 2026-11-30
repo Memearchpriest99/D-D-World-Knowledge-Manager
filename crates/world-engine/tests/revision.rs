@@ -6,7 +6,7 @@ use world_engine::{
     add_hop_button, assign_label_to_tier, create_child_node, create_edge, create_label, create_node,
     create_world, default_world_path, delete_edge, delete_node, edges_of_node, get_edge, get_node,
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
-    neighbourhood, node_deletion_impact, open_world, record_recent_world, recent_worlds,
+    neighbourhood, neighbourhood_page, node_deletion_impact, HopLimit, open_world, record_recent_world, recent_worlds,
     remove_hop_button, rename_edge, resolve_tiers, search_nodes, set_edge_containment,
     set_node_labels, set_node_text, unassign_label_from_tier, update_node, world_revision,
     EngineError, NodeContent, TextField,
@@ -119,6 +119,9 @@ fn commands() -> Vec<Command> {
         } },
         Command { name: "edges_of_node", kind: Reads, run: |f| {
             edges_of_node(&f.path, f.a).unwrap();
+        } },
+        Command { name: "neighbourhood_page", kind: Reads, run: |f| {
+            neighbourhood_page(&f.path, f.a, HopLimit::All, 0).unwrap();
         } },
         Command { name: "neighbourhood", kind: Reads, run: |f| {
             neighbourhood(&f.path, f.a, 2).unwrap();

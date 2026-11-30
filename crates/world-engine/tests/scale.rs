@@ -7,19 +7,33 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
-use world_engine::{create_world, graph_cache_loads, neighbourhood, search_nodes, Neighbourhood, SEARCH_LIMIT};
+use world_engine::{
+    create_world, graph_cache_loads, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, search_nodes,
+    HopLimit, Neighbourhood, NODE_CAP, SEARCH_LIMIT,
+};
 
 const NODE_COUNT: usize = 5_000;
 const EDGE_COUNT: usize = 15_000;
 const SPOKES: usize = 2_000;
 
+/// The scale tests run one at a time: they are wall-clock budgets, and concurrent loads would
+/// evict each other from the process-wide graph cache (which holds a few Worlds).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Neighbourhood re-centres the canvas on a click: 100 ms is the threshold at which a response
 /// still feels immediate. Debug builds run the same code several times slower, hence 500 ms.
 const NEIGHBOURHOOD_BUDGET: (u64, u64) = (100, 500);
+/// All hops walks the whole connected World before the cap, so it gets the same budget as a 2-hop walk.
+const ALL_HOPS_BUDGET: (u64, u64) = (100, 500);
 /// Search runs on each keystroke, so it gets a tighter release budget.
 const SEARCH_BUDGET: (u64, u64) = (50, 250);
 
@@ -105,13 +119,13 @@ fn seed_world(dir: &Path) -> Fixture {
 }
 
 /// Reference answer: BFS over the seeded Edges, independent of the engine.
-fn reference_reach(edges: &[(i64, i64)], focus: i64, hops: u8) -> HashMap<i64, u8> {
+fn reference_reach(edges: &[(i64, i64)], focus: i64, hops: u32) -> HashMap<i64, u32> {
     let mut adjacency: HashMap<i64, Vec<i64>> = HashMap::new();
     for &(a, b) in edges {
         adjacency.entry(a).or_default().push(b);
         adjacency.entry(b).or_default().push(a);
     }
-    let mut distance = HashMap::from([(focus, 0u8)]);
+    let mut distance = HashMap::from([(focus, 0u32)]);
     let mut queue = VecDeque::from([focus]);
     while let Some(id) = queue.pop_front() {
         let d = distance[&id];
@@ -143,29 +157,34 @@ fn median_time<T>(mut f: impl FnMut() -> T) -> (T, Duration) {
     (last.unwrap(), times[2])
 }
 
-fn reached(hood: &Neighbourhood) -> BTreeSet<(i64, u8)> {
+fn reached(hood: &Neighbourhood) -> BTreeSet<(i64, u32)> {
     hood.nodes.iter().map(|n| (n.node.id, n.hops)).collect()
 }
 
-fn expected_set(distance: &HashMap<i64, u8>) -> BTreeSet<(i64, u8)> {
-    distance.iter().map(|(&id, &d)| (id, d)).collect()
+/// The first batch the engine must return: the NODE_CAP nearest Nodes, nearest first, then by id.
+fn expected_batch(distance: &HashMap<i64, u32>) -> BTreeSet<(i64, u32)> {
+    let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
+    ordered.sort();
+    ordered.into_iter().take(NODE_CAP).map(|(d, id)| (id, d)).collect()
 }
 
 #[test]
 fn a_five_thousand_node_world_answers_neighbourhood_queries_within_budget() {
+    let _serial = serial();
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
     let focus_ids: Vec<i64> = fixture.edges.iter().take(10).map(|e| e.0).collect();
 
     for &focus in &focus_ids {
-        for hops in [1u8, 2] {
+        for hops in [1u32, 2] {
             let start = Instant::now();
             let hood = neighbourhood(&fixture.path, focus, hops).expect("neighbourhood should succeed");
             let elapsed = start.elapsed();
-            eprintln!("{hops}-hop from {focus}: {} Nodes in {elapsed:?}", hood.nodes.len());
+            eprintln!("{hops}-hop from {focus}: {} of {} Nodes in {elapsed:?}", hood.nodes.len(), hood.total);
 
             let expected = reference_reach(&fixture.edges, focus, hops);
-            assert_eq!(reached(&hood), expected_set(&expected), "{hops}-hop from {focus} returns the reference set");
+            assert_eq!(hood.total, expected.len(), "{hops}-hop from {focus} reports the total in range");
+            assert_eq!(reached(&hood), expected_batch(&expected), "{hops}-hop from {focus} returns the nearest batch");
             assert!(
                 elapsed < budget(NEIGHBOURHOOD_BUDGET),
                 "{hops}-hop neighbourhood of {} Nodes took {elapsed:?}, budget {:?}",
@@ -178,13 +197,16 @@ fn a_five_thousand_node_world_answers_neighbourhood_queries_within_budget() {
 
 #[test]
 fn a_hub_with_two_thousand_spokes_expands_within_budget() {
+    let _serial = serial();
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
 
     let (hood, elapsed) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 1).expect("hub neighbourhood should succeed"));
 
-    assert_eq!(hood.nodes.len(), SPOKES + 1, "the hub and all its spokes");
-    assert_eq!(hood.edges.len(), SPOKES, "every spoke Edge is returned");
+    assert_eq!(hood.total, SPOKES + 1, "the hub and all its spokes are in range");
+    assert_eq!(hood.nodes.len(), NODE_CAP, "the first batch is capped");
+    assert_eq!(hood.nodes[0].node.id, fixture.hub, "the hub leads");
+    assert_eq!(hood.edges.len(), NODE_CAP - 1, "each spoke Edge in the batch is returned, and no other");
     eprintln!("1-hop hub ({SPOKES} spokes): {elapsed:?}");
     assert!(
         elapsed < budget(NEIGHBOURHOOD_BUDGET),
@@ -195,7 +217,8 @@ fn a_hub_with_two_thousand_spokes_expands_within_budget() {
     // Two hops from the hub reach the spokes' own neighbours, most of the World.
     let (wide, elapsed) = median_time(|| neighbourhood(&fixture.path, fixture.hub, 2).expect("2-hop hub neighbourhood should succeed"));
     let expected = reference_reach(&fixture.edges, fixture.hub, 2);
-    assert_eq!(reached(&wide), expected_set(&expected), "2-hop from the hub returns the reference set");
+    assert_eq!(wide.total, expected.len(), "2-hop from the hub reports the total in range");
+    assert_eq!(reached(&wide), expected_batch(&expected), "2-hop from the hub returns the nearest batch");
     eprintln!("2-hop hub ({} Nodes): {elapsed:?}", wide.nodes.len());
     assert!(
         elapsed < budget(NEIGHBOURHOOD_BUDGET),
@@ -207,6 +230,7 @@ fn a_hub_with_two_thousand_spokes_expands_within_budget() {
 
 #[test]
 fn repeated_neighbourhood_queries_on_an_unchanged_five_thousand_node_world_reuse_the_graph() {
+    let _serial = serial();
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
 
@@ -227,6 +251,7 @@ fn repeated_neighbourhood_queries_on_an_unchanged_five_thousand_node_world_reuse
 
 #[test]
 fn searching_five_thousand_titles_stays_within_budget_and_finds_a_typo() {
+    let _serial = serial();
     let dir = tempdir().unwrap();
     let fixture = seed_world(dir.path());
 
@@ -240,4 +265,57 @@ fn searching_five_thousand_titles_stays_within_budget_and_finds_a_typo() {
         "search over {NODE_COUNT} Nodes took {elapsed:?}, budget {:?}",
         budget(SEARCH_BUDGET)
     );
+}
+
+#[test]
+fn all_hops_from_the_two_thousand_spoke_hub_returns_the_nearest_batch_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+    let expected = reference_reach(&fixture.edges, fixture.hub, u32::MAX);
+
+    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("All-hops query should succeed"));
+
+    assert_eq!(hood.total, expected.len(), "All hops reports every Node in the World's component");
+    assert_eq!(reached(&hood), expected_batch(&expected), "All hops returns the nearest batch");
+    assert!(hood.truncated, "a World this size needs more than one batch");
+    eprintln!("All hops from the hub: {} of {} Nodes in {elapsed:?}", hood.nodes.len(), hood.total);
+    assert!(
+        elapsed < budget(ALL_HOPS_BUDGET),
+        "All hops from the hub took {elapsed:?}, budget {:?}",
+        budget(ALL_HOPS_BUDGET)
+    );
+}
+
+#[test]
+fn all_hops_from_a_typical_node_returns_the_nearest_batch_within_budget() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+    let focus = fixture.edges[7].0;
+    let expected = reference_reach(&fixture.edges, focus, u32::MAX);
+
+    let (hood, elapsed) = median_time(|| neighbourhood_page(&fixture.path, focus, HopLimit::All, 0).expect("All-hops query should succeed"));
+
+    assert_eq!(hood.total, expected.len(), "All hops reports every Node in the focus's component");
+    assert_eq!(reached(&hood), expected_batch(&expected), "All hops from a typical Node returns the nearest batch");
+    eprintln!("All hops from {focus}: {} of {} Nodes in {elapsed:?}", hood.nodes.len(), hood.total);
+    assert!(
+        elapsed < budget(ALL_HOPS_BUDGET),
+        "All hops from a typical Node took {elapsed:?}, budget {:?}",
+        budget(ALL_HOPS_BUDGET)
+    );
+}
+
+#[test]
+fn a_capped_all_hops_query_loads_only_the_batch_node_rows() {
+    let _serial = serial();
+    let dir = tempdir().unwrap();
+    let fixture = seed_world(dir.path());
+
+    let before = neighbourhood_node_rows_loaded();
+    let hood = neighbourhood_page(&fixture.path, fixture.hub, HopLimit::All, 0).expect("All-hops query should succeed");
+
+    assert_eq!(hood.nodes.len(), NODE_CAP);
+    assert_eq!(neighbourhood_node_rows_loaded() - before, NODE_CAP as u64, "only the returned batch's rows are loaded");
 }

@@ -3,7 +3,8 @@
 //! next query reloads. SQL is only used to read the Edge rows. Only current, canon Edges are
 //! traversed in Phase 1; containment Edges are among them, flagged by `Edge::containment`.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -17,55 +18,115 @@ use crate::{classify, connect, edge_from_row, load_nodes, require_node, revision
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
 const MAX_CACHED_WORLDS: usize = 4;
 
+/// The most Nodes one neighbourhood request returns. Ask for the next batch with an offset.
+pub const NODE_CAP: usize = 500;
+
+/// How far a neighbourhood reaches from its focus: N hops (N of at least 1), or every Node in the
+/// focus's connected component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HopLimit {
+    Hops(u32),
+    All,
+}
+
 /// A Node in a neighbourhood and how many hops it is from the focus (0 for the focus itself).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NeighbourNode {
     pub node: Node,
-    pub hops: u8,
+    pub hops: u32,
 }
 
-/// The focus Node with every Node within `hops` of it, and the Edges that were walked to reach them.
-/// Each Edge keeps its own source and target, so its direction is visible.
+/// One batch of the Nodes within a hop range of a focus, with the Edges walked among them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Neighbourhood {
     pub focus_id: i64,
-    pub hops: u8,
-    /// The focus first, then by distance, then by id.
+    pub hops: HopLimit,
+    /// How many Nodes are within range in all, the focus included, before the cap.
+    pub total: usize,
+    /// Where this batch starts in the nearest-first order (0 for the first batch).
+    pub offset: usize,
+    /// How many Nodes this batch returns (at most NODE_CAP).
+    pub returned: usize,
+    /// True when Nodes within range follow this batch.
+    pub truncated: bool,
+    /// The focus first (in the first batch), then by distance, then by id.
     pub nodes: Vec<NeighbourNode>,
-    /// Edges incident to a Node closer than `hops`, oldest first. Both ends are in `nodes`.
+    /// Walked Edges whose both ends are in `nodes`, oldest first. No Edge leaves this batch dangling.
     pub edges: Vec<Edge>,
 }
 
-/// The Nodes within `hops` (1 or 2) of `focus_id`, following Edges in both directions.
-pub fn neighbourhood(path: &Path, focus_id: i64, hops: u8) -> Result<Neighbourhood, EngineError> {
-    if !(1..=2).contains(&hops) {
-        return Err(EngineError::InvalidHopCount(hops));
-    }
+thread_local! {
+    /// Node rows loaded by neighbourhood queries on this thread (the test hook for the cap).
+    static NODE_ROWS_LOADED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Test hook: Node rows that neighbourhood queries on the calling thread have loaded so far.
+#[doc(hidden)]
+pub fn neighbourhood_node_rows_loaded() -> u64 {
+    NODE_ROWS_LOADED.with(|c| c.get())
+}
+
+/// The Nodes within `hops` of `focus_id`, following Edges in both directions: the first batch.
+pub fn neighbourhood(path: &Path, focus_id: i64, hops: u32) -> Result<Neighbourhood, EngineError> {
+    neighbourhood_page(path, focus_id, HopLimit::Hops(hops), 0)
+}
+
+/// The Nodes within `range` of `focus_id`, nearest first, from `offset`, at most NODE_CAP of them.
+pub fn neighbourhood_page(
+    path: &Path,
+    focus_id: i64,
+    range: HopLimit,
+    offset: usize,
+) -> Result<Neighbourhood, EngineError> {
+    let limit = match range {
+        HopLimit::Hops(0) => return Err(EngineError::InvalidHopCount(0)),
+        HopLimit::Hops(n) => Some(n),
+        HopLimit::All => None,
+    };
     let mut conn = connect(path)?;
     require_node(&conn, path, focus_id)?;
     let graph = cached_graph(path, &mut conn)?;
-    let (distance, walked) = graph.walk(focus_id, hops);
+    let (distance, walked) = graph.walk(focus_id, limit);
 
-    let mut ordered: Vec<(u8, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
+    let total = distance.len();
+    let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
     ordered.sort();
-    // One batched load for the whole neighbourhood, not one query per Node.
-    let ids: Vec<i64> = ordered.iter().map(|&(_, id)| id).collect();
-    let mut loaded: HashMap<i64, Node> = load_nodes(&conn, path, &ids)?
-        .into_iter()
-        .map(|node| (node.id, node))
-        .collect();
-    let nodes = ordered
+    let batch: Vec<(u32, i64)> = ordered.into_iter().skip(offset).take(NODE_CAP).collect();
+    let ids: Vec<i64> = batch.iter().map(|&(_, id)| id).collect();
+    // Node rows are loaded for this batch only, never for the rest of the range.
+    let mut loaded: HashMap<i64, Node> = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        NODE_ROWS_LOADED.with(|c| c.set(c.get() + ids.len() as u64));
+        load_nodes(&conn, path, &ids)?
+            .into_iter()
+            .map(|node| (node.id, node))
+            .collect()
+    };
+    let nodes = batch
         .into_iter()
         .map(|(d, id)| {
             let node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
             Ok(NeighbourNode { node, hops: d })
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
-    let edges = walked.into_iter().map(|i| graph.edges[i].clone()).collect();
+
+    let in_batch: HashSet<i64> = ids.into_iter().collect();
+    let edges: Vec<Edge> = walked
+        .into_iter()
+        .map(|i| &graph.edges[i])
+        .filter(|e| in_batch.contains(&e.source) && in_batch.contains(&e.target))
+        .cloned()
+        .collect();
+    let returned = nodes.len();
 
     Ok(Neighbourhood {
         focus_id,
-        hops,
+        hops: range,
+        total,
+        offset,
+        returned,
+        truncated: offset + returned < total,
         nodes,
         edges,
     })
@@ -186,14 +247,14 @@ impl Graph {
     }
 
     /// Breadth-first walk from `focus`. Returns each reached Node's distance and the
-    /// indices of the Edges incident to a Node closer than `hops`.
-    fn walk(&self, focus: i64, hops: u8) -> (HashMap<i64, u8>, Vec<usize>) {
-        let mut distance: HashMap<i64, u8> = HashMap::from([(focus, 0)]);
+    /// indices of the Edges incident to a Node closer than `limit` (no limit when None).
+    fn walk(&self, focus: i64, limit: Option<u32>) -> (HashMap<i64, u32>, Vec<usize>) {
+        let mut distance: HashMap<i64, u32> = HashMap::from([(focus, 0)]);
         let mut walked: BTreeSet<usize> = BTreeSet::new();
         let mut queue = VecDeque::from([focus]);
         while let Some(id) = queue.pop_front() {
             let d = distance[&id];
-            if d >= hops {
+            if limit.is_some_and(|hops| d >= hops) {
                 continue;
             }
             for &i in self.incident.get(&id).into_iter().flatten() {

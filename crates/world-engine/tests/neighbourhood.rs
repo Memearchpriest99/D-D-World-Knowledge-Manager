@@ -1,7 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
-use world_engine::{create_edge, create_node, create_world, neighbourhood, EngineError, Neighbourhood};
+use std::collections::BTreeSet;
+
+use world_engine::{
+    create_edge, create_node, create_world, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, EngineError,
+    HopLimit, Neighbourhood,
+};
 
 fn new_world(dir: &Path) -> PathBuf {
     let path = dir.join("campaign.world");
@@ -9,8 +14,8 @@ fn new_world(dir: &Path) -> PathBuf {
     path
 }
 
-fn titles(hood: &Neighbourhood) -> Vec<(String, u8)> {
-    let mut out: Vec<(String, u8)> = hood.nodes.iter().map(|n| (n.node.title.clone(), n.hops)).collect();
+fn titles(hood: &Neighbourhood) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = hood.nodes.iter().map(|n| (n.node.title.clone(), n.hops)).collect();
     out.sort();
     out
 }
@@ -30,7 +35,7 @@ fn a_one_hop_neighbourhood_has_the_focus_and_its_direct_neighbours_in_both_direc
     let hood = neighbourhood(&path, focus, 1).expect("1-hop query should succeed");
 
     assert_eq!(hood.focus_id, focus);
-    assert_eq!(hood.hops, 1);
+    assert_eq!(hood.hops, HopLimit::Hops(1));
     assert_eq!(
         titles(&hood),
         vec![
@@ -86,13 +91,14 @@ fn a_neighbourhood_of_a_missing_node_is_rejected() {
 }
 
 #[test]
-fn only_one_or_two_hops_are_accepted() {
+fn a_hop_count_of_zero_is_refused_and_any_positive_count_is_accepted() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let focus = create_node(&path, "King Aldric").unwrap().id;
 
     assert!(matches!(neighbourhood(&path, focus, 0).unwrap_err(), EngineError::InvalidHopCount(0)));
-    assert!(matches!(neighbourhood(&path, focus, 3).unwrap_err(), EngineError::InvalidHopCount(3)));
+    assert!(neighbourhood(&path, focus, 3).is_ok(), "3 hops is a valid range");
+    assert!(neighbourhood(&path, focus, 50).is_ok(), "any N from 1 upward is a valid range");
 }
 
 #[test]
@@ -152,7 +158,7 @@ fn past_and_rumor_edges_are_not_traversed_in_phase_one() {
 }
 
 #[test]
-fn a_hub_with_five_hundred_spokes_is_returned_in_full_at_two_hops() {
+fn a_hub_with_five_hundred_spokes_is_capped_at_the_five_hundred_nearest_nodes() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let hub = create_node(&path, "The Great Hall").unwrap().id;
@@ -165,7 +171,79 @@ fn a_hub_with_five_hundred_spokes_is_returned_in_full_at_two_hops() {
 
     let from_spoke = neighbourhood(&path, spokes[0], 2).unwrap();
 
-    assert_eq!(from_spoke.nodes.len(), 501, "the spoke, the hub and every other retainer");
-    assert_eq!(from_spoke.edges.len(), 500);
-    assert_eq!(from_spoke.nodes.iter().filter(|n| n.hops == 2).count(), 499);
+    assert_eq!(from_spoke.total, 501, "the spoke, the hub and every other retainer");
+    assert_eq!(from_spoke.nodes.len(), 500, "the first batch stops at the cap");
+    assert!(from_spoke.truncated);
+    assert_eq!(from_spoke.nodes[0].node.id, spokes[0], "the focus comes first");
+    assert_eq!(from_spoke.nodes[1].node.id, hub, "then the hub, one hop away");
+    assert_eq!(from_spoke.nodes.iter().filter(|n| n.hops == 2).count(), 498);
+    // The retainer left out of the batch has its Edge dropped, so no Edge dangles.
+    assert_eq!(from_spoke.edges.len(), 499);
+}
+
+
+#[test]
+fn all_hops_reaches_the_whole_connected_component_beyond_the_u8_range() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    // A chain of 300 Nodes: the far end is 299 hops away, past what a u8 distance can hold.
+    let mut chain = Vec::new();
+    for i in 0..300 {
+        chain.push(create_node(&path, &format!("Link {i}")).unwrap().id);
+    }
+    for pair in chain.windows(2) {
+        create_edge(&path, pair[0], pair[1], "leads to", false).unwrap();
+    }
+    let island = create_node(&path, "The Lone Isle").unwrap().id;
+
+    let hood = neighbourhood_page(&path, chain[0], HopLimit::All, 0).expect("All-hops query should succeed");
+
+    assert_eq!(hood.hops, HopLimit::All);
+    assert_eq!(hood.total, 300, "every Node in the component, and not the island");
+    assert_eq!(hood.nodes.len(), 300);
+    let far = hood.nodes.iter().find(|n| n.node.id == chain[299]).unwrap();
+    assert_eq!(far.hops, 299);
+    assert!(!hood.nodes.iter().any(|n| n.node.id == island));
+}
+
+#[test]
+fn the_next_batch_continues_nearest_first_without_repeating_nodes() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let hub = create_node(&path, "The Great Hall").unwrap().id;
+    for i in 0..600 {
+        let spoke = create_node(&path, &format!("Retainer {i}")).unwrap().id;
+        create_edge(&path, hub, spoke, "employs", false).unwrap();
+    }
+
+    let first = neighbourhood_page(&path, hub, HopLimit::Hops(1), 0).unwrap();
+    let second = neighbourhood_page(&path, hub, HopLimit::Hops(1), 500).unwrap();
+
+    assert_eq!(first.total, 601, "the hub and its 600 retainers");
+    assert_eq!((first.offset, first.returned, first.truncated), (0, 500, true));
+    assert_eq!((second.offset, second.returned, second.truncated), (500, 101, false));
+    assert_eq!(second.total, 601, "the total is reported on every batch");
+    let seen: BTreeSet<i64> = first.nodes.iter().chain(second.nodes.iter()).map(|n| n.node.id).collect();
+    assert_eq!(seen.len(), 601, "every Node once across both batches");
+    assert_eq!(first.nodes[0].node.id, hub, "the focus leads the first batch");
+    assert!(second.nodes.iter().all(|n| n.hops == 1), "the rest of the range is still nearest first");
+    assert!(second.edges.is_empty(), "no Edge joins the hub (in the first batch) to the second batch");
+    assert_eq!(first.edges.len(), 499, "the Edges between Nodes of the first batch only");
+}
+
+#[test]
+fn a_capped_batch_loads_only_the_node_rows_it_returns() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let hub = create_node(&path, "The Great Hall").unwrap().id;
+    for i in 0..600 {
+        let spoke = create_node(&path, &format!("Retainer {i}")).unwrap().id;
+        create_edge(&path, hub, spoke, "employs", false).unwrap();
+    }
+
+    let before = neighbourhood_node_rows_loaded();
+    let hood = neighbourhood_page(&path, hub, HopLimit::All, 0).unwrap();
+
+    assert_eq!(hood.total, 601);
+    assert_eq!(neighbourhood_node_rows_loaded() - before, 500, "only the batch's Node rows are loaded");
 }

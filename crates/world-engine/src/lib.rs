@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 
 mod mentions;
 mod graph;
-pub use graph::{graph_cache_loads, graph_cache_size, neighbourhood, NeighbourNode, Neighbourhood};
+pub use graph::{
+    graph_cache_loads, graph_cache_size, neighbourhood, neighbourhood_node_rows_loaded, neighbourhood_page, HopLimit,
+    NeighbourNode, Neighbourhood, NODE_CAP,
+};
 mod search;
 pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
@@ -95,8 +98,8 @@ pub enum EngineError {
     EdgeNotFound(i64),
     /// A trait bullet position that does not exist on the Node.
     TraitNotFound(usize),
-    /// A neighbourhood reaches 1 or 2 hops; other counts are refused.
-    InvalidHopCount(u8),
+    /// A neighbourhood reaches at least 1 hop; 0 is refused.
+    InvalidHopCount(u32),
     /// A containment Edge would close a loop: the container is already inside the child (or is the child itself).
     ContainmentLoop { child: String, container: String },
     /// The copy made before an upgrade failed, so the World was not upgraded.
@@ -147,7 +150,7 @@ impl fmt::Display for EngineError {
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
-            EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood is 1 or 2 hops, not {n}."),
+            EngineError::InvalidHopCount(n) => write!(f, "A neighbourhood reaches at least 1 hop, not {n}."),
             EngineError::TierNotFound(id) => write!(f, "No Tier with id {id} in this World."),
             EngineError::HopButtonOutOfRange(n) => {
                 write!(f, "A custom hop button is a number from 1 to 20, not {n}. Nothing was saved.")

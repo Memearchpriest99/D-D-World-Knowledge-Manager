@@ -17,9 +17,14 @@ interface GraphEdge {
   containment: boolean;
 }
 
+// One batch of a neighbourhood. Nodes are nearest first; `truncated` means more follow at offset + returned.
 interface Neighbourhood {
   focus_id: number;
-  hops: number;
+  hops: number | "all";
+  total: number;
+  offset: number;
+  returned: number;
+  truncated: boolean;
   nodes: { node: NodeData; hops: number }[];
   edges: GraphEdge[];
 }

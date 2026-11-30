@@ -208,10 +208,36 @@ impl From<NodeEdge> for NodeEdgeDto {
     }
 }
 
+/// The hop range as the UI sends it: a number of hops, or the word "all".
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HopsArg {
+    Count(u32),
+    Word(String),
+}
+
+impl HopsArg {
+    fn into_limit(self) -> Result<world_engine::HopLimit, String> {
+        match self {
+            HopsArg::Count(n) => Ok(world_engine::HopLimit::Hops(n)),
+            HopsArg::Word(w) if w.eq_ignore_ascii_case("all") => Ok(world_engine::HopLimit::All),
+            HopsArg::Word(w) => Err(format!("Hops must be a number or \"all\", not \"{w}\".")),
+        }
+    }
+}
+
+/// How the range is echoed back: a number, or "all".
+#[derive(Serialize)]
+#[serde(untagged)]
+enum HopsDto {
+    Count(u32),
+    Word(&'static str),
+}
+
 #[derive(Serialize)]
 struct NeighbourNodeDto {
     node: NodeDto,
-    hops: u8,
+    hops: u32,
 }
 
 impl From<NeighbourNode> for NeighbourNodeDto {
@@ -226,16 +252,32 @@ impl From<NeighbourNode> for NeighbourNodeDto {
 #[derive(Serialize)]
 struct NeighbourhoodDto {
     focus_id: i64,
-    hops: u8,
+    hops: HopsDto,
+    /// Nodes within range in all, the focus included.
+    total: usize,
+    /// Where this batch starts in the nearest-first order.
+    offset: usize,
+    /// Nodes in this batch (at most 500).
+    returned: usize,
+    /// True when more Nodes follow; ask again with offset + returned.
+    truncated: bool,
     nodes: Vec<NeighbourNodeDto>,
     edges: Vec<EdgeDto>,
 }
 
 impl From<Neighbourhood> for NeighbourhoodDto {
     fn from(h: Neighbourhood) -> Self {
+        let hops = match h.hops {
+            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
+            world_engine::HopLimit::All => HopsDto::Word("all"),
+        };
         NeighbourhoodDto {
             focus_id: h.focus_id,
-            hops: h.hops,
+            hops,
+            total: h.total,
+            offset: h.offset,
+            returned: h.returned,
+            truncated: h.truncated,
             nodes: h.nodes.into_iter().map(Into::into).collect(),
             edges: h.edges.into_iter().map(Into::into).collect(),
         }
@@ -393,8 +435,15 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, Stri
 }
 
 #[tauri::command]
-fn neighbourhood(world_path: String, focus_id: i64, hops: u8) -> Result<NeighbourhoodDto, String> {
-    let hood = world_engine::neighbourhood(Path::new(&world_path), focus_id, hops).map_err(to_message)?;
+fn neighbourhood(
+    world_path: String,
+    focus_id: i64,
+    hops: HopsArg,
+    offset: Option<usize>,
+) -> Result<NeighbourhoodDto, String> {
+    let range = hops.into_limit()?;
+    let hood = world_engine::neighbourhood_page(Path::new(&world_path), focus_id, range, offset.unwrap_or(0))
+        .map_err(to_message)?;
     Ok(hood.into())
 }
 
