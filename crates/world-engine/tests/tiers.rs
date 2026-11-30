@@ -203,3 +203,41 @@ fn a_node_in_a_lower_tier_than_its_container_is_flagged_as_a_mismatch() {
     assert!(!normal.mismatch);
     assert_eq!(normal.container_id, Some(eldermarch));
 }
+
+#[test]
+fn a_rumoured_containment_edge_does_not_place_a_node() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (_, thornhold, _) = tiered_world(&path);
+    let rumoured = node_labelled(&path, "Rumoured Lodger", &[]);
+    // The only containment Edge is a rumour: it is not canon, so the Node is not placed by it.
+    let rumour = create_edge(&path, rumoured, thornhold, "may live in", true).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute("UPDATE edges SET certainty = 'rumor' WHERE id = ?1", [rumour.id]).unwrap();
+    }
+
+    let placed = resolved(&path, rumoured);
+
+    assert_eq!(tier_name(&placed), None, "a rumoured container places nothing");
+    assert_eq!(placed.container_id, None);
+}
+
+#[test]
+fn a_past_containment_edge_does_not_place_a_node() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (_, thornhold, _) = tiered_world(&path);
+    let wanderer = node_labelled(&path, "Old Wanderer", &[]);
+    // The only containment Edge is past: it no longer places the Node.
+    let past = create_edge(&path, wanderer, thornhold, "used to live in", true).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute("UPDATE edges SET time_state = 'past' WHERE id = ?1", [past.id]).unwrap();
+    }
+
+    let placed = resolved(&path, wanderer);
+
+    assert_eq!(tier_name(&placed), None);
+    assert_eq!(placed.container_id, None);
+}

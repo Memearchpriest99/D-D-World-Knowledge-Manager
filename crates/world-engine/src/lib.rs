@@ -782,7 +782,10 @@ pub fn resolve_tiers(path: &Path) -> Result<Vec<NodeTier>, EngineError> {
     let mut first_container: HashMap<i64, i64> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare("SELECT source, target FROM edges WHERE containment = 1 ORDER BY id")
+            .prepare(
+                "SELECT source, target FROM edges
+                 WHERE containment = 1 AND time_state = 'current' AND certainty = 'canon' ORDER BY id",
+            )
             .map_err(|e| classify(path, e))?;
         let rows = stmt
             .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
