@@ -38,7 +38,7 @@ export function DeleteNode({
   if (edgeCount === null) {
     return (
       <div>
-        <button type="button" onClick={() => void askFirst()}>
+        <button id="delete-node" type="button" onClick={() => void askFirst()}>
           Delete Node
         </button>
         {error && <p role="alert">{error}</p>}

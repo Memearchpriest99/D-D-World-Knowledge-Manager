@@ -857,6 +857,42 @@ pub fn create_edge(
     load_edge(&conn, path, conn.last_insert_rowid())
 }
 
+/// A child Node and the Edge from its parent to it, created together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChildNode {
+    pub node: Node,
+    pub edge: Edge,
+}
+
+/// Creates a Node titled `title` and an Edge from `parent_id` to it, in one transaction:
+/// either both exist afterwards or neither does. This is the Tab child-creation command.
+/// The Edge is current and canon; `containment` says whether it is a hierarchy link.
+pub fn create_child_node(
+    path: &Path,
+    parent_id: i64,
+    title: &str,
+    predicate: &str,
+    containment: bool,
+) -> Result<ChildNode, EngineError> {
+    let title = validate_title(title)?;
+    let predicate = validate_predicate(predicate)?;
+    let mut conn = connect(path)?;
+    let tx = conn.transaction().map_err(|e| classify(path, e))?;
+    require_node(&tx, path, parent_id)?;
+    tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+        .map_err(|e| classify(path, e))?;
+    let child_id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+        params![parent_id, child_id, predicate, containment],
+    )
+    .map_err(|e| classify(path, e))?;
+    let edge = load_edge(&tx, path, tx.last_insert_rowid())?;
+    let node = load_node(&tx, path, child_id)?;
+    tx.commit().map_err(|e| classify(path, e))?;
+    Ok(ChildNode { node, edge })
+}
+
 /// Changes the Predicate of an Edge. Returns the saved Edge.
 pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;

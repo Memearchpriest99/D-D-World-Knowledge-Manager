@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { Edges } from "./Edges";
 import { EgoGraph } from "./EgoGraph";
 import { DeleteNode } from "./DeleteNode";
+import { ChildCreator } from "./ChildCreator";
+import { ShortcutHint } from "./ShortcutHint";
 
 export interface LabelData {
   id: number;
@@ -32,6 +34,8 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [newTitle, setNewTitle] = useState("");
+  // True while the inline child creator is open under the selected Node.
+  const [childOpen, setChildOpen] = useState(false);
   const [error, setError] = useState("");
 
   async function refresh() {
@@ -68,10 +72,68 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
   }
 
   const selected = nodes.find((n) => n.id === selectedId) ?? null;
+  const selectedVisible = selected !== null;
+
+  // Any selection change closes an open child creator.
+  useEffect(() => {
+    setChildOpen(false);
+  }, [selectedId]);
+
+  // A jump to a Node's card: clears the Label filter so the Node is listed, then scrolls to the card.
+  function openCard(id: number) {
+    setFilterLabelId(null);
+    setSelectedId(id);
+    setTimeout(() => document.getElementById("index-card")?.scrollIntoView({ behavior: "smooth" }), 0);
+  }
+
+  // The child is listed and selected; the canvas re-centres on it through its focus Node.
+  async function childCreated(child: NodeData) {
+    setChildOpen(false);
+    if (filterLabelId === null) {
+      await refresh();
+    } else {
+      setFilterLabelId(null);
+    }
+    setSelectedId(child.id);
+  }
+
+  // Keyboard flow. Ctrl shortcuts work anywhere; Tab works unless a text field has focus;
+  // Enter and Delete act on the selection only when nothing is focused.
+  useEffect(() => {
+    function onKey(ev: KeyboardEvent) {
+      const el = ev.target instanceof Element ? ev.target : null;
+      const editing = el?.closest("input, textarea, select, [contenteditable='true']") != null;
+      if (ev.ctrlKey || ev.metaKey) {
+        const key = ev.key.toLowerCase();
+        if (key === "n") {
+          ev.preventDefault();
+          document.getElementById("new-node-title")?.focus();
+        } else if (key === "f") {
+          ev.preventDefault();
+          document.getElementById("search-nodes")?.focus();
+        }
+        return;
+      }
+      if (ev.key === "Tab" && !ev.shiftKey && !editing && selectedVisible && !childOpen) {
+        ev.preventDefault();
+        setChildOpen(true);
+      } else if (ev.key === "Enter" && el === document.body && selectedId !== null) {
+        ev.preventDefault();
+        openCard(selectedId);
+      } else if (ev.key === "Delete" && el === document.body && selectedId !== null) {
+        ev.preventDefault();
+        openCard(selectedId);
+        setTimeout(() => document.getElementById("delete-node")?.focus(), 0);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId, selectedVisible, childOpen, filterLabelId]);
 
   return (
     <section>
       <h2>Nodes</h2>
+      <ShortcutHint />
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -79,6 +141,7 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
         }}
       >
         <input
+          id="new-node-title"
           value={newTitle}
           placeholder="New Node title"
           onChange={(e) => setNewTitle(e.target.value)}
@@ -121,12 +184,15 @@ export function Nodes({ worldPath, jump }: { worldPath: string; jump?: { nodeId:
           worldPath={worldPath}
           focusId={selectedId}
           onRecentre={(id) => setSelectedId(id)}
-          onOpenCard={(id) => {
-            // The card only lists Nodes that pass the Label filter, so clear it to show this one.
-            setFilterLabelId(null);
-            setSelectedId(id);
-            document.getElementById("index-card")?.scrollIntoView({ behavior: "smooth" });
-          }}
+          onOpenCard={openCard}
+        />
+      )}
+      {selected && childOpen && (
+        <ChildCreator
+          parent={selected}
+          worldPath={worldPath}
+          onCreated={childCreated}
+          onCancel={() => setChildOpen(false)}
         />
       )}
       {selected && (

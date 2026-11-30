@@ -294,6 +294,29 @@ fn list_nodes_with_label(world_path: String, label_id: i64) -> Result<Vec<NodeDt
     Ok(list.into_iter().map(Into::into).collect())
 }
 
+#[derive(Serialize)]
+struct ChildNodeDto {
+    node: NodeDto,
+    edge: EdgeDto,
+}
+
+/// Tab child creation: the Node and its Edge are saved in one engine transaction.
+#[tauri::command]
+fn create_child_node(
+    world_path: String,
+    parent_id: i64,
+    title: String,
+    predicate: String,
+    containment: bool,
+) -> Result<ChildNodeDto, String> {
+    let child = world_engine::create_child_node(Path::new(&world_path), parent_id, &title, &predicate, containment)
+        .map_err(to_message)?;
+    Ok(ChildNodeDto {
+        node: child.node.into(),
+        edge: child.edge.into(),
+    })
+}
+
 #[tauri::command]
 fn create_edge(
     world_path: String,
@@ -361,6 +384,7 @@ fn main() {
             set_node_labels,
             list_nodes_with_label,
             create_edge,
+            create_child_node,
             rename_edge,
             delete_edge,
             node_edges,
