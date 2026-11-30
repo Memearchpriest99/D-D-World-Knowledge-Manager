@@ -979,3 +979,95 @@ dialog.restore-dialog::backdrop {
   width: 100%;
   text-align: left;
 }
+
+/* Session Log proposals (ticket 29). Tokens only; nothing moves, so reduced motion needs no override. */
+.proposals {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.proposals > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.proposals-count {
+  color: var(--content-muted);
+}
+
+.proposals-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.proposals-body p {
+  margin: 0;
+}
+
+.proposal-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.proposal-group h5 {
+  margin: 0;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.proposal-group-head,
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.proposal-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.proposal-row input {
+  flex: 1 1 140px;
+  width: auto;
+}
+
+.proposal-pair {
+  flex: 1 1 100%;
+  font-weight: 600;
+}
+
+.proposal-state,
+.proposal-note,
+.proposals-status {
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.chip-button {
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+}

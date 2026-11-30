@@ -246,4 +246,33 @@ Checkpoints and restore (ticket 30)
   [ ] Nowhere in the app is there a "Save Now", "Snapshot", "Backup" or "Finish Session" control, and no prompt
       about Checkpoints appears at any point.
 
+Session Log proposals (ticket 29)
+  Make a Session Log first: a Node with the Label "Session Log" (tick it in the card's Labels list). Create
+  "King Aldric", "Lord Mire" and "The Far Isles" with an Edge "Lord Mire" rules "The Far Isles" already in place.
+  [ ] Open a Node without the Label: no Proposals section appears on its card.
+  [ ] In the Session Log's first Trait, write "@Lord Mire rode to @The Far Isles" (pick each from the @ list).
+      Within about a second the Proposals count goes up; open it and the group heading reads
+      "Lord Mire rode to The Far Isles" with a row "Lord Mire → The Far Isles", not the raw @[...] tokens.
+  [ ] Click Swap Direction: the row reads "The Far Isles → Lord Mire". Click Swap Direction again to restore it.
+  [ ] Accept is disabled while the Predicate is blank. Pick a suggested Predicate chip: the field fills, but
+      nothing is accepted yet. Type a different Predicate, "located in", after swapping the direction, then Accept.
+      The row disappears, the status reads "Edge created: The Far Isles located in Lord Mire", and the Edge is in
+      the Edges list as "The Far Isles —located in→ Lord Mire", current and canon.
+  [ ] Press Undo: the Edge is gone and the row returns with the same Predicate.
+  [ ] Mark a Node's Edge past with "Mark Past" in its group: the status reads "Marked 1 Edge past" and the row
+      disappears. Press Undo: the row returns.
+  [ ] Make two Edges of "Lord Mire" current, then press "Mark All Past" in its group: the status reads
+      "Marked 2 Edges past", both leave the list, and one Undo brings both back.
+  [ ] Click Dismiss on one new-Edge row: it disappears. Close the card (select another Node), reopen the Session
+      Log: the dismissed row is still gone. Undo brings it back.
+  [ ] Click Convert with the Title field changed to "The Siege of Mire": the status reads
+      "Historical Event created: The Siege of Mire" and an "Open it" button appears. Press it: the new Historical
+      Event is selected and its card opens. Back on the Session Log, the Convert row is gone.
+  [ ] Undo the conversion: the Historical Event disappears and the Convert row returns with its title.
+  [ ] Edit a bullet (delete the mention): the proposals for it disappear without a reload. Restore the mention
+      and the proposals return.
+  [ ] Keyboard only: Tab through the Proposals section; every control has a name when read by a screen reader
+      (Accept new Edge "A → B", Mark All Past: 2 Edges of "Lord Mire", and so on). Enter and Space activate buttons.
+  [ ] With Windows reduced motion on, the section opens and closes without animation.
+
 Record: date, commit, Windows version, and any step that failed with what you saw.

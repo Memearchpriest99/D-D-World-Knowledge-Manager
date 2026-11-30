@@ -11,6 +11,8 @@ import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
 import { useWorldRevision } from "./WorldRevision";
 import { useRegisterFlush } from "./FlushContext";
+import { SessionProposalsSection } from "./SessionProposals";
+import { isSessionLog } from "./proposals";
 
 export interface LabelData {
   id: number;
@@ -258,6 +260,7 @@ export function Nodes({
             labels={labels}
             others={allNodes.filter((n) => n.id !== selected.id)}
             worldPath={worldPath}
+            onOpenNode={openCard}
             onDeleted={async () => {
               setSelectedId(null);
             }}
@@ -274,12 +277,14 @@ function NodeCard({
   labels,
   others,
   worldPath,
+  onOpenNode,
   onDeleted,
 }: {
   node: NodeData;
   labels: LabelData[];
   others: NodeData[];
   worldPath: string;
+  onOpenNode: (id: number) => void;
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
@@ -402,6 +407,9 @@ function NodeCard({
         excludeId={node.id}
       />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
+      {isSessionLog(node.labels) && (
+        <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
+      )}
       <details>
         <summary>DM Secrets</summary>
         <MentionEditor
