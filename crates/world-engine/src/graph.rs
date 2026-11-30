@@ -328,8 +328,9 @@ pub struct TreeNode {
     pub parent_id: Option<i64>,
     /// True when the first container sits in a lower Tier than this Node (allowed, but flagged).
     pub mismatch: bool,
-    /// Containment children of this Node that are not in this response.
-    pub hidden_children: usize,
+    /// Every containment child of this Node in the whole World, oldest Edge first, each once. The
+    /// tree page counts the ones not loaded yet for "+N more", so the count stays right as batches arrive.
+    pub child_ids: Vec<i64>,
 }
 
 /// One batch of a tree view.
@@ -432,11 +433,11 @@ fn tree_view_batch(
             .copied()
             .find(|c| reach.contains_key(c))
             .or_else(|| containers.first().copied());
-        let hidden_children = graph
-            .children
-            .get(&id)
-            .map(|kids| kids.iter().copied().collect::<HashSet<i64>>().into_iter().filter(|k| !batch_set.contains(k)).count())
-            .unwrap_or(0);
+        let mut child_ids: Vec<i64> = Vec::new();
+        if let Some(kids) = graph.children.get(&id) {
+            let mut seen: HashSet<i64> = HashSet::new();
+            child_ids.extend(kids.iter().copied().filter(|k| seen.insert(*k)));
+        }
         nodes.push(TreeNode {
             node,
             depth,
@@ -444,7 +445,7 @@ fn tree_view_batch(
             inferred: placed_tier.inferred,
             parent_id,
             mismatch: placed_tier.mismatch,
-            hidden_children,
+            child_ids,
         });
     }
 

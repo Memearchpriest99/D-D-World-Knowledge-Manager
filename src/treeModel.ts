@@ -23,7 +23,19 @@ export interface TreeItem {
   inferred: boolean;
   parent_id: number | null;
   mismatch: boolean;
-  hidden_children: number;
+  // Every containment child of this Node in the World; the ones not loaded yet are "+N more".
+  child_ids: number[];
+}
+
+// How many containment children of this Node are not among the loaded Nodes.
+export function hiddenChildCount(item: TreeItem, loaded: ReadonlySet<number>): number {
+  return item.child_ids.filter((id) => !loaded.has(id)).length;
+}
+
+// True when the tree has nothing to draw beyond a focus: no Nodes at all without a focus, or only the
+// focused Node itself with one.
+export function containsNothing(nodeIds: readonly number[], focusId: number | null): boolean {
+  return focusId === null ? nodeIds.length === 0 : nodeIds.every((id) => id === focusId);
 }
 
 export function bandToken(slot: number): string {
@@ -121,7 +133,7 @@ export function outlineRows(items: TreeItem[], collapsed: ReadonlySet<number>): 
         tierName: item.tier ? item.tier.name : null,
         inferred: item.inferred,
         mismatch: item.mismatch,
-        hiddenChildren: item.hidden_children,
+        hiddenChildren: hiddenChildCount(item, ids),
         posInSet: k + 1,
         setSize: siblings.length,
       });

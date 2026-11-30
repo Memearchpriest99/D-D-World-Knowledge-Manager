@@ -12,6 +12,8 @@ import {
   routeWaypoints,
   segmentParams,
   mergeTreeBatches,
+  hiddenChildCount,
+  containsNothing,
 } from "../../src/treeModel.ts";
 
 const tier = (id, name, position, colour_slot) => ({ id, name, position, colour_slot });
@@ -22,7 +24,7 @@ const item = (id, opts = {}) => ({
   inferred: opts.inferred ?? false,
   parent_id: opts.parent ?? null,
   mismatch: opts.mismatch ?? false,
-  hidden_children: opts.hidden ?? 0,
+  child_ids: opts.children ?? [],
 });
 
 test("bands run from the highest Tier (position 0) down", () => {
@@ -99,7 +101,7 @@ test("a Node whose parent is not in the response is a root", () => {
 });
 
 test("outline rows carry the Tier name, inferred flag and warnings as text", () => {
-  const rows = outlineRows([item(2, { tier: tier(3, "City", 4, 4), inferred: true, mismatch: true, hidden: 3 })], new Set());
+  const rows = outlineRows([item(2, { tier: tier(3, "City", 4, 4), inferred: true, mismatch: true, children: [901, 902, 903] })], new Set());
   assert.equal(rows[0].tierName, "City");
   assert.equal(rows[0].inferred, true);
   assert.equal(rows[0].mismatch, true);
@@ -194,4 +196,26 @@ test("tree batches union Nodes and Edges by id, first occurrence kept", () => {
   );
   assert.deepEqual(merged.nodes.map((n) => n.node.id), [1, 2, 3]);
   assert.deepEqual(merged.edges.map((e) => e.id), [10, 11]);
+});
+
+test("a Node's '+N more' counts its containment children that are not loaded yet", () => {
+  const hall = item(1, { children: [2, 3, 4] });
+  assert.equal(hiddenChildCount(hall, new Set([1, 2])), 2);
+  assert.equal(hiddenChildCount(hall, new Set([1, 2, 3, 4])), 0);
+});
+
+test("the count drops when a later batch brings the children in", () => {
+  const first = { nodes: [{ node: { id: 1 }, child_ids: [2, 3] }], edges: [] };
+  const later = { nodes: [{ node: { id: 2 }, child_ids: [] }], edges: [] };
+  const merged = mergeTreeBatches(first, later);
+  const loaded = new Set(merged.nodes.map((n) => n.node.id));
+  assert.equal(hiddenChildCount(first.nodes[0], new Set([1])), 2, "before the batch arrives");
+  assert.equal(hiddenChildCount(first.nodes[0], loaded), 1, "after, one child is still not loaded");
+});
+
+test("a focused Node that contains nothing is the empty case, with or without other links", () => {
+  assert.equal(containsNothing([5], 5), true);
+  assert.equal(containsNothing([5, 6], 5), false);
+  assert.equal(containsNothing([], null), true);
+  assert.equal(containsNothing([1], null), false);
 });

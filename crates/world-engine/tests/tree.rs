@@ -243,7 +243,9 @@ fn the_cap_pages_through_a_large_tree_and_each_edge_is_returned_once() {
     let seen: BTreeSet<i64> = first.nodes.iter().chain(second.nodes.iter()).map(|n| n.node.id).collect();
     assert_eq!(seen.len(), 601, "every Node once across both pages");
     let hub_page_one = first.nodes.iter().find(|n| n.node.id == hub).unwrap();
-    assert_eq!(hub_page_one.hidden_children, 101, "the Nodes not in this response are counted for '+N more'");
+    assert_eq!(hub_page_one.child_ids.len(), 600, "every containment child of the hub is listed");
+    let loaded_children = hub_page_one.child_ids.iter().filter(|id| first.nodes.iter().any(|n| n.node.id == **id)).count();
+    assert_eq!(hub_page_one.child_ids.len() - loaded_children, 101, "the children not in this response are '+N more'");
     assert_eq!(first.edges.len(), 499, "edges with both ends in the first page");
     assert_eq!(second.edges.len(), 101, "each crossing edge appears once, in the later page");
     let all_edges: BTreeSet<i64> = first.edges.iter().chain(second.edges.iter()).map(|e| e.id).collect();

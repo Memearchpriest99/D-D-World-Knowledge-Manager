@@ -10,6 +10,8 @@ import {
   BAND_HEIGHT_PX,
   bandToken,
   buildBands,
+  containsNothing,
+  hiddenChildCount,
   mergeTreeBatches,
   outlineKeyAction,
   outlineRows,
@@ -87,17 +89,18 @@ function bandAt(y: number): number {
 }
 
 // The Node's label: its title, a text marker for a lower-Tier container, and a count of hidden children.
-function labelFor(item: TreeItem): string {
+function labelFor(item: TreeItem, loaded: ReadonlySet<number>): string {
   let text = item.node.title;
   if (item.mismatch) text += " (!)";
-  if (item.hidden_children > 0) text += ` (+${item.hidden_children} more)`;
+  const hidden = hiddenChildCount(item, loaded);
+  if (hidden > 0) text += ` (+${hidden} more)`;
   return text;
 }
 
 function elementsFor(view: TreeView, labelsOn: boolean): ElementDefinition[] {
   const ids = new Set(view.nodes.map((n) => n.node.id));
   const nodes: ElementDefinition[] = view.nodes.map((item) => ({
-    data: { id: String(item.node.id), label: labelFor(item) },
+    data: { id: String(item.node.id), label: labelFor(item, ids) },
     classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : ""].filter(Boolean).join(" "),
   }));
   const edges: ElementDefinition[] = view.edges
@@ -305,6 +308,8 @@ export function TreeMode({
     }
     const reduced = prefersReducedMotion();
     const labelsOn = labelsAlwaysVisible(data.edges.length);
+    // The Show more timer, cleared on cleanup so it cannot fit a destroyed canvas.
+    let resetTimer: ReturnType<typeof setTimeout> | undefined;
     const cy = cytoscape({
       container: el,
       elements: elementsFor(data, labelsOn),
@@ -344,8 +349,9 @@ export function TreeMode({
         const fitAfter = () => {
           cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: reduced ? 0 : MOTION_MS });
         };
+        clearTimeout(resetTimer);
         if (reduced) fitAfter();
-        else setTimeout(fitAfter, MOTION_MS);
+        else resetTimer = setTimeout(fitAfter, MOTION_MS);
       },
     };
 
@@ -356,6 +362,7 @@ export function TreeMode({
     cy.on("mouseout", "node", () => applyZoomClass());
 
     return () => {
+      clearTimeout(resetTimer);
       controlsRef.current = null;
       cy.destroy();
     };
@@ -399,7 +406,7 @@ export function TreeMode({
     return { band, top, height };
   });
   const notice = data ? predicateNotice(data.edges.length) : null;
-  const empty = data !== null && data.nodes.length === 0;
+  const empty = data !== null && containsNothing(data.nodes.map((n) => n.node.id), focusId);
 
   return (
     <div className="tree-body">

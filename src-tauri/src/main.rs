@@ -292,8 +292,8 @@ struct TreeNodeDto {
     inferred: bool,
     parent_id: Option<i64>,
     mismatch: bool,
-    /// Containment children of this Node that are not in this response.
-    hidden_children: usize,
+    /// Every containment child of this Node in the World, oldest Edge first.
+    child_ids: Vec<i64>,
 }
 
 impl From<TreeNode> for TreeNodeDto {
@@ -305,7 +305,7 @@ impl From<TreeNode> for TreeNodeDto {
             inferred: n.inferred,
             parent_id: n.parent_id,
             mismatch: n.mismatch,
-            hidden_children: n.hidden_children,
+            child_ids: n.child_ids,
         }
     }
 }
