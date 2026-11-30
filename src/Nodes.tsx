@@ -227,16 +227,12 @@ export function Nodes({
         {error && <p role="alert">{error}</p>}
       </section>
       <div className="pane pane-canvas">
-        {selectedId !== null ? (
-          <EgoGraph
-            worldPath={worldPath}
-            focusId={selectedId}
-            onRecentre={(id) => setSelectedId(id)}
-            onOpenCard={openCard}
-          />
-        ) : (
-          <p className="empty">Select a Node to see its neighbourhood.</p>
-        )}
+        <EgoGraph
+          worldPath={worldPath}
+          focusId={selectedId}
+          onRecentre={(id) => setSelectedId(id)}
+          onOpenCard={openCard}
+        />
       </div>
       <div className="pane pane-card">
         {selected && childOpen && (
