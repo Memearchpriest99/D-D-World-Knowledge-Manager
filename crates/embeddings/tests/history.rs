@@ -5,7 +5,9 @@ use embeddings::{
     Answer, AnswerKind, ChatTurn, Citation, Conversation, TITLE_CHARS,
 };
 use tempfile::TempDir;
-use world_engine::{create_world, EngineError};
+use world_engine::{
+    create_world, save_conversation, ConversationKind, ConversationRecord, EngineError,
+};
 
 fn world() -> (TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -119,6 +121,29 @@ fn a_deleted_conversation_cannot_be_opened() {
     assert!(list_saved_conversations(&w).unwrap().is_empty());
     assert!(matches!(
         open_saved_conversation(&w, &saved.id),
+        Err(EngineError::ConversationNotFound(_))
+    ));
+}
+
+#[test]
+fn an_onboarding_summary_is_not_an_assistant_chat() {
+    let (_dir, w) = world();
+    let summary = save_conversation(
+        &w,
+        None,
+        &ConversationRecord {
+            kind: ConversationKind::OnboardingSummary,
+            title: "Conversational onboarding".into(),
+            turns: 0,
+            read_secrets: false,
+            body: "{}".into(),
+        },
+    )
+    .unwrap();
+
+    assert!(list_saved_conversations(&w).unwrap().is_empty());
+    assert!(matches!(
+        open_saved_conversation(&w, &summary.id),
         Err(EngineError::ConversationNotFound(_))
     ));
 }

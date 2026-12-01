@@ -54,6 +54,8 @@ pub struct Onboarding {
     pub recent_messages: usize,
     pub harness_prompt: String,
     pub redo_prompt: String,
+    /// What the model is told when it summarises a finished onboarding (onboarding_summary.rs).
+    pub summary_prompt: String,
     pub modes: Vec<OnboardingMode>,
 }
 
@@ -70,7 +72,10 @@ pub fn parse_onboarding(json: &str) -> Result<Onboarding, String> {
     if data.modes.is_empty() {
         return Err("onboarding data file: no modes".into());
     }
-    if data.harness_prompt.trim().is_empty() || data.redo_prompt.trim().is_empty() {
+    if data.harness_prompt.trim().is_empty()
+        || data.redo_prompt.trim().is_empty()
+        || data.summary_prompt.trim().is_empty()
+    {
         return Err("onboarding data file: a harness prompt is empty".into());
     }
     let mut ids = HashSet::new();
@@ -110,8 +115,15 @@ pub fn parse_onboarding(json: &str) -> Result<Onboarding, String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnboardingError {
     UnknownMode(String),
-    UnknownStage { mode: String, stage: usize },
+    UnknownStage {
+        mode: String,
+        stage: usize,
+    },
     Propose(ProposeError),
+    /// The model's summary of a finished onboarding was empty.
+    NoSummary,
+    /// The model failed while writing the summary.
+    SummaryFailed,
 }
 
 impl std::fmt::Display for OnboardingError {
@@ -124,6 +136,14 @@ impl std::fmt::Display for OnboardingError {
                 write!(f, "Onboarding mode {mode} has no stage {stage}.")
             }
             OnboardingError::Propose(e) => write!(f, "{e}"),
+            OnboardingError::NoSummary => write!(
+                f,
+                "The model wrote no summary. Write one yourself, or skip it."
+            ),
+            OnboardingError::SummaryFailed => write!(
+                f,
+                "The model could not write a summary. Try again, write one yourself, or skip it."
+            ),
         }
     }
 }

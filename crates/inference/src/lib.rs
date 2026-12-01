@@ -13,6 +13,7 @@ mod budget;
 mod fake;
 mod models;
 mod onboarding;
+mod onboarding_summary;
 mod scheduler;
 mod session;
 mod settings;
@@ -30,6 +31,11 @@ pub use models::{file_sha256, ModelFolder, MODEL_FOLDER_ENV};
 pub use onboarding::{
     parse_onboarding, Onboarding, OnboardingError, OnboardingMode, OnboardingStage, Redo, Turn,
     TurnReply,
+};
+pub use onboarding_summary::{
+    delete_onboarding_summary, list_onboarding_summaries, open_onboarding_summary,
+    save_onboarding_summary, CreatedNode, OnboardingSummary, SavedOnboardingSummary,
+    SummaryRequest, SUMMARY_KIND,
 };
 pub use scheduler::Priority;
 pub use session::{suggest_session_proposals, SessionSuggestError, SESSION_PROPOSAL_KIND};

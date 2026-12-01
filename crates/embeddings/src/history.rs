@@ -89,6 +89,9 @@ pub fn list_saved_conversations(world: &Path) -> Result<Vec<ConversationSummary>
 /// Reopens a saved conversation. A body this build cannot read reports the World as damaged.
 pub fn open_saved_conversation(world: &Path, id: &str) -> Result<SavedConversation, EngineError> {
     let stored = load_conversation(world, id)?;
+    if stored.summary.kind != ConversationKind::Assistant {
+        return Err(EngineError::ConversationNotFound(id.to_string()));
+    }
     let conversation: Conversation = serde_json::from_str(&stored.body)
         .map_err(|_| EngineError::CorruptWorld(world.to_path_buf()))?;
     log(

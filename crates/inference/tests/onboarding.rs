@@ -124,6 +124,7 @@ fn a_turn_tells_the_model_only_the_stage_the_harness_is_on() {
 fn a_data_file_with_a_mode_without_stages_or_a_duplicate_mode_is_refused() {
     let base = json!({
         "schemaVersion": 1, "recentMessages": 4, "harnessPrompt": "h", "redoPrompt": "r",
+        "summaryPrompt": "w",
         "modes": [{ "id": "a", "name": "A", "description": "d", "systemPrompt": "s",
                     "stages": [{ "id": "s1", "name": "One", "guidance": "g", "opener": "o" }] }]
     });
