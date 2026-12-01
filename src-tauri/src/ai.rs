@@ -21,7 +21,7 @@ const FAKE_AI_ENV: &str = "DM_WORLD_FAKE_AI";
 /// Emitted with the new AiStatus whenever it changes outside a command (the start-up load).
 const STATUS_EVENT: &str = "ai-status";
 /// The tier data file, validated by the engine (ADR 0010); a test in world-engine checks it parses.
-const TIER_FILE: &str = include_str!("../../data/ai/model-tiers.json");
+pub(crate) const TIER_FILE: &str = include_str!("../../data/ai/model-tiers.json");
 
 pub struct AiShell {
     ai: Arc<Ai>,
@@ -60,6 +60,13 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
         let _ = app.emit(STATUS_EVENT, status);
     });
     Ok(())
+}
+
+impl AiShell {
+    /// The supervisor, for other parts of the shell that run models (embedding refresh).
+    pub fn ai(&self) -> Arc<Ai> {
+        self.ai.clone()
+    }
 }
 
 /// Frees the GPU when the app exits.

@@ -2,6 +2,7 @@
 
 mod ai;
 mod diag;
+mod lore;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -493,6 +494,7 @@ fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
     remember(&app, &info)?;
     let dto: WorldInfoDto = info.into();
     set_open_world(&app, &dto.path);
+    lore::world_opened(&app, &dto.path);
     Ok(dto)
 }
 
@@ -504,6 +506,7 @@ fn open_world(app: AppHandle, path: String) -> Result<WorldInfoDto, String> {
     remember(&app, &info)?;
     let dto: WorldInfoDto = info.into();
     set_open_world(&app, &dto.path);
+    lore::world_opened(&app, &dto.path);
     Ok(dto)
 }
 
@@ -955,6 +958,7 @@ fn history_labels(world_path: String) -> Result<world_engine::History, String> {
 fn close_world(app: AppHandle, world_path: String) {
     log_close_checkpoint(world_engine::close_world(Path::new(&world_path)));
     clear_open_world(&app);
+    lore::world_closed(&app);
 }
 
 #[tauri::command]
@@ -963,8 +967,13 @@ fn list_checkpoints(world_path: String) -> Result<Vec<world_engine::Checkpoint>,
 }
 
 #[tauri::command]
-fn restore_checkpoint(world_path: String, id: String) -> Result<WorldInfoDto, String> {
+fn restore_checkpoint(
+    app: AppHandle,
+    world_path: String,
+    id: String,
+) -> Result<WorldInfoDto, String> {
     let info = world_engine::restore_checkpoint(Path::new(&world_path), &id).map_err(to_message)?;
+    lore::world_opened(&app, &world_path);
     Ok(info.into())
 }
 
@@ -1053,6 +1062,7 @@ fn main() {
             let data = data_dir(app.handle())?;
             diag::init(app.handle(), &data)?;
             ai::init(app.handle(), &data)?;
+            lore::init(app.handle())?;
             world_engine::set_checkpoint_dir(&data.join("checkpoints"));
             Ok(())
         })
@@ -1068,6 +1078,8 @@ fn main() {
             ai::recheck_ai,
             ai::ai_generate,
             ai::ai_cancel,
+            lore::embedding_status,
+            lore::search_lore,
             create_world,
             open_world,
             world_revision,

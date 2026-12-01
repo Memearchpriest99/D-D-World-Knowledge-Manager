@@ -101,6 +101,8 @@ export interface FakeAi {
   replyDelayMs?: number;
   /** Loads that crash before one works. */
   loadCrashes?: number;
+  /** How long each embedding takes, so a backfill can be watched. */
+  embedDelayMs?: number;
 }
 
 /** One discrete GPU with room for the largest tier: AI is on and no notice shows. */
