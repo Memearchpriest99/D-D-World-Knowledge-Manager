@@ -16,6 +16,10 @@ use world_engine::{
     set_edge_containment, set_node_labels, set_node_text, tree_view, unassign_label_from_tier,
     undo, update_node, world_revision, EngineError, HopLimit, NodeContent, TextField,
 };
+use world_engine::{
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
+    VectorIndex, EMBEDDING_DIMENSIONS,
+};
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
 struct Fixture {
@@ -87,6 +91,9 @@ enum Kind {
     NoWorldData,
     /// Undo and redo: each moves the World to an earlier or later step. tests/undo.rs checks their effect.
     History,
+    /// Stores derived data (embedding vectors): the World's content is unchanged, so the revision stays and
+    /// no undo step is recorded. tests/embeddings.rs checks the undo side.
+    Derived,
     /// Restores a Checkpoint: the revision goes up by exactly one (the restored World is numbered one
     /// above the state it replaced). Undo is cleared rather than recorded, so tests/undo.rs skips it;
     /// tests/checkpoints.rs checks the restore itself.
@@ -104,6 +111,58 @@ struct Command {
 fn commands() -> Vec<Command> {
     use Kind::*;
     vec![
+        Command {
+            name: "stale_embeddings",
+            kind: Reads,
+            run: |f| {
+                stale_embeddings(&f.path, "model").unwrap();
+            },
+        },
+        Command {
+            name: "embedding_progress",
+            kind: Reads,
+            run: |f| {
+                embedding_progress(&f.path, "model").unwrap();
+            },
+        },
+        Command {
+            name: "store_embedding",
+            kind: Derived,
+            run: |f| {
+                let job = stale_embeddings(&f.path, "model").unwrap().remove(0);
+                let stored = store_embedding(
+                    &f.path,
+                    job.node_id,
+                    job.index,
+                    "model",
+                    &job.content_hash,
+                    &[0.5; EMBEDDING_DIMENSIONS],
+                )
+                .unwrap();
+                assert!(stored);
+            },
+        },
+        Command {
+            name: "semantic_search",
+            kind: Reads,
+            run: |f| {
+                semantic_search(
+                    &f.path,
+                    "model",
+                    &[0.5; EMBEDDING_DIMENSIONS],
+                    VectorIndex::Public,
+                    5,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "keyword_search",
+            kind: Reads,
+            run: |f| {
+                keyword_search(&f.path, "Harasia", 5).unwrap();
+            },
+        },
         Command {
             name: "session_proposals",
             kind: Reads,
@@ -563,7 +622,8 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 8] = [
+const ENGINE_SOURCES: [&str; 9] = [
+    include_str!("../src/embeddings.rs"),
     include_str!("../src/checkpoint.rs"),
     include_str!("../src/undo.rs"),
     include_str!("../src/edge_states.rs"),
@@ -666,7 +726,7 @@ fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
                 "{} numbers the restored World one above the replaced one",
                 command.name
             ),
-            Kind::Reads | Kind::NoWorldData => assert_eq!(
+            Kind::Reads | Kind::NoWorldData | Kind::Derived => assert_eq!(
                 after, before,
                 "{} must not change the revision",
                 command.name
@@ -776,7 +836,9 @@ fn only_the_shared_write_path_moves_the_revision() {
     let graph = include_str!("../src/graph.rs");
     let mentions = include_str!("../src/mentions.rs");
     let search = include_str!("../src/search.rs");
+    let embeddings = include_str!("../src/embeddings.rs");
     for (name, source) in [
+        ("embeddings.rs", embeddings),
         ("lib.rs", lib),
         ("graph.rs", graph),
         ("mentions.rs", mentions),

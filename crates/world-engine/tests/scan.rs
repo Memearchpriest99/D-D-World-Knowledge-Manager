@@ -20,7 +20,12 @@ const WRITE_KEYWORDS: [&str; 11] = [
 ];
 
 /// Writes allowed outside the shared write path and the migrations: (file, enclosing function, reason).
-const ALLOWED_WRITES: [(&str, &str, &str); 4] = [
+const ALLOWED_WRITES: [(&str, &str, &str); 5] = [
+    (
+        "embeddings.rs",
+        "store_embedding",
+        "embedding vectors are derived data, rebuilt from the Nodes, so they are not undone (ticket 04, ADR 0012)",
+    ),
     (
         "checkpoint.rs",
         "ensure_world_id",
