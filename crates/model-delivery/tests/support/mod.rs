@@ -166,10 +166,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
         body[i] ^= 0xff;
     }
     let total = body.len() as u64;
-    let honour_range = !matches!(
-        fault,
-        Some(Fault::IgnoreRange | Fault::RestartDropAfter(_))
-    );
+    let honour_range = !matches!(fault, Some(Fault::IgnoreRange | Fault::RestartDropAfter(_)));
     let (status, start) = match range_start {
         Some(start) if honour_range && start < total => ("206 Partial Content", start),
         Some(_) if honour_range => {
