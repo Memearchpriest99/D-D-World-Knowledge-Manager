@@ -12,5 +12,6 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 world-engine = { path = "../crates/world-engine" }
 diagnostics = { path = "../crates/diagnostics" }
+inference = { path = "../crates/inference" }
 serde_json = "1"
 tauri-plugin-dialog = "2"

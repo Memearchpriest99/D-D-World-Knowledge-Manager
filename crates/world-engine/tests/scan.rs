@@ -58,7 +58,39 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 3] = [
+const TAURI_ONLY: [(&str, &str); 14] = [
+    (
+        "log_ui",
+        "writes a front-end line to the diagnostic log (diag.rs); touches no World data",
+    ),
+    (
+        "diagnostic_settings",
+        "reads the log switches from the app settings file (diag.rs)",
+    ),
+    (
+        "set_diagnostic_settings",
+        "saves the log switches to the app settings file (diag.rs)",
+    ),
+    ("previous_exit", "reports how the last run ended (diag.rs)"),
+    (
+        "export_diagnostic_bundle",
+        "writes a zip of logs and system info, never a World (diag.rs)",
+    ),
+    (
+        "ai_status",
+        "reports the AI supervisor's state (ai.rs); AI never writes a World",
+    ),
+    ("gpu_picker", "lists GPUs for the AI picker (ai.rs)"),
+    (
+        "choose_gpu",
+        "saves the AI GPU choice to the machine's AI settings and loads a model (ai.rs)",
+    ),
+    ("recheck_ai", "re-checks VRAM and may load a model (ai.rs)"),
+    (
+        "ai_generate",
+        "streams a model reply to the UI (ai.rs); the reply is not written anywhere",
+    ),
+    ("ai_cancel", "cancels a model reply (ai.rs)"),
     (
         "close_flush_done",
         "reports that the close flush finished; touches no World data",
@@ -81,8 +113,23 @@ fn engine_src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-fn tauri_main() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/src/main.rs")
+fn tauri_src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/src")
+}
+
+/// Every Rust file of the Tauri layer: (file name, text).
+fn tauri_sources() -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = fs::read_dir(tauri_src())
+        .expect("src-tauri/src should be readable")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read_to_string(&p).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
 }
 
 /// Splits text into lines the way the byte offsets count them: on \n, with a trailing \r dropped.
@@ -229,15 +276,15 @@ fn tauri_violations(text: &str) -> Vec<String> {
             continue;
         }
         if trimmed.contains("rusqlite") {
-            violations.push(format!("main.rs:{}: `{trimmed}` uses rusqlite", index + 1));
+            violations.push(format!("line {}: `{trimmed}` uses rusqlite", index + 1));
         } else if SQL_KEYWORDS.iter().any(|k| trimmed.contains(k)) {
-            violations.push(format!("main.rs:{}: `{trimmed}` looks like SQL", index + 1));
+            violations.push(format!("line {}: `{trimmed}` looks like SQL", index + 1));
         }
     }
     violations
 }
 
-/// The names of the Tauri commands in main.rs (every function marked #[tauri::command]).
+/// The names of the Tauri commands in a source file (every function marked #[tauri::command]).
 fn tauri_command_names(text: &str) -> BTreeSet<String> {
     let lines = lines_of(text);
     let mut names = BTreeSet::new();
@@ -314,8 +361,16 @@ fn the_scan_for_sql_writes_accepts_writes_inside_the_write_path_and_helpers_that
 
 #[test]
 fn the_tauri_layer_holds_no_sql_and_does_not_import_rusqlite() {
-    let text = fs::read_to_string(tauri_main()).expect("src-tauri/src/main.rs should be readable");
-    let violations = tauri_violations(&text);
+    let sources = tauri_sources();
+    assert!(sources.iter().any(|(name, _)| name == "main.rs"));
+    let violations: Vec<String> = sources
+        .iter()
+        .flat_map(|(name, text)| {
+            tauri_violations(text)
+                .into_iter()
+                .map(move |v| format!("{name} {v}"))
+        })
+        .collect();
     assert!(
         violations.is_empty(),
         "rule: the Tauri layer converts types and errors only; SQL and rusqlite live in crates/world-engine. Violations:\n{}",
@@ -335,7 +390,10 @@ fn the_tauri_layer_scan_flags_sql_and_rusqlite_when_they_appear() {
 
 #[test]
 fn every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list() {
-    let text = fs::read_to_string(tauri_main()).unwrap();
+    let text: String = tauri_sources()
+        .into_iter()
+        .map(|(_, text)| text + "\n")
+        .collect();
     let registered: BTreeSet<String> = include_str!("revision.rs")
         .split("name: \"")
         .skip(1)

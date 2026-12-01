@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod diag;
 
 use std::ffi::OsString;
@@ -1051,6 +1052,7 @@ fn main() {
         .setup(|app| {
             let data = data_dir(app.handle())?;
             diag::init(app.handle(), &data)?;
+            ai::init(app.handle(), &data)?;
             world_engine::set_checkpoint_dir(&data.join("checkpoints"));
             Ok(())
         })
@@ -1060,6 +1062,12 @@ fn main() {
             diag::set_diagnostic_settings,
             diag::previous_exit,
             diag::export_diagnostic_bundle,
+            ai::ai_status,
+            ai::gpu_picker,
+            ai::choose_gpu,
+            ai::recheck_ai,
+            ai::ai_generate,
+            ai::ai_cancel,
             create_world,
             open_world,
             world_revision,
@@ -1113,6 +1121,7 @@ fn main() {
         .expect("error while building DM World Knowledge Graph")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                ai::end(app);
                 diag::end(app);
             }
         });

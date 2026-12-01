@@ -710,6 +710,7 @@ name = "dm-world-app"
 version = "0.1.0"
 dependencies = [
  "diagnostics",
+ "inference",
  "serde",
  "serde_json",
  "tauri",
