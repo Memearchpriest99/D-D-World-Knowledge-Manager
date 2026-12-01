@@ -2,6 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  aiEdgeLine,
+  aiFlipFor,
+  aiPredicateFor,
+  aiSuggestionsMessage,
+  canAskAi,
   canAccept,
   createEdgeArgs,
   endEdgeGroups,
@@ -15,6 +20,7 @@ import {
   proposalCount,
   uniqueEdgeIds,
   swapDirection,
+  type AiSessionSuggestions,
   type EdgeDraft,
   type EndEdgeProposal,
   type SessionProposals,
@@ -138,4 +144,76 @@ test("the polite status lines name what happened", () => {
   assert.equal(markedPastMessage(3), "Marked 3 Edges past");
   assert.equal(markedPastMessage(1), "Marked 1 Edge past");
   assert.equal(historicalEventMessage("The Siege"), "Historical Event created: The Siege");
+});
+
+// Model-assisted Session Log Proposals (ticket 09): how AI suggestions attach to the candidates.
+
+const suggestions: AiSessionSuggestions = {
+  sessionNodeId: 4,
+  predicates: [
+    {
+      fingerprints: ["new:aa:1:2", "new:bb:1:2"],
+      sourceId: 2,
+      sourceTitle: "The Far Isles",
+      targetId: 1,
+      targetTitle: "Lord Mire",
+      predicate: "harbours",
+    },
+  ],
+  flips: [{ fingerprints: ["end:aa:9"], edgeId: 9 }],
+};
+
+const withCandidates: SessionProposals = {
+  sessionNodeId: 4,
+  bullets: [{ bulletIndex: 0, bulletText: "x", newEdges: [], endEdges: [] }],
+  convert: { fingerprint: "convert:4", title: "Session 12", mentionedCount: 2 },
+};
+
+test("an AI Predicate attaches to the new-Edge row whose fingerprint it names, unless rejected", () => {
+  assert.equal(aiPredicateFor(suggestions, "new:bb:1:2", new Set())?.predicate, "harbours");
+  assert.equal(aiPredicateFor(suggestions, "new:cc:1:3", new Set()), null);
+  assert.equal(aiPredicateFor(suggestions, "new:aa:1:2", new Set(["new:aa:1:2"])), null);
+  assert.equal(aiPredicateFor(null, "new:aa:1:2", new Set()), null);
+});
+
+test("an AI flip attaches to the end-Edge row of its Edge, unless rejected", () => {
+  assert.equal(aiFlipFor(suggestions, 9, new Set())?.edgeId, 9);
+  assert.equal(aiFlipFor(suggestions, 10, new Set()), null);
+  assert.equal(aiFlipFor(suggestions, 9, new Set(["end:aa:9"])), null);
+});
+
+test("an AI-suggested Edge reads in the model's direction", () => {
+  assert.equal(aiEdgeLine(suggestions.predicates[0]), "The Far Isles harbours Lord Mire");
+});
+
+test("the DM can ask the model only when AI is on and there are Edge candidates", () => {
+  const withEdges: SessionProposals = {
+    ...withCandidates,
+    bullets: [
+      {
+        bulletIndex: 0,
+        bulletText: "x",
+        newEdges: [
+          { fingerprint: "new:aa:1:2", sourceId: 1, sourceTitle: "A", targetId: 2, targetTitle: "B", suggestedPredicates: [] },
+        ],
+        endEdges: [],
+      },
+    ],
+  };
+  assert.equal(canAskAi("ready", withEdges), true);
+  assert.equal(canAskAi("unavailable", withEdges), false);
+  assert.equal(canAskAi("starting", withEdges), false);
+  assert.equal(canAskAi(null, withEdges), false);
+  // The conversion alone gives the model nothing to annotate.
+  assert.equal(canAskAi("ready", withCandidates), false);
+  assert.equal(canAskAi("ready", null), false);
+});
+
+test("the announcement counts what the model suggested", () => {
+  assert.equal(aiSuggestionsMessage(suggestions), "AI suggested 1 Predicate and 1 Edge to end.");
+  assert.equal(
+    aiSuggestionsMessage({ ...suggestions, predicates: [...suggestions.predicates, suggestions.predicates[0]], flips: [] }),
+    "AI suggested 2 Predicates and 0 Edges to end.",
+  );
+  assert.equal(aiSuggestionsMessage({ sessionNodeId: 4, predicates: [], flips: [] }), "AI had no suggestions.");
 });

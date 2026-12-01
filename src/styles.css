@@ -1072,6 +1072,27 @@ dialog.restore-dialog::backdrop {
   font-size: var(--text-xs);
 }
 
+/* Model-assisted Session Log Proposals (ticket 09): an AI suggestion inside a candidate row. */
+.proposal-ai {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--accent-ink);
+}
+
+.proposal-ai-badge {
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.proposal-ai-text {
+  flex: 1 1 auto;
+}
+
 /* Diagnostics: log switches, the bundle export and the offer after a crash (ticket P3-01). */
 .diagnostics {
   margin: var(--space-2) 0;

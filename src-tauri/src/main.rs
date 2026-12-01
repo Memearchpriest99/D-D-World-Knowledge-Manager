@@ -1080,6 +1080,7 @@ fn main() {
             ai::ai_cancel,
             lore::embedding_status,
             lore::search_lore,
+            ai::ai_session_proposals,
             create_world,
             open_world,
             world_revision,
