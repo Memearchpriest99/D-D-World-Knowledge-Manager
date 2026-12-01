@@ -171,6 +171,60 @@ pub enum EngineError {
     },
 }
 
+impl EngineError {
+    /// The variant's name, for logs. It never quotes a title, a Label or a path, unlike the message.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            EngineError::Sqlite(_) => "Sqlite",
+            EngineError::Io(_) => "Io",
+            EngineError::NotFound(_) => "NotFound",
+            EngineError::AlreadyExists(_) => "AlreadyExists",
+            EngineError::NotAWorld(_) => "NotAWorld",
+            EngineError::CorruptWorld(_) => "CorruptWorld",
+            EngineError::SchemaTooNew { .. } => "SchemaTooNew",
+            EngineError::InvalidName => "InvalidName",
+            EngineError::InvalidTitle => "InvalidTitle",
+            EngineError::TitleContainsMentionToken => "TitleContainsMentionToken",
+            EngineError::HookTooLong { .. } => "HookTooLong",
+            EngineError::NodeNotFound(_) => "NodeNotFound",
+            EngineError::InvalidLabelName => "InvalidLabelName",
+            EngineError::DuplicateLabel(_) => "DuplicateLabel",
+            EngineError::LabelNotFound(_) => "LabelNotFound",
+            EngineError::InvalidPredicate => "InvalidPredicate",
+            EngineError::SelfLoop => "SelfLoop",
+            EngineError::EdgeNotFound(_) => "EdgeNotFound",
+            EngineError::TraitNotFound(_) => "TraitNotFound",
+            EngineError::InvalidHopCount(_) => "InvalidHopCount",
+            EngineError::ContainmentLoop { .. } => "ContainmentLoop",
+            EngineError::BackupFailed { .. } => "BackupFailed",
+            EngineError::TierNotFound(_) => "TierNotFound",
+            EngineError::NotSessionLog(_) => "NotSessionLog",
+            EngineError::AlreadyConverted(_) => "AlreadyConverted",
+            EngineError::InvalidFingerprint => "InvalidFingerprint",
+            EngineError::HopButtonOutOfRange(_) => "HopButtonOutOfRange",
+            EngineError::DuplicateHopButton(_) => "DuplicateHopButton",
+            EngineError::HopButtonNotFound(_) => "HopButtonNotFound",
+            EngineError::CheckpointFolderNotSet => "CheckpointFolderNotSet",
+            EngineError::CheckpointNotFound(_) => "CheckpointNotFound",
+            EngineError::CheckpointDamaged { .. } => "CheckpointDamaged",
+            EngineError::UpgradeRefused { .. } => "UpgradeRefused",
+            EngineError::RestoreRefused { .. } => "RestoreRefused",
+        }
+    }
+
+    /// A code-level detail for logs: the SQLite error code or the I/O error kind. None for the other
+    /// variants, and never a message that could quote lore.
+    pub fn diagnostic_detail(&self) -> Option<String> {
+        match self {
+            EngineError::Sqlite(rusqlite::Error::SqliteFailure(e, _)) => {
+                Some(format!("{:?}", e.code))
+            }
+            EngineError::Io(e) => Some(format!("{:?}", e.kind())),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
