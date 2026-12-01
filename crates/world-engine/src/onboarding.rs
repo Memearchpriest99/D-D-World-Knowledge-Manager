@@ -142,7 +142,13 @@ pub fn accept_node_proposal(
     let links = proposal
         .links
         .iter()
-        .map(|l| Ok((validate_predicate(&l.predicate)?, l.target.trim(), l.containment)))
+        .map(|l| {
+            Ok((
+                validate_predicate(&l.predicate)?,
+                l.target.trim(),
+                l.containment,
+            ))
+        })
         .collect::<Result<Vec<_>, EngineError>>()?;
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
     write_world(path, None, |tx| {

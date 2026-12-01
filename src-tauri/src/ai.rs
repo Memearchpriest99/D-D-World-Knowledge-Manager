@@ -62,6 +62,13 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+impl AiShell {
+    /// The supervisor, for features that build their own prompts on it (onboarding.rs).
+    pub fn ai(&self) -> Arc<Ai> {
+        self.ai.clone()
+    }
+}
+
 /// Frees the GPU when the app exits.
 pub fn end(app: &AppHandle) {
     if let Some(shell) = app.try_state::<AiShell>() {

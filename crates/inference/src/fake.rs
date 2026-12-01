@@ -77,6 +77,9 @@ struct FakeConfig {
     /// Loads that crash before the first one that works.
     #[serde(default)]
     load_crashes: u32,
+    /// Canned replies by request kind (for example `onboarding.turn`).
+    #[serde(default)]
+    replies: HashMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,6 +131,9 @@ impl FakeBackend {
         let fake = FakeBackend::new(devices);
         if let Some(reply) = config.reply {
             fake.set_reply("chat", &reply);
+        }
+        for (kind, reply) in &config.replies {
+            fake.set_reply(kind, reply);
         }
         fake.lock().reply_delay = Duration::from_millis(config.reply_delay_ms);
         for _ in 0..config.load_crashes {

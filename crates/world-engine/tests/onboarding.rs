@@ -53,7 +53,11 @@ fn accepting_a_proposal_creates_the_node_its_label_and_its_links_as_one_undo_ste
     assert_eq!(node.hook, "A port city of glass towers.");
     assert_eq!(node.traits, vec!["Ruled by a merchant council".to_string()]);
     let labels: Vec<&str> = node.labels.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(labels, vec!["City"], "the label matches the catalogue ignoring case");
+    assert_eq!(
+        labels,
+        vec!["City"],
+        "the label matches the catalogue ignoring case"
+    );
     assert_eq!(accepted.edges.len(), 1);
     let edge = &accepted.edges[0];
     assert_eq!((edge.source, edge.target), (node.id, w.empire));
@@ -66,7 +70,11 @@ fn accepting_a_proposal_creates_the_node_its_label_and_its_links_as_one_undo_ste
     );
 
     undo(&w.path).unwrap();
-    assert_eq!(list_nodes(&w.path).unwrap(), before, "one undo takes the whole proposal back");
+    assert_eq!(
+        list_nodes(&w.path).unwrap(),
+        before,
+        "one undo takes the whole proposal back"
+    );
     assert!(edges_of_node(&w.path, w.empire).unwrap().is_empty());
 
     redo(&w.path).unwrap();
@@ -177,12 +185,24 @@ fn the_graph_summary_lists_accepted_nodes_and_edges_without_secrets() {
 
     let summary = graph_summary(&w.path, None).unwrap();
     let titles: Vec<&str> = summary.nodes.iter().map(|n| n.title.as_str()).collect();
-    assert_eq!(titles, vec!["The Sapphire Empire", "Harasia", "The Hidden Vault"]);
+    assert_eq!(
+        titles,
+        vec!["The Sapphire Empire", "Harasia", "The Hidden Vault"]
+    );
     assert_eq!(summary.edges.len(), 1);
     let text = summary.to_text();
-    assert!(text.contains("Harasia [City]: A port city of glass towers."), "{text}");
-    assert!(text.contains("Harasia located in The Sapphire Empire"), "{text}");
-    assert!(!text.contains("crown jewels"), "secrets stay out of the summary: {text}");
+    assert!(
+        text.contains("Harasia [City]: A port city of glass towers."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Harasia located in The Sapphire Empire"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("crown jewels"),
+        "secrets stay out of the summary: {text}"
+    );
     assert_eq!(accepted.node.title, "Harasia");
 }
 

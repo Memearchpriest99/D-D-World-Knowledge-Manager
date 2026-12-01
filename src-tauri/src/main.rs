@@ -2,6 +2,7 @@
 
 mod ai;
 mod diag;
+mod onboarding;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -1068,6 +1069,10 @@ fn main() {
             ai::recheck_ai,
             ai::ai_generate,
             ai::ai_cancel,
+            onboarding::onboarding_modes,
+            onboarding::onboarding_turn,
+            onboarding::onboarding_redo,
+            onboarding::accept_node_proposal,
             create_world,
             open_world,
             world_revision,
