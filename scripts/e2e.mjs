@@ -16,7 +16,7 @@ const { isStale } = await import(pathToFileURL(path.join(root, "tests", "e2e", "
 const started = Date.now();
 
 // Inputs the app and the seed tool are built from.
-const inputs = ["src", "src-tauri/src", "crates/world-engine/src", "crates/world-engine/examples", "index.html", "vite.config.ts", "src-tauri/tauri.conf.json", "scripts/e2e-tauri-config.json", "Cargo.lock"];
+const inputs = ["src", "src-tauri/src", "crates/world-engine/src", "crates/diagnostics/src", "crates/inference/src", "data/ai", "crates/world-engine/examples", "index.html", "vite.config.ts", "src-tauri/tauri.conf.json", "scripts/e2e-tauri-config.json", "Cargo.lock"];
 
 function newestMtime(entry) {
   const full = path.join(root, entry);

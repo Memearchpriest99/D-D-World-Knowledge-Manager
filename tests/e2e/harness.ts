@@ -94,7 +94,21 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
-async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean): Promise<Run> {
+/** The fake AI backend the e2e app runs (crates/inference fake.rs): its GPUs and how it behaves. */
+export interface FakeAi {
+  devices: { name: string; totalMib: number; freeMib: number; integrated?: boolean }[];
+  reply?: string;
+  replyDelayMs?: number;
+  /** Loads that crash before one works. */
+  loadCrashes?: number;
+}
+
+/** One discrete GPU with room for the largest tier: AI is on and no notice shows. */
+export const DEFAULT_FAKE_AI: FakeAi = {
+  devices: [{ name: "Fake Discrete GPU", totalMib: 8192, freeMib: 7600 }],
+};
+
+async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
   const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
   rmSync(runDir, { recursive: true, force: true });
   const dataDir = path.join(runDir, "data");
@@ -114,6 +128,10 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
     writeFileSync(path.join(dataDir, "logs", "running.marker"), "pid 1 since an earlier run\n");
   }
 
+  // The e2e app never touches a real GPU: debug builds run the fake AI backend this file describes.
+  const fakeAiPath = path.join(dataDir, "fake-ai.json");
+  writeFileSync(fakeAiPath, JSON.stringify(fakeAi, null, 2));
+
   // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
   // program on this port, would answer instead of this run's app.
   const port = DEBUG_PORT;
@@ -126,6 +144,7 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
     env: {
       ...process.env,
       DM_WORLD_DATA_DIR: dataDir,
+      DM_WORLD_FAKE_AI: fakeAiPath,
       WEBVIEW2_USER_DATA_FOLDER: path.join(runDir, "webview"),
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -229,12 +248,14 @@ async function saveFailureSnapshot(run: Run, testInfo: TestInfo): Promise<void> 
   writeFileSync(path.join(dir, "failure.json"), JSON.stringify(record, null, 2) + "\n");
 }
 
-export const test = base.extend<{ scenario: Scenario; previousRunCrashed: boolean; app: AppSession }>({
+export const test = base.extend<{ scenario: Scenario; previousRunCrashed: boolean; fakeAi: FakeAi; app: AppSession }>({
   scenario: ["hierarchy", { option: true }],
   /** Start the app as if its last run had been killed: the next launch should offer a diagnostic bundle. */
   previousRunCrashed: [false, { option: true }],
-  app: async ({ scenario, previousRunCrashed }, use, testInfo) => {
-    const run = await launch(scenario, testInfo, previousRunCrashed);
+  /** The fake GPUs and AI behaviour for this test. */
+  fakeAi: [DEFAULT_FAKE_AI, { option: true }],
+  app: async ({ scenario, previousRunCrashed, fakeAi }, use, testInfo) => {
+    const run = await launch(scenario, testInfo, previousRunCrashed, fakeAi);
     try {
       await use(run.session);
     } finally {

@@ -12,6 +12,7 @@ import { reloadKey } from "./reloadKey";
 import { restoredNotice } from "./checkpointLabel";
 import { CrashPrompt, Diagnostics } from "./DiagnosticsPanel";
 import { logUi } from "./diagnostics";
+import { AiBanner, AiSettings } from "./AiPanel";
 
 interface WorldInfo {
   path: string;
@@ -123,9 +124,11 @@ export function App() {
           </div>
           <WorldMenu worldPath={world.path} onClose={closeWorld} onRestored={restored} />
         </header>
+        <AiBanner />
         <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <TierSettings worldPath={world.path} />
+        <AiSettings />
         <Diagnostics />
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
@@ -144,6 +147,7 @@ export function App() {
     <main className="start">
       <h1>DM World Knowledge Graph</h1>
       <CrashPrompt />
+      <AiBanner />
       <section>
         <h2>New World</h2>
         <input
@@ -174,6 +178,7 @@ export function App() {
         </ul>
       </section>
       <section>
+        <AiSettings />
         <Diagnostics />
       </section>
       {error && <p role="alert">{error}</p>}
