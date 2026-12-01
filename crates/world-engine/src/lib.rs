@@ -56,6 +56,11 @@ pub use onboarding::{
     accept_node_proposal, graph_summary, AcceptedProposal, GraphSummary, NodeProposal,
     ProposedLink, SummaryEdge, SummaryNode, SUMMARY_NODE_LIMIT,
 };
+mod conversations;
+pub use conversations::{
+    delete_conversation, list_conversations, load_conversation, save_conversation,
+    ConversationRecord, ConversationSummary, StoredConversation,
+};
 mod session_ai;
 pub use session_ai::{
     session_ai_request, session_ai_schema, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion,
@@ -66,7 +71,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 9;
+pub const CURRENT_SCHEMA_VERSION: u32 = 10;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -196,6 +201,13 @@ pub enum EngineError {
         length: usize,
         expected: usize,
     },
+    /// No saved assistant conversation with this id in the World.
+    ConversationNotFound(String),
+    /// The conversation was deleted from the World, but this Checkpoint could not be cleaned of it.
+    ConversationScrubFailed {
+        checkpoint: PathBuf,
+        reason: String,
+    },
 }
 
 impl EngineError {
@@ -237,6 +249,8 @@ impl EngineError {
             EngineError::UpgradeRefused { .. } => "UpgradeRefused",
             EngineError::RestoreRefused { .. } => "RestoreRefused",
             EngineError::InvalidVector { .. } => "InvalidVector",
+            EngineError::ConversationNotFound(_) => "ConversationNotFound",
+            EngineError::ConversationScrubFailed { .. } => "ConversationScrubFailed",
         }
     }
 
@@ -333,6 +347,14 @@ impl fmt::Display for EngineError {
             EngineError::InvalidVector { length, expected } => write!(
                 f,
                 "An embedding vector must be {expected} finite numbers, not {length}. Nothing was stored."
+            ),
+            EngineError::ConversationNotFound(_) => {
+                write!(f, "That conversation is no longer saved in this World.")
+            }
+            EngineError::ConversationScrubFailed { checkpoint, reason } => write!(
+                f,
+                "The conversation was deleted from the World, but the automatic copy {} still holds it and could not be cleaned ({reason}). Try deleting again.",
+                checkpoint.display()
             ),
             EngineError::ContainmentLoop { child, container } => write!(
                 f,
@@ -556,6 +578,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             6 => notes.extend(upgrade_6_to_7(&tx, path)?),
             7 => upgrade_7_to_8(&tx, path)?,
             8 => upgrade_8_to_9(&tx, path)?,
+            9 => upgrade_9_to_10(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -811,6 +834,23 @@ fn upgrade_8_to_9(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
              content_hash TEXT NOT NULL,
              vector BLOB NOT NULL,
              PRIMARY KEY (node_id, kind)
+         );",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Adds the Lore Assistant's saved conversations (Phase 3 ticket 10, ADR 0023). Not journaled for undo;
+/// the id is random and never reused, so a delete can find the same conversation in a Checkpoint.
+fn upgrade_9_to_10(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE conversations (
+             id TEXT PRIMARY KEY,
+             created_ms INTEGER NOT NULL,
+             updated_ms INTEGER NOT NULL,
+             title TEXT NOT NULL,
+             turns INTEGER NOT NULL CHECK (turns >= 0),
+             read_secrets INTEGER NOT NULL CHECK (read_secrets IN (0, 1)),
+             body TEXT NOT NULL
          );",
     )
     .map_err(|e| classify(path, e))

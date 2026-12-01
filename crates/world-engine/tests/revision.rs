@@ -18,6 +18,10 @@ use world_engine::{
     NodeContent, TextField,
 };
 use world_engine::{
+    delete_conversation, list_conversations, load_conversation, save_conversation,
+    ConversationRecord,
+};
+use world_engine::{
     embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
     VectorIndex, EMBEDDING_DIMENSIONS,
 };
@@ -81,14 +85,24 @@ fn fixture() -> Fixture {
     }
 }
 
+/// A saved assistant conversation for the conversation commands (ADR 0023).
+fn conversation() -> ConversationRecord {
+    ConversationRecord {
+        title: "Who rules Harasia?".into(),
+        turns: 1,
+        read_secrets: false,
+        body: "{}".into(),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     /// Changes World data: the revision goes up by exactly one.
     Writes,
     /// Reads World data: the revision stays where it was.
     Reads,
-    /// Does not touch World data (view preferences, the recent list, opening or making files):
-    /// the revision stays where it was.
+    /// Does not touch World content (view preferences, saved assistant conversations, the recent list,
+    /// opening or making files): the revision stays where it was and no undo step is recorded.
     NoWorldData,
     /// Undo and redo: each moves the World to an earlier or later step. tests/undo.rs checks their effect.
     History,
@@ -289,6 +303,36 @@ fn commands() -> Vec<Command> {
             run: |f| {
                 add_hop_button(&f.path, 3).unwrap();
                 remove_hop_button(&f.path, 3).unwrap();
+            },
+        },
+        Command {
+            name: "save_conversation",
+            kind: NoWorldData,
+            run: |f| {
+                save_conversation(&f.path, None, &conversation()).unwrap();
+            },
+        },
+        Command {
+            name: "list_conversations",
+            kind: NoWorldData,
+            run: |f| {
+                list_conversations(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "load_conversation",
+            kind: NoWorldData,
+            run: |f| {
+                let id = save_conversation(&f.path, None, &conversation()).unwrap().id;
+                load_conversation(&f.path, &id).unwrap();
+            },
+        },
+        Command {
+            name: "delete_conversation",
+            kind: NoWorldData,
+            run: |f| {
+                let id = save_conversation(&f.path, None, &conversation()).unwrap().id;
+                delete_conversation(&f.path, &id).unwrap();
             },
         },
         Command {
@@ -656,7 +700,8 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 11] = [
+const ENGINE_SOURCES: [&str; 12] = [
+    include_str!("../src/conversations.rs"),
     include_str!("../src/embeddings.rs"),
     include_str!("../src/checkpoint.rs"),
     include_str!("../src/undo.rs"),
@@ -873,7 +918,9 @@ fn only_the_shared_write_path_moves_the_revision() {
     let mentions = include_str!("../src/mentions.rs");
     let search = include_str!("../src/search.rs");
     let embeddings = include_str!("../src/embeddings.rs");
+    let conversations = include_str!("../src/conversations.rs");
     for (name, source) in [
+        ("conversations.rs", conversations),
         ("embeddings.rs", embeddings),
         ("lib.rs", lib),
         ("graph.rs", graph),

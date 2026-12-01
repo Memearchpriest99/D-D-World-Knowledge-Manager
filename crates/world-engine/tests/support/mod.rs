@@ -150,10 +150,21 @@ const STEP_9_VECTORS: &str = "CREATE TABLE node_vectors (
          PRIMARY KEY (node_id, kind)
      );";
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=9;
+/// Schema version 10 (Phase 3 ticket 10, ADR 0023): the Lore Assistant's saved conversations.
+const STEP_10_CONVERSATIONS: &str = "CREATE TABLE conversations (
+         id TEXT PRIMARY KEY,
+         created_ms INTEGER NOT NULL,
+         updated_ms INTEGER NOT NULL,
+         title TEXT NOT NULL,
+         turns INTEGER NOT NULL CHECK (turns >= 0),
+         read_secrets INTEGER NOT NULL CHECK (read_secrets IN (0, 1)),
+         body TEXT NOT NULL
+     );";
 
-/// Builds a World file at `version` (1 to 9) in `dir`, named `<stem>.world`, and returns its path.
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=10;
+
+/// Builds a World file at `version` (1 to 10) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -209,6 +220,7 @@ fn apply_step(conn: &Connection, to: u32) {
         }
         8 => conn.execute_batch(STEP_8_DISMISSALS).unwrap(),
         9 => conn.execute_batch(STEP_9_VECTORS).unwrap(),
+        10 => conn.execute_batch(STEP_10_CONVERSATIONS).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }

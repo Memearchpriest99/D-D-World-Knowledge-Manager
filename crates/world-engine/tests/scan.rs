@@ -20,7 +20,7 @@ const WRITE_KEYWORDS: [&str; 11] = [
 ];
 
 /// Writes allowed outside the shared write path and the migrations: (file, enclosing function, reason).
-const ALLOWED_WRITES: [(&str, &str, &str); 5] = [
+const ALLOWED_WRITES: [(&str, &str, &str); 9] = [
     (
         "embeddings.rs",
         "store_embedding",
@@ -45,6 +45,26 @@ const ALLOWED_WRITES: [(&str, &str, &str); 5] = [
         "lib.rs",
         "remove_hop_button",
         "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
+    ),
+    (
+        "conversations.rs",
+        "save_conversation",
+        "assistant conversations are not World content, so they are not undone (ADR 0023)",
+    ),
+    (
+        "conversations.rs",
+        "delete_conversation",
+        "deleting a conversation is final, never undone (ADR 0023)",
+    ),
+    (
+        "conversations.rs",
+        "scrub_checkpoint",
+        "deleting a conversation also deletes it from each Checkpoint copy (ADR 0023)",
+    ),
+    (
+        "conversations.rs",
+        "replace_all",
+        "a restore keeps the World's current conversations (ADR 0023)",
     ),
 ];
 
