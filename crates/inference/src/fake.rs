@@ -57,6 +57,8 @@ struct State {
     requests: Vec<GenerateRequest>,
     /// The wait between words of every reply (the e2e build sets it so Cancel can be pressed).
     reply_delay: Duration,
+    /// The wait before every embedding (the e2e build sets it so a backfill can be watched).
+    embed_delay: Duration,
 }
 
 /// The fake backend. All methods take `&self`, so a test can script it while the supervisor holds it.
@@ -77,6 +79,8 @@ struct FakeConfig {
     /// Loads that crash before the first one that works.
     #[serde(default)]
     load_crashes: u32,
+    #[serde(default)]
+    embed_delay_ms: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,6 +108,7 @@ impl FakeBackend {
                 calls: Vec::new(),
                 requests: Vec::new(),
                 reply_delay: Duration::ZERO,
+                embed_delay: Duration::ZERO,
             }),
         }
     }
@@ -130,6 +135,7 @@ impl FakeBackend {
             fake.set_reply("chat", &reply);
         }
         fake.lock().reply_delay = Duration::from_millis(config.reply_delay_ms);
+        fake.set_embed_delay(Duration::from_millis(config.embed_delay_ms));
         for _ in 0..config.load_crashes {
             fake.push_load(FakeLoad::Crash);
         }
@@ -168,6 +174,11 @@ impl FakeBackend {
     /// What the next load does; queued in order. Loads succeed when nothing is queued.
     pub fn push_load(&self, outcome: FakeLoad) {
         self.lock().loads_script.push_back(outcome);
+    }
+
+    /// Every embedding takes this long, as a real model's would.
+    pub fn set_embed_delay(&self, delay: Duration) {
+        self.lock().embed_delay = delay;
     }
 
     pub fn set_devices(&self, devices: Vec<Gpu>) {
@@ -276,6 +287,10 @@ impl Backend for FakeBackend {
     }
 
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError> {
+        let delay = self.lock().embed_delay;
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
         let mut state = self.lock();
         state.calls.push("embed".to_string());
         let plan = state.loaded.as_ref().ok_or(BackendError::NotLoaded)?;
