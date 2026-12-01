@@ -65,7 +65,11 @@ fn top_down_and_bottom_up_are_in_the_data_file_and_the_harness_walks_every_stage
             .unwrap_or_else(|| panic!("{id} mode in the data file"));
         assert!(mode.stages.len() > 1, "{id} has a stage list");
         for stage in &mode.stages {
-            assert!(!stage.guidance.trim().is_empty(), "{id}/{} guidance", stage.id);
+            assert!(
+                !stage.guidance.trim().is_empty(),
+                "{id}/{} guidance",
+                stage.id
+            );
             assert!(!stage.opener.trim().is_empty(), "{id}/{} opener", stage.id);
         }
         let mut walked = vec![0];

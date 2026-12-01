@@ -125,7 +125,7 @@ test.describe("staged onboarding modes", () => {
       const panel = page.getByRole("region", { name: "Onboarding" });
       await panel.getByRole("button", { name: mode.name, exact: true }).click();
       const conversation = panel.getByLabel("Onboarding conversation");
-      const stages = panel.getByRole("list", { name: "Onboarding stages" });
+      const stages = panel.getByRole("list", { name: "All stages" });
       await expect(stages.getByRole("listitem")).toHaveText(mode.stages.map((s) => s.name));
 
       for (const [i, stage] of mode.stages.entries()) {
@@ -134,7 +134,7 @@ test.describe("staged onboarding modes", () => {
         await expect(conversation.locator(":scope > li").last()).toHaveText(stage.opener);
 
         await panel.getByRole("textbox", { name: "Your message" }).fill(`Ideas for ${stage.name}.`);
-        await panel.getByRole("button", { name: "Send" }).click();
+        await panel.getByRole("button", { name: "Send", exact: true }).click();
         await expect(conversation.locator(":scope > li").last()).toHaveText("What else belongs in this stage?");
         // The model's reply does not move the stage on.
         await expect(panel.getByLabel("Onboarding stage")).toHaveText(`Stage ${i + 1} of ${mode.stages.length}: ${stage.name}`);

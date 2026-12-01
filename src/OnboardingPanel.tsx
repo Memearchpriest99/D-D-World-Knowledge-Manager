@@ -177,7 +177,7 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
             {stageLine(mode, stage)}
           </p>
           {mode.stages.length > 1 && (
-            <ol className="onboarding-stages" aria-label="Onboarding stages">
+            <ol className="onboarding-stages" aria-label="All stages">
               {stageSteps(mode, stage).map((s) => (
                 <li key={s.id} className={`onboarding-stage-${s.state}`} aria-current={s.state === "current" ? "step" : undefined}>
                   {s.name}
