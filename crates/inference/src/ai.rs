@@ -172,7 +172,7 @@ impl Ai {
             .device
             .as_ref()
             .map(|g| g.key.clone())
-            .or_else(|| choose(&devices, &settings).map(|c| c.gpu.key));
+            .or_else(|| choose(&devices, &settings, &self.tiers).map(|c| c.gpu.key));
         devices
             .into_iter()
             .map(|gpu| {
@@ -259,7 +259,7 @@ impl Ai {
             "ai_devices",
             json!({ "count": devices.len(), "devices": devices }),
         );
-        let Some(Chosen { gpu, notice }) = choose(&devices, &settings) else {
+        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &self.tiers) else {
             return self.unavailable(Unavailable::NoGpu, None, Vec::new());
         };
         let mut notices: Vec<Notice> = notice.into_iter().collect();
@@ -595,10 +595,18 @@ impl Ai {
     }
 }
 
-/// The saved GPU when it is present; otherwise the one with the most free memory, with a notice when a
-/// saved GPU has gone.
-fn choose(devices: &[Gpu], settings: &AiSettings) -> Option<Chosen> {
-    let best = devices.iter().max_by_key(|g| g.free_bytes)?;
+/// The saved GPU when it is present. Otherwise the default, with a notice when a saved GPU has gone: a GPU
+/// that fits a tier before one that does not, a discrete GPU before an integrated one (which shares system
+/// memory and reports it as free), then the most free memory.
+fn choose(devices: &[Gpu], settings: &AiSettings, tiers: &ModelTiers) -> Option<Chosen> {
+    let best = devices.iter().max_by_key(|g| {
+        let budget = budget_bytes(tiers, g.free_bytes, settings.budget_override_bytes);
+        (
+            !tiers_that_fit(tiers, budget).is_empty(),
+            !g.integrated,
+            g.free_bytes,
+        )
+    })?;
     match &settings.device {
         Some(key) => match devices.iter().find(|g| &g.key == key) {
             Some(saved) => Some(Chosen {

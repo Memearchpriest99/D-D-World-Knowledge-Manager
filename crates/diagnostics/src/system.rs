@@ -68,6 +68,45 @@ pub struct GpuDevice {
     pub driver_name: Option<String>,
     pub driver_info: Option<String>,
     pub heaps: Vec<MemoryHeap>,
+    /// The adapter's LUID as Windows names it in performance counters (`0x00000000_0x00013676`), from
+    /// Vulkan 1.1 ID properties. None when the driver does not report one.
+    pub luid: Option<String>,
+    /// Memory in use on the adapter by every process, from the Windows "GPU Adapter Memory" counters. The
+    /// memory-budget extension only sees this process, so this is how other programs' use is known.
+    pub adapter_usage: Option<AdapterUsage>,
+}
+
+/// What all processes together use on one adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AdapterUsage {
+    /// Dedicated (VRAM) bytes in use.
+    pub dedicated_bytes: u64,
+    /// Shared (system memory) bytes in use; an integrated GPU's device-local heap is this.
+    pub shared_bytes: u64,
+}
+
+impl GpuDevice {
+    /// Free bytes on the largest device-local heap now: the budget extension's figure, lowered to what
+    /// every process together leaves free when Windows reports adapter usage. None when neither is known.
+    pub fn free_device_local_bytes(&self) -> Option<u64> {
+        let heap = self
+            .heaps
+            .iter()
+            .filter(|h| h.device_local)
+            .max_by_key(|h| h.size_bytes)?;
+        let from_usage = self.adapter_usage.map(|u| {
+            let used = if self.integrated {
+                u.shared_bytes
+            } else {
+                u.dedicated_bytes
+            };
+            heap.size_bytes.saturating_sub(used)
+        });
+        match (heap.free_bytes(), from_usage) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
 }
 
 /// Decodes a Vulkan driver version the way the vendor encodes it.
@@ -136,13 +175,19 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
             .enumerate()
         {
             let mut driver = vk::PhysicalDeviceDriverProperties::default();
-            let mut props2 = vk::PhysicalDeviceProperties2::default();
+            let mut ids = vk::PhysicalDeviceIDProperties::default();
             let props = instance.get_physical_device_properties(device);
+            let has_ids = props.api_version >= vk::make_api_version(0, 1, 1, 0);
             let has_driver_props = props.api_version >= vk::make_api_version(0, 1, 2, 0);
-            if has_driver_props {
-                props2 = props2.push_next(&mut driver);
+            if has_ids {
+                let mut props2 = vk::PhysicalDeviceProperties2::default().push_next(&mut ids);
+                if has_driver_props {
+                    props2 = props2.push_next(&mut driver);
+                }
                 instance.get_physical_device_properties2(device, &mut props2);
             }
+            let luid =
+                (has_ids && ids.device_luid_valid == vk::TRUE).then(|| luid_text(ids.device_luid));
             let memory = instance.get_physical_device_memory_properties(device);
             let budget = memory_budget(&instance, device, props.api_version);
             let heaps = memory.memory_heaps[..memory.memory_heap_count as usize]
@@ -167,10 +212,154 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
                 driver_name: has_driver_props.then(|| c_text(&driver.driver_name)),
                 driver_info: has_driver_props.then(|| c_text(&driver.driver_info)),
                 heaps,
+                adapter_usage: None,
+                luid,
             });
         }
         instance.destroy_instance(None);
+        let usage = adapter_usage::read();
+        for device in &mut out {
+            device.adapter_usage = device.luid.as_ref().and_then(|l| usage.get(l).copied());
+        }
         out
+    }
+}
+
+/// A LUID (low part then high part, little-endian) as the performance counters write it.
+pub fn luid_text(luid: [u8; vk::LUID_SIZE]) -> String {
+    let low = u32::from_le_bytes([luid[0], luid[1], luid[2], luid[3]]);
+    let high = u32::from_le_bytes([luid[4], luid[5], luid[6], luid[7]]);
+    format!("0x{high:08x}_0x{low:08x}")
+}
+
+#[cfg(not(windows))]
+mod adapter_usage {
+    use std::collections::HashMap;
+
+    pub(super) fn read() -> HashMap<String, super::AdapterUsage> {
+        HashMap::new()
+    }
+}
+
+#[cfg(windows)]
+mod adapter_usage {
+    //! The "GPU Adapter Memory" performance counters: per adapter, what every process uses.
+    use std::collections::HashMap;
+
+    use windows_sys::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
+    };
+
+    use super::AdapterUsage;
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Instance name (`luid_0x..._0x..._phys_0`) to value, for one counter of a collected query.
+    unsafe fn values(counter: PDH_HCOUNTER) -> Vec<(String, i64)> {
+        let mut size = 0u32;
+        let mut count = 0u32;
+        let status = PdhGetFormattedCounterArrayW(
+            counter,
+            PDH_FMT_LARGE,
+            &mut size,
+            &mut count,
+            std::ptr::null_mut(),
+        );
+        if status != PDH_MORE_DATA || size == 0 {
+            return Vec::new();
+        }
+        // Items followed by their name strings; u64 storage keeps the items aligned.
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        let items = buffer.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+        if PdhGetFormattedCounterArrayW(counter, PDH_FMT_LARGE, &mut size, &mut count, items) != 0 {
+            return Vec::new();
+        }
+        (0..count as usize)
+            .map(|i| {
+                let item = &*items.add(i);
+                let mut len = 0;
+                while *item.szName.add(len) != 0 {
+                    len += 1;
+                }
+                let name = String::from_utf16_lossy(std::slice::from_raw_parts(item.szName, len));
+                (name, item.FmtValue.Anonymous.largeValue)
+            })
+            .collect()
+    }
+
+    /// The LUID part of an instance name: `luid_0x00000000_0x00013676_phys_0` gives `0x00000000_0x00013676`.
+    fn luid_of(instance: &str) -> Option<String> {
+        let rest = instance.strip_prefix("luid_")?;
+        let end = rest.find("_phys").unwrap_or(rest.len());
+        Some(rest[..end].to_ascii_lowercase())
+    }
+
+    pub(super) fn read() -> HashMap<String, AdapterUsage> {
+        let mut out: HashMap<String, AdapterUsage> = HashMap::new();
+        // SAFETY: a PDH query opened, used and closed here; buffers are sized by PDH itself.
+        unsafe {
+            let mut query: PDH_HQUERY = std::ptr::null_mut();
+            if windows_sys::Win32::System::Performance::PdhOpenQueryW(
+                std::ptr::null(),
+                0,
+                &mut query,
+            ) != 0
+            {
+                return out;
+            }
+            let mut dedicated: PDH_HCOUNTER = std::ptr::null_mut();
+            let mut shared: PDH_HCOUNTER = std::ptr::null_mut();
+            let ok = PdhAddEnglishCounterW(
+                query,
+                wide("\\GPU Adapter Memory(*)\\Dedicated Usage").as_ptr(),
+                0,
+                &mut dedicated,
+            ) == 0
+                && PdhAddEnglishCounterW(
+                    query,
+                    wide("\\GPU Adapter Memory(*)\\Shared Usage").as_ptr(),
+                    0,
+                    &mut shared,
+                ) == 0
+                && PdhCollectQueryData(query) == 0;
+            if ok {
+                for (name, value) in values(dedicated) {
+                    if let Some(luid) = luid_of(&name) {
+                        let entry = out.entry(luid).or_insert(AdapterUsage {
+                            dedicated_bytes: 0,
+                            shared_bytes: 0,
+                        });
+                        entry.dedicated_bytes += value.max(0) as u64;
+                    }
+                }
+                for (name, value) in values(shared) {
+                    if let Some(luid) = luid_of(&name) {
+                        let entry = out.entry(luid).or_insert(AdapterUsage {
+                            dedicated_bytes: 0,
+                            shared_bytes: 0,
+                        });
+                        entry.shared_bytes += value.max(0) as u64;
+                    }
+                }
+            }
+            PdhCloseQuery(query);
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn the_luid_is_read_from_the_instance_name() {
+            assert_eq!(
+                super::luid_of("luid_0x00000000_0x00013676_phys_0").as_deref(),
+                Some("0x00000000_0x00013676")
+            );
+            assert_eq!(super::luid_of("other"), None);
+        }
     }
 }
 

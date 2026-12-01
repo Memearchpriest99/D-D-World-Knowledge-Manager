@@ -22,5 +22,8 @@ pub use log::{
 pub use redact::{ai_text, hash_text, text_summary};
 pub use session::{begin_session, end_session, install_panic_hook, PreviousExit};
 pub use settings::{load_settings, save_settings, settings_snapshot, DiagnosticSettings};
-pub use system::{driver_version_text, os_info, vulkan_devices, GpuDevice, MemoryHeap, OsInfo};
+pub use system::{
+    driver_version_text, luid_text, os_info, vulkan_devices, AdapterUsage, GpuDevice, MemoryHeap,
+    OsInfo,
+};
 pub use time::{now_ms, utc_millis_text};

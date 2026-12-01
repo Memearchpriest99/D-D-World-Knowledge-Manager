@@ -6,7 +6,7 @@ use inference::{AiState, FakeLoad, Notice, Scripted, Unavailable};
 use support::{intel, rtx, Rig, MIB};
 
 #[test]
-fn the_picker_lists_every_device_and_preselects_the_one_with_most_free_memory() {
+fn the_picker_lists_every_device_and_preselects_a_discrete_gpu_that_fits() {
     let rig = Rig::new(vec![intel(8283), rtx(7131)]);
     let ai = rig.ai();
     ai.start();
@@ -23,9 +23,28 @@ fn the_picker_lists_every_device_and_preselects_the_one_with_most_free_memory() 
     assert!(picker[0].gpu.integrated);
     assert!(!picker[1].gpu.integrated);
     assert_eq!(picker[1].gpu.device_local_bytes, 7899 * MIB);
-    // The Intel reports more free memory (it shares system memory), so it is preselected.
-    assert!(picker[0].selected);
-    assert!(!picker[1].selected);
+    // The Intel reports more free memory, but it shares system memory: a discrete GPU that fits a tier
+    // is preselected first, then the one with most free memory.
+    assert!(!picker[0].selected);
+    assert!(picker[1].selected);
+}
+
+#[test]
+fn the_most_free_memory_wins_among_discrete_gpus() {
+    let rig = Rig::new(vec![
+        support::gpu(0, "Small Discrete", 4096, 3900, false),
+        support::gpu(1, "Big Discrete", 16384, 15000, false),
+    ]);
+    let status = rig.ai().start();
+    assert_eq!(status.device.unwrap().name, "Big Discrete");
+}
+
+#[test]
+fn an_integrated_gpu_is_preselected_when_no_discrete_gpu_fits_a_tier() {
+    let rig = Rig::new(vec![intel(8283), rtx(1800)]);
+    let status = rig.ai().start();
+    assert_eq!(status.state, AiState::Ready);
+    assert_eq!(status.device.unwrap().key, intel(0).key);
 }
 
 #[test]
