@@ -65,6 +65,17 @@ export function stageLine(mode: OnboardingMode, stage: number): string {
   return `Stage ${stage + 1} of ${mode.stages.length}: ${mode.stages[stage]?.name ?? ""}`;
 }
 
+export type StageState = "done" | "current" | "todo";
+
+/** Every stage of the mode, in order, marked against the stage the harness is on. */
+export function stageSteps(mode: OnboardingMode, stage: number): { id: string; name: string; state: StageState }[] {
+  return mode.stages.map((s, i) => ({
+    id: s.id,
+    name: s.name,
+    state: i < stage ? "done" : i === stage ? "current" : "todo",
+  }));
+}
+
 /** The stage after this one, or null at the last. Stages move on the DM's click, never the model's. */
 export function nextStage(mode: OnboardingMode, stage: number): number | null {
   return stage + 1 < mode.stages.length ? stage + 1 : null;

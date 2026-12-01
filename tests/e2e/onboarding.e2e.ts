@@ -1,4 +1,20 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { REPO } from "./paths";
+
+// The stage lists are drafts the DM corrects in the data file, so these tests read it rather than name stages.
+interface DataMode {
+  id: string;
+  name: string;
+  stages: { id: string; name: string; opener: string }[];
+}
+const MODES: DataMode[] = JSON.parse(readFileSync(path.join(REPO, "data", "onboarding", "modes.json"), "utf8")).modes;
+function dataMode(id: string): DataMode {
+  const mode = MODES.find((m) => m.id === id);
+  if (!mode) throw new Error(`No ${id} mode in data/onboarding/modes.json`);
+  return mode;
+}
 
 const SOURCE = { type: "source", description: "src/OnboardingPanel.tsx" };
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
@@ -93,6 +109,53 @@ test.describe("onboarding with AI", () => {
   });
 });
 
+const STAGED_TURN = JSON.stringify({
+  reply: "What else belongs in this stage?",
+  proposals: [{ title: "Harasia", label: "City", hook: "A port city of glass towers.", traits: [], links: [] }],
+});
+
+test.describe("staged onboarding modes", () => {
+  test.use({ fakeAi: { devices: [RTX], replies: { "onboarding.turn": STAGED_TURN } } });
+
+  for (const id of ["top-down", "bottom-up"]) {
+    test(`${id} walks every stage of its list in order, and only the app moves it on`, { annotation: SOURCE }, async ({ app }) => {
+      const mode = dataMode(id);
+      const { page } = app;
+      await createWorld(app, `World ${id}`);
+      const panel = page.getByRole("region", { name: "Onboarding" });
+      await panel.getByRole("button", { name: mode.name, exact: true }).click();
+      const conversation = panel.getByLabel("Onboarding conversation");
+      const stages = panel.getByRole("list", { name: "All stages" });
+      await expect(stages.getByRole("listitem")).toHaveText(mode.stages.map((s) => s.name));
+
+      for (const [i, stage] of mode.stages.entries()) {
+        await expect(panel.getByLabel("Onboarding stage")).toHaveText(`Stage ${i + 1} of ${mode.stages.length}: ${stage.name}`);
+        await expect(stages.locator("[aria-current=step]")).toHaveText(stage.name);
+        await expect(conversation.locator(":scope > li").last()).toHaveText(stage.opener);
+
+        await panel.getByRole("textbox", { name: "Your message" }).fill(`Ideas for ${stage.name}.`);
+        await panel.getByRole("button", { name: "Send", exact: true }).click();
+        await expect(conversation.locator(":scope > li").last()).toHaveText("What else belongs in this stage?");
+        // The model's reply does not move the stage on.
+        await expect(panel.getByLabel("Onboarding stage")).toHaveText(`Stage ${i + 1} of ${mode.stages.length}: ${stage.name}`);
+        if (i === 0) {
+          const harasia = panel.getByRole("list", { name: "Proposals" }).getByRole("listitem", { name: "Proposal Harasia" });
+          await harasia.getByRole("button", { name: "Accept" }).click();
+          await expect(harasia).toContainText("Accepted.");
+          await expect(nodeItem(app, "Harasia")).toBeVisible();
+        }
+        if (i < mode.stages.length - 1) await panel.getByRole("button", { name: "Next stage" }).click();
+      }
+
+      await expect(panel.getByRole("button", { name: "Next stage" })).toHaveCount(0);
+      await expect(conversation.locator(":scope > li")).toHaveCount(mode.stages.length * 3);
+      await panel.getByRole("button", { name: "Finish onboarding" }).click();
+      await expect(panel).toHaveCount(0);
+      await expect(nodeItem(app, "Harasia")).toBeVisible();
+    });
+  }
+});
+
 test.describe("onboarding without a usable GPU", () => {
   test.use({ fakeAi: { devices: [{ name: "Intel(R) UHD Graphics", totalMib: 4096, freeMib: 1800, integrated: true }] } });
 
@@ -104,6 +167,11 @@ test.describe("onboarding without a usable GPU", () => {
     const list = panel.getByLabel("Onboarding checklist");
     await expect(list.getByRole("group", { name: "Conversational" })).toBeVisible();
     await expect(list.getByRole("checkbox", { name: "Open conversation" })).toBeVisible();
+    for (const mode of MODES) {
+      const group = list.getByRole("group", { name: mode.name });
+      await expect(group.getByRole("checkbox")).toHaveCount(mode.stages.length);
+      for (const stage of mode.stages) await expect(group.getByRole("checkbox", { name: stage.name })).toBeVisible();
+    }
     await expect(panel.getByRole("button", { name: "Conversational", exact: true })).toHaveCount(0);
     await expect(page.locator("[data-node-item]")).toHaveCount(0);
     await panel.getByRole("button", { name: "Done" }).click();

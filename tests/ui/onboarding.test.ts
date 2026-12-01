@@ -11,6 +11,7 @@ import {
   proposalFromForm,
   skippedNote,
   stageLine,
+  stageSteps,
   type NodeProposal,
   type OnboardingMode,
 } from "../../src/onboarding.ts";
@@ -65,6 +66,19 @@ test("the stage line counts stages and the harness moves to the next one only wh
   assert.equal(nextStage(conversational, 0), null);
   assert.equal(nextStage(topDown, 0), 1);
   assert.equal(nextStage(topDown, 1), null);
+});
+
+test("the stage list marks the stages done, the current one and the ones still to come", () => {
+  const threeStages: OnboardingMode = {
+    ...topDown,
+    stages: [...topDown.stages, { id: "continents", name: "Continents", guidance: "g", opener: "o" }],
+  };
+  assert.deepEqual(stageSteps(threeStages, 1), [
+    { id: "cosmology", name: "Cosmology", state: "done" },
+    { id: "magic", name: "Magic", state: "current" },
+    { id: "continents", name: "Continents", state: "todo" },
+  ]);
+  assert.deepEqual(stageSteps(conversational, 0), [{ id: "open", name: "Open conversation", state: "current" }]);
 });
 
 test("editing a proposal round-trips through the form, trimming and keeping its links", () => {

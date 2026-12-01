@@ -54,6 +54,72 @@ fn the_data_file_has_a_conversational_mode_with_one_open_ended_stage() {
     assert_eq!(onboarding.stage_after("conversational", 0), None);
 }
 
+/// Top-Down and Bottom-Up are data: these tests check their shape, not their stage names, so the DM can
+/// correct the draft stage lists in data/onboarding/modes.json without touching a test.
+#[test]
+fn top_down_and_bottom_up_are_in_the_data_file_and_the_harness_walks_every_stage_in_order() {
+    let onboarding = data();
+    for id in ["top-down", "bottom-up"] {
+        let mode = onboarding
+            .mode(id)
+            .unwrap_or_else(|| panic!("{id} mode in the data file"));
+        assert!(mode.stages.len() > 1, "{id} has a stage list");
+        for stage in &mode.stages {
+            assert!(
+                !stage.guidance.trim().is_empty(),
+                "{id}/{} guidance",
+                stage.id
+            );
+            assert!(!stage.opener.trim().is_empty(), "{id}/{} opener", stage.id);
+        }
+        let mut walked = vec![0];
+        while let Some(next) = onboarding.stage_after(id, *walked.last().unwrap()) {
+            walked.push(next);
+        }
+        assert_eq!(walked, (0..mode.stages.len()).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn a_turn_tells_the_model_only_the_stage_the_harness_is_on() {
+    let rig = Rig::new(vec![rtx(7131)]);
+    let ai = rig.ai();
+    ai.start();
+    // A model that tries to move on is ignored: the reply has no say over the stage.
+    rig.fake.set_reply(
+        "onboarding.turn",
+        &json!({ "reply": "On to the next stage!", "proposals": [], "stage": 3 }).to_string(),
+    );
+    let onboarding = data();
+    let mode = onboarding.mode("top-down").unwrap();
+    let t = Turn {
+        mode: "top-down".into(),
+        stage: 1,
+        ..turn("Magic comes from the moons.")
+    };
+
+    let reply = onboarding.turn(&ai, &t).unwrap();
+
+    assert_eq!(reply.reply, "On to the next stage!");
+    let request = rig.fake.requests().pop().unwrap();
+    let system = &request.messages[0].content;
+    let current = &mode.stages[1];
+    assert!(system.contains(&format!(
+        "Current stage (2 of {}): {}",
+        mode.stages.len(),
+        current.name
+    )));
+    assert!(system.contains(current.guidance.trim()));
+    assert!(system.contains(mode.system_prompt.trim()));
+    for other in mode.stages.iter().filter(|s| s.id != current.id) {
+        assert!(
+            !system.contains(other.guidance.trim()),
+            "only the current stage's guidance is sent, not {}",
+            other.id
+        );
+    }
+}
+
 #[test]
 fn a_data_file_with_a_mode_without_stages_or_a_duplicate_mode_is_refused() {
     let base = json!({
