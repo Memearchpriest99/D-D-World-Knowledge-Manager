@@ -433,7 +433,7 @@ impl Downloader {
             match outcome {
                 Received::Done => {}
                 Received::Progressed(detail) => {
-                    // Bytes arrived before the connection dropped: keep going without using up attempts.
+                    // The part grew before the connection dropped: keep going without using up attempts.
                     failures = 0;
                     self.retry_note(part, &url, failures, &detail);
                     std::thread::sleep(self.retry_wait);
@@ -504,7 +504,6 @@ impl Downloader {
             Err(e) => return Received::Fail(io_error(e)),
         };
         let mut written = if resumes { have } else { 0 };
-        let mut got = 0u64;
         let mut buf = vec![0u8; CHUNK];
         loop {
             if cancel.is_cancelled() {
@@ -517,7 +516,7 @@ impl Downloader {
                 Err(e) => {
                     let _ = out.flush();
                     let detail = e.to_string();
-                    return if got > 0 {
+                    return if written > have {
                         Received::Progressed(detail)
                     } else {
                         Received::Retry(detail)
@@ -530,7 +529,6 @@ impl Downloader {
                 return Received::Fail(io_error(e));
             }
             written += keep as u64;
-            got += n as u64;
             tracker.add(keep as u64);
             if keep < n {
                 break;
@@ -540,7 +538,14 @@ impl Downloader {
             return Received::Fail(io_error(e));
         }
         if written < part.size_bytes {
-            return Received::Progressed("the connection closed early".into());
+            // Only a file longer than before is progress. An empty body, or a restart that stops short of
+            // what was already on disk, uses up an attempt like a connection that delivered nothing.
+            let detail = "the connection closed early".to_string();
+            return if written > have {
+                Received::Progressed(detail)
+            } else {
+                Received::Retry(detail)
+            };
         }
         Received::Done
     }
@@ -549,9 +554,9 @@ impl Downloader {
 enum Received {
     /// The body arrived in full (its checksum is checked next).
     Done,
-    /// Some bytes arrived, then the connection dropped.
+    /// The part file grew past what was on disk, then the connection dropped.
     Progressed(String),
-    /// Nothing arrived; worth another try.
+    /// Nothing new arrived; worth another try, and it uses up an attempt.
     Retry(String),
     Fail(DeliveryError),
 }

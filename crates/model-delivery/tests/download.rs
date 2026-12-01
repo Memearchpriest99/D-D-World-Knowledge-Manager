@@ -244,6 +244,44 @@ fn a_missing_asset_fails_with_the_status_and_a_readable_message() {
 }
 
 #[test]
+fn an_empty_body_uses_up_attempts_instead_of_retrying_forever() {
+    let run = Run::new();
+    for _ in 0..10 {
+        run.server.fault("gen-small.gguf.part1", Fault::EmptyBody);
+    }
+    let error = run
+        .downloader()
+        .attempts(3)
+        .fetch(&run.plan(), &mut |_| {}, &Cancel::new())
+        .unwrap_err();
+    assert!(matches!(error, DeliveryError::Network { .. }), "{error:?}");
+    assert_eq!(run.server.requests_for("gen-small.gguf.part1").len(), 3);
+    assert!(run.installed("models/gen-small.gguf").is_none());
+}
+
+#[test]
+fn a_restart_that_never_gets_past_what_is_on_disk_uses_up_attempts() {
+    let run = Run::new();
+    run.server
+        .fault("gen-small.gguf.part1", Fault::DropAfter(30_000));
+    for _ in 0..10 {
+        run.server
+            .fault("gen-small.gguf.part1", Fault::RestartDropAfter(30_000));
+    }
+    let error = run
+        .downloader()
+        .attempts(3)
+        .fetch(&run.plan(), &mut |_| {}, &Cancel::new())
+        .unwrap_err();
+    assert!(matches!(error, DeliveryError::Network { .. }), "{error:?}");
+    assert_eq!(
+        run.server.requests_for("gen-small.gguf.part1").len(),
+        4,
+        "the first drop was progress; the three restarts to the same point were not"
+    );
+}
+
+#[test]
 fn an_unreachable_server_fails_after_retrying() {
     let run = Run::new();
     // Nothing listens on port 9 (discard) on the loopback interface.

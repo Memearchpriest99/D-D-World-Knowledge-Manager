@@ -42,6 +42,10 @@ pub enum Fault {
     IgnoreRange,
     /// Answers with this status and no body.
     Status(u16),
+    /// Answers 200 with an empty body (Content-Length: 0).
+    EmptyBody,
+    /// Answers 200 from the start, ignoring Range, and closes after this many body bytes.
+    RestartDropAfter(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,12 +155,21 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
         );
         return;
     }
+    if let Some(Fault::EmptyBody) = fault {
+        let _ = out.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
     if let Some(Fault::Corrupt) = fault {
         let i = body.len() / 2;
         body[i] ^= 0xff;
     }
     let total = body.len() as u64;
-    let honour_range = !matches!(fault, Some(Fault::IgnoreRange));
+    let honour_range = !matches!(
+        fault,
+        Some(Fault::IgnoreRange | Fault::RestartDropAfter(_))
+    );
     let (status, start) = match range_start {
         Some(start) if honour_range && start < total => ("206 Partial Content", start),
         Some(_) if honour_range => {
@@ -184,7 +197,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
         return;
     }
     let send = match fault {
-        Some(Fault::DropAfter(n)) => &slice[..n.min(slice.len())],
+        Some(Fault::DropAfter(n) | Fault::RestartDropAfter(n)) => &slice[..n.min(slice.len())],
         _ => slice,
     };
     let _ = out.write_all(send);
