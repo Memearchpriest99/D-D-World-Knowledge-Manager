@@ -107,6 +107,9 @@ export interface FakeAi {
   missingLoads?: number;
   /** Canned replies by request kind, such as "onboarding.turn". */
   replies?: Record<string, string>;
+  /** The lore assistant's weak-retrieval threshold, read by the e2e app (src-tauri lore.rs) to suit the fake's
+   * word-overlap scores. */
+  assistantMinScore?: number;
 }
 
 /** One discrete GPU with room for the largest tier: AI is on and no notice shows. */

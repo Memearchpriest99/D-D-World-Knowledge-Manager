@@ -220,7 +220,7 @@ function TurnView({ turn, onJump }: { turn: ChatTurn; onJump: (nodeId: number) =
         </p>
       )}
       {chips && (
-        <div className="chip-row" aria-label={chips.label}>
+        <div className="chip-row" role="group" aria-label={chips.label}>
           <span className="muted">{chips.label}:</span> {chips.nodes.map((c) => cite(c.id, c.title, `s${c.id}`))}
         </div>
       )}
