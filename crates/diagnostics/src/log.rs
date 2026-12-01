@@ -104,6 +104,8 @@ struct Inner {
 #[derive(Clone)]
 pub struct Logger {
     inner: Arc<Mutex<Inner>>,
+    /// The log folder, outside the lock so the panic hook can find the file while another thread holds it.
+    dir: Arc<PathBuf>,
 }
 
 fn open_append(path: &Path) -> io::Result<File> {
@@ -117,6 +119,7 @@ impl Logger {
         let file = open_append(&path)?;
         let size = file.metadata().map(|m| m.len()).unwrap_or(0);
         Ok(Logger {
+            dir: Arc::new(config.dir.clone()),
             inner: Arc::new(Mutex::new(Inner {
                 config,
                 file: Some(file),
@@ -150,7 +153,7 @@ impl Logger {
     }
 
     pub fn dir(&self) -> PathBuf {
-        self.lock().config.dir.clone()
+        self.dir.as_ref().clone()
     }
 
     pub fn current_path(&self) -> PathBuf {
@@ -181,17 +184,15 @@ impl Logger {
     }
 
     /// The panic hook's write. It must not wait on the lock: the panic may have happened while this thread
-    /// held it. Then the line goes straight to the current file.
+    /// (or another) held it. Then the line goes straight to the current file, found without the lock.
     pub(crate) fn write_from_panic(&self, fields: Value) {
         let line = format_line(Level::Error, Origin::Engine, "panic", &fields);
         match self.inner.try_lock() {
             Ok(mut inner) => append(&mut inner, &line),
             Err(TryLockError::Poisoned(p)) => append(&mut p.into_inner(), &line),
             Err(TryLockError::WouldBlock) => {
-                if let Some(dir) = self.inner.try_lock().ok().map(|i| i.config.dir.clone()) {
-                    let _ = open_append(&current_log_path(&dir))
-                        .and_then(|mut f| f.write_all(line.as_bytes()));
-                }
+                let _ = open_append(&current_log_path(&self.dir))
+                    .and_then(|mut f| f.write_all(line.as_bytes()));
             }
         }
     }
@@ -407,4 +408,24 @@ pub fn log_ui(logger: &Logger, entry: UiEntry) {
         fields.insert("error".into(), Value::Object(e));
     }
     logger.write(entry.level, Origin::Ui, &event, Value::Object(fields));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_while_the_lock_is_held_still_reaches_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let logger = Logger::open(LogConfig::new(dir.path())).unwrap();
+        {
+            let _held = logger.lock();
+            logger.write_from_panic(json!({ "message_hash": "abc" }));
+        }
+        let text = fs::read_to_string(current_log_path(dir.path())).unwrap();
+        assert!(
+            text.contains("\"event\":\"panic\""),
+            "the panic line is written without the lock: {text:?}"
+        );
+    }
 }
