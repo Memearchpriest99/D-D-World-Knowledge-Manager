@@ -200,6 +200,19 @@ pub fn session_ai_schema(proposals: &SessionProposals) -> Value {
     })
 }
 
+/// The Predicates the new-Edge candidates suggest, gathered across every candidate in order, each once.
+fn predicates_in_use(proposals: &SessionProposals) -> Vec<String> {
+    let mut seen = HashSet::new();
+    proposals
+        .bullets
+        .iter()
+        .flat_map(|b| &b.new_edges)
+        .flat_map(|e| &e.suggested_predicates)
+        .filter(|p| seen.insert(p.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// What to ask the model about a Session Log, or None when it has no candidates (nothing to ask). Reads only.
 pub fn session_ai_request(
     path: &Path,
@@ -224,13 +237,7 @@ pub fn session_ai_request(
                 p.a.1, p.a.0, p.b.1, p.b.0
             ));
         }
-        let used = proposals
-            .bullets
-            .iter()
-            .flat_map(|b| &b.new_edges)
-            .next()
-            .map(|e| e.suggested_predicates.join(", "))
-            .unwrap_or_default();
+        let used = predicates_in_use(&proposals).join(", ");
         prompt.push_str(&format!("Predicates this world already uses: {used}\n"));
     }
     if !edges.is_empty() {
@@ -331,5 +338,63 @@ impl SessionAiRequest {
             predicates,
             flips,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proposals::{BulletProposals, NewEdgeProposal};
+
+    fn candidate(source_id: i64, target_id: i64, predicates: &[&str]) -> NewEdgeProposal {
+        NewEdgeProposal {
+            fingerprint: format!("new:test:{source_id}:{target_id}"),
+            source_id,
+            source_title: format!("Node {source_id}"),
+            target_id,
+            target_title: format!("Node {target_id}"),
+            suggested_predicates: predicates.iter().map(|p| p.to_string()).collect(),
+        }
+    }
+
+    fn bullet(index: usize, new_edges: Vec<NewEdgeProposal>) -> BulletProposals {
+        BulletProposals {
+            bullet_index: index,
+            bullet_text: format!("bullet {index}"),
+            new_edges,
+            end_edges: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn predicates_in_use_are_gathered_from_every_candidate_each_once() {
+        let proposals = SessionProposals {
+            session_node_id: 1,
+            bullets: vec![
+                bullet(0, vec![candidate(2, 3, &["rules", "allied with"])]),
+                bullet(
+                    1,
+                    vec![
+                        candidate(3, 4, &["allied with", "rivals"]),
+                        candidate(4, 5, &["knows", "rules"]),
+                    ],
+                ),
+            ],
+            convert: None,
+        };
+        assert_eq!(
+            predicates_in_use(&proposals),
+            vec!["rules", "allied with", "rivals", "knows"]
+        );
+    }
+
+    #[test]
+    fn without_new_edge_candidates_no_predicates_are_listed() {
+        let proposals = SessionProposals {
+            session_node_id: 1,
+            bullets: vec![bullet(0, Vec::new())],
+            convert: None,
+        };
+        assert!(predicates_in_use(&proposals).is_empty());
     }
 }
