@@ -16,7 +16,7 @@ use world_engine::{
     neighbourhood_page, open_world, redo, restore_checkpoint, session_proposals,
     set_checkpoint_clock, set_checkpoint_dir, set_edge_certainty, set_edge_time_state,
     set_edges_time_state, set_node_labels, set_node_text, tree_view, undo, Certainty,
-    CheckpointOutcome, EdgeFilter, HopLimit, TextField, TimeState,
+    CheckpointOutcome, EdgeFilter, HopLimit, RestoreChats, TextField, TimeState,
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -483,7 +483,7 @@ fn restoring_brings_back_an_older_version_clears_undo_and_still_works_after_the_
         "there is an undo step before the restore"
     );
 
-    restore_checkpoint(&path, &old).unwrap();
+    restore_checkpoint(&path, &old, RestoreChats::KeepCurrent).unwrap();
     assert_eq!(
         titles(&path),
         s(&["Harasia"]),
@@ -513,7 +513,7 @@ fn restoring_brings_back_an_older_version_clears_undo_and_still_works_after_the_
         ids(&after_restore),
         "the same Checkpoints after the move"
     );
-    restore_checkpoint(&moved, &pre_restore).unwrap();
+    restore_checkpoint(&moved, &pre_restore, RestoreChats::KeepCurrent).unwrap();
     assert_eq!(
         titles(&moved),
         s(&["Fenwick", "Harasia", "Sapphire Empire"]),

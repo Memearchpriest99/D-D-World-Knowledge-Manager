@@ -12,7 +12,7 @@ use world_engine::{
     list_checkpoints, list_labels, list_unplaced, neighbourhood_page, redo, restore_checkpoint,
     session_proposals, set_checkpoint_dir, set_edge_certainty, set_edge_time_state,
     set_edges_time_state, set_node_labels, tree_view, undo, update_node, Certainty, EdgeFilter,
-    HopLimit, NodeContent, TimeState, NODE_CAP,
+    HopLimit, NodeContent, RestoreChats, TimeState, NODE_CAP,
 };
 
 const NODE_COUNT: usize = 5_000;
@@ -608,7 +608,7 @@ fn a_checkpoint_of_the_large_world_on_open_and_its_restore_stay_within_budget() 
     assert_eq!(list.len(), 1);
 
     let start = Instant::now();
-    restore_checkpoint(&path, &list[0].id).unwrap();
+    restore_checkpoint(&path, &list[0].id, RestoreChats::KeepCurrent).unwrap();
     let restore_time = start.elapsed();
     assert_eq!(
         count(&path, "SELECT COUNT(*) FROM nodes"),

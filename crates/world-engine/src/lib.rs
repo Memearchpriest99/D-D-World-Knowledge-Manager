@@ -31,7 +31,7 @@ pub use undo::{
 mod checkpoint;
 pub use checkpoint::{
     checkpoint_on_open, clear_checkpoint_dir, list_checkpoints, restore_checkpoint,
-    set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointOutcome,
+    set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointOutcome, RestoreChats,
     CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
 };
 mod embeddings;

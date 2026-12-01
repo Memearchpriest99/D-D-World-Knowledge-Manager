@@ -489,10 +489,29 @@ pub fn list_checkpoints(path: &Path) -> Result<Vec<Checkpoint>, EngineError> {
     Ok(list)
 }
 
+/// What a restore does with the Lore Assistant's conversations (ADR 0023). The DM chooses in the
+/// Restore dialog; keeping the current ones is the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreChats {
+    /// The restored World keeps the conversations the World has now: none lost, none brought back.
+    #[default]
+    KeepCurrent,
+    /// The restored World has the conversations the Checkpoint holds, as they were then: newer ones are
+    /// removed and later turns are dropped. A conversation deleted since was scrubbed from every
+    /// Checkpoint, so it does not come back.
+    AsTheyWere,
+}
+
 /// Restores a Checkpoint over the World file. The current state is checkpointed first; if that
 /// fails nothing changes. The chosen copy is verified, copied beside the World, numbered one above
 /// the replaced revision, and renamed over the World (atomic on the same volume). Undo is cleared.
-pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineError> {
+/// `chats` says whether the World keeps its current conversations or takes the Checkpoint's.
+pub fn restore_checkpoint(
+    path: &Path,
+    id: &str,
+    chats: RestoreChats,
+) -> Result<WorldInfo, EngineError> {
     let dir = folder().ok_or(EngineError::CheckpointFolderNotSet)?;
     let not_found = || EngineError::CheckpointNotFound(id.to_string());
     if id.is_empty() || id.contains(['/', '\\', '.']) {
@@ -522,8 +541,12 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
         }
     }
     let replaced = read_revision(path)?;
-    // Conversations are not World content (ADR 0023): the restored file keeps the ones the World has now.
-    let conversations = super::conversations::read_all(path)?;
+    // Conversations are not World content (ADR 0023): unless the DM chose the Checkpoint's, the
+    // restored file keeps the ones the World has now.
+    let conversations = match chats {
+        RestoreChats::KeepCurrent => Some(super::conversations::read_all(path)?),
+        RestoreChats::AsTheyWere => None,
+    };
 
     let file_name = path
         .file_name()
@@ -564,6 +587,8 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
     super::graph::forget_cached_graph(path);
     newest_map().remove(path);
     let info = open_world(path)?;
-    super::conversations::replace_all(path, &conversations)?;
+    if let Some(conversations) = conversations {
+        super::conversations::replace_all(path, &conversations)?;
+    }
     Ok(info)
 }

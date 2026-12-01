@@ -973,8 +973,10 @@ fn restore_checkpoint(
     app: AppHandle,
     world_path: String,
     id: String,
+    chats: world_engine::RestoreChats,
 ) -> Result<WorldInfoDto, String> {
-    let info = world_engine::restore_checkpoint(Path::new(&world_path), &id).map_err(to_message)?;
+    let info =
+        world_engine::restore_checkpoint(Path::new(&world_path), &id, chats).map_err(to_message)?;
     lore::world_opened(&app, &world_path);
     Ok(info.into())
 }

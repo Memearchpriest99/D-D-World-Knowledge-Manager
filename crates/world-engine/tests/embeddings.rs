@@ -11,7 +11,7 @@ use world_engine::{
     checkpoint_on_open, create_label, create_node, create_world, delete_node, embedding_progress,
     history_labels, keyword_search, list_checkpoints, restore_checkpoint, semantic_search,
     set_node_labels, stale_embeddings, store_embedding, undo, update_node, world_revision,
-    EmbeddingJob, EngineError, NodeContent, VectorIndex, EMBEDDING_DIMENSIONS,
+    EmbeddingJob, EngineError, NodeContent, RestoreChats, VectorIndex, EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "qwen3-embedding-0.6b-q5_k_m";
@@ -540,7 +540,7 @@ fn checkpoints_carry_the_vectors() {
     let id = list_checkpoints(&w.path).unwrap()[0].id.clone();
     delete_node(&w.path, tavern).unwrap();
 
-    restore_checkpoint(&w.path, &id).unwrap();
+    restore_checkpoint(&w.path, &id, RestoreChats::KeepCurrent).unwrap();
 
     assert!(
         stale_embeddings(&w.path, MODEL).unwrap().is_empty(),

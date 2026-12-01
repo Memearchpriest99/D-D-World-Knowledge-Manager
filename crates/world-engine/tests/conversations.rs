@@ -9,8 +9,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     checkpoint_on_open, create_node, create_world, delete_conversation, history_labels,
-    list_checkpoints, list_conversations, load_conversation, restore_checkpoint, save_conversation,
-    set_checkpoint_dir, undo, world_revision, ConversationRecord, EngineError,
+    list_checkpoints, list_conversations, list_nodes, load_conversation, restore_checkpoint,
+    save_conversation, set_checkpoint_dir, undo, world_revision, ConversationRecord, EngineError,
+    RestoreChats,
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -241,6 +242,11 @@ fn deleting_also_scrubs_the_conversation_from_every_checkpoint() {
 }
 
 #[test]
+fn keeping_the_current_chats_is_the_default_restore_choice() {
+    assert_eq!(RestoreChats::default(), RestoreChats::KeepCurrent);
+}
+
+#[test]
 fn restoring_keeps_the_conversations_the_world_has_now() {
     let _guard = setup();
     let w = new_world();
@@ -253,7 +259,7 @@ fn restoring_keeps_the_conversations_the_world_has_now() {
     let old_updated =
         save_conversation(&w.path, Some(&old.id), &record("Old", 2, false, "old2")).unwrap();
 
-    restore_checkpoint(&w.path, &target).unwrap();
+    restore_checkpoint(&w.path, &target, RestoreChats::KeepCurrent).unwrap();
 
     let mut ids: Vec<String> = list_conversations(&w.path)
         .unwrap()
@@ -281,7 +287,57 @@ fn restoring_does_not_bring_back_a_deleted_conversation() {
     let target = list_checkpoints(&w.path).unwrap().remove(0).id;
 
     delete_conversation(&w.path, &gone.id).unwrap();
-    restore_checkpoint(&w.path, &target).unwrap();
+    restore_checkpoint(&w.path, &target, RestoreChats::KeepCurrent).unwrap();
 
     assert!(list_conversations(&w.path).unwrap().is_empty());
+}
+
+#[test]
+fn restoring_chats_as_they_were_brings_back_that_versions_conversations_and_removes_newer_ones() {
+    let _guard = setup();
+    let w = new_world();
+    let old = save_conversation(&w.path, None, &record("Old", 1, false, "old")).unwrap();
+    create_node(&w.path, "Harasia").unwrap();
+    checkpoint_on_open(&w.path);
+    let target = list_checkpoints(&w.path).unwrap().remove(0).id;
+    create_node(&w.path, "Khazan").unwrap();
+    save_conversation(&w.path, None, &record("Newer", 1, false, "new")).unwrap();
+    save_conversation(&w.path, Some(&old.id), &record("Old", 2, true, "old2")).unwrap();
+
+    restore_checkpoint(&w.path, &target, RestoreChats::AsTheyWere).unwrap();
+
+    let listed = list_conversations(&w.path).unwrap();
+    assert_eq!(
+        listed,
+        vec![old.clone()],
+        "only the chat the version had, as it was then"
+    );
+    assert_eq!(load_conversation(&w.path, &old.id).unwrap().body, "old");
+    assert_eq!(
+        list_nodes(&w.path).unwrap().len(),
+        1,
+        "the World's content is restored too"
+    );
+}
+
+#[test]
+fn restoring_chats_as_they_were_does_not_bring_back_a_chat_deleted_for_good() {
+    let _guard = setup();
+    let w = new_world();
+    let gone = save_conversation(&w.path, None, &record("Gone", 1, false, "gone")).unwrap();
+    let kept = save_conversation(&w.path, None, &record("Kept", 1, false, "kept")).unwrap();
+    create_node(&w.path, "Harasia").unwrap();
+    checkpoint_on_open(&w.path);
+    let target = list_checkpoints(&w.path).unwrap().remove(0).id;
+
+    // Deleting scrubs the chat from every Checkpoint, so no restore can bring it back.
+    delete_conversation(&w.path, &gone.id).unwrap();
+    restore_checkpoint(&w.path, &target, RestoreChats::AsTheyWere).unwrap();
+
+    let ids: Vec<String> = list_conversations(&w.path)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(ids, vec![kept.id]);
 }

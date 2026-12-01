@@ -15,7 +15,7 @@ use world_engine::{
     resolve_tiers, restore_checkpoint, search_nodes, session_ai_request, session_proposals,
     set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
     unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
-    NodeContent, TextField,
+    NodeContent, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -387,7 +387,7 @@ fn commands() -> Vec<Command> {
                 set_checkpoint_dir(&f.dir.join("checkpoints"));
                 checkpoint_on_open(&f.path);
                 let id = list_checkpoints(&f.path).unwrap()[0].id.clone();
-                restore_checkpoint(&f.path, &id).unwrap();
+                restore_checkpoint(&f.path, &id, RestoreChats::KeepCurrent).unwrap();
             },
         },
         Command {
