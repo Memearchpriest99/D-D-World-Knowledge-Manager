@@ -101,6 +101,8 @@ export interface FakeAi {
   replyDelayMs?: number;
   /** Loads that crash before one works. */
   loadCrashes?: number;
+  /** Loads that report a missing model file before one works. */
+  missingLoads?: number;
 }
 
 /** One discrete GPU with room for the largest tier: AI is on and no notice shows. */
