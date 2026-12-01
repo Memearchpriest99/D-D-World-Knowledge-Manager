@@ -5,7 +5,8 @@
 //! These writes are outside the shared write path, like saved hop buttons: not undoable and not counted in
 //! the revision. Every write runs with SQLite's `secure_delete` on, so text that is deleted or replaced is
 //! overwritten in the file. Deleting a conversation also deletes it from every Checkpoint of the World, and
-//! a restore keeps the conversations the World has at that moment (see checkpoint.rs).
+//! a restore either keeps the conversations the World has at that moment (the default) or takes the
+//! Checkpoint's, as the DM chooses (`RestoreChats` in checkpoint.rs).
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -263,7 +264,8 @@ pub(crate) fn read_all(path: &Path) -> Result<Vec<ConversationRow>, EngineError>
 }
 
 /// Replaces the restored World's conversations with the ones carried from the World it replaced, in one
-/// transaction, so a restore neither loses a newer conversation nor brings back a deleted one.
+/// transaction, so a restore that keeps the current chats neither loses a newer conversation nor brings
+/// back a deleted one.
 pub(crate) fn replace_all(path: &Path, rows: &[ConversationRow]) -> Result<(), EngineError> {
     let _histories = super::undo::lock_history();
     let mut conn = connect_secure(path)?;

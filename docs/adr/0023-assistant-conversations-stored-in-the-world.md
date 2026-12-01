@@ -1,6 +1,6 @@
 # Assistant conversations are stored in the World file, outside undo, and deleting one scrubs it everywhere
 
-Status: Proposed (Phase 3 ticket 10). Drafted and built by an agent; the DM must accept or change it.
+Status: Accepted (DM decision, 2026-12-02). Drafted and built by an agent for Phase 3 ticket 10; the DM accepted it and made restoring the chats a choice.
 
 The Lore Assistant's conversations (ticket 05) are kept per World so the DM can reopen and delete them.
 
@@ -8,7 +8,12 @@ The Lore Assistant's conversations (ticket 05) are kept per World so the DM can 
 
 **Outside undo and the revision.** Saving and deleting a conversation are written outside the shared write path, like saved hop buttons (ADR 0020 clarification) and embedding vectors: they are not undoable and do not move the World revision. A conversation is a record of questions about the World, not World content. Undoing a lore edit must not bring back or remove a conversation, and a deleted conversation must not come back with Undo, because deleting is how the DM gets rid of a chat that holds secrets. Because the revision does not move, a conversation alone never causes a Checkpoint and does not count as a change in the Restore list.
 
-**Checkpoints.** A Checkpoint is a whole-file copy (ADR 0019), so it holds the conversations as they were when it was taken. Restoring an earlier version restores the World's content only: the conversations the World has at that moment are carried into the restored file, so a restore never loses a newer conversation and never brings back a deleted one.
+**Checkpoints and restore.** A Checkpoint is a whole-file copy (ADR 0019), so it holds the conversations as they were when it was taken. When restoring an earlier version the DM chooses what happens to the chats, in the Restore dialog:
+
+- **Keep my current chats** (the default). The World's content is restored and the conversations the World has at that moment are carried into the restored file, so the restore loses no newer conversation and brings back no deleted one.
+- **Restore the chats as they were in that version.** The restored file keeps the Checkpoint's conversations: chats started since then are removed, and chats continued since then go back to the turns they had then. The removed chats survive only if the Checkpoint taken just before the restore holds them, which it does only when the World's content changed since the newest Checkpoint (a chat alone does not move the revision), so they can be lost for good.
+
+In both modes a conversation deleted since the Checkpoint does not come back: deleting scrubs it from every Checkpoint (below), so no copy the app can restore still holds it. The dialog says so. The engine takes the choice as an argument of `restore_checkpoint` (`RestoreChats`).
 
 **Deleting really deletes.** Deleting a conversation removes its row from the World file and from every Checkpoint of that World (matched by its id). Both writes run with SQLite's `secure_delete` on, so the freed pages are overwritten with zeros and the text does not linger in the file. If a Checkpoint cannot be scrubbed, the delete reports it instead of claiming success. Copies outside the app's reach are not touched: a World file the DM copied by hand, the `.pre-v7.bak` upgrade copy (older than conversations, so it never holds one) and anything the operating system kept.
 

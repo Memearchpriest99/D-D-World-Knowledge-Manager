@@ -1,5 +1,5 @@
 //! Persisted assistant conversations (Phase 3 ticket 10, ADR 0023): kept per World in the World file,
-//! outside undo and the revision, carried across a restore, and deleted for real from the World file and
+//! outside undo and the revision, kept or taken from the Checkpoint on a restore as the DM chooses, and deleted for real from the World file and
 //! every Checkpoint.
 mod support;
 
