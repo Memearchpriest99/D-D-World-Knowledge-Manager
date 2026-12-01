@@ -19,6 +19,42 @@ use world_engine::{
 pub const REFRESH_DELAY: Duration = Duration::from_secs(5);
 /// How often the worker looks for edits when nothing wakes it.
 const POLL: Duration = Duration::from_millis(500);
+/// After an embedding fails, the first wait before trying again; it doubles on each failure in a row.
+const FAILURE_WAIT: Duration = Duration::from_secs(5);
+/// The longest wait between tries after failures in a row.
+const FAILURE_WAIT_CAP: Duration = Duration::from_secs(120);
+
+/// How long to wait before trying again after failures in a row: FAILURE_WAIT doubling to FAILURE_WAIT_CAP.
+#[derive(Debug, Default)]
+struct Backoff {
+    failures: u32,
+    until: Option<Instant>,
+}
+
+impl Backoff {
+    fn wait_after(failures: u32) -> Duration {
+        let doublings = failures.saturating_sub(1).min(16);
+        FAILURE_WAIT
+            .saturating_mul(1u32 << doublings)
+            .min(FAILURE_WAIT_CAP)
+    }
+
+    /// Notes a failure at `now`; returns how long to wait.
+    fn failed(&mut self, now: Instant) -> Duration {
+        self.failures += 1;
+        let wait = Self::wait_after(self.failures);
+        self.until = Some(now + wait);
+        wait
+    }
+
+    fn waiting(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
+
+    fn reset(&mut self) {
+        *self = Backoff::default();
+    }
+}
 
 /// The open World's search index, as the UI shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -162,6 +198,8 @@ struct Watch {
     /// Stale vectors waiting for their text to settle: the hash seen and since when.
     pending: HashMap<(i64, VectorIndex), (String, Instant)>,
     was_ready: bool,
+    /// Set after an embedding failure, so a broken model is not asked again every poll.
+    backoff: Backoff,
 }
 
 fn run(shared: &Shared) {
@@ -199,6 +237,7 @@ fn run(shared: &Shared) {
                 last_revision: None,
                 pending: HashMap::new(),
                 was_ready: false,
+                backoff: Backoff::default(),
             });
         }
         if let Some(w) = watch.as_mut() {
@@ -234,9 +273,13 @@ fn pass(shared: &Shared, w: &mut Watch) {
         }
         w.was_ready = false;
         w.last_revision = revision;
-        // When AI comes on, whatever is stale then is a backfill.
+        // When AI comes on, whatever is stale then is a backfill, tried at once.
         w.backfill = true;
         w.pending.clear();
+        w.backoff.reset();
+        return;
+    }
+    if w.backoff.waiting(Instant::now()) {
         return;
     }
     let first_look = !w.was_ready;
@@ -353,11 +396,49 @@ fn embed_due(shared: &Shared, w: &mut Watch, due: Vec<EmbeddingJob>, backfill: b
             "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         }),
     );
-    // Refused vectors (text changed meanwhile) and a failure are picked up by the next pass.
+    // Refused vectors (text changed meanwhile) and a failure are picked up by the next pass; after a
+    // failure that pass waits (see Backoff).
     if refused > 0 || failed {
         w.last_revision = None;
     }
+    if failed {
+        let wait = w.backoff.failed(Instant::now());
+        log(
+            Level::Info,
+            Origin::Engine,
+            "embedding_retry_wait",
+            json!({ "failures": w.backoff.failures, "wait_ms": u64::try_from(wait.as_millis()).unwrap_or(u64::MAX) }),
+        );
+    } else {
+        w.backoff.reset();
+    }
     if let Some(p) = counts(shared, w, false, ai_ready(shared)) {
         shared.publish(w.generation, p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_after_failures_doubles_to_a_cap() {
+        let waits: Vec<u64> = (1..=8).map(|n| Backoff::wait_after(n).as_secs()).collect();
+        assert_eq!(waits, vec![5, 10, 20, 40, 80, 120, 120, 120]);
+        assert_eq!(Backoff::wait_after(u32::MAX), FAILURE_WAIT_CAP);
+    }
+
+    #[test]
+    fn a_failure_holds_off_the_next_try_until_its_wait_is_over_and_a_reset_clears_it() {
+        let now = Instant::now();
+        let mut backoff = Backoff::default();
+        assert!(!backoff.waiting(now));
+        assert_eq!(backoff.failed(now), Duration::from_secs(5));
+        assert!(backoff.waiting(now + Duration::from_secs(4)));
+        assert!(!backoff.waiting(now + Duration::from_secs(5)));
+        assert_eq!(backoff.failed(now), Duration::from_secs(10));
+        backoff.reset();
+        assert!(!backoff.waiting(now));
+        assert_eq!(backoff.failed(now), Duration::from_secs(5));
     }
 }
