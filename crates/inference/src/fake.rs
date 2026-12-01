@@ -79,6 +79,9 @@ struct FakeConfig {
     /// Loads that crash before the first one that works.
     #[serde(default)]
     load_crashes: u32,
+    /// Loads that report a missing model file, as on a fresh install (after any crashes).
+    #[serde(default)]
+    missing_loads: u32,
     /// Canned replies by request kind (for example `onboarding.turn`).
     #[serde(default)]
     replies: HashMap<String, String>,
@@ -140,6 +143,9 @@ impl FakeBackend {
         fake.lock().reply_delay = Duration::from_millis(config.reply_delay_ms);
         for _ in 0..config.load_crashes {
             fake.push_load(FakeLoad::Crash);
+        }
+        for _ in 0..config.missing_loads {
+            fake.push_load(FakeLoad::Missing("fake-model.gguf".into()));
         }
         Ok(fake)
     }

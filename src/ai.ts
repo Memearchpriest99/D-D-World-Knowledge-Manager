@@ -116,3 +116,49 @@ export function deviceNotes(device: PickerDevice): string[] {
   notes.push(device.fits ? `Fits the ${device.fits.label} model` : "Too little free memory for any model");
   return notes;
 }
+
+// The model download (ADR 0011): the shell sends the plan and progress (crates/model-delivery).
+
+export interface DownloadOffer {
+  /** False when this build has no download address. */
+  configured: boolean;
+  plan: {
+    tierId: string;
+    tierLabel: string;
+    device: string | null;
+    files: { path: string; sizeBytes: number }[];
+    totalBytes: number;
+  };
+}
+
+export interface DownloadProgress {
+  doneBytes: number;
+  totalBytes: number;
+  /** The file being fetched, as a path in the model folder. */
+  file: string;
+}
+
+/** AI is off because a model or the engine is missing or damaged: a download can fix it. */
+export function needsDownload(status: AiStatus): boolean {
+  if (status.state !== "unavailable" || !status.unavailable) return false;
+  return ["modelMissing", "checksumMismatch", "engineMissing"].includes(status.unavailable.kind);
+}
+
+export function offerText(offer: DownloadOffer): string {
+  const what = `AI needs the ${offer.plan.tierLabel} model${offer.plan.device ? ` for ${offer.plan.device}` : ""}`;
+  if (!offer.configured) {
+    return `${what}. Downloads are not set up in this build: put the model files in the AI folder, then press Check Again.`;
+  }
+  return `${what}: ${gigabytes(offer.plan.totalBytes)} to download.`;
+}
+
+/** Whole percent done, rounded down so 100% means finished. */
+export function progressPercent(p: DownloadProgress): number {
+  if (p.totalBytes <= 0) return 0;
+  return Math.floor((p.doneBytes / p.totalBytes) * 100);
+}
+
+export function progressText(p: DownloadProgress): string {
+  const name = p.file.split("/").pop() ?? p.file;
+  return `${gigabytes(p.doneBytes)} of ${gigabytes(p.totalBytes)} (${progressPercent(p)}%) · ${name}`;
+}
