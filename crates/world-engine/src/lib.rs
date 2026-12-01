@@ -34,6 +34,11 @@ pub use checkpoint::{
     set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointOutcome,
     CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
 };
+mod model_tiers;
+pub use model_tiers::{
+    parse_model_tiers, Measured, Model, ModelTier, ModelTiers, TierFileError, ALLOWED_LICENCES,
+    SUPPORTED_SCHEMA_VERSION,
+};
 mod proposals;
 pub use proposals::{
     create_historical_event, dismiss_proposal, dismiss_proposals, session_proposals,
