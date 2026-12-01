@@ -349,14 +349,12 @@ mod tests {
             .collect()
     }
 
-    fn slow() -> impl Future<Output = ()> {
-        async {
-            tauri::async_runtime::spawn_blocking(|| {
-                std::thread::sleep(std::time::Duration::from_millis(60))
-            })
-            .await
-            .unwrap();
-        }
+    async fn slow() {
+        tauri::async_runtime::spawn_blocking(|| {
+            std::thread::sleep(std::time::Duration::from_millis(60))
+        })
+        .await
+        .unwrap();
     }
 
     #[test]
