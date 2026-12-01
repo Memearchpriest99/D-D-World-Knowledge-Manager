@@ -2,13 +2,13 @@ import { test, expect, openSeededWorld, type AppSession } from "./harness";
 
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
 
-// The fake embeds by shared words (crates/inference fake.rs): "Who rules Eldermarch?" shares a word with
-// Eldermarch and King Aldric ("Ruler of Eldermarch."), and "What do dragons eat?" shares none with any Node.
-// King Aldric is Node 11 in the hierarchy seed.
+// The fake embeds by shared words (crates/inference fake.rs): "Who rules Eldermarch?" retrieves Eldermarch
+// (Node 1 in the hierarchy seed, score about 0.33), and "What do dragons eat?" shares no word with any Node
+// (top score about 0.08), so a threshold of 0.15 answers the first and refuses the second.
 const AI_ON = {
   devices: [RTX],
   assistantMinScore: 0.15,
-  replies: { "assistant.answer": "King Aldric rules Eldermarch [11]." },
+  replies: { "assistant.answer": "The ruler is named in [1]." },
 };
 
 async function openAssistant(app: AppSession) {
@@ -38,10 +38,10 @@ test.describe("with AI on", () => {
     await ask(app, "Who rules Eldermarch?");
 
     const turn = app.page.getByRole("list", { name: "Conversation" }).getByRole("listitem").last();
-    await expect(turn.locator(".assistant-answer")).toHaveText("King Aldric rules Eldermarch King Aldric.");
-    await expect(turn.getByRole("group", { name: "Cited" })).toContainText("King Aldric");
-    await turn.locator(".assistant-answer").getByRole("button", { name: "King Aldric" }).click();
-    await expect(app.page.locator("#index-card .card-title")).toHaveValue("King Aldric");
+    await expect(turn.locator(".assistant-answer")).toHaveText("The ruler is named in Eldermarch.");
+    await expect(turn.getByRole("group", { name: "Cited" })).toContainText("Eldermarch");
+    await turn.locator(".assistant-answer").getByRole("button", { name: "Eldermarch", exact: true }).click();
+    await expect(app.page.locator("#index-card .card-title")).toHaveValue("Eldermarch");
   });
 
   test("a question the World cannot answer gets the refusal and no invented lore", async ({ app }) => {

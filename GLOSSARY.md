@@ -52,6 +52,10 @@ _Avoid_: Parent link, hierarchy edge
 One of three AI-guided ways to seed a new World: Top-Down, Bottom-Up or Conversational.
 _Avoid_: Wizard, template
 
+**Lore Assistant**:
+The panel where the DM asks questions about their World in plain language. Answers come only from the Nodes retrieved for the question and cite them; when nothing relevant is found it says "I don't have that in your world".
+_Avoid_: Chatbot, AI chat
+
 **Proposal**:
 A Node or Edge suggested by the AI or by Session Log processing that is not part of the World until the DM accepts it.
 _Avoid_: Suggestion, draft

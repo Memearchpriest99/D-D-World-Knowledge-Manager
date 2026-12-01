@@ -9,3 +9,9 @@ Node vectors are built twice: a public one from title + hook + traits, and a ful
 - The refresh runs at background priority, so foreground generation goes first. A Node is re-embedded once its text has been unchanged for about 5 seconds. Vectors stale when a World opens (none yet, or another model) are embedded at once and shown as a backfill.
 - All tiers share one embedding model, so changing GPU or tier never re-embeds.
 - When the embedding model is unavailable, or nothing is embedded yet, search falls back to keywords in titles and hooks (never traits or secrets), and the UI says so.
+
+## Amendment (Phase 3 ticket 05)
+
+- The lore assistant's "include secrets" toggle belongs to the conversation, not to each call. It is off when a conversation starts and the panel is marked while it is on. While on, retrieval searches the full index and the retrieved Nodes' DM Secrets go into the model's context.
+- Earlier turns of a conversation go back to the model as history, except turns answered with secrets while secrets are now off, so turning the toggle off also keeps earlier secret answers out of the next prompt.
+- Without AI the assistant gives keyword results over titles and hooks, which never read secrets whatever the toggle says.
