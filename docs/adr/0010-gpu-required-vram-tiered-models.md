@@ -4,4 +4,6 @@ AI features require a GPU, but the rest of the app (graph, cards, canvas, sessio
 
 The tier list lives in `data/ai/model-tiers.json`, not in code. Every tier shares one embedding model, so changing tier never forces re-embedding. Every model carries its licence, which must be Apache-2.0 or MIT (ADR 0013). The engine validates the file on load. The schema, the measurements and the current tiers are in `docs/ai/model-tier-spike.md`.
 
-Amended in Phase 3 ticket 02. The earlier "about 1.5 GB free" floor is replaced by "no tier fits the budget".
+The tier is chosen in two steps. Before a load, each tier's footprint from the file is compared with the budget. After the load, the sidecar's measured use is checked against the budget, and a tier that measures over it is unloaded and the next smaller one is tried. When a tier smaller than the largest is used because of the budget, the DM is told, naming the GPU and its available memory. A hidden developer setting can lower the budget, never raise it. How free memory is measured and how the default GPU is picked are in ADR 0022.
+
+Amended in Phase 3 ticket 02. The earlier "about 1.5 GB free" floor is replaced by "no tier fits the budget". Amended again in ticket 03: verification after load, the smaller-tier notice and the developer override.

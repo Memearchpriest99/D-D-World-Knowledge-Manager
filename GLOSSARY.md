@@ -64,6 +64,10 @@ _Avoid_: Placeholder, draft node
 A named height band (e.g. Planet, Continent, City) that groups Labels and orders Nodes from highest to lowest in tree mode.
 _Avoid_: Level, layer, rank
 
+**Model Tier**:
+A pair of local models (one generation model and the shared embedding model) that fits a GPU's VRAM budget, chosen by the app per ADR 0010. The UI calls it by its label, as in "Small model".
+_Avoid_: Tier on its own (that is the height band), model size
+
 **Graph Mode / Tree Mode**:
 The two ways the canvas shows a World: as a web of Edges around a focus Node, or as containment sorted into Tier bands.
 _Avoid_: View type, layout
