@@ -1297,6 +1297,33 @@ dialog.restore-dialog::backdrop {
   font-weight: 600;
 }
 
+/* Onboarding summaries, kept in place of the onboarding chat (ADR 0023). */
+.onboarding-summaries {
+  margin: var(--space-2) 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}
+
+.onboarding-summaries h2 {
+  margin: 0;
+}
+
+.onboarding-summaries ul {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.onboarding-summaries li {
+  margin: var(--space-1) 0;
+}
+
+.onboarding-summary-text p {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
+}
+
 /* Onboarding at World creation (ticket P3-06). */
 .onboarding {
   margin: var(--space-2) 0;

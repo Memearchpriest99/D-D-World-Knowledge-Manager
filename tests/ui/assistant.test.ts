@@ -106,7 +106,7 @@ test("with AI off the assistant explains why and that questions get keyword matc
 // Saved conversations (ticket 10, ADR 0023).
 
 function summary(id: string, updatedMs: number, partial: Partial<ConversationSummary> = {}): ConversationSummary {
-  return { id, title: id, createdMs: updatedMs, updatedMs, turns: 1, readSecrets: false, ...partial };
+  return { id, kind: "assistant", title: id, createdMs: updatedMs, updatedMs, turns: 1, readSecrets: false, ...partial };
 }
 
 test("a conversation has read secrets once any answer did, whatever its toggle says now", () => {

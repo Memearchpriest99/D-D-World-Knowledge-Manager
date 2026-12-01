@@ -127,7 +127,10 @@ pub fn save_onboarding_summary(
         .map_err(|e| EngineError::Io(std::io::Error::other(e.to_string())))?;
     let record = ConversationRecord {
         kind: ConversationKind::OnboardingSummary,
-        title: format!("{} onboarding", summary.mode_name.trim()),
+        title: match summary.mode_name.trim() {
+            "" => "Onboarding".to_string(),
+            name => format!("{name} onboarding"),
+        },
         turns: 0,
         read_secrets: false,
         body,

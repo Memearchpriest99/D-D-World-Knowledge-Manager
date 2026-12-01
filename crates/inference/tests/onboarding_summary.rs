@@ -229,6 +229,18 @@ fn an_approved_summary_is_saved_listed_reopened_and_deleted_apart_from_the_chats
     ));
 
     delete_onboarding_summary(&path, &saved.id).unwrap();
+    let by_hand = save_onboarding_summary(
+        &path,
+        &OnboardingSummary {
+            mode: String::new(),
+            mode_name: String::new(),
+            text: "Written by hand without AI.".into(),
+            nodes: vec![],
+        },
+    )
+    .unwrap();
+    assert_eq!(by_hand.title, "Onboarding", "a summary written without a mode");
+    delete_onboarding_summary(&path, &by_hand.id).unwrap();
 
     assert!(list_onboarding_summaries(&path).unwrap().is_empty());
     assert_eq!(

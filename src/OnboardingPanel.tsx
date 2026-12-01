@@ -3,8 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { useAiStatus } from "./AiPanel";
 import { logUi } from "./diagnostics";
 import { useWorldRevision } from "./WorldRevision";
+import type { ConversationSummary } from "./assistant";
 import {
+  acceptedNodeIds,
+  canSaveSummary,
   checklist,
+  createdNodesLine,
+  finishStep,
   formFromProposal,
   linkText,
   nextStage,
@@ -13,8 +18,11 @@ import {
   skippedNote,
   stageLine,
   stageSteps,
+  summaryDismissLabel,
+  summaryRecord,
   type AcceptedProposal,
   type ChatMessage,
+  type CreatedNode,
   type NodeProposal,
   type OnboardingMode,
   type ProposalForm,
@@ -29,6 +37,20 @@ interface Item {
   form?: ProposalForm;
   note?: string;
   message?: string | null;
+  /** The Node an accept created. */
+  nodeId?: number;
+}
+
+// The summary step after onboarding (ADR 0023): the model's draft or the DM's own words, and the Nodes
+// onboarding created. Nothing is saved until the DM saves it; the chat itself is never saved.
+interface SummaryStep {
+  text: string;
+  nodes: CreatedNode[];
+  drafting: boolean;
+  /** True once the model wrote a draft, so leaving without saving discards it. */
+  drafted: boolean;
+  saving: boolean;
+  error: string;
 }
 
 let nextKey = 1;
@@ -47,6 +69,7 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [summary, setSummary] = useState<SummaryStep | null>(null);
 
   useEffect(() => {
     invoke<OnboardingMode[]>("onboarding_modes")
@@ -59,6 +82,47 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
   function finish(event: string) {
     logUi(event);
     onDone();
+  }
+
+  // Ends the chat (or the no-AI checklist): a chat that created Nodes, or the checklist, goes on to the summary
+  // step; with AI on and Nodes created, the model drafts it from those Nodes alone.
+  async function end(path: "chat" | "checklist") {
+    const ids = acceptedNodeIds(items);
+    if (finishStep(path, ids.length) === "done") {
+      finish("onboarding.finish");
+      return;
+    }
+    const draft = path === "chat" && status?.state === "ready";
+    logUi("onboarding.summary-step", { nodes: ids.length, draft });
+    setSummary({ text: "", nodes: [], drafting: draft, drafted: false, saving: false, error: "" });
+    let nodes: CreatedNode[] = [];
+    try {
+      nodes = ids.length > 0 ? await invoke<CreatedNode[]>("onboarding_created_nodes", { worldPath, nodeIds: ids }) : [];
+      setSummary((s) => (s ? { ...s, nodes } : s));
+    } catch (e) {
+      setSummary((s) => (s ? { ...s, error: String(e) } : s));
+    }
+    if (!draft || !mode) return;
+    try {
+      const text = await invoke<string>("onboarding_summary", { worldPath, mode: mode.id, stage, nodeIds: ids });
+      logUi("onboarding.summary-drafted", { nodes: nodes.length, chars: text.length });
+      setSummary((s) => (s ? { ...s, text, drafting: false, drafted: true } : s));
+    } catch (e) {
+      setSummary((s) => (s ? { ...s, drafting: false, error: String(e) } : s));
+    }
+  }
+
+  async function saveSummary() {
+    if (!summary) return;
+    const record = summaryRecord(mode, summary.text, summary.nodes);
+    setSummary({ ...summary, saving: true, error: "" });
+    logUi("onboarding.summary-save", { nodes: record.nodes.length, chars: record.text.length, drafted: summary.drafted });
+    try {
+      await invoke<ConversationSummary>("save_onboarding_summary", { worldPath, summary: record });
+      onDone();
+    } catch (e) {
+      setSummary((s) => (s ? { ...s, saving: false, error: String(e) } : s));
+    }
   }
 
   function start(m: OnboardingMode) {
@@ -96,7 +160,7 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
     logUi(event, { links: proposal.links.length });
     try {
       const done = await mutate<AcceptedProposal>("accept_node_proposal", { proposal });
-      update(item.key, { proposal, state: "accepted", message: skippedNote(done.skippedLinks) });
+      update(item.key, { proposal, state: "accepted", nodeId: done.node.id, message: skippedNote(done.skippedLinks) });
     } catch (e) {
       update(item.key, { message: String(e) });
     }
@@ -127,6 +191,38 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
     logUi("onboarding.next-stage", { mode: mode.id, stage: next });
     setStage(next);
     setMessages((list) => [...list, { role: "assistant", content: mode.stages[next].opener }]);
+  }
+
+  if (summary) {
+    return (
+      <section className="onboarding" aria-label="Onboarding">
+        <h2>Onboarding summary</h2>
+        <p className="muted">
+          The chat itself is not kept. {summary.drafting ? "The assistant is writing a summary of what you set up." : "Edit this summary, then save it in your World, or leave without one."}
+        </p>
+        <p className="muted" aria-label="Nodes created">
+          {createdNodesLine(summary.nodes)}
+        </p>
+        {summary.drafting && <p role="status">Writing a summary…</p>}
+        <textarea
+          aria-label="Summary"
+          rows={6}
+          value={summary.text}
+          disabled={summary.drafting || summary.saving}
+          placeholder="What did this onboarding establish?"
+          onChange={(e) => setSummary({ ...summary, text: e.target.value })}
+        />
+        <div className="onboarding-actions">
+          <button type="button" disabled={summary.drafting || summary.saving || !canSaveSummary(summary.text)} onClick={() => void saveSummary()}>
+            Save summary
+          </button>
+          <button type="button" disabled={summary.saving} onClick={() => finish(summary.drafted ? "onboarding.summary-discard" : "onboarding.summary-skip")}>
+            {summaryDismissLabel(summary.drafted)}
+          </button>
+        </div>
+        {summary.error && <p role="alert">{summary.error}</p>}
+      </section>
+    );
   }
 
   return (
@@ -166,7 +262,7 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
               </fieldset>
             ))}
           </div>
-          <button type="button" onClick={() => finish("onboarding.checklist-done")}>
+          <button type="button" onClick={() => void end("checklist")}>
             Done
           </button>
         </>
@@ -221,7 +317,7 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
                 Next stage
               </button>
             )}
-            <button type="button" onClick={() => finish("onboarding.finish")}>
+            <button type="button" disabled={busy} onClick={() => void end("chat")}>
               Finish onboarding
             </button>
           </div>

@@ -117,3 +117,55 @@ export function skippedNote(skipped: string[]): string | null {
   if (skipped.length === 0) return null;
   return `Not linked: ${skipped.join(", ")} ${skipped.length === 1 ? "is" : "are"} not in the World yet.`;
 }
+
+// Onboarding summaries (ADR 0023): when onboarding ends, the model drafts a short summary of the Nodes it
+// created (never the chat), the DM edits, saves or discards it, and only the saved summary is kept in the
+// World, in place of the transcript.
+
+/** A Node onboarding created, as the summary lists it. */
+export interface CreatedNode {
+  id: number;
+  title: string;
+}
+
+/** The summary as it is saved (save_onboarding_summary). */
+export interface OnboardingSummaryRecord {
+  mode: string;
+  modeName: string;
+  text: string;
+  nodes: CreatedNode[];
+}
+
+/** The Node ids of the accepted proposals, in the order they were accepted, each once. */
+export function acceptedNodeIds(items: { state: string; nodeId?: number }[]): number[] {
+  const ids: number[] = [];
+  for (const item of items) {
+    if (item.state === "accepted" && item.nodeId !== undefined && !ids.includes(item.nodeId)) ids.push(item.nodeId);
+  }
+  return ids;
+}
+
+/** What finishing leads to: a chat that created Nodes offers a summary, one that created none just ends, and
+ * the no-AI checklist always offers one to write by hand (or skip). */
+export function finishStep(path: "chat" | "checklist", accepted: number): "summary" | "done" {
+  return path === "checklist" || accepted > 0 ? "summary" : "done";
+}
+
+/** The record saved for a summary: the mode (none for the no-AI checklist), the trimmed text, the Nodes. */
+export function summaryRecord(mode: OnboardingMode | null, text: string, nodes: CreatedNode[]): OnboardingSummaryRecord {
+  return { mode: mode?.id ?? "", modeName: mode?.name ?? "", text: text.trim(), nodes };
+}
+
+export function canSaveSummary(text: string): boolean {
+  return text.trim() !== "";
+}
+
+export function createdNodesLine(nodes: CreatedNode[]): string {
+  if (nodes.length === 0) return "No Nodes were created.";
+  return `${nodes.length === 1 ? "Node" : "Nodes"} created: ${nodes.map((n) => n.title).join(", ")}`;
+}
+
+/** The button that leaves without saving: a model draft is discarded, an unwritten summary is skipped. */
+export function summaryDismissLabel(drafted: boolean): string {
+  return drafted ? "Discard" : "Skip";
+}

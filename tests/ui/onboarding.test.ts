@@ -3,7 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  acceptedNodeIds,
+  canSaveSummary,
   checklist,
+  createdNodesLine,
+  finishStep,
+  summaryDismissLabel,
+  summaryRecord,
   formFromProposal,
   linkText,
   nextStage,
@@ -103,4 +109,60 @@ test("links that could not be made are reported, and nothing is said when every 
   assert.equal(skippedNote([]), null);
   assert.equal(skippedNote(["The Ember Court"]), "Not linked: The Ember Court is not in the World yet.");
   assert.equal(skippedNote(["A", "B"]), "Not linked: A, B are not in the World yet.");
+});
+
+// Onboarding summaries (ADR 0023): the summary step when onboarding ends, and the record that is saved.
+
+test("only accepted proposals count as Nodes onboarding created, each once, in order", () => {
+  assert.deepEqual(
+    acceptedNodeIds([
+      { state: "accepted", nodeId: 4 },
+      { state: "open" },
+      { state: "accepted", nodeId: 2 },
+      { state: "editing", nodeId: 9 },
+      { state: "accepted", nodeId: 4 },
+    ]),
+    [4, 2],
+  );
+  assert.deepEqual(acceptedNodeIds([]), []);
+});
+
+test("finishing a chat with accepted Nodes offers a summary; with none it just ends; the checklist always offers one", () => {
+  assert.equal(finishStep("chat", 2), "summary");
+  assert.equal(finishStep("chat", 0), "done");
+  assert.equal(finishStep("checklist", 0), "summary");
+});
+
+test("the saved record holds the mode, the trimmed text and the Nodes, never the chat", () => {
+  const nodes = [{ id: 1, title: "Harasia" }];
+  assert.deepEqual(summaryRecord(conversational, "  Harasia was founded.  ", nodes), {
+    mode: "conversational",
+    modeName: "Conversational",
+    text: "Harasia was founded.",
+    nodes,
+  });
+  assert.deepEqual(summaryRecord(null, "By hand.", []), { mode: "", modeName: "", text: "By hand.", nodes: [] });
+});
+
+test("a blank summary cannot be saved", () => {
+  assert.equal(canSaveSummary(""), false);
+  assert.equal(canSaveSummary("  \n "), false);
+  assert.equal(canSaveSummary("Harasia."), true);
+});
+
+test("the summary step names the Nodes onboarding created", () => {
+  assert.equal(createdNodesLine([]), "No Nodes were created.");
+  assert.equal(createdNodesLine([{ id: 1, title: "Harasia" }]), "Node created: Harasia");
+  assert.equal(
+    createdNodesLine([
+      { id: 1, title: "Harasia" },
+      { id: 2, title: "Lady Veyl" },
+    ]),
+    "Nodes created: Harasia, Lady Veyl",
+  );
+});
+
+test("a model draft is discarded; a summary the DM would write is skipped", () => {
+  assert.equal(summaryDismissLabel(true), "Discard");
+  assert.equal(summaryDismissLabel(false), "Skip");
 });

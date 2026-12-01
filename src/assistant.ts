@@ -111,6 +111,8 @@ export function assistantOffNotice(state: AiState, reason: string | null): strin
 /** A saved conversation as the list shows it (save_conversation and list_conversations return these). */
 export interface ConversationSummary {
   id: string;
+  /** An assistant chat, or the summary kept in place of an onboarding conversation (ADR 0023). */
+  kind: "assistant" | "onboarding_summary";
   /** The first question, cut short. */
   title: string;
   createdMs: number;

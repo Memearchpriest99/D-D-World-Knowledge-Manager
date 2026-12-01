@@ -16,6 +16,7 @@ import { AiBanner, AiSettings } from "./AiPanel";
 import { LoreSearch } from "./LoreSearch";
 import { LoreAssistant } from "./LoreAssistant";
 import { Onboarding } from "./OnboardingPanel";
+import { OnboardingSummaries } from "./OnboardingSummaries";
 
 interface WorldInfo {
   path: string;
@@ -51,6 +52,8 @@ export function App() {
   const [notice, setNotice] = useState("");
   // True from creating a World until onboarding is finished: onboarding is offered only at creation.
   const [onboarding, setOnboarding] = useState(false);
+  // Moves when onboarding ends, so the summaries list shows a summary just saved.
+  const [onboardingEnded, setOnboardingEnded] = useState(0);
 
   async function refreshRecent() {
     setRecent(await invoke<RecentWorld[]>("recent_worlds"));
@@ -136,11 +139,20 @@ export function App() {
           <WorldMenu worldPath={world.path} onClose={closeWorld} onRestored={restored} />
         </header>
         <AiBanner />
-        {onboarding && <Onboarding worldPath={world.path} onDone={() => setOnboarding(false)} />}
+        {onboarding && (
+          <Onboarding
+            worldPath={world.path}
+            onDone={() => {
+              setOnboarding(false);
+              setOnboardingEnded((count) => count + 1);
+            }}
+          />
+        )}
         <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <LoreSearch worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <LoreAssistant worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
+        <OnboardingSummaries worldPath={world.path} refresh={onboardingEnded} />
         <TierSettings worldPath={world.path} />
         <AiSettings />
         <Diagnostics />
