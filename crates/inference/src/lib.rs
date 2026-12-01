@@ -13,6 +13,7 @@ mod budget;
 mod fake;
 mod models;
 mod scheduler;
+mod session;
 mod settings;
 mod sidecar;
 mod status;
@@ -23,8 +24,9 @@ pub use backend::{
     Reply,
 };
 pub use budget::{budget_bytes, tiers_that_fit};
-pub use fake::{FakeBackend, FakeLoad, Scripted, DEFAULT_FAKE_REPLY};
+pub use fake::{FakeBackend, FakeLoad, Scripted, DEFAULT_FAKE_PROPOSAL_TEXT, DEFAULT_FAKE_REPLY};
 pub use models::{file_sha256, ModelFolder, MODEL_FOLDER_ENV};
 pub use scheduler::Priority;
+pub use session::{suggest_session_proposals, SessionSuggestError, SESSION_PROPOSAL_KIND};
 pub use sidecar::{embedding_args, generation_args, gpu_from_device, SidecarBackend};
 pub use status::{AiState, AiStatus, Notice, PickerDevice, TierSummary, Unavailable};
