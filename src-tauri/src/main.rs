@@ -3,6 +3,7 @@
 mod ai;
 mod delivery;
 mod diag;
+mod onboarding;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -1073,6 +1074,11 @@ fn main() {
             delivery::model_download_plan,
             delivery::download_models,
             delivery::cancel_model_download,
+            onboarding::onboarding_modes,
+            onboarding::onboarding_turn,
+            onboarding::onboarding_redo,
+            onboarding::accept_node_proposal,
+            ai::ai_session_proposals,
             create_world,
             open_world,
             world_revision,

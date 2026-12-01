@@ -69,6 +69,13 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+impl AiShell {
+    /// The supervisor, for features that build their own prompts on it (onboarding.rs).
+    pub fn ai(&self) -> Arc<Ai> {
+        self.ai.clone()
+    }
+}
+
 /// Frees the GPU when the app exits.
 pub fn end(app: &AppHandle) {
     if let Some(shell) = app.try_state::<AiShell>() {
@@ -176,6 +183,23 @@ pub async fn ai_generate(
             .first_token
             .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
     })
+}
+
+/// Model-assisted Session Log Proposals (ticket 09): the model's Predicates and flips for the Session Log's
+/// mention-based candidates. Reads the World and asks the model; writes nothing. Accepting a suggestion is the
+/// ordinary Edge command through mutate().
+#[tauri::command]
+pub async fn ai_session_proposals(
+    state: State<'_, AiShell>,
+    world_path: String,
+    session_node_id: i64,
+) -> Result<world_engine::AiSessionSuggestions, String> {
+    let ai = state.ai.clone();
+    blocking(move || {
+        inference::suggest_session_proposals(&ai, Path::new(&world_path), session_node_id)
+            .map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 /// Cancels a running or queued generation; does nothing when it has finished.

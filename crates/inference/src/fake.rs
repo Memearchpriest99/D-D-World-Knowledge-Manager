@@ -14,6 +14,8 @@ use crate::backend::{
 
 /// The reply when no canned reply was set for a request's kind.
 pub const DEFAULT_FAKE_REPLY: &str = "This is the fake model's reply.";
+/// The text the fake puts in a free-text field of a schema-constrained reply (for example a Predicate).
+pub const DEFAULT_FAKE_PROPOSAL_TEXT: &str = "fake predicate";
 /// Exit code the fake reports for a crash (an access violation on Windows).
 const CRASH_EXIT: i32 = -1_073_741_819;
 
@@ -80,6 +82,9 @@ struct FakeConfig {
     /// Loads that report a missing model file, as on a fresh install (after any crashes).
     #[serde(default)]
     missing_loads: u32,
+    /// Canned replies by request kind (for example `onboarding.turn`).
+    #[serde(default)]
+    replies: HashMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,6 +136,9 @@ impl FakeBackend {
         let fake = FakeBackend::new(devices);
         if let Some(reply) = config.reply {
             fake.set_reply("chat", &reply);
+        }
+        for (kind, reply) in &config.replies {
+            fake.set_reply(kind, reply);
         }
         fake.lock().reply_delay = Duration::from_millis(config.reply_delay_ms);
         for _ in 0..config.load_crashes {
@@ -224,6 +232,44 @@ fn loaded_models(plan: &LoadPlan) -> Vec<LoadedModel> {
     .collect()
 }
 
+/// The first value a JSON schema allows, as constrained decoding would produce it: a `const` or the first
+/// `enum` value, the first `anyOf`/`oneOf` branch, every property of an object, one item of an array (none
+/// when `maxItems` is 0), and a fixed text for a free string. Covers the keywords the engine's schemas use.
+fn sample(schema: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    if let Some(value) = schema.get("const") {
+        return value.clone();
+    }
+    if let Some(first) = schema.get("enum").and_then(|e| e.get(0)) {
+        return first.clone();
+    }
+    for key in ["anyOf", "oneOf"] {
+        if let Some(first) = schema.get(key).and_then(|e| e.get(0)) {
+            return sample(first);
+        }
+    }
+    match schema.get("type").and_then(Value::as_str) {
+        Some("object") => Value::Object(
+            schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .map(|props| props.iter().map(|(k, v)| (k.clone(), sample(v))).collect())
+                .unwrap_or_default(),
+        ),
+        Some("array") => {
+            let none = schema.get("maxItems").and_then(Value::as_u64) == Some(0);
+            match schema.get("items") {
+                Some(items) if !none => Value::Array(vec![sample(items)]),
+                _ => Value::Array(Vec::new()),
+            }
+        }
+        Some("string") => Value::String(DEFAULT_FAKE_PROPOSAL_TEXT.to_string()),
+        Some("integer") | Some("number") => Value::from(0),
+        Some("boolean") => Value::Bool(false),
+        _ => Value::Null,
+    }
+}
+
 /// A deterministic unit vector for a text: the same text always embeds the same way.
 fn fake_vector(text: &str, dimensions: usize) -> Vec<f32> {
     let mut state = diagnostics::hash_text(text).chars().fold(0u64, |acc, c| {
@@ -309,6 +355,7 @@ impl Backend for FakeBackend {
                         .replies
                         .get(&request.kind)
                         .cloned()
+                        .or_else(|| request.json_schema.as_ref().map(|s| sample(s).to_string()))
                         .unwrap_or_else(|| DEFAULT_FAKE_REPLY.to_string()),
                 )
             });

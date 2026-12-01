@@ -12,9 +12,10 @@ use world_engine::{
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
     list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact,
     open_world, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
-    resolve_tiers, restore_checkpoint, search_nodes, session_proposals, set_checkpoint_dir,
-    set_edge_containment, set_node_labels, set_node_text, tree_view, unassign_label_from_tier,
-    undo, update_node, world_revision, EngineError, HopLimit, NodeContent, TextField,
+    resolve_tiers, restore_checkpoint, search_nodes, session_ai_request, session_proposals,
+    set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
+    unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
+    NodeContent, TextField,
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
@@ -105,10 +106,43 @@ fn commands() -> Vec<Command> {
     use Kind::*;
     vec![
         Command {
+            name: "accept_node_proposal",
+            kind: Writes,
+            run: |f| {
+                let proposal = world_engine::NodeProposal {
+                    title: "Port Veyl".into(),
+                    label: Some("Harbour".into()),
+                    hook: "A smugglers' harbour.".into(),
+                    traits: vec!["Fog every morning".into()],
+                    links: vec![world_engine::ProposedLink {
+                        predicate: "located in".into(),
+                        target: "Harasia".into(),
+                        containment: true,
+                    }],
+                };
+                world_engine::accept_node_proposal(&f.path, &proposal).unwrap();
+            },
+        },
+        Command {
+            name: "graph_summary",
+            kind: Reads,
+            run: |f| {
+                world_engine::graph_summary(&f.path, None).unwrap();
+                world_engine::graph_summary(&f.path, Some(&[f.a, f.b])).unwrap();
+            },
+        },
+        Command {
             name: "session_proposals",
             kind: Reads,
             run: |f| {
                 session_proposals(&f.path, f.session).unwrap();
+            },
+        },
+        Command {
+            name: "session_ai_request",
+            kind: Reads,
+            run: |f| {
+                session_ai_request(&f.path, f.session).unwrap();
             },
         },
         Command {
@@ -563,7 +597,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 8] = [
+const ENGINE_SOURCES: [&str; 10] = [
     include_str!("../src/checkpoint.rs"),
     include_str!("../src/undo.rs"),
     include_str!("../src/edge_states.rs"),
@@ -572,6 +606,8 @@ const ENGINE_SOURCES: [&str; 8] = [
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
     include_str!("../src/proposals.rs"),
+    include_str!("../src/onboarding.rs"),
+    include_str!("../src/session_ai.rs"),
 ];
 
 /// The names of every `pub fn` in the engine whose parameter list takes a `&Path`.

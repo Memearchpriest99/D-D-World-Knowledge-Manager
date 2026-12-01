@@ -103,6 +103,8 @@ export interface FakeAi {
   loadCrashes?: number;
   /** Loads that report a missing model file before one works. */
   missingLoads?: number;
+  /** Canned replies by request kind, such as "onboarding.turn". */
+  replies?: Record<string, string>;
 }
 
 /** One discrete GPU with room for the largest tier: AI is on and no notice shows. */
