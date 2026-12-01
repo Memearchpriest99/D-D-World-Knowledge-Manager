@@ -10,7 +10,13 @@ import {
   secretsMarking,
   withSecrets,
   withTurn,
+  readSecrets,
+  questionCount,
+  withSaved,
+  withoutSaved,
+  SECRETS_READ_MARK,
   type Answer,
+  type ConversationSummary,
 } from "../../src/assistant.ts";
 
 function answer(partial: Partial<Answer>): Answer {
@@ -95,4 +101,46 @@ test("with AI off the assistant explains why and that questions get keyword matc
     assistantOffNotice("starting", null),
     "AI is starting. Until it is ready, questions show keyword matches in titles and hooks.",
   );
+});
+
+// Saved conversations (ticket 10, ADR 0023).
+
+function summary(id: string, updatedMs: number, partial: Partial<ConversationSummary> = {}): ConversationSummary {
+  return { id, title: id, createdMs: updatedMs, updatedMs, turns: 1, readSecrets: false, ...partial };
+}
+
+test("a conversation has read secrets once any answer did, whatever its toggle says now", () => {
+  const plain = withTurn(newConversation(), { question: "Q", answer: answer({ text: "A" }) });
+  assert.equal(readSecrets(plain), false);
+  assert.equal(readSecrets(withSecrets(plain, true)), false, "the toggle alone reads nothing");
+  const read = withTurn(withSecrets(plain, true), { question: "Q2", answer: answer({ includeSecrets: true }) });
+  assert.equal(readSecrets(withSecrets(read, false)), true);
+});
+
+test("the saved list shows a just-saved conversation first, replacing its older entry", () => {
+  const list = [summary("a", 3), summary("b", 2)];
+  assert.deepEqual(
+    withSaved(list, summary("b", 4, { turns: 2 })).map((s) => [s.id, s.turns]),
+    [
+      ["b", 2],
+      ["a", 1],
+    ],
+  );
+  assert.deepEqual(
+    withSaved(list, summary("c", 5)).map((s) => s.id),
+    ["c", "a", "b"],
+  );
+});
+
+test("a deleted conversation leaves the saved list", () => {
+  assert.deepEqual(
+    withoutSaved([summary("a", 3), summary("b", 2)], "a").map((s) => s.id),
+    ["b"],
+  );
+});
+
+test("the saved list counts questions and names the secrets mark", () => {
+  assert.equal(questionCount(1), "1 question");
+  assert.equal(questionCount(3), "3 questions");
+  assert.equal(SECRETS_READ_MARK, "Read DM Secrets");
 });

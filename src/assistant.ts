@@ -1,6 +1,7 @@
 // Words and values for the lore assistant (ticket 05). The shell answers (crates/embeddings assistant.rs);
 // this file holds the conversation value the panel keeps, splits an answer into text and citation chips, and
-// says what the DM reads about secrets and AI being off.
+// says what the DM reads about secrets and AI being off. Saved conversations (ticket 10, ADR 0023) are listed
+// by their summaries.
 import type { AiState } from "./ai";
 import type { FallbackReason, LoreHit } from "./loreIndex";
 
@@ -33,7 +34,7 @@ export interface ChatTurn {
   answer: Answer;
 }
 
-/** One conversation: a small serialisable value, sent with every question. */
+/** One conversation: a small serialisable value, sent with every question and saved after every answer. */
 export interface Conversation {
   includeSecrets: boolean;
   turns: ChatTurn[];
@@ -105,4 +106,44 @@ export function assistantOffNotice(state: AiState, reason: string | null): strin
       return `The assistant needs AI, which is off.${why} Questions show keyword matches in titles and hooks instead of an answer.`;
     }
   }
+}
+
+/** A saved conversation as the list shows it (save_conversation and list_conversations return these). */
+export interface ConversationSummary {
+  id: string;
+  /** The first question, cut short. */
+  title: string;
+  createdMs: number;
+  updatedMs: number;
+  turns: number;
+  /** True once any answer in it read DM Secrets; it stays true. */
+  readSecrets: boolean;
+}
+
+/** A saved conversation, reopened (load_conversation). */
+export interface SavedConversation {
+  summary: ConversationSummary;
+  conversation: Conversation;
+}
+
+/** The mark on a saved conversation in which any answer read DM Secrets. */
+export const SECRETS_READ_MARK = "Read DM Secrets";
+
+/** True once any answer in the conversation read DM Secrets, whatever its toggle says now. */
+export function readSecrets(conversation: Conversation): boolean {
+  return conversation.turns.some((t) => t.answer.includeSecrets);
+}
+
+/** The saved list with a just-saved conversation first, in place of its older entry. */
+export function withSaved(list: ConversationSummary[], saved: ConversationSummary): ConversationSummary[] {
+  return [saved, ...list.filter((s) => s.id !== saved.id)];
+}
+
+/** The saved list without a deleted conversation. */
+export function withoutSaved(list: ConversationSummary[], id: string): ConversationSummary[] {
+  return list.filter((s) => s.id !== id);
+}
+
+export function questionCount(turns: number): string {
+  return turns === 1 ? "1 question" : `${turns} questions`;
 }

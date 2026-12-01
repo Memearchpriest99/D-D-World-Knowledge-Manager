@@ -2,7 +2,7 @@
 //! the top retrieved Nodes and each one's 1-hop Edges, cites the Nodes it used, and says "I don't have that
 //! in your world" when retrieval is weak instead of guessing. Without AI it gives keyword results.
 //!
-//! A conversation is a small serialisable value the caller keeps (the UI for now; ticket 10 persists it). Its
+//! A conversation is a small serialisable value the caller keeps and saves after each answer (history.rs). Its
 //! include-secrets toggle is off by default and selects the full index for retrieval (DM Secrets in the
 //! context) for the questions asked while it is on. Nothing here writes the World.
 

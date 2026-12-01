@@ -1,12 +1,16 @@
 //! The shell's side of embeddings (ticket 04, ADR 0012): one background refresher for the open World, its
-//! progress for the UI, lore search, and the lore assistant (ticket 05). The rules live in the `embeddings` crate; the engine stores and
+//! progress for the UI, lore search, the lore assistant (ticket 05) and its saved conversations (ticket 10). The rules live in the `embeddings` crate; the engine stores and
 //! searches the vectors and the inference supervisor makes them.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use embeddings::{Answer, Conversation, LoreSearch, Progress, Refresher, MIN_SCORE, REFRESH_DELAY};
+use embeddings::{
+    Answer, Conversation, LoreSearch, Progress, Refresher, SavedConversation, MIN_SCORE,
+    REFRESH_DELAY,
+};
+use world_engine::{ConversationSummary, EngineError};
 use inference::{Ai, Cancel};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -159,4 +163,43 @@ pub fn cancel_lore_answer(state: State<LoreShell>, request_id: u32) {
     {
         cancel.cancel();
     }
+}
+
+/// Runs a conversation-history call off the main thread (a delete also cleans every Checkpoint).
+async fn history<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, EngineError> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(crate::to_message)
+}
+
+/// Saves the conversation after an answer (ADR 0023): a new one when `id` is None. Not undoable and does not
+/// move the World revision.
+#[tauri::command]
+pub async fn save_conversation(
+    world_path: String,
+    id: Option<String>,
+    conversation: Conversation,
+) -> Result<ConversationSummary, String> {
+    history(move || embeddings::save_chat(Path::new(&world_path), id.as_deref(), &conversation)).await
+}
+
+/// The World's saved conversations, most recently updated first.
+#[tauri::command]
+pub async fn list_conversations(world_path: String) -> Result<Vec<ConversationSummary>, String> {
+    history(move || embeddings::list_saved_conversations(Path::new(&world_path))).await
+}
+
+/// Reopens a saved conversation.
+#[tauri::command]
+pub async fn load_conversation(world_path: String, id: String) -> Result<SavedConversation, String> {
+    history(move || embeddings::open_saved_conversation(Path::new(&world_path), &id)).await
+}
+
+/// Deletes a saved conversation from the World file and every Checkpoint of it.
+#[tauri::command]
+pub async fn delete_conversation(world_path: String, id: String) -> Result<(), String> {
+    history(move || embeddings::delete_saved_conversation(Path::new(&world_path), &id)).await
 }
