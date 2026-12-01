@@ -20,7 +20,12 @@ const WRITE_KEYWORDS: [&str; 11] = [
 ];
 
 /// Writes allowed outside the shared write path and the migrations: (file, enclosing function, reason).
-const ALLOWED_WRITES: [(&str, &str, &str); 4] = [
+const ALLOWED_WRITES: [(&str, &str, &str); 5] = [
+    (
+        "embeddings.rs",
+        "store_embedding",
+        "embedding vectors are derived data, rebuilt from the Nodes, so they are not undone (ticket 04, ADR 0012)",
+    ),
     (
         "checkpoint.rs",
         "ensure_world_id",
@@ -58,7 +63,15 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 21] = [
+const TAURI_ONLY: [(&str, &str); 23] = [
+    (
+        "embedding_status",
+        "reports the open World's search index counts (lore.rs); reads no World data itself",
+    ),
+    (
+        "search_lore",
+        "searches through embeddings::search, which calls semantic_search or keyword_search (both Reads)",
+    ),
     (
         "log_ui",
         "writes a front-end line to the diagnostic log (diag.rs); touches no World data",

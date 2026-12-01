@@ -1175,6 +1175,26 @@ dialog.restore-dialog::backdrop {
   margin-right: var(--space-2);
 }
 
+/* Search by meaning (ticket 04) */
+.lore-search form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.lore-search progress {
+  width: 100%;
+}
+
+.lore-fallback {
+  color: var(--accent-ink);
+}
+
+.lore-search .secrets-on {
+  color: var(--danger);
+}
+
 /* Onboarding at World creation (ticket P3-06). */
 .onboarding {
   margin: var(--space-2) 0;

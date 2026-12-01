@@ -1,8 +1,6 @@
 //! Schema version 8 (ticket 26): the dismissed-proposal table, the upgrades into version 8, and a frozen fixture matching a new World.
 mod support;
 
-use std::path::Path;
-
 use support::{add_node, frozen_world, has_table, meta, use_temp_checkpoints};
 use tempfile::tempdir;
 use world_engine::{create_world, list_checkpoints, open_world, CURRENT_SCHEMA_VERSION};
@@ -78,46 +76,17 @@ fn a_version_eight_world_opens_at_the_current_schema_with_its_nodes_intact() {
 }
 
 #[test]
-fn a_frozen_version_eight_world_has_the_same_tables_and_columns_as_a_new_world() {
+fn a_frozen_version_eight_world_upgrades_to_the_same_tables_and_columns_as_a_new_world() {
+    use_temp_checkpoints();
     let dir = tempdir().unwrap();
     let new_path = dir.path().join("new.world");
     create_world(&new_path, "Eldermarch").unwrap();
     let frozen = frozen_world(dir.path(), "frozen", 8);
+    open_world(&frozen).unwrap();
 
     assert_eq!(
-        columns(&frozen),
-        columns(&new_path),
-        "the frozen fixture drifted from what the engine creates"
+        support::columns(&frozen),
+        support::columns(&new_path),
+        "the upgraded fixture differs from what the engine creates"
     );
-}
-
-/// Every table and its columns, in name order, read from the file's own schema.
-fn columns(path: &Path) -> Vec<String> {
-    let conn = support::open(path);
-    let mut stmt = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-        .unwrap();
-    let tables: Vec<String> = stmt
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(|r| r.unwrap())
-        .collect();
-    let mut out = Vec::new();
-    for table in tables {
-        let mut info = conn
-            .prepare(&format!("PRAGMA table_info({table})"))
-            .unwrap();
-        let rows = info
-            .query_map([], |r| {
-                let column: String = r.get(1)?;
-                let kind: String = r.get(2)?;
-                let not_null: i64 = r.get(3)?;
-                Ok(format!("{table}.{column} {kind} not_null={not_null}"))
-            })
-            .unwrap();
-        for row in rows {
-            out.push(row.unwrap());
-        }
-    }
-    out
 }

@@ -63,8 +63,8 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
 }
 
 impl AiShell {
-    /// The supervisor, for features that build their own prompts on it (onboarding.rs) and for model
-    /// delivery, which asks it which tier to fetch (delivery.rs).
+    /// The supervisor, for features that run models on it (embedding refresh in lore.rs, onboarding.rs) and
+    /// for model delivery, which asks it which tier to fetch (delivery.rs).
     pub fn ai(&self) -> Arc<Ai> {
         self.ai.clone()
     }

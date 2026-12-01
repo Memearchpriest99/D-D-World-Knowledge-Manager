@@ -34,6 +34,12 @@ pub use checkpoint::{
     set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointOutcome,
     CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
 };
+mod embeddings;
+pub use embeddings::{
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
+    EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex, EMBEDDING_DIMENSIONS,
+    EMBED_TEXT_LIMIT,
+};
 mod model_tiers;
 pub use model_tiers::{
     parse_model_tiers, Measured, Model, ModelTier, ModelTiers, TierFileError, ALLOWED_LICENCES,
@@ -60,7 +66,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 8;
+pub const CURRENT_SCHEMA_VERSION: u32 = 9;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -185,6 +191,11 @@ pub enum EngineError {
         path: PathBuf,
         reason: String,
     },
+    /// An embedding vector is not EMBEDDING_DIMENSIONS finite numbers.
+    InvalidVector {
+        length: usize,
+        expected: usize,
+    },
 }
 
 impl EngineError {
@@ -225,6 +236,7 @@ impl EngineError {
             EngineError::CheckpointDamaged { .. } => "CheckpointDamaged",
             EngineError::UpgradeRefused { .. } => "UpgradeRefused",
             EngineError::RestoreRefused { .. } => "RestoreRefused",
+            EngineError::InvalidVector { .. } => "InvalidVector",
         }
     }
 
@@ -317,6 +329,10 @@ impl fmt::Display for EngineError {
                 f,
                 "Could not checkpoint the current {} before restoring, so nothing was restored. ({reason})",
                 path.display()
+            ),
+            EngineError::InvalidVector { length, expected } => write!(
+                f,
+                "An embedding vector must be {expected} finite numbers, not {length}. Nothing was stored."
             ),
             EngineError::ContainmentLoop { child, container } => write!(
                 f,
@@ -539,6 +555,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             5 => upgrade_5_to_6(&tx, path)?,
             6 => notes.extend(upgrade_6_to_7(&tx, path)?),
             7 => upgrade_7_to_8(&tx, path)?,
+            8 => upgrade_8_to_9(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -777,6 +794,23 @@ fn upgrade_7_to_8(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
              session_node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
              fingerprint TEXT NOT NULL,
              PRIMARY KEY (session_node_id, fingerprint)
+         );",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Adds the derived vector table (Phase 3 ticket 04, ADR 0012): each Node's public and full embedding,
+/// tagged with the model that made it and the hash of the text it was made from. Not journaled for undo;
+/// a Node delete removes its vectors.
+fn upgrade_8_to_9(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE node_vectors (
+             node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             kind TEXT NOT NULL CHECK (kind IN ('public', 'full')),
+             model TEXT NOT NULL,
+             content_hash TEXT NOT NULL,
+             vector BLOB NOT NULL,
+             PRIMARY KEY (node_id, kind)
          );",
     )
     .map_err(|e| classify(path, e))

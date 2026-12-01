@@ -13,6 +13,7 @@ import { restoredNotice } from "./checkpointLabel";
 import { CrashPrompt, Diagnostics } from "./DiagnosticsPanel";
 import { logUi } from "./diagnostics";
 import { AiBanner, AiSettings } from "./AiPanel";
+import { LoreSearch } from "./LoreSearch";
 import { Onboarding } from "./OnboardingPanel";
 
 interface WorldInfo {
@@ -137,6 +138,7 @@ export function App() {
         {onboarding && <Onboarding worldPath={world.path} onDone={() => setOnboarding(false)} />}
         <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
+        <LoreSearch worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <TierSettings worldPath={world.path} />
         <AiSettings />
         <Diagnostics />
