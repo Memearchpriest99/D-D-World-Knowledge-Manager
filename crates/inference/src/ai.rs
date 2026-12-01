@@ -219,6 +219,18 @@ impl Ai {
         self.bring_up()
     }
 
+    /// The GPU AI would use and the largest tier that fits its budget now: what the installer fetches
+    /// (ADR 0011). None when there is no GPU or nothing fits.
+    pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
+        let settings = AiSettings::load(&self.settings_file);
+        let Chosen { gpu, .. } = choose(&self.backend.devices(), &settings, &self.tiers)?;
+        let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+        let tier = tiers_that_fit(&self.tiers, budget)
+            .first()
+            .map(|t| (*t).clone())?;
+        Some((gpu, tier))
+    }
+
     /// Frees the GPU. The app calls it on exit.
     pub fn shutdown(&self) {
         self.backend.unload();
