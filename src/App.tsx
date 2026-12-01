@@ -10,6 +10,8 @@ import { WorldMenu } from "./WorldMenu";
 import type { RestoredWorld } from "./RestoreDialog";
 import { reloadKey } from "./reloadKey";
 import { restoredNotice } from "./checkpointLabel";
+import { CrashPrompt, Diagnostics } from "./DiagnosticsPanel";
+import { logUi } from "./diagnostics";
 
 interface WorldInfo {
   path: string;
@@ -65,11 +67,13 @@ export function App() {
   }
 
   async function createWorld() {
+    logUi("world.create");
     await run(() => invoke<WorldInfo>("create_world", { name: newName }));
     setNewName("");
   }
 
   async function openPath(path: string) {
+    logUi("world.open");
     await run(() => invoke<WorldInfo>("open_world", { path }));
   }
 
@@ -85,6 +89,7 @@ export function App() {
 
   // Closing the World clears its undo history (the rules are session-only), then leaves the World.
   async function closeWorld() {
+    logUi("world.close");
     if (world) await invoke("close_world", { worldPath: world.path }).catch(() => undefined);
     setWorld(null);
     setNotice("");
@@ -121,6 +126,7 @@ export function App() {
         <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <TierSettings worldPath={world.path} />
+        <Diagnostics />
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
       </>
@@ -137,6 +143,7 @@ export function App() {
   return (
     <main className="start">
       <h1>DM World Knowledge Graph</h1>
+      <CrashPrompt />
       <section>
         <h2>New World</h2>
         <input
@@ -165,6 +172,9 @@ export function App() {
             </li>
           ))}
         </ul>
+      </section>
+      <section>
+        <Diagnostics />
       </section>
       {error && <p role="alert">{error}</p>}
     </main>

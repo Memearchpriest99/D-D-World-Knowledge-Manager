@@ -94,7 +94,7 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
-async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
+async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean): Promise<Run> {
   const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
   rmSync(runDir, { recursive: true, force: true });
   const dataDir = path.join(runDir, "data");
@@ -107,6 +107,12 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
     path.join(dataDir, "recent-worlds.json"),
     JSON.stringify([{ path: worldPath, name: worldName }], null, 2),
   );
+
+  // A run that never ended cleanly leaves this marker in the log folder (crates/diagnostics session.rs).
+  if (previousRunCrashed) {
+    mkdirSync(path.join(dataDir, "logs"), { recursive: true });
+    writeFileSync(path.join(dataDir, "logs", "running.marker"), "pid 1 since an earlier run\n");
+  }
 
   // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
   // program on this port, would answer instead of this run's app.
@@ -223,10 +229,12 @@ async function saveFailureSnapshot(run: Run, testInfo: TestInfo): Promise<void> 
   writeFileSync(path.join(dir, "failure.json"), JSON.stringify(record, null, 2) + "\n");
 }
 
-export const test = base.extend<{ scenario: Scenario; app: AppSession }>({
+export const test = base.extend<{ scenario: Scenario; previousRunCrashed: boolean; app: AppSession }>({
   scenario: ["hierarchy", { option: true }],
-  app: async ({ scenario }, use, testInfo) => {
-    const run = await launch(scenario, testInfo);
+  /** Start the app as if its last run had been killed: the next launch should offer a diagnostic bundle. */
+  previousRunCrashed: [false, { option: true }],
+  app: async ({ scenario, previousRunCrashed }, use, testInfo) => {
+    const run = await launch(scenario, testInfo, previousRunCrashed);
     try {
       await use(run.session);
     } finally {

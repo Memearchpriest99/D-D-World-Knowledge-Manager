@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod diag;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
     Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent,
     NodeEdge, NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TierRef,
@@ -370,7 +372,8 @@ impl From<NodePage> for NodePageDto {
     }
 }
 
-fn to_message<E: std::fmt::Display>(e: E) -> String {
+fn to_message<E: std::fmt::Display + 'static>(e: E) -> String {
+    diag::record_failure(&e);
     e.to_string()
 }
 
@@ -1046,10 +1049,17 @@ fn main() {
             }
         })
         .setup(|app| {
-            world_engine::set_checkpoint_dir(&data_dir(app.handle())?.join("checkpoints"));
+            let data = data_dir(app.handle())?;
+            diag::init(app.handle(), &data)?;
+            world_engine::set_checkpoint_dir(&data.join("checkpoints"));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(diag::logged(tauri::generate_handler![
+            diag::log_ui,
+            diag::diagnostic_settings,
+            diag::set_diagnostic_settings,
+            diag::previous_exit,
+            diag::export_diagnostic_bundle,
             create_world,
             open_world,
             world_revision,
@@ -1098,9 +1108,14 @@ fn main() {
             dismiss_proposals,
             create_historical_event,
             close_flush_done
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running DM World Knowledge Graph");
+        ]))
+        .build(tauri::generate_context!())
+        .expect("error while building DM World Knowledge Graph")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                diag::end(app);
+            }
+        });
 }
 
 #[cfg(test)]

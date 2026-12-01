@@ -1071,3 +1071,29 @@ dialog.restore-dialog::backdrop {
   border-radius: 999px;
   font-size: var(--text-xs);
 }
+
+/* Diagnostics: log switches, the bundle export and the offer after a crash (ticket P3-01). */
+.diagnostics {
+  margin: var(--space-2) 0;
+}
+
+.diagnostics summary {
+  cursor: pointer;
+}
+
+.diagnostics label {
+  display: block;
+  margin: var(--space-1) 0;
+}
+
+.crash-prompt {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.crash-prompt button {
+  margin-right: var(--space-2);
+}
