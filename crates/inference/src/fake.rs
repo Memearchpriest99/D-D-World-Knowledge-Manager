@@ -83,6 +83,9 @@ struct FakeConfig {
     load_crashes: u32,
     #[serde(default)]
     embed_delay_ms: u64,
+    /// Canned replies by request kind (for example `onboarding.turn`).
+    #[serde(default)]
+    replies: HashMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -135,6 +138,9 @@ impl FakeBackend {
         let fake = FakeBackend::new(devices);
         if let Some(reply) = config.reply {
             fake.set_reply("chat", &reply);
+        }
+        for (kind, reply) in &config.replies {
+            fake.set_reply(kind, reply);
         }
         fake.lock().reply_delay = Duration::from_millis(config.reply_delay_ms);
         fake.set_embed_delay(Duration::from_millis(config.embed_delay_ms));

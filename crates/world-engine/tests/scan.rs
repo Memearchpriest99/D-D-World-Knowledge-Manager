@@ -63,7 +63,7 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 17] = [
+const TAURI_ONLY: [(&str, &str); 20] = [
     (
         "embedding_status",
         "reports the open World's search index counts (lore.rs); reads no World data itself",
@@ -104,6 +104,18 @@ const TAURI_ONLY: [(&str, &str); 17] = [
         "streams a model reply to the UI (ai.rs); the reply is not written anywhere",
     ),
     ("ai_cancel", "cancels a model reply (ai.rs)"),
+    (
+        "onboarding_modes",
+        "lists the onboarding modes from the data file (onboarding.rs)",
+    ),
+    (
+        "onboarding_turn",
+        "reads the World summary and returns the model's proposals; writes nothing (onboarding.rs)",
+    ),
+    (
+        "onboarding_redo",
+        "returns the model's replacement for one proposal; writes nothing (onboarding.rs)",
+    ),
     (
         "ai_session_proposals",
         "asks the model about a Session Log's proposals (ai.rs); reads the World, writes nothing",

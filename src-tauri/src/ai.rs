@@ -63,7 +63,7 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
 }
 
 impl AiShell {
-    /// The supervisor, for other parts of the shell that run models (embedding refresh).
+    /// The supervisor, for features that run models on it (embedding refresh in lore.rs, onboarding.rs).
     pub fn ai(&self) -> Arc<Ai> {
         self.ai.clone()
     }

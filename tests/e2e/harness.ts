@@ -103,6 +103,8 @@ export interface FakeAi {
   loadCrashes?: number;
   /** How long each embedding takes, so a backfill can be watched. */
   embedDelayMs?: number;
+  /** Canned replies by request kind, such as "onboarding.turn". */
+  replies?: Record<string, string>;
 }
 
 /** One discrete GPU with room for the largest tier: AI is on and no notice shows. */

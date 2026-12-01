@@ -3,6 +3,7 @@
 mod ai;
 mod diag;
 mod lore;
+mod onboarding;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -1080,6 +1081,10 @@ fn main() {
             ai::ai_cancel,
             lore::embedding_status,
             lore::search_lore,
+            onboarding::onboarding_modes,
+            onboarding::onboarding_turn,
+            onboarding::onboarding_redo,
+            onboarding::accept_node_proposal,
             ai::ai_session_proposals,
             create_world,
             open_world,

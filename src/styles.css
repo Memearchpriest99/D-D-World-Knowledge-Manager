@@ -1190,3 +1190,76 @@ dialog.restore-dialog::backdrop {
 .lore-search .secrets-on {
   color: var(--danger);
 }
+
+/* Onboarding at World creation (ticket P3-06). */
+.onboarding {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.onboarding h2 {
+  margin: 0 0 var(--space-1);
+}
+
+.onboarding-modes,
+.onboarding-proposals,
+.onboarding-chat {
+  margin: var(--space-2) 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.onboarding-chat li {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
+}
+
+.onboarding-user {
+  text-align: right;
+}
+
+.onboarding-proposal {
+  margin: var(--space-2) 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}
+
+.onboarding-proposal.accepted {
+  opacity: 0.7;
+}
+
+.onboarding-proposal label,
+.onboarding-checklist label {
+  display: block;
+  margin: var(--space-1) 0;
+}
+
+.onboarding-proposal input,
+.onboarding-proposal textarea,
+.onboarding > textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.onboarding-label {
+  color: var(--accent-ink);
+}
+
+.onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+}
+
+.onboarding-checklist {
+  margin: var(--space-2) 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}

@@ -165,6 +165,32 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "accept_node_proposal",
+            kind: Writes,
+            run: |f| {
+                let proposal = world_engine::NodeProposal {
+                    title: "Port Veyl".into(),
+                    label: Some("Harbour".into()),
+                    hook: "A smugglers' harbour.".into(),
+                    traits: vec!["Fog every morning".into()],
+                    links: vec![world_engine::ProposedLink {
+                        predicate: "located in".into(),
+                        target: "Harasia".into(),
+                        containment: true,
+                    }],
+                };
+                world_engine::accept_node_proposal(&f.path, &proposal).unwrap();
+            },
+        },
+        Command {
+            name: "graph_summary",
+            kind: Reads,
+            run: |f| {
+                world_engine::graph_summary(&f.path, None).unwrap();
+                world_engine::graph_summary(&f.path, Some(&[f.a, f.b])).unwrap();
+            },
+        },
+        Command {
             name: "session_proposals",
             kind: Reads,
             run: |f| {
@@ -630,7 +656,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 10] = [
+const ENGINE_SOURCES: [&str; 11] = [
     include_str!("../src/embeddings.rs"),
     include_str!("../src/checkpoint.rs"),
     include_str!("../src/undo.rs"),
@@ -640,6 +666,7 @@ const ENGINE_SOURCES: [&str; 10] = [
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
     include_str!("../src/proposals.rs"),
+    include_str!("../src/onboarding.rs"),
     include_str!("../src/session_ai.rs"),
 ];
 

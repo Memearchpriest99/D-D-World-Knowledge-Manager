@@ -12,6 +12,7 @@ mod backend;
 mod budget;
 mod fake;
 mod models;
+mod onboarding;
 mod scheduler;
 mod session;
 mod settings;
@@ -26,6 +27,10 @@ pub use backend::{
 pub use budget::{budget_bytes, tiers_that_fit};
 pub use fake::{FakeBackend, FakeLoad, Scripted, DEFAULT_FAKE_PROPOSAL_TEXT, DEFAULT_FAKE_REPLY};
 pub use models::{file_sha256, ModelFolder, MODEL_FOLDER_ENV};
+pub use onboarding::{
+    parse_onboarding, Onboarding, OnboardingError, OnboardingMode, OnboardingStage, Redo, Turn,
+    TurnReply,
+};
 pub use scheduler::Priority;
 pub use session::{suggest_session_proposals, SessionSuggestError, SESSION_PROPOSAL_KIND};
 pub use sidecar::{embedding_args, generation_args, gpu_from_device, SidecarBackend};
