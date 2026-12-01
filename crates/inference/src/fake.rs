@@ -281,8 +281,39 @@ fn sample(schema: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// A deterministic unit vector for a text: the same text always embeds the same way.
+/// A deterministic stand-in for an embedding: the sum of one pseudo-random unit vector per word, made unit
+/// length. Texts that share words are close and texts that share none are nearly orthogonal, so retrieval
+/// ranking and weak retrieval can be tested without a model. The instruction before `Query:` (the query
+/// format Qwen3-Embedding expects) is not content, so it is left out. A text with no words gets a vector
+/// of its own.
 fn fake_vector(text: &str, dimensions: usize) -> Vec<f32> {
+    let content = text.rsplit_once("Query:").map_or(text, |(_, query)| query);
+    let words: Vec<String> = content
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return seeded_unit_vector(text, dimensions);
+    }
+    let mut sum = vec![0.0f32; dimensions];
+    for word in &words {
+        for (total, x) in sum.iter_mut().zip(seeded_unit_vector(word, dimensions)) {
+            *total += x;
+        }
+    }
+    let norm = sum
+        .iter()
+        .map(|x| x * x)
+        .sum::<f32>()
+        .sqrt()
+        .max(f32::EPSILON);
+    sum.iter_mut().for_each(|x| *x /= norm);
+    sum
+}
+
+/// A pseudo-random unit vector seeded by the text: the same text always gives the same vector.
+fn seeded_unit_vector(text: &str, dimensions: usize) -> Vec<f32> {
     let mut state = diagnostics::hash_text(text).chars().fold(0u64, |acc, c| {
         acc.wrapping_mul(16)
             .wrapping_add(c.to_digit(16).unwrap_or(0) as u64)
