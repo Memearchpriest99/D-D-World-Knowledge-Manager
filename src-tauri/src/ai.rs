@@ -19,14 +19,21 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// Debug builds only: a JSON file describing the fake backend (the e2e harness writes it).
 const FAKE_AI_ENV: &str = "DM_WORLD_FAKE_AI";
 /// Emitted with the new AiStatus whenever it changes outside a command (the start-up load).
-const STATUS_EVENT: &str = "ai-status";
+pub(crate) const STATUS_EVENT: &str = "ai-status";
 /// The tier data file, validated by the engine (ADR 0010); a test in world-engine checks it parses.
-const TIER_FILE: &str = include_str!("../../data/ai/model-tiers.json");
+pub(crate) const TIER_FILE: &str = include_str!("../../data/ai/model-tiers.json");
 
 pub struct AiShell {
     ai: Arc<Ai>,
     /// Running generations by the UI's request id, so Cancel can reach them.
     cancels: Mutex<HashMap<u32, Cancel>>,
+}
+
+impl AiShell {
+    /// The supervisor, for other parts of the shell (model delivery asks it which tier to fetch).
+    pub fn ai(&self) -> Arc<Ai> {
+        self.ai.clone()
+    }
 }
 
 fn fake_backend() -> Option<FakeBackend> {

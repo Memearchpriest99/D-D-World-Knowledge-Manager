@@ -5,12 +5,14 @@ import {
   bannerText,
   deviceLabel,
   deviceNotes,
+  needsDownload,
   noticeText,
   statusLine,
   type AiStatus,
   type PickerDevice,
 } from "./ai";
 import { logUi } from "./diagnostics";
+import { ModelDownload } from "./ModelDownload";
 
 interface AiContextValue {
   status: AiStatus | null;
@@ -63,6 +65,18 @@ export function AiBanner() {
   return (
     <aside className="ai-banner" role="alert" aria-label="AI unavailable">
       <p>{text}</p>
+      {status && needsDownload(status) && (
+        <button
+          type="button"
+          onClick={() => {
+            logUi("ai.banner-open-download");
+            setPickerOpen(true);
+            document.getElementById("ai-settings")?.scrollIntoView({ block: "nearest" });
+          }}
+        >
+          Download model
+        </button>
+      )}
       <button
         type="button"
         onClick={() => {
@@ -181,6 +195,7 @@ export function AiSettings() {
           {noticeText(notice)}
         </p>
       ))}
+      <ModelDownload status={status} onStatus={setStatus} />
       <fieldset className="ai-picker" disabled={busy}>
         <legend>GPU for AI</legend>
         {devices.length === 0 && <p className="muted">No GPUs found.</p>}

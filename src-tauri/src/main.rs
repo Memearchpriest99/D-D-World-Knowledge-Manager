@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod delivery;
 mod diag;
 
 use std::ffi::OsString;
@@ -1053,6 +1054,7 @@ fn main() {
             let data = data_dir(app.handle())?;
             diag::init(app.handle(), &data)?;
             ai::init(app.handle(), &data)?;
+            delivery::init(app.handle(), &data);
             world_engine::set_checkpoint_dir(&data.join("checkpoints"));
             Ok(())
         })
@@ -1068,6 +1070,9 @@ fn main() {
             ai::recheck_ai,
             ai::ai_generate,
             ai::ai_cancel,
+            delivery::model_download_plan,
+            delivery::download_models,
+            delivery::cancel_model_download,
             create_world,
             open_world,
             world_revision,

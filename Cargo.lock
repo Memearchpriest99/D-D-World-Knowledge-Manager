@@ -711,6 +711,7 @@ version = "0.1.0"
 dependencies = [
  "diagnostics",
  "inference",
+ "model-delivery",
  "serde",
  "serde_json",
  "tauri",

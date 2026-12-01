@@ -1138,6 +1138,10 @@ dialog.restore-dialog::backdrop {
   white-space: pre-wrap;
 }
 
+.ai-download progress {
+  width: 100%;
+}
+
 .crash-prompt {
   margin-bottom: var(--space-4);
   padding: var(--space-4);
