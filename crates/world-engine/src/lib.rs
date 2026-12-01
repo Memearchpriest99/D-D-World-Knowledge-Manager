@@ -45,6 +45,11 @@ pub use proposals::{
     BulletProposals, ConvertProposal, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
     SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
+mod onboarding;
+pub use onboarding::{
+    accept_node_proposal, graph_summary, AcceptedProposal, GraphSummary, NodeProposal,
+    ProposedLink, SummaryEdge, SummaryNode, SUMMARY_NODE_LIMIT,
+};
 use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
