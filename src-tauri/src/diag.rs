@@ -60,7 +60,7 @@ fn is_logging_command(name: &str) -> bool {
 
 /// The async commands. The handler only starts them, so `logged` would see each end at once and well;
 /// instead each logs its own line through `tracked`. A test checks this list against the sources.
-const ASYNC_COMMANDS: [&str; 15] = [
+const ASYNC_COMMANDS: [&str; 20] = [
     "gpu_picker",
     "choose_gpu",
     "recheck_ai",
@@ -76,6 +76,11 @@ const ASYNC_COMMANDS: [&str; 15] = [
     "delete_conversation",
     "onboarding_turn",
     "onboarding_redo",
+    "onboarding_summary",
+    "save_onboarding_summary",
+    "list_onboarding_summaries",
+    "load_onboarding_summary",
+    "delete_onboarding_summary",
 ];
 
 /// Runs an async command's body and logs its line when it ends: name, the whole duration across every
