@@ -29,13 +29,6 @@ pub struct AiShell {
     cancels: Mutex<HashMap<u32, Cancel>>,
 }
 
-impl AiShell {
-    /// The supervisor, for other parts of the shell (model delivery asks it which tier to fetch).
-    pub fn ai(&self) -> Arc<Ai> {
-        self.ai.clone()
-    }
-}
-
 fn fake_backend() -> Option<FakeBackend> {
     if !cfg!(debug_assertions) {
         return None;
@@ -70,7 +63,8 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
 }
 
 impl AiShell {
-    /// The supervisor, for features that build their own prompts on it (onboarding.rs).
+    /// The supervisor, for features that build their own prompts on it (onboarding.rs) and for model
+    /// delivery, which asks it which tier to fetch (delivery.rs).
     pub fn ai(&self) -> Arc<Ai> {
         self.ai.clone()
     }
