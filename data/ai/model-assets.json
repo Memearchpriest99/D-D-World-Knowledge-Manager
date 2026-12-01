@@ -1,8 +1,21 @@
 {
   "schemaVersion": 1,
   "note": "Pinned release assets for model delivery (ADR 0011), built by scripts/model-release/pack.mjs. Each part is a release asset named as listed; its URL is baseUrl/name unless the part has its own url. Validated against data/ai/model-tiers.json by crates/model-delivery.",
-  "baseUrl": "",
+  "baseUrl": "https://github.com/Memearchpriest99/D-D-World-Knowledge-Manager/releases/download/models-v1",
   "files": [
+    {
+      "path": "bin/LICENSE",
+      "sizeBytes": 1078,
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "LICENSE",
+          "sizeBytes": 1078,
+          "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+        }
+      ]
+    },
     {
       "path": "bin/LICENSE-LLVM-OpenMP",
       "sizeBytes": 19741,
