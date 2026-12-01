@@ -5,7 +5,10 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::fmt::Display;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Instant;
 
 use diagnostics::{
@@ -55,13 +58,82 @@ fn is_logging_command(name: &str) -> bool {
     ) || name.starts_with("plugin:")
 }
 
+/// The async commands. The handler only starts them, so `logged` would see each end at once and well;
+/// instead each logs its own line through `tracked`. A test checks this list against the sources.
+const ASYNC_COMMANDS: [&str; 15] = [
+    "gpu_picker",
+    "choose_gpu",
+    "recheck_ai",
+    "ai_generate",
+    "ai_session_proposals",
+    "model_download_plan",
+    "download_models",
+    "search_lore",
+    "ask_lore",
+    "save_conversation",
+    "list_conversations",
+    "load_conversation",
+    "delete_conversation",
+    "onboarding_turn",
+    "onboarding_redo",
+];
+
+/// Runs an async command's body and logs its line when it ends: name, the whole duration across every
+/// await, and the outcome. A failure's kind comes from `record_failure` when the error went through it,
+/// else it is "Other". Never logs the error text.
+pub async fn tracked<T, E>(
+    name: &'static str,
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    tracked_into(diagnostics::global(), name, work).await
+}
+
+async fn tracked_into<T, E>(
+    logger: Option<Logger>,
+    name: &str,
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let start = Instant::now();
+    let (result, recorded) = CaptureFailure {
+        work: Box::pin(work),
+    }
+    .await;
+    let failure = result.as_ref().err().map(|_| {
+        recorded.unwrap_or_else(|| CommandFailure {
+            kind: "Other".to_string(),
+            detail: None,
+        })
+    });
+    if let Some(logger) = logger {
+        log_command(&logger, name, start.elapsed(), failure.as_ref());
+    }
+    result
+}
+
+/// Polls a command's future and keeps the failure `record_failure` noted during the poll that finished it.
+/// Each poll starts clean, so a failure noted by another task on the same thread never leaks in.
+struct CaptureFailure<F> {
+    work: Pin<Box<F>>,
+}
+
+impl<F: Future> Future for CaptureFailure<F> {
+    type Output = (F::Output, Option<CommandFailure>);
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        FAILURE.with(|f| f.borrow_mut().take());
+        let polled = self.work.as_mut().poll(cx);
+        let recorded = FAILURE.with(|f| f.borrow_mut().take());
+        polled.map(|output| (output, recorded))
+    }
+}
+
 /// Wraps the command handler so each engine command leaves a line: name, duration, outcome.
 pub fn logged<R: Runtime>(
     handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
         let name = invoke.message.command().to_string();
-        if is_logging_command(&name) {
+        if is_logging_command(&name) || ASYNC_COMMANDS.contains(&name.as_str()) {
             return handler(invoke);
         }
         FAILURE.with(|f| f.borrow_mut().take());
@@ -211,4 +283,138 @@ pub fn export_diagnostic_bundle(state: State<DiagState>) -> Result<String, Strin
         json!({ "file": bundle_file_name(now_ms()) }),
     );
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `#[tauri::command] pub async fn` in the shell's sources, by name, with its file's text.
+    fn async_commands() -> Vec<(String, String)> {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&src).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let mut after_attribute = false;
+            for line in text.lines().map(str::trim) {
+                if line == "#[tauri::command]" {
+                    after_attribute = true;
+                    continue;
+                }
+                if after_attribute {
+                    if let Some(rest) = line.strip_prefix("pub async fn ") {
+                        let name: String = rest
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        found.push((name, text.clone()));
+                    }
+                }
+                after_attribute = false;
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn every_async_command_logs_its_own_outcome() {
+        let commands = async_commands();
+        assert!(commands.len() >= 10, "the scan found the async commands");
+        for (name, text) in &commands {
+            assert!(
+                text.contains(&format!("diag::tracked(\"{name}\"")),
+                "{name} is async, so the handler wrapper only sees it start: wrap its body in diag::tracked"
+            );
+        }
+        let mut names: Vec<&str> = commands.iter().map(|(n, _)| n.as_str()).collect();
+        let mut listed = ASYNC_COMMANDS.to_vec();
+        names.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(
+            names, listed,
+            "ASYNC_COMMANDS lists exactly the async commands"
+        );
+    }
+
+    fn lines(dir: &Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(diagnostics::current_log_path(dir))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn slow() -> impl Future<Output = ()> {
+        async {
+            tauri::async_runtime::spawn_blocking(|| {
+                std::thread::sleep(std::time::Duration::from_millis(60))
+            })
+            .await
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn an_async_command_logs_its_real_duration_and_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let logger = Logger::open(LogConfig::new(dir.path())).unwrap();
+        let result: Result<(), String> =
+            tauri::async_runtime::block_on(tracked_into(Some(logger), "ask_lore", async {
+                slow().await;
+                let missing = dir.path().join("missing.world");
+                world_engine::world_revision(&missing).map_err(crate::to_message)?;
+                Ok(())
+            }));
+        assert!(result.is_err());
+
+        let line = lines(dir.path()).pop().unwrap();
+        assert_eq!(line["command"], "ask_lore");
+        assert_eq!(line["ok"], false);
+        assert!(line["ms"].as_f64().unwrap() >= 50.0, "{line}");
+        assert_ne!(
+            line["error_kind"], "Other",
+            "the engine error's kind: {line}"
+        );
+        assert!(
+            !line.to_string().contains("missing.world"),
+            "no error text: {line}"
+        );
+    }
+
+    #[test]
+    fn an_async_command_that_fails_without_an_engine_error_is_other_and_success_is_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let logger = Logger::open(LogConfig::new(dir.path())).unwrap();
+        let failed: Result<(), String> = tauri::async_runtime::block_on(tracked_into(
+            Some(logger.clone()),
+            "ai_generate",
+            async {
+                slow().await;
+                Err("The model said no about Harasia".to_string())
+            },
+        ));
+        assert!(failed.is_err());
+        let ok: Result<u32, String> =
+            tauri::async_runtime::block_on(tracked_into(Some(logger), "search_lore", async {
+                slow().await;
+                Ok(7)
+            }));
+        assert_eq!(ok, Ok(7));
+
+        let all = lines(dir.path());
+        let [failed, ok] = &all[all.len() - 2..] else {
+            panic!("two lines: {all:?}")
+        };
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["error_kind"], "Other");
+        assert!(!failed.to_string().contains("Harasia"));
+        assert_eq!(ok["command"], "search_lore");
+        assert_eq!(ok["ok"], true);
+        assert!(ok["ms"].as_f64().unwrap() >= 50.0, "{ok}");
+    }
 }

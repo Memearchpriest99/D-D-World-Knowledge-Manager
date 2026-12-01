@@ -62,29 +62,32 @@ pub async fn onboarding_turn(
     history: Vec<MessageDto>,
     text: String,
 ) -> Result<TurnReply, String> {
-    let ai = state.ai();
-    tauri::async_runtime::spawn_blocking(move || {
-        let data = onboarding()?;
-        let (summary, known_titles, labels) = world_context(&world_path)?;
-        let turn = Turn {
-            mode,
-            stage,
-            summary,
-            known_titles,
-            labels,
-            history: history
-                .into_iter()
-                .map(|m| Message {
-                    role: m.role,
-                    content: m.content,
-                })
-                .collect(),
-            text,
-        };
-        data.turn(&ai, &turn).map_err(|e| e.to_string())
+    crate::diag::tracked("onboarding_turn", async move {
+        let ai = state.ai();
+        tauri::async_runtime::spawn_blocking(move || {
+            let data = onboarding()?;
+            let (summary, known_titles, labels) = world_context(&world_path)?;
+            let turn = Turn {
+                mode,
+                stage,
+                summary,
+                known_titles,
+                labels,
+                history: history
+                    .into_iter()
+                    .map(|m| Message {
+                        role: m.role,
+                        content: m.content,
+                    })
+                    .collect(),
+                text,
+            };
+            data.turn(&ai, &turn).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// Sends one proposal back with the DM's note; the model's replacement. Writes nothing.
@@ -97,23 +100,26 @@ pub async fn onboarding_redo(
     proposal: NodeProposal,
     note: String,
 ) -> Result<NodeProposal, String> {
-    let ai = state.ai();
-    tauri::async_runtime::spawn_blocking(move || {
-        let data = onboarding()?;
-        let (summary, known_titles, labels) = world_context(&world_path)?;
-        let redo = Redo {
-            mode,
-            stage,
-            summary,
-            known_titles,
-            labels,
-            proposal,
-            note,
-        };
-        data.redo(&ai, &redo).map_err(|e| e.to_string())
+    crate::diag::tracked("onboarding_redo", async move {
+        let ai = state.ai();
+        tauri::async_runtime::spawn_blocking(move || {
+            let data = onboarding()?;
+            let (summary, known_titles, labels) = world_context(&world_path)?;
+            let redo = Redo {
+                mode,
+                stage,
+                summary,
+                known_titles,
+                labels,
+                proposal,
+                note,
+            };
+            data.redo(&ai, &redo).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 /// Accepts a proposal (as the DM may have edited it): the engine's undoable write.

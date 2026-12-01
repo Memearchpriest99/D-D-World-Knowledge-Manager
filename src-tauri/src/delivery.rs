@@ -101,13 +101,16 @@ async fn blocking<T: Send + 'static>(
 /// The download the AI panel offers, or null when the tier is installed.
 #[tauri::command]
 pub async fn model_download_plan(app: AppHandle) -> Result<Option<DownloadOffer>, String> {
-    blocking(move || {
-        let shell = app.state::<DeliveryShell>();
-        let ai = app.state::<AiShell>().ai();
-        shell.plan(&ai).map(|plan| DownloadOffer {
-            configured: shell.configured(&plan),
-            plan,
+    crate::diag::tracked("model_download_plan", async move {
+        blocking(move || {
+            let shell = app.state::<DeliveryShell>();
+            let ai = app.state::<AiShell>().ai();
+            shell.plan(&ai).map(|plan| DownloadOffer {
+                configured: shell.configured(&plan),
+                plan,
+            })
         })
+        .await
     })
     .await
 }
@@ -119,34 +122,37 @@ pub async fn download_models(
     app: AppHandle,
     on_progress: Channel<Progress>,
 ) -> Result<AiStatus, String> {
-    let cancel = {
-        let shell = app.state::<DeliveryShell>();
-        let mut running = shell.running.lock().unwrap_or_else(|e| e.into_inner());
-        if running.is_some() {
-            return Err("A download is already running.".into());
-        }
-        let cancel = Cancel::new();
-        *running = Some(cancel.clone());
-        cancel
-    };
-    let worker = app.clone();
-    let result = blocking(move || {
-        // reqwest's blocking client must not run on an async runtime thread, so it gets its own thread.
-        std::thread::spawn(move || fetch(&worker, &on_progress, &cancel))
-            .join()
-            .unwrap_or_else(|_| Err("The download stopped unexpectedly.".into()))
+    crate::diag::tracked("download_models", async move {
+        let cancel = {
+            let shell = app.state::<DeliveryShell>();
+            let mut running = shell.running.lock().unwrap_or_else(|e| e.into_inner());
+            if running.is_some() {
+                return Err("A download is already running.".into());
+            }
+            let cancel = Cancel::new();
+            *running = Some(cancel.clone());
+            cancel
+        };
+        let worker = app.clone();
+        let result = blocking(move || {
+            // reqwest's blocking client must not run on an async runtime thread, so it gets its own thread.
+            std::thread::spawn(move || fetch(&worker, &on_progress, &cancel))
+                .join()
+                .unwrap_or_else(|_| Err("The download stopped unexpectedly.".into()))
+        })
+        .await
+        .and_then(|r| r);
+        *app.state::<DeliveryShell>()
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        result?;
+        let ai = app.state::<AiShell>().ai();
+        let status = blocking(move || ai.recheck()).await?;
+        let _ = app.emit(STATUS_EVENT, status.clone());
+        Ok(status)
     })
     .await
-    .and_then(|r| r);
-    *app.state::<DeliveryShell>()
-        .running
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = None;
-    result?;
-    let ai = app.state::<AiShell>().ai();
-    let status = blocking(move || ai.recheck()).await?;
-    let _ = app.emit(STATUS_EVENT, status.clone());
-    Ok(status)
 }
 
 fn fetch(app: &AppHandle, on_progress: &Channel<Progress>, cancel: &Cancel) -> Result<(), String> {

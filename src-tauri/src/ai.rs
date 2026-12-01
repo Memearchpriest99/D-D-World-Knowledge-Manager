@@ -94,8 +94,11 @@ pub fn ai_status(state: State<AiShell>) -> AiStatus {
 /// Every GPU with its memory now, the selected one, failed marks, and what each would fit.
 #[tauri::command]
 pub async fn gpu_picker(state: State<'_, AiShell>) -> Result<Vec<PickerDevice>, String> {
-    let ai = state.ai.clone();
-    blocking(move || ai.picker()).await
+    crate::diag::tracked("gpu_picker", async move {
+        let ai = state.ai.clone();
+        blocking(move || ai.picker()).await
+    })
+    .await
 }
 
 /// Remembers the GPU, clears its failed mark (the picker's Retry), and loads on it.
@@ -105,19 +108,25 @@ pub async fn choose_gpu(
     state: State<'_, AiShell>,
     key: String,
 ) -> Result<AiStatus, String> {
-    let ai = state.ai.clone();
-    let status = blocking(move || ai.choose_gpu(&key)).await?;
-    let _ = app.emit(STATUS_EVENT, status.clone());
-    Ok(status)
+    crate::diag::tracked("choose_gpu", async move {
+        let ai = state.ai.clone();
+        let status = blocking(move || ai.choose_gpu(&key)).await?;
+        let _ = app.emit(STATUS_EVENT, status.clone());
+        Ok(status)
+    })
+    .await
 }
 
 /// Checks VRAM again: loads if AI is off and now fits; never evicts a running model.
 #[tauri::command]
 pub async fn recheck_ai(app: AppHandle, state: State<'_, AiShell>) -> Result<AiStatus, String> {
-    let ai = state.ai.clone();
-    let status = blocking(move || ai.recheck()).await?;
-    let _ = app.emit(STATUS_EVENT, status.clone());
-    Ok(status)
+    crate::diag::tracked("recheck_ai", async move {
+        let ai = state.ai.clone();
+        let status = blocking(move || ai.recheck()).await?;
+        let _ = app.emit(STATUS_EVENT, status.clone());
+        Ok(status)
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -138,45 +147,48 @@ pub async fn ai_generate(
     prompt: String,
     on_token: Channel<String>,
 ) -> Result<ReplyDto, String> {
-    let cancel = Cancel::new();
-    state
-        .cancels
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(request_id, cancel.clone());
-    let ai = state.ai.clone();
-    let result = blocking(move || {
-        let request = GenerateRequest::chat(
-            "chat",
-            vec![
-                Message::system("You are a concise assistant for a Dungeon Master."),
-                Message::user(prompt),
-            ],
-            256,
-        );
-        ai.generate(
-            &request,
-            &mut |piece| {
-                let _ = on_token.send(piece.to_string());
-            },
-            &cancel,
-        )
+    crate::diag::tracked("ai_generate", async move {
+        let cancel = Cancel::new();
+        state
+            .cancels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(request_id, cancel.clone());
+        let ai = state.ai.clone();
+        let result = blocking(move || {
+            let request = GenerateRequest::chat(
+                "chat",
+                vec![
+                    Message::system("You are a concise assistant for a Dungeon Master."),
+                    Message::user(prompt),
+                ],
+                256,
+            );
+            ai.generate(
+                &request,
+                &mut |piece| {
+                    let _ = on_token.send(piece.to_string());
+                },
+                &cancel,
+            )
+        })
+        .await;
+        state
+            .cancels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&request_id);
+        let reply = result?.map_err(|e| e.to_string())?;
+        Ok(ReplyDto {
+            text: reply.text,
+            tokens: reply.tokens,
+            cancelled: reply.cancelled,
+            first_token_ms: reply
+                .first_token
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+        })
     })
-    .await;
-    state
-        .cancels
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&request_id);
-    let reply = result?.map_err(|e| e.to_string())?;
-    Ok(ReplyDto {
-        text: reply.text,
-        tokens: reply.tokens,
-        cancelled: reply.cancelled,
-        first_token_ms: reply
-            .first_token
-            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
-    })
+    .await
 }
 
 /// Model-assisted Session Log Proposals (ticket 09): the model's Predicates and flips for the Session Log's
@@ -188,12 +200,15 @@ pub async fn ai_session_proposals(
     world_path: String,
     session_node_id: i64,
 ) -> Result<world_engine::AiSessionSuggestions, String> {
-    let ai = state.ai.clone();
-    blocking(move || {
-        inference::suggest_session_proposals(&ai, Path::new(&world_path), session_node_id)
-            .map_err(|e| e.to_string())
+    crate::diag::tracked("ai_session_proposals", async move {
+        let ai = state.ai.clone();
+        blocking(move || {
+            inference::suggest_session_proposals(&ai, Path::new(&world_path), session_node_id)
+                .map_err(|e| e.to_string())
+        })
+        .await?
     })
-    .await?
+    .await
 }
 
 /// Cancels a running or queued generation; does nothing when it has finished.

@@ -90,20 +90,23 @@ pub async fn search_lore(
     query: String,
     include_secrets: bool,
 ) -> Result<LoreSearch, String> {
-    let ai = state.ai.clone();
-    let model = state.model.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        embeddings::search(
-            &ai,
-            &model,
-            &PathBuf::from(world_path),
-            &query,
-            include_secrets,
-        )
+    crate::diag::tracked("search_lore", async move {
+        let ai = state.ai.clone();
+        let model = state.model.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            embeddings::search(
+                &ai,
+                &model,
+                &PathBuf::from(world_path),
+                &query,
+                include_secrets,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(crate::to_message)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(crate::to_message)
 }
 
 /// Answers a question about the World in a conversation (the UI holds it), streaming the reply over
@@ -118,38 +121,41 @@ pub async fn ask_lore(
     question: String,
     on_token: Channel<String>,
 ) -> Result<Answer, String> {
-    let cancel = Cancel::new();
-    state
-        .answers
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(request_id, cancel.clone());
-    let ai = state.ai.clone();
-    let model = state.model.clone();
-    let min_score = state.min_score;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        embeddings::ask(
-            &ai,
-            &model,
-            &PathBuf::from(world_path),
-            &conversation,
-            &question,
-            min_score,
-            &mut |piece| {
-                let _ = on_token.send(piece.to_string());
-            },
-            &cancel,
-        )
+    crate::diag::tracked("ask_lore", async move {
+        let cancel = Cancel::new();
+        state
+            .answers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(request_id, cancel.clone());
+        let ai = state.ai.clone();
+        let model = state.model.clone();
+        let min_score = state.min_score;
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            embeddings::ask(
+                &ai,
+                &model,
+                &PathBuf::from(world_path),
+                &conversation,
+                &question,
+                min_score,
+                &mut |piece| {
+                    let _ = on_token.send(piece.to_string());
+                },
+                &cancel,
+            )
+        })
+        .await;
+        state
+            .answers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&request_id);
+        result
+            .map_err(|e| e.to_string())?
+            .map_err(crate::to_message)
     })
-    .await;
-    state
-        .answers
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&request_id);
-    result
-        .map_err(|e| e.to_string())?
-        .map_err(crate::to_message)
+    .await
 }
 
 /// Cancels a running assistant answer; does nothing when it has finished.
@@ -183,14 +189,20 @@ pub async fn save_conversation(
     id: Option<String>,
     conversation: Conversation,
 ) -> Result<ConversationSummary, String> {
-    history(move || embeddings::save_chat(Path::new(&world_path), id.as_deref(), &conversation))
-        .await
+    crate::diag::tracked("save_conversation", async move {
+        history(move || embeddings::save_chat(Path::new(&world_path), id.as_deref(), &conversation))
+            .await
+    })
+    .await
 }
 
 /// The World's saved conversations, most recently updated first.
 #[tauri::command]
 pub async fn list_conversations(world_path: String) -> Result<Vec<ConversationSummary>, String> {
-    history(move || embeddings::list_saved_conversations(Path::new(&world_path))).await
+    crate::diag::tracked("list_conversations", async move {
+        history(move || embeddings::list_saved_conversations(Path::new(&world_path))).await
+    })
+    .await
 }
 
 /// Reopens a saved conversation.
@@ -199,11 +211,17 @@ pub async fn load_conversation(
     world_path: String,
     id: String,
 ) -> Result<SavedConversation, String> {
-    history(move || embeddings::open_saved_conversation(Path::new(&world_path), &id)).await
+    crate::diag::tracked("load_conversation", async move {
+        history(move || embeddings::open_saved_conversation(Path::new(&world_path), &id)).await
+    })
+    .await
 }
 
 /// Deletes a saved conversation from the World file and every Checkpoint of it.
 #[tauri::command]
 pub async fn delete_conversation(world_path: String, id: String) -> Result<(), String> {
-    history(move || embeddings::delete_saved_conversation(Path::new(&world_path), &id)).await
+    crate::diag::tracked("delete_conversation", async move {
+        history(move || embeddings::delete_saved_conversation(Path::new(&world_path), &id)).await
+    })
+    .await
 }
