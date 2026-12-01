@@ -101,6 +101,8 @@ export interface FakeAi {
   replyDelayMs?: number;
   /** Loads that crash before one works. */
   loadCrashes?: number;
+  /** Canned replies by request kind, such as "onboarding.turn". */
+  replies?: Record<string, string>;
 }
 
 /** One discrete GPU with room for the largest tier: AI is on and no notice shows. */

@@ -55,6 +55,11 @@ export function AiProvider({ children }: { children: ReactNode }) {
   return <AiContext.Provider value={{ status, setStatus, pickerOpen, setPickerOpen }}>{children}</AiContext.Provider>;
 }
 
+/** The AI supervisor's state now (null until first read), for features that depend on it. */
+export function useAiStatus(): AiStatus | null {
+  return useAi().status;
+}
+
 // Shown whenever AI is unavailable, on every screen, until it is fixed. It links to the GPU picker.
 export function AiBanner() {
   const { status, setPickerOpen } = useAi();

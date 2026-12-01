@@ -1,0 +1,92 @@
+// Pins the onboarding panel's logic: which view a new World gets, the no-AI checklist, the stage line,
+// the edit form round trip and the note when a link could not be made.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  checklist,
+  formFromProposal,
+  linkText,
+  nextStage,
+  onboardingView,
+  proposalFromForm,
+  skippedNote,
+  stageLine,
+  type NodeProposal,
+  type OnboardingMode,
+} from "../../src/onboarding.ts";
+import type { AiStatus } from "../../src/ai.ts";
+
+const conversational: OnboardingMode = {
+  id: "conversational",
+  name: "Conversational",
+  description: "Tell it anything.",
+  systemPrompt: "s",
+  stages: [{ id: "open", name: "Open conversation", guidance: "g", opener: "Tell me about your world." }],
+};
+const topDown: OnboardingMode = {
+  ...conversational,
+  id: "top-down",
+  name: "Top-Down",
+  stages: [
+    { id: "cosmology", name: "Cosmology", guidance: "g", opener: "o" },
+    { id: "magic", name: "Magic", guidance: "g", opener: "o" },
+  ],
+};
+
+function status(state: AiStatus["state"]): AiStatus {
+  return { state, unavailable: state === "unavailable" ? { kind: "noGpu" } : null, tier: null, device: null, budgetBytes: null, notices: [] };
+}
+
+const harasia: NodeProposal = {
+  title: "Harasia",
+  label: "City",
+  hook: "A port city.",
+  traits: ["Glass towers", "Merchant council"],
+  links: [{ predicate: "located in", target: "The Sapphire Empire", containment: true }],
+};
+
+test("a new World offers the modes when AI is on, a checklist when it is off, and waits while it starts", () => {
+  assert.equal(onboardingView(status("ready")), "modes");
+  assert.equal(onboardingView(status("unavailable")), "checklist");
+  assert.equal(onboardingView(status("starting")), "starting");
+  assert.equal(onboardingView(null), "starting");
+});
+
+test("the checklist lists every mode's stage names in order", () => {
+  assert.deepEqual(checklist([conversational, topDown]), [
+    { mode: "Conversational", stages: ["Open conversation"] },
+    { mode: "Top-Down", stages: ["Cosmology", "Magic"] },
+  ]);
+});
+
+test("the stage line counts stages and the harness moves to the next one only while there is one", () => {
+  assert.equal(stageLine(conversational, 0), "Stage 1 of 1: Open conversation");
+  assert.equal(stageLine(topDown, 1), "Stage 2 of 2: Magic");
+  assert.equal(nextStage(conversational, 0), null);
+  assert.equal(nextStage(topDown, 0), 1);
+  assert.equal(nextStage(topDown, 1), null);
+});
+
+test("editing a proposal round-trips through the form, trimming and keeping its links", () => {
+  const form = formFromProposal(harasia);
+  assert.deepEqual(form, { title: "Harasia", label: "City", hook: "A port city.", traits: "Glass towers\nMerchant council" });
+  const edited = proposalFromForm({ ...form, title: "  Harasia Port ", label: " ", traits: "Glass towers\n\n  Fog \n" }, harasia);
+  assert.deepEqual(edited, {
+    title: "Harasia Port",
+    label: null,
+    hook: "A port city.",
+    traits: ["Glass towers", "Fog"],
+    links: harasia.links,
+  });
+});
+
+test("links read as a sentence, with containment shown", () => {
+  assert.equal(linkText(harasia.links[0]), "located in The Sapphire Empire (inside)");
+  assert.equal(linkText({ predicate: "rivals", target: "The Ember Court", containment: false }), "rivals The Ember Court");
+});
+
+test("links that could not be made are reported, and nothing is said when every link was made", () => {
+  assert.equal(skippedNote([]), null);
+  assert.equal(skippedNote(["The Ember Court"]), "Not linked: The Ember Court is not in the World yet.");
+  assert.equal(skippedNote(["A", "B"]), "Not linked: A, B are not in the World yet.");
+});

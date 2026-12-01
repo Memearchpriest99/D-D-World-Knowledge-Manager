@@ -13,6 +13,7 @@ import { restoredNotice } from "./checkpointLabel";
 import { CrashPrompt, Diagnostics } from "./DiagnosticsPanel";
 import { logUi } from "./diagnostics";
 import { AiBanner, AiSettings } from "./AiPanel";
+import { Onboarding } from "./OnboardingPanel";
 
 interface WorldInfo {
   path: string;
@@ -46,6 +47,8 @@ export function App() {
   const [restores, setRestores] = useState(0);
   // A short non-blocking status after a restore.
   const [notice, setNotice] = useState("");
+  // True from creating a World until onboarding is finished: onboarding is offered only at creation.
+  const [onboarding, setOnboarding] = useState(false);
 
   async function refreshRecent() {
     setRecent(await invoke<RecentWorld[]>("recent_worlds"));
@@ -55,22 +58,26 @@ export function App() {
     refreshRecent().catch((e) => setError(String(e)));
   }, []);
 
-  async function run(action: () => Promise<WorldInfo>) {
+  async function run(action: () => Promise<WorldInfo>): Promise<boolean> {
     try {
       const info = await action();
       setWorld(info);
       setError("");
       setNotice("");
+      setOnboarding(false);
       await refreshRecent();
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     }
   }
 
   async function createWorld() {
     logUi("world.create");
-    await run(() => invoke<WorldInfo>("create_world", { name: newName }));
+    const created = await run(() => invoke<WorldInfo>("create_world", { name: newName }));
     setNewName("");
+    setOnboarding(created);
   }
 
   async function openPath(path: string) {
@@ -94,6 +101,7 @@ export function App() {
     if (world) await invoke("close_world", { worldPath: world.path }).catch(() => undefined);
     setWorld(null);
     setNotice("");
+    setOnboarding(false);
   }
 
   // After a restore the engine has replaced the file: remount the World from its new state.
@@ -102,6 +110,7 @@ export function App() {
     setRestores((count) => count + 1);
     setJump(null);
     setError("");
+    setOnboarding(false);
     setNotice(restoredNotice(when));
   }
 
@@ -125,6 +134,7 @@ export function App() {
           <WorldMenu worldPath={world.path} onClose={closeWorld} onRestored={restored} />
         </header>
         <AiBanner />
+        {onboarding && <Onboarding worldPath={world.path} onDone={() => setOnboarding(false)} />}
         <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <TierSettings worldPath={world.path} />
