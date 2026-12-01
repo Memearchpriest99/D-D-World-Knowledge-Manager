@@ -14,6 +14,7 @@ import { CrashPrompt, Diagnostics } from "./DiagnosticsPanel";
 import { logUi } from "./diagnostics";
 import { AiBanner, AiSettings } from "./AiPanel";
 import { LoreSearch } from "./LoreSearch";
+import { LoreAssistant } from "./LoreAssistant";
 import { Onboarding } from "./OnboardingPanel";
 
 interface WorldInfo {
@@ -139,6 +140,7 @@ export function App() {
         <UndoRedo worldPath={world.path} />
         <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <LoreSearch worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
+        <LoreAssistant worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <TierSettings worldPath={world.path} />
         <AiSettings />
         <Diagnostics />

@@ -1195,6 +1195,69 @@ dialog.restore-dialog::backdrop {
   color: var(--danger);
 }
 
+/* Lore assistant (ticket 05). Secrets included: the panel carries a danger edge as well as the marking. */
+.lore-assistant {
+  margin: var(--space-2) 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}
+
+.lore-assistant.secrets-included {
+  border-color: var(--danger);
+  border-left-width: 4px;
+}
+
+.lore-assistant h2 {
+  margin: 0;
+}
+
+.lore-assistant .secrets-on {
+  color: var(--danger);
+}
+
+.assistant-off {
+  color: var(--accent-ink);
+}
+
+.assistant-controls,
+.lore-assistant form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.assistant-turns {
+  margin: var(--space-2) 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.assistant-turn {
+  margin: var(--space-2) 0;
+}
+
+.assistant-question {
+  margin: 0;
+  font-weight: 600;
+}
+
+.assistant-answer {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
+}
+
+.assistant-answer .citation {
+  margin: 0 2px;
+  vertical-align: baseline;
+}
+
+.not-in-world {
+  color: var(--content-muted);
+  font-style: italic;
+}
+
 /* Onboarding at World creation (ticket P3-06). */
 .onboarding {
   margin: var(--space-2) 0;
