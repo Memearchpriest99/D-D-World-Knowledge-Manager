@@ -4,6 +4,7 @@
 import { test as base, chromium, expect, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { appendFileSync, copyFileSync, createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SCENARIOS, type Scenario } from "./scenarios";
@@ -94,6 +95,42 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+/** The path every model download URL starts with in e2e runs. */
+const MODEL_PATH = "e2e-models";
+
+/** Where the e2e app downloads model files from: a local server that answers 404 to everything and records
+ * what was asked, so no test ever reaches the real release (data/ai/model-assets.json baseUrl). One per
+ * worker process, started on first use. */
+const modelServer = (() => {
+  const requests: string[] = [];
+  let started: Promise<string> | null = null;
+  return {
+    requests,
+    baseUrl(): Promise<string> {
+      started ??= new Promise((resolve, reject) => {
+        const server = createHttpServer((req, res) => {
+          requests.push(req.url ?? "");
+          res.statusCode = 404;
+          res.end();
+        });
+        server.on("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          const address = server.address();
+          const port = typeof address === "object" && address ? address.port : 0;
+          server.unref();
+          resolve(`http://127.0.0.1:${port}/${MODEL_PATH}`);
+        });
+      });
+      return started;
+    },
+  };
+})();
+
+/** The request paths the e2e model server has seen in this worker, oldest first. */
+export function modelDownloadRequests(): string[] {
+  return [...modelServer.requests];
+}
+
 /** The fake AI backend the e2e app runs (crates/inference fake.rs): its GPUs and how it behaves. */
 export interface FakeAi {
   devices: { name: string; totalMib: number; freeMib: number; integrated?: boolean }[];
@@ -154,6 +191,8 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
       ...process.env,
       DM_WORLD_DATA_DIR: dataDir,
       DM_WORLD_FAKE_AI: fakeAiPath,
+      // Overrides the release baseUrl the build carries (crates/model-delivery BASE_URL_ENV).
+      DM_WORLD_MODEL_BASE_URL: await modelServer.baseUrl(),
       WEBVIEW2_USER_DATA_FOLDER: path.join(runDir, "webview"),
     },
     stdio: ["ignore", "pipe", "pipe"],

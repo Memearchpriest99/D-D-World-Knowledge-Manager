@@ -1,4 +1,4 @@
-import { test, expect, openSeededWorld } from "./harness";
+import { test, expect, openSeededWorld, modelDownloadRequests } from "./harness";
 
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
 
@@ -14,8 +14,16 @@ test.describe("when the model files are missing", () => {
 
     const offer = app.page.getByRole("region", { name: "Model download" });
     await expect(offer).toContainText(`AI needs the Large model for ${RTX.name}`);
-    // The e2e build has no download address, so it says where the files go instead of offering a download.
-    await expect(offer).toContainText("Downloads are not set up in this build");
-    await expect(offer.getByRole("button", { name: "Download" })).toHaveCount(0);
+    await expect(offer).not.toContainText("Downloads are not set up in this build");
+
+    // The build carries the release address; the harness points it at a local server that answers 404, so
+    // the download is offered and tried, and fails without reaching the real release.
+    const before = modelDownloadRequests().length;
+    await offer.getByRole("button", { name: "Download", exact: true }).click();
+    await expect(offer.getByRole("alert")).toContainText("The download server answered 404", { timeout: 20_000 });
+    const asked = modelDownloadRequests().slice(before);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((p) => p.startsWith("/e2e-models/"))).toBe(true);
+    await expect(offer.getByRole("button", { name: /^(Continue download|Download)$/ })).toBeVisible();
   });
 });

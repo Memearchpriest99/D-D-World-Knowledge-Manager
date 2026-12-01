@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
 import { REPO } from "./paths";
@@ -49,12 +49,25 @@ async function createWorld(app: AppSession, name: string) {
   await page.waitForSelector("main.world", { timeout: 30_000 });
 }
 
+/** Every file under a folder whose bytes contain the text. */
+function filesHolding(dir: string, text: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const file = path.join(dir, name);
+    if (statSync(file).isDirectory()) return filesHolding(file, text);
+    return readFileSync(file).includes(Buffer.from(text, "utf8")) ? [file] : [];
+  });
+}
+
+const SUMMARY = "Harasia is a port city of glass towers, ruled by Lady Veyl.";
+
 function nodeItem(app: AppSession, title: string) {
   return app.page.locator("[data-node-item]").getByRole("button", { name: title, exact: true });
 }
 
 test.describe("onboarding with AI", () => {
-  test.use({ fakeAi: { devices: [RTX], replies: { "onboarding.turn": TURN, "onboarding.redo": REDO } } });
+  test.use({
+    fakeAi: { devices: [RTX], replies: { "onboarding.turn": TURN, "onboarding.redo": REDO, "onboarding.summary": SUMMARY } },
+  });
 
   test("a new World offers Conversational onboarding; proposals are accepted, edited or sent back, and accepts undo", { annotation: SOURCE }, async ({ app }) => {
     const { page } = app;
@@ -104,8 +117,28 @@ test.describe("onboarding with AI", () => {
     await expect(nodeItem(app, "The Harbour Guild")).toHaveCount(0);
     await expect(nodeItem(app, "Harasia")).toBeVisible();
 
+    // Finishing: the model drafts a summary of the Nodes onboarding created (the undone accept is not one).
     await panel.getByRole("button", { name: "Finish onboarding" }).click();
+    const summary = panel.getByRole("textbox", { name: "Summary" });
+    await expect(summary).toHaveValue(SUMMARY);
+    await expect(panel.getByLabel("Nodes created")).toHaveText("Nodes created: Harasia, Lady Veyl");
+    await summary.fill(`${SUMMARY} Edited by the DM.`);
+    await panel.getByRole("button", { name: "Save summary" }).click();
     await expect(panel).toHaveCount(0);
+
+    // The summary is kept in the World; the chat is not.
+    const saved = page.getByRole("region", { name: "Onboarding summaries" });
+    await saved.getByRole("button", { name: "Conversational onboarding", exact: true }).click();
+    await expect(saved.getByLabel("Onboarding summary")).toContainText(`${SUMMARY} Edited by the DM.`);
+    await expect(saved.getByLabel("Onboarding summary")).toContainText("Nodes created: Harasia, Lady Veyl");
+    expect(filesHolding(app.dataDir, "ruled by Lord Veyl")).toEqual([]);
+    expect(filesHolding(app.dataDir, "Edited by the DM.").length).toBeGreaterThan(0);
+
+    // Deleting is final, after a confirm, and scrubs the summary from the World file.
+    await saved.getByRole("button", { name: "Delete Conversational onboarding" }).click();
+    await saved.getByRole("button", { name: "Delete for good" }).click();
+    await expect(saved).toHaveCount(0);
+    expect(filesHolding(app.dataDir, "Edited by the DM.")).toEqual([]);
   });
 });
 
@@ -150,7 +183,11 @@ test.describe("staged onboarding modes", () => {
       await expect(panel.getByRole("button", { name: "Next stage" })).toHaveCount(0);
       await expect(conversation.locator(":scope > li")).toHaveCount(mode.stages.length * 3);
       await panel.getByRole("button", { name: "Finish onboarding" }).click();
+      // The model's draft summary can be discarded: nothing is saved.
+      await expect(panel.getByRole("textbox", { name: "Summary" })).not.toHaveValue("");
+      await panel.getByRole("button", { name: "Discard" }).click();
       await expect(panel).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Onboarding summaries" })).toHaveCount(0);
       await expect(nodeItem(app, "Harasia")).toBeVisible();
     });
   }
@@ -175,7 +212,16 @@ test.describe("onboarding without a usable GPU", () => {
     await expect(panel.getByRole("button", { name: "Conversational", exact: true })).toHaveCount(0);
     await expect(page.locator("[data-node-item]")).toHaveCount(0);
     await panel.getByRole("button", { name: "Done" }).click();
+
+    // Without AI the DM may write the summary by hand (or skip it).
+    await expect(panel.getByLabel("Nodes created")).toHaveText("No Nodes were created.");
+    await expect(panel.getByRole("button", { name: "Save summary" })).toBeDisabled();
+    await panel.getByRole("textbox", { name: "Summary" }).fill("A quiet valley; nothing settled yet.");
+    await panel.getByRole("button", { name: "Save summary" }).click();
     await expect(panel).toHaveCount(0);
+    const saved = page.getByRole("region", { name: "Onboarding summaries" });
+    await saved.getByRole("button", { name: "Onboarding", exact: true }).click();
+    await expect(saved.getByLabel("Onboarding summary")).toContainText("A quiet valley; nothing settled yet.");
 
     // Onboarding is offered only at creation.
     await page.getByRole("button", { name: "Close World" }).click();
