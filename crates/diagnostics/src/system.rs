@@ -33,10 +33,29 @@ pub struct MemoryHeap {
     pub size_bytes: u64,
     /// True for memory local to the device (VRAM, or the shared pool on an integrated GPU).
     pub device_local: bool,
+    /// What this process may allocate from the heap now, from VK_EXT_memory_budget. It already accounts for
+    /// what other processes use. None when the driver lacks the extension.
+    pub budget_bytes: Option<u64>,
+    /// What this process has allocated from the heap, from VK_EXT_memory_budget.
+    pub usage_bytes: Option<u64>,
+}
+
+impl MemoryHeap {
+    /// Free bytes for a new allocation by any process: budget minus this process's usage. None without the
+    /// memory-budget extension.
+    pub fn free_bytes(&self) -> Option<u64> {
+        Some(
+            self.budget_bytes?
+                .saturating_sub(self.usage_bytes.unwrap_or(0)),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GpuDevice {
+    /// The position in Vulkan's physical-device list. The inference sidecar selects its device by this
+    /// index (GGML_VK_VISIBLE_DEVICES).
+    pub index: u32,
     pub name: String,
     pub vendor_id: u32,
     pub device_id: u32,
@@ -110,7 +129,12 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for device in instance.enumerate_physical_devices().unwrap_or_default() {
+        for (index, device) in instance
+            .enumerate_physical_devices()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+        {
             let mut driver = vk::PhysicalDeviceDriverProperties::default();
             let mut props2 = vk::PhysicalDeviceProperties2::default();
             let props = instance.get_physical_device_properties(device);
@@ -120,14 +144,19 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
                 instance.get_physical_device_properties2(device, &mut props2);
             }
             let memory = instance.get_physical_device_memory_properties(device);
+            let budget = memory_budget(&instance, device, props.api_version);
             let heaps = memory.memory_heaps[..memory.memory_heap_count as usize]
                 .iter()
-                .map(|h| MemoryHeap {
+                .enumerate()
+                .map(|(i, h)| MemoryHeap {
                     size_bytes: h.size,
                     device_local: h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL),
+                    budget_bytes: budget.map(|(b, _)| b[i]),
+                    usage_bytes: budget.map(|(_, u)| u[i]),
                 })
                 .collect();
             out.push(GpuDevice {
+                index: index as u32,
                 name: c_text(&props.device_name),
                 vendor_id: props.vendor_id,
                 device_id: props.device_id,
@@ -143,4 +172,33 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
         instance.destroy_instance(None);
         out
     }
+}
+
+type HeapReadings = [u64; vk::MAX_MEMORY_HEAPS];
+
+/// Per-heap budget and usage from VK_EXT_memory_budget, when the device supports it.
+///
+/// # Safety
+/// `device` must belong to `instance`, which must have been created for Vulkan 1.1 or later.
+unsafe fn memory_budget(
+    instance: &ash::Instance,
+    device: vk::PhysicalDevice,
+    api_version: u32,
+) -> Option<(HeapReadings, HeapReadings)> {
+    if api_version < vk::make_api_version(0, 1, 1, 0) {
+        return None;
+    }
+    let extensions = instance
+        .enumerate_device_extension_properties(device)
+        .unwrap_or_default();
+    let supported = extensions
+        .iter()
+        .any(|e| e.extension_name_as_c_str() == Ok(ash::ext::memory_budget::NAME));
+    if !supported {
+        return None;
+    }
+    let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+    let mut memory2 = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
+    instance.get_physical_device_memory_properties2(device, &mut memory2);
+    Some((budget.heap_budget, budget.heap_usage))
 }

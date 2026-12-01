@@ -1,0 +1,341 @@
+//! The fake backend: deterministic canned replies keyed by request kind, a scripted device list, and
+//! scripted failures (malformed output, a crash, a slow reply, a crashing or oversized load). Engine
+//! tests, the e2e build and CI use it; none of them has a GPU or a model.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+
+use crate::backend::{
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Reply,
+};
+
+/// The reply when no canned reply was set for a request's kind.
+pub const DEFAULT_FAKE_REPLY: &str = "This is the fake model's reply.";
+/// Exit code the fake reports for a crash (an access violation on Windows).
+const CRASH_EXIT: i32 = -1_073_741_819;
+
+/// What the next generation does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scripted {
+    /// Streams this text.
+    Reply(String),
+    /// Streams text that is not valid JSON.
+    Malformed,
+    /// The process dies mid-request.
+    Crash,
+    /// Streams the text one word at a time, waiting between words.
+    Slow { text: String, per_token: Duration },
+}
+
+/// What the next load does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FakeLoad {
+    /// Loads, using the tier's footprint.
+    Ok,
+    /// Loads, and the measurement after the load says it used this many bytes.
+    UsesBytes(u64),
+    /// The process dies while loading.
+    Crash,
+    /// The load fails without a crash.
+    Fail(String),
+    /// A model file is not installed.
+    Missing(String),
+}
+
+struct State {
+    devices: Vec<Gpu>,
+    replies: HashMap<String, String>,
+    script: VecDeque<Scripted>,
+    loads_script: VecDeque<FakeLoad>,
+    /// Every load attempt's tier id, in order.
+    loads: Vec<String>,
+    loaded: Option<LoadPlan>,
+    calls: Vec<String>,
+    requests: Vec<GenerateRequest>,
+    /// The wait between words of every reply (the e2e build sets it so Cancel can be pressed).
+    reply_delay: Duration,
+}
+
+/// The fake backend. All methods take `&self`, so a test can script it while the supervisor holds it.
+pub struct FakeBackend {
+    state: Mutex<State>,
+}
+
+/// The fake as the e2e harness describes it in a JSON file (DM_WORLD_FAKE_AI).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FakeConfig {
+    #[serde(default)]
+    devices: Vec<FakeDevice>,
+    #[serde(default)]
+    reply: Option<String>,
+    #[serde(default)]
+    reply_delay_ms: u64,
+    /// Loads that crash before the first one that works.
+    #[serde(default)]
+    load_crashes: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FakeDevice {
+    name: String,
+    total_mib: u64,
+    free_mib: u64,
+    #[serde(default)]
+    integrated: bool,
+}
+
+const MIB: u64 = 1024 * 1024;
+
+impl FakeBackend {
+    pub fn new(devices: Vec<Gpu>) -> FakeBackend {
+        FakeBackend {
+            state: Mutex::new(State {
+                devices,
+                replies: HashMap::new(),
+                script: VecDeque::new(),
+                loads_script: VecDeque::new(),
+                loads: Vec::new(),
+                loaded: None,
+                calls: Vec::new(),
+                requests: Vec::new(),
+                reply_delay: Duration::ZERO,
+            }),
+        }
+    }
+
+    /// Builds the fake from the e2e harness's JSON description.
+    pub fn from_config(json: &str) -> Result<FakeBackend, String> {
+        let config: FakeConfig = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let devices = config
+            .devices
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                FakeBackend::gpu(
+                    i as u32,
+                    &d.name,
+                    d.total_mib * MIB,
+                    d.free_mib * MIB,
+                    d.integrated,
+                )
+            })
+            .collect();
+        let fake = FakeBackend::new(devices);
+        if let Some(reply) = config.reply {
+            fake.set_reply("chat", &reply);
+        }
+        fake.lock().reply_delay = Duration::from_millis(config.reply_delay_ms);
+        for _ in 0..config.load_crashes {
+            fake.push_load(FakeLoad::Crash);
+        }
+        Ok(fake)
+    }
+
+    /// A synthetic GPU whose free memory counts as measured.
+    pub fn gpu(index: u32, name: &str, total_bytes: u64, free_bytes: u64, integrated: bool) -> Gpu {
+        Gpu {
+            key: format!("fake:{name}"),
+            index,
+            name: name.to_string(),
+            integrated,
+            device_local_bytes: total_bytes,
+            free_bytes,
+            free_measured: true,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The canned reply for a request kind.
+    pub fn set_reply(&self, kind: &str, text: &str) {
+        self.lock()
+            .replies
+            .insert(kind.to_string(), text.to_string());
+    }
+
+    /// What the next generation does; queued in order, ahead of the canned replies.
+    pub fn push_reply(&self, scripted: Scripted) {
+        self.lock().script.push_back(scripted);
+    }
+
+    /// What the next load does; queued in order. Loads succeed when nothing is queued.
+    pub fn push_load(&self, outcome: FakeLoad) {
+        self.lock().loads_script.push_back(outcome);
+    }
+
+    pub fn set_devices(&self, devices: Vec<Gpu>) {
+        self.lock().devices = devices;
+    }
+
+    /// Another program took or freed memory on a device.
+    pub fn set_free(&self, key: &str, free_bytes: u64) {
+        for gpu in self.lock().devices.iter_mut().filter(|g| g.key == key) {
+            gpu.free_bytes = free_bytes;
+        }
+    }
+
+    /// The tier id of every load attempt, in order.
+    pub fn loads(&self) -> Vec<String> {
+        self.lock().loads.clone()
+    }
+
+    /// The tier loaded now.
+    pub fn loaded(&self) -> Option<String> {
+        self.lock().loaded.as_ref().map(|p| p.tier.id.clone())
+    }
+
+    /// Every embed and generate call in the order they started: `embed` or `generate:<kind>`.
+    pub fn calls(&self) -> Vec<String> {
+        self.lock().calls.clone()
+    }
+
+    /// Every generation request received, in order.
+    pub fn requests(&self) -> Vec<GenerateRequest> {
+        self.lock().requests.clone()
+    }
+}
+
+fn loaded_models(plan: &LoadPlan) -> Vec<LoadedModel> {
+    [
+        ("generation", &plan.generation),
+        ("embedding", &plan.embedding),
+    ]
+    .into_iter()
+    .map(|(role, model)| LoadedModel {
+        role: role.to_string(),
+        path: format!("fake-models/{}", model.file),
+        size_bytes: model.size_bytes,
+        sha256: model.sha256.clone(),
+        load_ms: 0,
+    })
+    .collect()
+}
+
+/// A deterministic unit vector for a text: the same text always embeds the same way.
+fn fake_vector(text: &str, dimensions: usize) -> Vec<f32> {
+    let mut state = diagnostics::hash_text(text).chars().fold(0u64, |acc, c| {
+        acc.wrapping_mul(16)
+            .wrapping_add(c.to_digit(16).unwrap_or(0) as u64)
+    }) | 1;
+    let mut v: Vec<f32> = (0..dimensions)
+        .map(|_| {
+            // xorshift64
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % 2000) as f32 / 1000.0 - 1.0
+        })
+        .collect();
+    let norm = v
+        .iter()
+        .map(|x| x * x)
+        .sum::<f32>()
+        .sqrt()
+        .max(f32::EPSILON);
+    v.iter_mut().for_each(|x| *x /= norm);
+    v
+}
+
+impl Backend for FakeBackend {
+    fn devices(&self) -> Vec<Gpu> {
+        self.lock().devices.clone()
+    }
+
+    fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {
+        let mut state = self.lock();
+        state.loads.push(plan.tier.id.clone());
+        state.loaded = None;
+        let outcome = state.loads_script.pop_front().unwrap_or(FakeLoad::Ok);
+        let used = match outcome {
+            FakeLoad::Ok => plan.tier.footprint_bytes,
+            FakeLoad::UsesBytes(bytes) => bytes,
+            FakeLoad::Crash => {
+                return Err(BackendError::Crashed {
+                    exit: Some(CRASH_EXIT),
+                })
+            }
+            FakeLoad::Fail(detail) => return Err(BackendError::LoadFailed { detail }),
+            FakeLoad::Missing(file) => return Err(BackendError::ModelMissing { file }),
+        };
+        state.loaded = Some(plan.clone());
+        Ok(Loaded {
+            device_bytes_used: Some(used),
+            models: loaded_models(plan),
+        })
+    }
+
+    fn unload(&self) {
+        self.lock().loaded = None;
+    }
+
+    fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError> {
+        let mut state = self.lock();
+        state.calls.push("embed".to_string());
+        let plan = state.loaded.as_ref().ok_or(BackendError::NotLoaded)?;
+        let dimensions = plan.embedding.dimensions.unwrap_or(1024) as usize;
+        Ok(fake_vector(text, dimensions))
+    }
+
+    fn generate(
+        &self,
+        request: &GenerateRequest,
+        on_token: &mut dyn FnMut(&str),
+        cancel: &Cancel,
+    ) -> Result<Reply, BackendError> {
+        let started = Instant::now();
+        let (scripted, delay) = {
+            let mut state = self.lock();
+            state.calls.push(format!("generate:{}", request.kind));
+            state.requests.push(request.clone());
+            if state.loaded.is_none() {
+                return Err(BackendError::NotLoaded);
+            }
+            let scripted = state.script.pop_front().unwrap_or_else(|| {
+                Scripted::Reply(
+                    state
+                        .replies
+                        .get(&request.kind)
+                        .cloned()
+                        .unwrap_or_else(|| DEFAULT_FAKE_REPLY.to_string()),
+                )
+            });
+            (scripted, state.reply_delay)
+        };
+        let (text, per_token) = match scripted {
+            Scripted::Reply(text) => (text, delay),
+            Scripted::Malformed => ("{\"source\": 1, \"predicate\": ".to_string(), delay),
+            Scripted::Slow { text, per_token } => (text, per_token),
+            Scripted::Crash => {
+                self.lock().loaded = None;
+                return Err(BackendError::Crashed {
+                    exit: Some(CRASH_EXIT),
+                });
+            }
+        };
+        let mut reply = Reply::default();
+        for piece in text.split_inclusive(' ') {
+            if !per_token.is_zero() {
+                std::thread::sleep(per_token);
+            }
+            if cancel.is_cancelled() {
+                reply.cancelled = true;
+                break;
+            }
+            if reply.first_token.is_none() {
+                reply.first_token = Some(started.elapsed());
+            }
+            on_token(piece);
+            reply.text.push_str(piece);
+            reply.tokens += 1;
+        }
+        reply.total = started.elapsed();
+        Ok(reply)
+    }
+}

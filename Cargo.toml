@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["crates/world-engine", "crates/diagnostics", "src-tauri"]
+members = ["crates/world-engine", "crates/diagnostics", "crates/inference", "src-tauri"]
