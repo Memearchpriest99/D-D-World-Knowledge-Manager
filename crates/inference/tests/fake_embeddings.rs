@@ -24,8 +24,15 @@ fn fake_vectors_are_close_for_shared_words_and_far_for_none() {
     let related = cosine(&query, &harasia);
     let unrelated = cosine(&query, &flagon);
     assert!(related > 0.15, "a shared word makes texts close: {related}");
-    assert!(unrelated.abs() < 0.1, "no shared word, no closeness: {unrelated}");
-    assert_eq!(embed("Harasia"), embed("Harasia"), "the same text embeds the same way");
+    assert!(
+        unrelated.abs() < 0.1,
+        "no shared word, no closeness: {unrelated}"
+    );
+    assert_eq!(
+        embed("Harasia"),
+        embed("Harasia"),
+        "the same text embeds the same way"
+    );
     let norm: f32 = harasia.iter().map(|x| x * x).sum::<f32>().sqrt();
     assert!((norm - 1.0).abs() < 1e-4, "unit length: {norm}");
 }

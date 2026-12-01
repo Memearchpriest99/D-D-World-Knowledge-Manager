@@ -207,7 +207,7 @@ fn token(id: i64, title: &str) -> String {
 }
 
 /// The text a mention shows in place of its token, for every mention in `text`.
-pub(crate) fn visible_text(text: &str) -> String {
+pub fn visible_text(text: &str) -> String {
     rewrite(text, |m| Some(m.title.clone()))
 }
 

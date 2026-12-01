@@ -1,4 +1,4 @@
-//! Embedding refresh and lore search (ticket 04, ADR 0012). The World Engine stores and searches the two
+//! Embedding refresh, lore search (ticket 04, ADR 0012) and the lore assistant built on them (ticket 05). The World Engine stores and searches the two
 //! vectors per Node; the inference supervisor runs the embedding model. This crate joins them: a background
 //! worker keeps the open World's vectors fresh, and `search` answers a query by meaning, or by keyword over
 //! titles and hooks when the embedding model is unavailable.
@@ -9,9 +9,15 @@
 //! none yet, or one made with another embedding model) are embedded at once, and reported as a backfill.
 //! The embedding model id is the one every tier shares, so changing GPU or tier never re-embeds.
 
+mod assistant;
 mod refresh;
 mod search;
 
+pub use assistant::{
+    ask, lore_context, Answer, AnswerKind, AskError, ChatTurn, Citation, ContextEdge, ContextNode,
+    Conversation, LoreContext, ASSISTANT_KIND, CONTEXT_EDGES_PER_NODE, CONTEXT_NODES, MIN_SCORE,
+    NOT_IN_WORLD,
+};
 pub use refresh::{Progress, Refresher, REFRESH_DELAY};
 pub use search::{
     search, FallbackReason, LoreHit, LoreSearch, SearchMode, QUERY_PREFIX, SEARCH_LIMIT,

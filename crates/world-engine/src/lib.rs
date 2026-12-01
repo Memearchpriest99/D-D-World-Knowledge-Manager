@@ -18,7 +18,7 @@ pub use graph::{
     EdgeFilter, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
 mod search;
-pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
+pub use mentions::{set_node_text, visible_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 mod edge_states;
 mod undo;

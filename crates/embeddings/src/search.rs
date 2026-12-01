@@ -4,7 +4,7 @@ use std::path::Path;
 
 use diagnostics::{log, Level, Origin};
 use inference::{Ai, AiState, Priority};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use world_engine::{
     embedding_progress, keyword_search, semantic_search, EngineError, Label, VectorIndex,
@@ -17,7 +17,7 @@ pub const QUERY_PREFIX: &str =
 /// The most results one search returns.
 pub const SEARCH_LIMIT: usize = 10;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SearchMode {
     /// By meaning, over the public or the full index.
@@ -27,7 +27,7 @@ pub enum SearchMode {
 }
 
 /// Why a search fell back to keywords.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FallbackReason {
     /// The embedding model is not running.
@@ -36,7 +36,7 @@ pub enum FallbackReason {
     NotIndexed,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoreHit {
     pub id: i64,
@@ -47,7 +47,7 @@ pub struct LoreHit {
     pub score: Option<f32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoreSearch {
     pub mode: SearchMode,
@@ -68,6 +68,32 @@ pub fn search(
     query: &str,
     include_secrets: bool,
 ) -> Result<LoreSearch, EngineError> {
+    let result = retrieve(ai, model, world, query, include_secrets, SEARCH_LIMIT)?;
+    log(
+        Level::Info,
+        Origin::Engine,
+        "lore_search",
+        json!({
+            "mode": result.mode,
+            "fallback": result.fallback,
+            "include_secrets": result.include_secrets,
+            "query_chars": query.chars().count(),
+            "hits": result.hits.len(),
+        }),
+    );
+    Ok(result)
+}
+
+/// The search itself, at most `limit` hits, without the log line: by meaning over the chosen index when the
+/// embedding model is on and the World is indexed, else by keyword over titles and hooks.
+pub(crate) fn retrieve(
+    ai: &Ai,
+    model: &str,
+    world: &Path,
+    query: &str,
+    include_secrets: bool,
+    limit: usize,
+) -> Result<LoreSearch, EngineError> {
     let fallback = if ai.status().state != AiState::Ready {
         Some(FallbackReason::AiUnavailable)
     } else if embedding_progress(world, model)?.embedded == 0 {
@@ -83,7 +109,7 @@ pub fn search(
                 } else {
                     VectorIndex::Public
                 };
-                let hits = semantic_search(world, model, &vector, index, SEARCH_LIMIT)?;
+                let hits = semantic_search(world, model, &vector, index, limit)?;
                 LoreSearch {
                     mode: SearchMode::Semantic,
                     fallback: None,
@@ -100,27 +126,20 @@ pub fn search(
                         .collect(),
                 }
             }
-            Err(_) => keywords(world, query, FallbackReason::AiUnavailable)?,
+            Err(_) => keywords(world, query, FallbackReason::AiUnavailable, limit)?,
         },
-        Some(reason) => keywords(world, query, reason)?,
+        Some(reason) => keywords(world, query, reason, limit)?,
     };
-    log(
-        Level::Info,
-        Origin::Engine,
-        "lore_search",
-        json!({
-            "mode": result.mode,
-            "fallback": result.fallback,
-            "include_secrets": result.include_secrets,
-            "query_chars": query.chars().count(),
-            "hits": result.hits.len(),
-        }),
-    );
     Ok(result)
 }
 
-fn keywords(world: &Path, query: &str, reason: FallbackReason) -> Result<LoreSearch, EngineError> {
-    let hits = keyword_search(world, query, SEARCH_LIMIT)?;
+fn keywords(
+    world: &Path,
+    query: &str,
+    reason: FallbackReason,
+    limit: usize,
+) -> Result<LoreSearch, EngineError> {
+    let hits = keyword_search(world, query, limit)?;
     Ok(LoreSearch {
         mode: SearchMode::Keyword,
         fallback: Some(reason),

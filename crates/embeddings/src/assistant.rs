@@ -1,0 +1,422 @@
+//! The lore assistant (ticket 05, ADR 0006, 0009, 0012): answers the DM's questions about their World from
+//! the top retrieved Nodes and each one's 1-hop Edges, cites the Nodes it used, and says "I don't have that
+//! in your world" when retrieval is weak instead of guessing. Without AI it gives keyword results.
+//!
+//! A conversation is a small serialisable value the caller keeps (the UI for now; ticket 10 persists it). Its
+//! include-secrets toggle is off by default and selects the full index for retrieval (DM Secrets in the
+//! context) for the questions asked while it is on. Nothing here writes the World.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::Instant;
+
+use diagnostics::{log, Level, Origin};
+use inference::{Ai, AiError, Cancel, GenerateRequest, Message};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use world_engine::{edges_of_node, get_node, visible_text, Certainty, EngineError, TimeState};
+
+use crate::search::{retrieve, FallbackReason, LoreHit, SearchMode};
+
+/// The request kind of an answer: logged, and the fake backend keys canned replies by it.
+pub const ASSISTANT_KIND: &str = "assistant.answer";
+/// The most Nodes retrieved as context for one question.
+pub const CONTEXT_NODES: usize = 6;
+/// The most Edges listed per context Node, oldest first, so one hub cannot flood the context.
+pub const CONTEXT_EDGES_PER_NODE: usize = 12;
+/// The lowest cosine similarity at which a Node counts as relevant. Below it for every Node, retrieval is
+/// weak and the answer is NOT_IN_WORLD without asking the model. Measured with Qwen3-Embedding-0.6B on
+/// Khazan (the local `khazan_assistant` test): the questions it answers scored 0.59 and 0.61, questions
+/// about lore it does not have at most 0.45. Below that the small models answered anyway, inventing lore.
+pub const MIN_SCORE: f32 = 0.5;
+/// The answer when the World does not hold what was asked.
+pub const NOT_IN_WORLD: &str = "I don't have that in your world.";
+/// Earlier turns sent with each question, most recent last.
+const HISTORY_TURNS: usize = 3;
+const MAX_TOKENS: u32 = 512;
+
+const SYSTEM_PROMPT: &str = "You answer a Dungeon Master's questions about their own campaign world. \
+Use only the lore entries given with the question; never add names, places or facts that are not in them. \
+Each entry starts with its number in square brackets. Cite every entry you use with that number in square \
+brackets, for example [12]. Lines under Edges are relationships; (past) means it is no longer true and \
+(rumor) means it is unconfirmed. If the entries do not answer the question, reply exactly: \
+I don't have that in your world. Otherwise answer in one to three plain sentences.";
+
+/// What kind of answer this is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnswerKind {
+    /// Generated from the retrieved context.
+    #[default]
+    Answer,
+    /// Retrieval was weak, or the model found nothing in the context: NOT_IN_WORLD.
+    NotInWorld,
+    /// AI is off or the World is not indexed: keyword results, no generated text.
+    Keyword,
+}
+
+/// A Node the answer was drawn from or cites.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Citation {
+    pub id: i64,
+    pub title: String,
+}
+
+/// One answer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    pub kind: AnswerKind,
+    /// The generated text (cancelled: what streamed before Cancel), NOT_IN_WORLD, or empty for keyword results.
+    pub text: String,
+    /// The Nodes the text cites, in order of first citation; only Nodes the context named (a retrieved Node
+    /// or the other end of one of its Edges).
+    pub citations: Vec<Citation>,
+    /// The Nodes given to the model as context, best match first.
+    pub sources: Vec<Citation>,
+    /// Keyword results, for a Keyword answer.
+    pub hits: Vec<LoreHit>,
+    /// Why the answer is keyword results.
+    pub fallback: Option<FallbackReason>,
+    /// Whether DM Secrets were searched and given to the model for this answer.
+    pub include_secrets: bool,
+    pub cancelled: bool,
+}
+
+/// A question and its answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatTurn {
+    pub question: String,
+    pub answer: Answer,
+}
+
+/// One conversation with the assistant. Starts with secrets off.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conversation {
+    /// Searches the full index (with DM Secrets) and gives secrets to the model while on.
+    pub include_secrets: bool,
+    pub turns: Vec<ChatTurn>,
+}
+
+/// One Edge of a context Node, read from that Node's side.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextEdge {
+    pub predicate: String,
+    /// True when the context Node is the Edge's source.
+    pub outgoing: bool,
+    pub other_id: i64,
+    pub other_title: String,
+    pub past: bool,
+    pub rumor: bool,
+}
+
+/// One retrieved Node as the model reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextNode {
+    pub id: i64,
+    pub title: String,
+    pub labels: Vec<String>,
+    pub hook: String,
+    pub traits: Vec<String>,
+    /// The DM Secrets, only when the conversation includes them and the Node has any.
+    pub secrets: Option<String>,
+    pub edges: Vec<ContextEdge>,
+}
+
+/// The compact context for one question.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoreContext {
+    pub nodes: Vec<ContextNode>,
+}
+
+impl LoreContext {
+    /// Every Node the context names: the retrieved Nodes, then the Nodes at the other end of their Edges.
+    pub fn citable(&self) -> Vec<Citation> {
+        let mut citable: Vec<Citation> = self
+            .nodes
+            .iter()
+            .map(|n| Citation {
+                id: n.id,
+                title: n.title.clone(),
+            })
+            .collect();
+        for edge in self.nodes.iter().flat_map(|n| &n.edges) {
+            if !citable.iter().any(|c| c.id == edge.other_id) {
+                citable.push(Citation {
+                    id: edge.other_id,
+                    title: edge.other_title.clone(),
+                });
+            }
+        }
+        citable
+    }
+
+    /// The context as the model reads it: per Node its number, title and Labels, hook, traits, secrets (when
+    /// included) and Edges.
+    pub fn to_text(&self) -> String {
+        let mut text = String::new();
+        for node in &self.nodes {
+            text.push_str(&format!("[{}] {}", node.id, node.title));
+            if !node.labels.is_empty() {
+                text.push_str(&format!(" ({})", node.labels.join(", ")));
+            }
+            text.push('\n');
+            if !node.hook.is_empty() {
+                text.push_str(&format!("Hook: {}\n", node.hook));
+            }
+            if !node.traits.is_empty() {
+                text.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
+            }
+            if let Some(secrets) = &node.secrets {
+                text.push_str(&format!("DM Secrets: {secrets}\n"));
+            }
+            if !node.edges.is_empty() {
+                text.push_str("Edges:\n");
+                for edge in &node.edges {
+                    let other = format!("{} [{}]", edge.other_title, edge.other_id);
+                    let (from, to) = if edge.outgoing {
+                        (node.title.clone(), other)
+                    } else {
+                        (other, node.title.clone())
+                    };
+                    let mut notes = Vec::new();
+                    if edge.past {
+                        notes.push("past");
+                    }
+                    if edge.rumor {
+                        notes.push("rumor");
+                    }
+                    let notes = if notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", notes.join(", "))
+                    };
+                    text.push_str(&format!("- {from} {} {to}{notes}\n", edge.predicate));
+                }
+            }
+            text.push('\n');
+        }
+        text.trim_end().to_string()
+    }
+}
+
+/// The context for these Nodes, in the order given: title, Labels, hook, traits, the DM Secrets only when
+/// `include_secrets`, and up to CONTEXT_EDGES_PER_NODE of each Node's 1-hop Edges. Mentions read as the
+/// title they show.
+pub fn lore_context(
+    world: &Path,
+    ids: &[i64],
+    include_secrets: bool,
+) -> Result<LoreContext, EngineError> {
+    let mut nodes = Vec::new();
+    for &id in ids {
+        let node = get_node(world, id)?;
+        let edges = edges_of_node(world, id)?
+            .into_iter()
+            .take(CONTEXT_EDGES_PER_NODE)
+            .map(|e| ContextEdge {
+                outgoing: e.edge.source == id,
+                predicate: e.edge.predicate,
+                other_id: e.other_id,
+                other_title: e.other_title,
+                past: e.edge.time_state == TimeState::Past,
+                rumor: e.edge.certainty == Certainty::Rumor,
+            })
+            .collect();
+        let secrets = visible_text(&node.secrets);
+        nodes.push(ContextNode {
+            id: node.id,
+            labels: node.labels.into_iter().map(|l| l.name).collect(),
+            hook: visible_text(&node.hook),
+            traits: node.traits.iter().map(|t| visible_text(t)).collect(),
+            secrets: (include_secrets && !secrets.trim().is_empty()).then_some(secrets),
+            edges,
+            title: node.title,
+        });
+    }
+    Ok(LoreContext { nodes })
+}
+
+/// Why no answer came back.
+#[derive(Debug)]
+pub enum AskError {
+    /// The World could not be read.
+    Engine(EngineError),
+    /// The model failed while answering (for example the inference engine stopped).
+    Ai(AiError),
+}
+
+impl std::fmt::Display for AskError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AskError::Engine(e) => write!(f, "{e}"),
+            AskError::Ai(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl From<EngineError> for AskError {
+    fn from(e: EngineError) -> Self {
+        AskError::Engine(e)
+    }
+}
+
+/// Answers `question` in `conversation`. Retrieves the top CONTEXT_NODES Nodes from the public index, or the
+/// full index when the conversation includes secrets, keeping those scoring at least `min_score`. None left
+/// is weak retrieval: NOT_IN_WORLD, and the model is not asked. Otherwise the model answers from those Nodes
+/// and their 1-hop Edges, streaming each piece to `on_token`; `cancel` stops it. Without AI, or before the
+/// World is indexed, the answer is keyword results over titles and hooks. The log gets ids, lengths and
+/// timings only.
+#[allow(clippy::too_many_arguments)]
+pub fn ask(
+    ai: &Ai,
+    model: &str,
+    world: &Path,
+    conversation: &Conversation,
+    question: &str,
+    min_score: f32,
+    on_token: &mut dyn FnMut(&str),
+    cancel: &Cancel,
+) -> Result<Answer, AskError> {
+    let started = Instant::now();
+    let include_secrets = conversation.include_secrets;
+    let found = retrieve(ai, model, world, question, include_secrets, CONTEXT_NODES)?;
+    let top_score = found.hits.first().and_then(|h| h.score);
+    let answer = if found.mode == SearchMode::Keyword {
+        Answer {
+            kind: AnswerKind::Keyword,
+            hits: found.hits,
+            fallback: found.fallback,
+            ..Answer::default()
+        }
+    } else {
+        let relevant: Vec<&LoreHit> = found
+            .hits
+            .iter()
+            .filter(|h| h.score.is_some_and(|s| s >= min_score))
+            .collect();
+        if relevant.is_empty() {
+            not_in_world(include_secrets)
+        } else {
+            let ids: Vec<i64> = relevant.iter().map(|h| h.id).collect();
+            let context = lore_context(world, &ids, include_secrets)?;
+            let request = GenerateRequest::chat(
+                ASSISTANT_KIND,
+                messages(conversation, &context, question),
+                MAX_TOKENS,
+            );
+            let reply = ai
+                .generate(&request, on_token, cancel)
+                .map_err(AskError::Ai)?;
+            let sources: Vec<Citation> = relevant
+                .iter()
+                .map(|h| Citation {
+                    id: h.id,
+                    title: h.title.clone(),
+                })
+                .collect();
+            if refuses(&reply.text) && !reply.cancelled {
+                not_in_world(include_secrets)
+            } else {
+                Answer {
+                    kind: AnswerKind::Answer,
+                    citations: citations(&reply.text, &context.citable()),
+                    text: reply.text,
+                    sources,
+                    include_secrets,
+                    cancelled: reply.cancelled,
+                    ..Answer::default()
+                }
+            }
+        }
+    };
+    log(
+        Level::Info,
+        Origin::Engine,
+        "assistant_answer",
+        json!({
+            "kind": answer.kind,
+            "fallback": answer.fallback,
+            "include_secrets": answer.include_secrets,
+            "question_chars": question.chars().count(),
+            "history_turns": conversation.turns.len(),
+            "top_score": top_score,
+            "sources": answer.sources.iter().map(|c| c.id).collect::<Vec<_>>(),
+            "cited": answer.citations.iter().map(|c| c.id).collect::<Vec<_>>(),
+            "hits": answer.hits.len(),
+            "answer_chars": answer.text.chars().count(),
+            "cancelled": answer.cancelled,
+            "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }),
+    );
+    Ok(answer)
+}
+
+fn not_in_world(include_secrets: bool) -> Answer {
+    Answer {
+        kind: AnswerKind::NotInWorld,
+        text: NOT_IN_WORLD.to_string(),
+        include_secrets,
+        ..Answer::default()
+    }
+}
+
+/// The system prompt, the last few turns (a turn that read secrets only while secrets are on), then the
+/// context and the question.
+fn messages(conversation: &Conversation, context: &LoreContext, question: &str) -> Vec<Message> {
+    let earlier: Vec<&ChatTurn> = conversation
+        .turns
+        .iter()
+        .filter(|t| t.answer.kind != AnswerKind::Keyword && !t.answer.cancelled)
+        .filter(|t| conversation.include_secrets || !t.answer.include_secrets)
+        .collect();
+    let mut messages = vec![Message::system(SYSTEM_PROMPT)];
+    for turn in &earlier[earlier.len().saturating_sub(HISTORY_TURNS)..] {
+        messages.push(Message::user(turn.question.clone()));
+        messages.push(Message {
+            role: "assistant".into(),
+            content: turn.answer.text.clone(),
+        });
+    }
+    messages.push(Message::user(format!(
+        "Lore entries:\n{}\n\nQuestion: {question}",
+        context.to_text()
+    )));
+    messages
+}
+
+/// True when the reply is the refusal: it starts with NOT_IN_WORLD (ignoring case, curly apostrophes and the
+/// full stop).
+fn refuses(text: &str) -> bool {
+    let normalise = |s: &str| s.trim().replace('\u{2019}', "'").to_lowercase();
+    normalise(text).starts_with(normalise(NOT_IN_WORLD).trim_end_matches('.'))
+}
+
+/// The citable Nodes the text cites as [id] (or [id, id]), in order of first citation.
+fn citations(text: &str, sources: &[Citation]) -> Vec<Citation> {
+    let mut seen = HashSet::new();
+    let mut cited = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else { break };
+        for part in after[..close].split(',') {
+            let part = part.trim().trim_start_matches('#');
+            if let Ok(id) = part.parse::<i64>() {
+                if let Some(source) = sources.iter().find(|s| s.id == id) {
+                    if seen.insert(id) {
+                        cited.push(source.clone());
+                    }
+                }
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    cited
+}
