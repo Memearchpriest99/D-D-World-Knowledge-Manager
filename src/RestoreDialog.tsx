@@ -5,8 +5,10 @@ import { useFlushRegistry } from "./FlushContext";
 import {
   checkpointLabel,
   checkpointWhen,
+  restoreChatsChoices,
   restoreConfirmText,
   type CheckpointEntry,
+  type RestoreChats,
 } from "./checkpointLabel";
 
 export interface RestoredWorld {
@@ -32,6 +34,8 @@ export function RestoreDialog({
   const flushes = useFlushRegistry();
   const [entries, setEntries] = useState<CheckpointEntry[] | null>(null);
   const [chosen, setChosen] = useState<CheckpointEntry | null>(null);
+  // What the restore does with the Lore Assistant's chats (ADR 0023); keeping them is the default.
+  const [chats, setChats] = useState<RestoreChats>("keep_current");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -57,7 +61,7 @@ export function RestoreDialog({
     setError("");
     try {
       const world = await flushThen(flushes, () =>
-        invoke<RestoredWorld>("restore_checkpoint", { worldPath, id: entry.id }),
+        invoke<RestoredWorld>("restore_checkpoint", { worldPath, id: entry.id, chats }),
       );
       onRestored(world, checkpointWhen(entry.taken_at, new Date()));
     } catch (e) {
@@ -82,7 +86,13 @@ export function RestoreDialog({
             <ul className="checkpoint-list">
               {entries.map((entry) => (
                 <li key={entry.id}>
-                  <button type="button" onClick={() => setChosen(entry)}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChosen(entry);
+                      setChats("keep_current");
+                    }}
+                  >
                     {checkpointLabel(entry, now)}
                   </button>
                 </li>
@@ -93,6 +103,24 @@ export function RestoreDialog({
       ) : (
         <div role="group" aria-label="Confirm restore">
           <p>{restoreConfirmText(checkpointWhen(chosen.taken_at, now))}</p>
+          <fieldset className="restore-chats" disabled={busy}>
+            <legend>Lore Assistant chats</legend>
+            {restoreChatsChoices.map((choice) => (
+              <label key={choice.value}>
+                <input
+                  type="radio"
+                  name="restore-chats"
+                  value={choice.value}
+                  checked={chats === choice.value}
+                  onChange={() => setChats(choice.value)}
+                />
+                <span>
+                  {choice.label}
+                  <small>{choice.detail}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
           <button type="button" onClick={() => void restore(chosen)} disabled={busy}>
             Restore
           </button>{" "}

@@ -5,6 +5,7 @@ import {
   checkpointChanges,
   checkpointLabel,
   checkpointWhen,
+  restoreChatsChoices,
   restoreConfirmText,
   restoredNotice,
 } from "../../src/checkpointLabel.ts";
@@ -61,4 +62,20 @@ test("the restore confirmation names the version and promises a saved copy of cu
 
 test("the status after a restore names the version restored", () => {
   assert.equal(restoredNotice("Yesterday 21:05"), "Restored the version from Yesterday 21:05.");
+});
+
+test("the chats choice offers keeping the current chats first, as the default", () => {
+  const [first, second] = restoreChatsChoices;
+  assert.equal(restoreChatsChoices.length, 2);
+  assert.equal(first.value, "keep_current");
+  assert.equal(first.label, "Keep my current chats");
+  assert.equal(second.value, "as_they_were");
+  assert.equal(second.label, "Restore the chats as they were in that version");
+});
+
+test("restoring the chats as they were says newer chats are removed and deleted ones do not come back", () => {
+  const asThen = restoreChatsChoices[1].detail;
+  assert.match(asThen, /started since then are removed/);
+  assert.match(asThen, /deleted .*do not come back/);
+  assert.match(restoreChatsChoices[0].detail, /stay as they are now/);
 });

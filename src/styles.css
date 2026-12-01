@@ -980,6 +980,26 @@ dialog.restore-dialog::backdrop {
   text-align: left;
 }
 
+.restore-chats {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.restore-chats label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.restore-chats small {
+  display: block;
+  color: var(--content-muted);
+}
+
 /* Session Log proposals (ticket 29). Tokens only; nothing moves, so reduced motion needs no override. */
 .proposals {
   padding-top: var(--space-2);

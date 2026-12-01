@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { selectNode } from "./helpers";
 
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
 
@@ -122,6 +123,55 @@ test.describe("saved conversations", () => {
     await reopenAfterReload(app);
     await expect(app.page.locator(".lore-assistant").getByRole("textbox", { name: "Ask about your World" })).toBeVisible();
     await expect(saved(app)).toHaveCount(0);
+  });
+
+  // A Checkpoint that holds one chat with one question, then that chat continued and a second chat started.
+  async function chatsChangedSinceACheckpoint(app: AppSession) {
+    const page = app.page;
+    await ask(app, "Who rules Eldermarch?");
+    await expect(saved(app).getByRole("listitem")).toContainText("1 question");
+    // A lore change, so reopening the World takes a Checkpoint, which holds the chat as it is now.
+    await selectNode(page, "King Aldric");
+    await page.locator('section[aria-label="Edges"] li', { hasText: "funds" }).getByLabel(/^Time State for edge/).selectOption("past");
+    await expect(page.getByRole("button", { name: /^Undo/ })).toBeEnabled();
+    await reopenAfterReload(app);
+    await expect(page.getByRole("status", { name: "Search index" })).toHaveText(/Search by meaning is ready/, { timeout: 30_000 });
+    await saved(app).getByRole("button", { name: "Who rules Eldermarch?", exact: true }).click();
+    await ask(app, "What about Quillwick?");
+    await expect(saved(app).getByRole("listitem")).toContainText("2 questions");
+    await page.getByRole("button", { name: "New Conversation" }).click();
+    await ask(app, "Who rules Eldermarch?");
+    await expect(saved(app).getByRole("listitem")).toHaveCount(2);
+  }
+
+  // Restores the newest Checkpoint with the given chats choice, or the default when none is given.
+  async function restoreNewest(app: AppSession, chats?: RegExp) {
+    const page = app.page;
+    await page.getByRole("button", { name: "Restore an earlier version…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Restore an earlier version" });
+    await dialog.getByRole("button", { name: /\d+ changes?$/ }).first().click();
+    const group = dialog.getByRole("group", { name: "Lore Assistant chats" });
+    await expect(group.getByRole("radio", { name: /^Keep my current chats/ })).toBeChecked();
+    await expect(group).toContainText("Chats you deleted do not come back");
+    if (chats) await group.getByRole("radio", { name: chats }).check();
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: /^Restored the version from / })).toBeVisible();
+    await page.getByRole("button", { name: "Lore Assistant" }).click();
+  }
+
+  test("restoring an earlier version keeps the current chats by default", async ({ app }) => {
+    await chatsChangedSinceACheckpoint(app);
+    await restoreNewest(app);
+    await expect(saved(app).getByRole("listitem")).toHaveCount(2);
+    await expect(saved(app).getByRole("listitem").filter({ hasText: "2 questions" })).toHaveCount(1);
+  });
+
+  test("restoring an earlier version can restore the chats as they were in that version", async ({ app }) => {
+    await chatsChangedSinceACheckpoint(app);
+    await restoreNewest(app, /^Restore the chats as they were in that version/);
+    await expect(saved(app).getByRole("listitem")).toHaveCount(1);
+    await expect(saved(app).getByRole("listitem")).toContainText("1 question");
+    expect(readFileSync(app.worldPath).includes("Quillwick"), "the later question is gone from the World file").toBe(false);
   });
 
   test("a conversation that read DM Secrets is marked in the list, even after the toggle is off", async ({ app }) => {
