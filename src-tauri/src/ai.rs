@@ -171,6 +171,23 @@ pub async fn ai_generate(
     })
 }
 
+/// Model-assisted Session Log Proposals (ticket 09): the model's Predicates and flips for the Session Log's
+/// mention-based candidates. Reads the World and asks the model; writes nothing. Accepting a suggestion is the
+/// ordinary Edge command through mutate().
+#[tauri::command]
+pub async fn ai_session_proposals(
+    state: State<'_, AiShell>,
+    world_path: String,
+    session_node_id: i64,
+) -> Result<world_engine::AiSessionSuggestions, String> {
+    let ai = state.ai.clone();
+    blocking(move || {
+        inference::suggest_session_proposals(&ai, Path::new(&world_path), session_node_id)
+            .map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 /// Cancels a running or queued generation; does nothing when it has finished.
 #[tauri::command]
 pub fn ai_cancel(state: State<AiShell>, request_id: u32) {

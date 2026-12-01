@@ -1068,6 +1068,7 @@ fn main() {
             ai::recheck_ai,
             ai::ai_generate,
             ai::ai_cancel,
+            ai::ai_session_proposals,
             create_world,
             open_world,
             world_revision,
