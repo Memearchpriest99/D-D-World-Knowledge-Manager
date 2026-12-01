@@ -1073,6 +1073,7 @@ fn main() {
             onboarding::onboarding_turn,
             onboarding::onboarding_redo,
             onboarding::accept_node_proposal,
+            ai::ai_session_proposals,
             create_world,
             open_world,
             world_revision,

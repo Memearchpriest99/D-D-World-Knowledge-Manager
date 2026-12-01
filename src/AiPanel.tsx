@@ -60,6 +60,11 @@ export function useAiStatus(): AiStatus | null {
   return useAi().status;
 }
 
+// The AI state for features that offer more when AI is on (ticket 09); null until it is first read.
+export function useAiState(): AiStatus["state"] | null {
+  return useContext(AiContext)?.status?.state ?? null;
+}
+
 // Shown whenever AI is unavailable, on every screen, until it is fixed. It links to the GPU picker.
 export function AiBanner() {
   const { status, setPickerOpen } = useAi();

@@ -50,6 +50,12 @@ pub use onboarding::{
     accept_node_proposal, graph_summary, AcceptedProposal, GraphSummary, NodeProposal,
     ProposedLink, SummaryEdge, SummaryNode, SUMMARY_NODE_LIMIT,
 };
+mod session_ai;
+pub use session_ai::{
+    session_ai_request, session_ai_schema, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion,
+    AiPredicateSuggestion, AiSessionReply, AiSessionSuggestions, SessionAiRequest,
+    AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
+};
 use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
