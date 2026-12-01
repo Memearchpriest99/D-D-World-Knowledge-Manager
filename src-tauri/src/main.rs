@@ -1083,6 +1083,8 @@ fn main() {
             ai::ai_cancel,
             lore::embedding_status,
             lore::search_lore,
+            lore::ask_lore,
+            lore::cancel_lore_answer,
             delivery::model_download_plan,
             delivery::download_models,
             delivery::cancel_model_download,

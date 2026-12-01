@@ -1,12 +1,14 @@
 //! The shell's side of embeddings (ticket 04, ADR 0012): one background refresher for the open World, its
-//! progress for the UI, and lore search. The rules live in the `embeddings` crate; the engine stores and
+//! progress for the UI, lore search, and the lore assistant (ticket 05). The rules live in the `embeddings` crate; the engine stores and
 //! searches the vectors and the inference supervisor makes them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use embeddings::{LoreSearch, Progress, Refresher, REFRESH_DELAY};
-use inference::Ai;
+use embeddings::{Answer, Conversation, LoreSearch, Progress, Refresher, MIN_SCORE, REFRESH_DELAY};
+use inference::{Ai, Cancel};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Emitted with a Progress whenever the open World's index counts change.
@@ -17,6 +19,23 @@ pub struct LoreShell {
     /// The embedding model every tier shares; vectors made by another model are stale.
     model: String,
     refresher: Refresher,
+    /// The assistant's weak-retrieval threshold.
+    min_score: f32,
+    /// Running assistant answers by the UI's request id, so Cancel can reach them.
+    answers: Mutex<HashMap<u32, Cancel>>,
+}
+
+/// The assistant's weak-retrieval threshold: MIN_SCORE, or in a debug build the fake AI file's
+/// `assistantMinScore` (the e2e harness sets it to suit the fake's word-overlap scores).
+fn min_score() -> f32 {
+    let fake = cfg!(debug_assertions)
+        .then(|| std::env::var_os(crate::ai::FAKE_AI_ENV))
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+        .and_then(|config| config.get("assistantMinScore")?.as_f64());
+    fake.map_or(MIN_SCORE, |score| score as f32)
 }
 
 /// Starts the refresher. Call after `ai::init`.
@@ -33,6 +52,8 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
         ai,
         model,
         refresher,
+        min_score: min_score(),
+        answers: Mutex::new(HashMap::new()),
     });
     Ok(())
 }
@@ -79,4 +100,63 @@ pub async fn search_lore(
     .await
     .map_err(|e| e.to_string())?
     .map_err(crate::to_message)
+}
+
+/// Answers a question about the World in a conversation (the UI holds it), streaming the reply over
+/// `on_token`. Retrieval uses the full index only when the conversation includes secrets; without AI the
+/// answer is keyword results. Reads the World; writes nothing.
+#[tauri::command]
+pub async fn ask_lore(
+    state: State<'_, LoreShell>,
+    world_path: String,
+    request_id: u32,
+    conversation: Conversation,
+    question: String,
+    on_token: Channel<String>,
+) -> Result<Answer, String> {
+    let cancel = Cancel::new();
+    state
+        .answers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(request_id, cancel.clone());
+    let ai = state.ai.clone();
+    let model = state.model.clone();
+    let min_score = state.min_score;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        embeddings::ask(
+            &ai,
+            &model,
+            &PathBuf::from(world_path),
+            &conversation,
+            &question,
+            min_score,
+            &mut |piece| {
+                let _ = on_token.send(piece.to_string());
+            },
+            &cancel,
+        )
+    })
+    .await;
+    state
+        .answers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&request_id);
+    result
+        .map_err(|e| e.to_string())?
+        .map_err(crate::to_message)
+}
+
+/// Cancels a running assistant answer; does nothing when it has finished.
+#[tauri::command]
+pub fn cancel_lore_answer(state: State<LoreShell>, request_id: u32) {
+    if let Some(cancel) = state
+        .answers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&request_id)
+    {
+        cancel.cancel();
+    }
 }

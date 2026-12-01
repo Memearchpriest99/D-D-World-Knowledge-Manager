@@ -17,7 +17,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Debug builds only: a JSON file describing the fake backend (the e2e harness writes it).
-const FAKE_AI_ENV: &str = "DM_WORLD_FAKE_AI";
+pub(crate) const FAKE_AI_ENV: &str = "DM_WORLD_FAKE_AI";
 /// Emitted with the new AiStatus whenever it changes outside a command (the start-up load).
 pub(crate) const STATUS_EVENT: &str = "ai-status";
 /// The tier data file, validated by the engine (ADR 0010); a test in world-engine checks it parses.
