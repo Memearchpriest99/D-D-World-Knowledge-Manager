@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     checkpoint_on_open, create_node, create_world, delete_conversation, history_labels,
-    list_checkpoints, list_conversations, load_conversation, restore_checkpoint,
-    save_conversation, set_checkpoint_dir, undo, world_revision, ConversationRecord, EngineError,
+    list_checkpoints, list_conversations, load_conversation, restore_checkpoint, save_conversation,
+    set_checkpoint_dir, undo, world_revision, ConversationRecord, EngineError,
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -126,7 +126,10 @@ fn the_secrets_mark_stays_once_any_answer_read_secrets() {
 
     let later = save_conversation(&w.path, Some(&saved.id), &record("Q", 2, false, "b")).unwrap();
 
-    assert!(later.read_secrets, "a conversation that read secrets stays marked");
+    assert!(
+        later.read_secrets,
+        "a conversation that read secrets stays marked"
+    );
 }
 
 #[test]
@@ -216,7 +219,9 @@ fn deleting_also_scrubs_the_conversation_from_every_checkpoint() {
     checkpoint_on_open(&w.path);
     let checkpoints = checkpoint_paths(&w.path);
     assert_eq!(checkpoints.len(), 2);
-    assert!(checkpoints.iter().all(|c| bytes_contain(c, "Stonemere-QX8")));
+    assert!(checkpoints
+        .iter()
+        .all(|c| bytes_contain(c, "Stonemere-QX8")));
     let listed = list_checkpoints(&w.path).unwrap();
 
     delete_conversation(&w.path, &saved.id).unwrap();
@@ -259,7 +264,10 @@ fn restoring_keeps_the_conversations_the_world_has_now() {
     let mut expected = vec![old.id.clone(), newer.id.clone()];
     expected.sort();
     assert_eq!(ids, expected);
-    assert_eq!(load_conversation(&w.path, &old.id).unwrap().summary, old_updated);
+    assert_eq!(
+        load_conversation(&w.path, &old.id).unwrap().summary,
+        old_updated
+    );
     assert_eq!(load_conversation(&w.path, &old.id).unwrap().body, "old2");
 }
 

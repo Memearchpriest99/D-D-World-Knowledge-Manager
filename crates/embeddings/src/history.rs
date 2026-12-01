@@ -33,7 +33,11 @@ fn title_of(conversation: &Conversation) -> String {
     let Some(first) = conversation.turns.first() else {
         return UNTITLED.to_string();
     };
-    let words = first.question.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = first
+        .question
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if words.is_empty() {
         return UNTITLED.to_string();
     }

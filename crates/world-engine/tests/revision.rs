@@ -323,7 +323,9 @@ fn commands() -> Vec<Command> {
             name: "load_conversation",
             kind: NoWorldData,
             run: |f| {
-                let id = save_conversation(&f.path, None, &conversation()).unwrap().id;
+                let id = save_conversation(&f.path, None, &conversation())
+                    .unwrap()
+                    .id;
                 load_conversation(&f.path, &id).unwrap();
             },
         },
@@ -331,7 +333,9 @@ fn commands() -> Vec<Command> {
             name: "delete_conversation",
             kind: NoWorldData,
             run: |f| {
-                let id = save_conversation(&f.path, None, &conversation()).unwrap().id;
+                let id = save_conversation(&f.path, None, &conversation())
+                    .unwrap()
+                    .id;
                 delete_conversation(&f.path, &id).unwrap();
             },
         },

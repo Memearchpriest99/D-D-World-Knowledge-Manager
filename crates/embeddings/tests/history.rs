@@ -63,7 +63,9 @@ fn a_long_first_question_is_cut_for_the_title() {
 
     let saved = save_chat(&w, None, &conversation).unwrap();
 
-    assert!(saved.title.starts_with("Tell me about the salt roads the salt roads"));
+    assert!(saved
+        .title
+        .starts_with("Tell me about the salt roads the salt roads"));
     assert!(saved.title.ends_with('…'));
     assert_eq!(saved.title.chars().count(), TITLE_CHARS + 1);
 }

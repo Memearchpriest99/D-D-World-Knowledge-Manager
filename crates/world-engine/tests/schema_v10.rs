@@ -28,7 +28,10 @@ fn a_version_nine_world_is_upgraded_with_no_conversations() {
     let info = open_world(&path).unwrap();
 
     assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(meta(&path, "schema_version"), CURRENT_SCHEMA_VERSION.to_string());
+    assert_eq!(
+        meta(&path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     assert!(list_conversations(&path).unwrap().is_empty());
 }
 
@@ -56,5 +59,8 @@ fn a_version_ten_world_opens_unchanged() {
     let info = open_world(&path).unwrap();
 
     assert_eq!(info.schema_version, 10);
-    assert_eq!(world_engine::get_node(&path, id).unwrap().title, "The Old Inn");
+    assert_eq!(
+        world_engine::get_node(&path, id).unwrap().title,
+        "The Old Inn"
+    );
 }

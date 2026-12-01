@@ -87,7 +87,11 @@ fn connect_secure(path: &Path) -> Result<Connection, EngineError> {
     Ok(conn)
 }
 
-fn summary_on(conn: &Connection, path: &Path, id: &str) -> Result<ConversationSummary, EngineError> {
+fn summary_on(
+    conn: &Connection,
+    path: &Path,
+    id: &str,
+) -> Result<ConversationSummary, EngineError> {
     conn.query_row(
         &format!("SELECT {SUMMARY_COLUMNS} FROM conversations WHERE id = ?1"),
         params![id],
@@ -110,7 +114,9 @@ pub fn save_conversation(
     let _histories = super::undo::lock_history();
     let conn = connect_secure(path)?;
     let latest: Option<i64> = conn
-        .query_row("SELECT MAX(updated_ms) FROM conversations", [], |r| r.get(0))
+        .query_row("SELECT MAX(updated_ms) FROM conversations", [], |r| {
+            r.get(0)
+        })
         .map_err(|e| classify(path, e))?;
     let stamp = (now_ms() as i64).max(latest.map_or(0, |l| l + 1));
     let turns = i64::from(record.turns);
@@ -121,7 +127,14 @@ pub fn save_conversation(
                     "UPDATE conversations SET updated_ms = ?2, title = ?3, turns = ?4,
                          read_secrets = MAX(read_secrets, ?5), body = ?6
                      WHERE id = ?1",
-                    params![id, stamp, record.title, turns, record.read_secrets, record.body],
+                    params![
+                        id,
+                        stamp,
+                        record.title,
+                        turns,
+                        record.read_secrets,
+                        record.body
+                    ],
                 )
                 .map_err(|e| classify(path, e))?;
             if changed == 0 {
@@ -193,7 +206,9 @@ pub fn delete_conversation(path: &Path, id: &str) -> Result<(), EngineError> {
     }
     match failed {
         None => Ok(()),
-        Some((checkpoint, reason)) => Err(EngineError::ConversationScrubFailed { checkpoint, reason }),
+        Some((checkpoint, reason)) => {
+            Err(EngineError::ConversationScrubFailed { checkpoint, reason })
+        }
     }
 }
 
@@ -230,7 +245,9 @@ pub(crate) fn read_all(path: &Path) -> Result<Vec<ConversationRow>, EngineError>
         return Ok(Vec::new());
     }
     let mut stmt = conn
-        .prepare(&format!("SELECT {SUMMARY_COLUMNS}, body FROM conversations"))
+        .prepare(&format!(
+            "SELECT {SUMMARY_COLUMNS}, body FROM conversations"
+        ))
         .map_err(|e| classify(path, e))?;
     let rows = stmt
         .query_map([], |row| {

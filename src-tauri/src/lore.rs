@@ -10,10 +10,10 @@ use embeddings::{
     Answer, Conversation, LoreSearch, Progress, Refresher, SavedConversation, MIN_SCORE,
     REFRESH_DELAY,
 };
-use world_engine::{ConversationSummary, EngineError};
 use inference::{Ai, Cancel};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
+use world_engine::{ConversationSummary, EngineError};
 
 /// Emitted with a Progress whenever the open World's index counts change.
 const PROGRESS_EVENT: &str = "embedding-progress";
@@ -183,7 +183,8 @@ pub async fn save_conversation(
     id: Option<String>,
     conversation: Conversation,
 ) -> Result<ConversationSummary, String> {
-    history(move || embeddings::save_chat(Path::new(&world_path), id.as_deref(), &conversation)).await
+    history(move || embeddings::save_chat(Path::new(&world_path), id.as_deref(), &conversation))
+        .await
 }
 
 /// The World's saved conversations, most recently updated first.
@@ -194,7 +195,10 @@ pub async fn list_conversations(world_path: String) -> Result<Vec<ConversationSu
 
 /// Reopens a saved conversation.
 #[tauri::command]
-pub async fn load_conversation(world_path: String, id: String) -> Result<SavedConversation, String> {
+pub async fn load_conversation(
+    world_path: String,
+    id: String,
+) -> Result<SavedConversation, String> {
     history(move || embeddings::open_saved_conversation(Path::new(&world_path), &id)).await
 }
 
