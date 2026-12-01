@@ -1,6 +1,6 @@
 # Assistant conversations are stored in the World file, outside undo, and deleting one scrubs it everywhere
 
-Status: Accepted (DM decision, 2026-12-02). Drafted and built by an agent for Phase 3 ticket 10; the DM accepted it and made restoring the chats a choice.
+Status: Accepted (DM decision, 2026-12-02). Drafted and built by an agent for Phase 3 ticket 10; the DM accepted it and made restoring the chats a choice, then added onboarding summaries (below).
 
 The Lore Assistant's conversations (ticket 05) are kept per World so the DM can reopen and delete them.
 
@@ -21,4 +21,12 @@ In both modes a conversation deleted since the Checkpoint does not come back: de
 
 **Logs and the diagnostic bundle.** Saving, listing, opening and deleting log ids, counts, flags and lengths only (ADR 0021); a conversation's title, questions and answers reach the log only with verbose AI logging on. The diagnostic bundle never contains a World file or a Checkpoint, so it never contains a conversation.
 
-**Consequences.** A World file shared with someone else carries its conversations, including ones that read secrets; the DM deletes those first. Chat history grows the World file by a few KB per conversation. Conversations are not searched or embedded.
+**Onboarding summaries (DM decision, 2026-12-02).** An onboarding conversation (ADR 0014) is never stored: it lives only in the onboarding panel and is gone when onboarding ends. What is kept instead is a short summary of what the onboarding established and which Nodes it created.
+
+- *When.* The DM finishes onboarding after accepting at least one Proposal (on any stage, or by ending early with Finish onboarding). A chat in which nothing was accepted just ends. Without AI the checklist's Done offers the same step with an empty summary to write by hand.
+- *Drafted from the accepted Nodes only.* The model (`Onboarding::summarize`, an `Ai::generate` call of kind `onboarding.summary`, prompt in `data/onboarding/modes.json`) is given the mode, the stages covered and the compact summary of the Nodes onboarding created that are still in the World (titles, Labels, hooks and the Edges between them). It is not given the chat, so it cannot quote it, and it is not given DM Secrets. An accept the DM undid, or a Node deleted since, is left out.
+- *Approved before it is saved (ADR 0009).* The draft is shown with the list of Nodes created; the DM edits it and saves it, or discards it. If the model fails, the DM writes it or skips. Nothing is saved until the DM presses Save summary.
+- *Stored like a chat.* A saved summary is a row of the same `conversations` table with `kind = 'onboarding_summary'` (assistant chats have `kind = 'assistant'`; schema version 11 adds the column, and every older row is an assistant chat). Its body is JSON: the mode, the text and the Nodes created (id and title). Each kind is listed on its own: the Chat history shows only chats and the Onboarding summaries panel only summaries, and a save with an id never changes a row of the other kind. Everything above applies unchanged: outside undo and the revision, scrubbed from the World file and every Checkpoint on delete, and following the DM's restore choice (Keep my current chats carries the summaries too; the Checkpoint's chats brings back that version's summaries).
+- *Logs.* Generating, saving, opening and deleting a summary log ids, counts and lengths only (ADR 0021).
+
+**Consequences.** A World file shared with someone else carries its conversations, including ones that read secrets; the DM deletes those first. Chat history grows the World file by a few KB per conversation, and an onboarding summary by less. Conversations are not searched or embedded.
