@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod delivery;
 mod diag;
 mod lore;
 mod onboarding;
@@ -1064,6 +1065,7 @@ fn main() {
             diag::init(app.handle(), &data)?;
             ai::init(app.handle(), &data)?;
             lore::init(app.handle())?;
+            delivery::init(app.handle(), &data);
             world_engine::set_checkpoint_dir(&data.join("checkpoints"));
             Ok(())
         })
@@ -1081,6 +1083,9 @@ fn main() {
             ai::ai_cancel,
             lore::embedding_status,
             lore::search_lore,
+            delivery::model_download_plan,
+            delivery::download_models,
+            delivery::cancel_model_download,
             onboarding::onboarding_modes,
             onboarding::onboarding_turn,
             onboarding::onboarding_redo,

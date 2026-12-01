@@ -1,0 +1,389 @@
+{
+  "schemaVersion": 1,
+  "note": "Pinned release assets for model delivery (ADR 0011), built by scripts/model-release/pack.mjs. Each part is a release asset named as listed; its URL is baseUrl/name unless the part has its own url. Validated against data/ai/model-tiers.json by crates/model-delivery.",
+  "baseUrl": "",
+  "files": [
+    {
+      "path": "bin/LICENSE-LLVM-OpenMP",
+      "sizeBytes": 19741,
+      "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+      "licence": "Apache-2.0 WITH LLVM-exception",
+      "parts": [
+        {
+          "name": "LICENSE-LLVM-OpenMP",
+          "sizeBytes": 19741,
+          "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-base.dll",
+      "sizeBytes": 856064,
+      "sha256": "87b92a8aa4888c48486ef54f37a1c2f1472ec425195977f46aec4d89881d721a",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-base.dll",
+          "sizeBytes": 856064,
+          "sha256": "87b92a8aa4888c48486ef54f37a1c2f1472ec425195977f46aec4d89881d721a"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-alderlake.dll",
+      "sizeBytes": 1508864,
+      "sha256": "25738804ddebbb6288fa76f182bf1e9d7d8f27d089334791b33282cd5c171f0a",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-alderlake.dll",
+          "sizeBytes": 1508864,
+          "sha256": "25738804ddebbb6288fa76f182bf1e9d7d8f27d089334791b33282cd5c171f0a"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-cannonlake.dll",
+      "sizeBytes": 1744384,
+      "sha256": "9d80ddca3aa1fef519ea39c07ebec5f0b7c3854c1a8ebbd75085ba2d544bda7e",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-cannonlake.dll",
+          "sizeBytes": 1744384,
+          "sha256": "9d80ddca3aa1fef519ea39c07ebec5f0b7c3854c1a8ebbd75085ba2d544bda7e"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-cascadelake.dll",
+      "sizeBytes": 1713664,
+      "sha256": "30945774526511cc7bbff84d222ca252c10328940fbf06e38c90f9a219c2469d",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-cascadelake.dll",
+          "sizeBytes": 1713664,
+          "sha256": "30945774526511cc7bbff84d222ca252c10328940fbf06e38c90f9a219c2469d"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-cooperlake.dll",
+      "sizeBytes": 1722880,
+      "sha256": "914d0e1041f2eb256a3f864359319e204f445f38a8f10253b3507956380db2de",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-cooperlake.dll",
+          "sizeBytes": 1722880,
+          "sha256": "914d0e1041f2eb256a3f864359319e204f445f38a8f10253b3507956380db2de"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-haswell.dll",
+      "sizeBytes": 1515008,
+      "sha256": "8315aeb1975ae30c5e9c6754bdb82902546bd7e8bc26f006bd84ac844f356713",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-haswell.dll",
+          "sizeBytes": 1515008,
+          "sha256": "8315aeb1975ae30c5e9c6754bdb82902546bd7e8bc26f006bd84ac844f356713"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-icelake.dll",
+      "sizeBytes": 1722368,
+      "sha256": "862d91b647668648b4ba9f57b52f0b671724eec5afbf969f2c320b6e69d3c934",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-icelake.dll",
+          "sizeBytes": 1722368,
+          "sha256": "862d91b647668648b4ba9f57b52f0b671724eec5afbf969f2c320b6e69d3c934"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-ivybridge.dll",
+      "sizeBytes": 1381888,
+      "sha256": "11183036ca331710ac37e07b48d61cc830dfbfb7c723470d9398550058e10f62",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-ivybridge.dll",
+          "sizeBytes": 1381888,
+          "sha256": "11183036ca331710ac37e07b48d61cc830dfbfb7c723470d9398550058e10f62"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-piledriver.dll",
+      "sizeBytes": 1376768,
+      "sha256": "ddf79020d5b6bc3c2f230ca584bf0dafe0952a48bf676fbd078d8288cbbf7f6c",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-piledriver.dll",
+          "sizeBytes": 1376768,
+          "sha256": "ddf79020d5b6bc3c2f230ca584bf0dafe0952a48bf676fbd078d8288cbbf7f6c"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-sandybridge.dll",
+      "sizeBytes": 1353216,
+      "sha256": "e68781250039f30c37a1f038c66d2c8904f86b5219793fe6f82b0af4629493e4",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-sandybridge.dll",
+          "sizeBytes": 1353216,
+          "sha256": "e68781250039f30c37a1f038c66d2c8904f86b5219793fe6f82b0af4629493e4"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-sapphirerapids.dll",
+      "sizeBytes": 2001920,
+      "sha256": "421c9bd3cbd62dffb0d33ed69b3f1b40640c48e1c92abe781f4cdc469355d2d5",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-sapphirerapids.dll",
+          "sizeBytes": 2001920,
+          "sha256": "421c9bd3cbd62dffb0d33ed69b3f1b40640c48e1c92abe781f4cdc469355d2d5"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-skylakex.dll",
+      "sizeBytes": 1735680,
+      "sha256": "091c0ef54fd8aba03b5f2fc93013cdef0824e86df90530831380e603d443a283",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-skylakex.dll",
+          "sizeBytes": 1735680,
+          "sha256": "091c0ef54fd8aba03b5f2fc93013cdef0824e86df90530831380e603d443a283"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-sse42.dll",
+      "sizeBytes": 975360,
+      "sha256": "c28de3b927dc99220ed7b65ec40b197596b44d1833e2e82ab17f4a87098af6ee",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-sse42.dll",
+          "sizeBytes": 975360,
+          "sha256": "c28de3b927dc99220ed7b65ec40b197596b44d1833e2e82ab17f4a87098af6ee"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-x64.dll",
+      "sizeBytes": 968192,
+      "sha256": "5f1ca4c4e27f211ebc9f0f0664585989cf6517bd079a9cdb2914ef8124dba738",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-x64.dll",
+          "sizeBytes": 968192,
+          "sha256": "5f1ca4c4e27f211ebc9f0f0664585989cf6517bd079a9cdb2914ef8124dba738"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-cpu-zen4.dll",
+      "sizeBytes": 1731584,
+      "sha256": "5cbcf3ce518b1b72511cec0f80797609f3bbfabfdf7a4ae6aa97978f3581e999",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-cpu-zen4.dll",
+          "sizeBytes": 1731584,
+          "sha256": "5cbcf3ce518b1b72511cec0f80797609f3bbfabfdf7a4ae6aa97978f3581e999"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-rpc.dll",
+      "sizeBytes": 239104,
+      "sha256": "d6a7485039ed572cde5941f063a5b54896edea8604c90a601c727372379836a6",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-rpc.dll",
+          "sizeBytes": 239104,
+          "sha256": "d6a7485039ed572cde5941f063a5b54896edea8604c90a601c727372379836a6"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml-vulkan.dll",
+      "sizeBytes": 47755776,
+      "sha256": "d0d12abf86b0d711602aa30f87b7e07ee3cda5d96757b051a507fc2a4bcbf1cd",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml-vulkan.dll",
+          "sizeBytes": 47755776,
+          "sha256": "d0d12abf86b0d711602aa30f87b7e07ee3cda5d96757b051a507fc2a4bcbf1cd"
+        }
+      ]
+    },
+    {
+      "path": "bin/ggml.dll",
+      "sizeBytes": 78848,
+      "sha256": "7ae86f2a23a4b9dd1ca7f5dee6b4753448ee799ea40f19f2b57b703665750d7a",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "ggml.dll",
+          "sizeBytes": 78848,
+          "sha256": "7ae86f2a23a4b9dd1ca7f5dee6b4753448ee799ea40f19f2b57b703665750d7a"
+        }
+      ]
+    },
+    {
+      "path": "bin/libomp.dll",
+      "sizeBytes": 856064,
+      "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
+      "licence": "Apache-2.0 WITH LLVM-exception",
+      "parts": [
+        {
+          "name": "libomp.dll",
+          "sizeBytes": 856064,
+          "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40"
+        }
+      ]
+    },
+    {
+      "path": "bin/llama-common.dll",
+      "sizeBytes": 8830464,
+      "sha256": "09eb51ac1ac81cab7b73391292180469806c3e538c467daafeca9662b0a43404",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "llama-common.dll",
+          "sizeBytes": 8830464,
+          "sha256": "09eb51ac1ac81cab7b73391292180469806c3e538c467daafeca9662b0a43404"
+        }
+      ]
+    },
+    {
+      "path": "bin/llama-server-impl.dll",
+      "sizeBytes": 10009600,
+      "sha256": "ce4cc5f87a58d23e029d7c87a1043a325acf7fd918b4c3cedfe9340878bffb36",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "llama-server-impl.dll",
+          "sizeBytes": 10009600,
+          "sha256": "ce4cc5f87a58d23e029d7c87a1043a325acf7fd918b4c3cedfe9340878bffb36"
+        }
+      ]
+    },
+    {
+      "path": "bin/llama-server.exe",
+      "sizeBytes": 10240,
+      "sha256": "596d562e41cd7c407433a40ac1c3c1913110e63c80c627f99f62c86af395bfc6",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "llama-server.exe",
+          "sizeBytes": 10240,
+          "sha256": "596d562e41cd7c407433a40ac1c3c1913110e63c80c627f99f62c86af395bfc6"
+        }
+      ]
+    },
+    {
+      "path": "bin/llama.dll",
+      "sizeBytes": 4282880,
+      "sha256": "8a2f7e673c54b95d5b08ebfd32c8f54bd649ab7fe5aba7da50c4fa284b983e8e",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "llama.dll",
+          "sizeBytes": 4282880,
+          "sha256": "8a2f7e673c54b95d5b08ebfd32c8f54bd649ab7fe5aba7da50c4fa284b983e8e"
+        }
+      ]
+    },
+    {
+      "path": "bin/mtmd.dll",
+      "sizeBytes": 3053056,
+      "sha256": "cfded490dff0db370e0322501beb692201269aa6b87e47407b423bc1fc58e492",
+      "licence": "MIT",
+      "parts": [
+        {
+          "name": "mtmd.dll",
+          "sizeBytes": 3053056,
+          "sha256": "cfded490dff0db370e0322501beb692201269aa6b87e47407b423bc1fc58e492"
+        }
+      ]
+    },
+    {
+      "path": "models/Qwen_Qwen3.5-2B-Q4_K_M.gguf",
+      "sizeBytes": 1396198496,
+      "sha256": "57a1085840f497d764a7fc5d346922dbde961efb54cc792ea81d694fd846a1d8",
+      "licence": "Apache-2.0",
+      "model": "qwen3.5-2b-q4_k_m",
+      "parts": [
+        {
+          "name": "Qwen_Qwen3.5-2B-Q4_K_M.gguf.part1",
+          "sizeBytes": 1073741824,
+          "sha256": "d49c138cdbb01620bd5912d636e952e8525e7616e36442281ee60bc7d647b560"
+        },
+        {
+          "name": "Qwen_Qwen3.5-2B-Q4_K_M.gguf.part2",
+          "sizeBytes": 322456672,
+          "sha256": "1ed4f36687871e49f58433733848d1786f75021124e9ce94a81c5d106e39bbad"
+        }
+      ]
+    },
+    {
+      "path": "models/Qwen3-Embedding-0.6B-Q5_K_M.gguf",
+      "sizeBytes": 444184768,
+      "sha256": "86547133f826af4a2649bb4ca4793b5d0bb49fa1b5726df3b396007755d4afb6",
+      "licence": "Apache-2.0",
+      "model": "qwen3-embedding-0.6b-q5_k_m",
+      "parts": [
+        {
+          "name": "Qwen3-Embedding-0.6B-Q5_K_M.gguf",
+          "sizeBytes": 444184768,
+          "sha256": "86547133f826af4a2649bb4ca4793b5d0bb49fa1b5726df3b396007755d4afb6"
+        }
+      ]
+    },
+    {
+      "path": "models/Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+      "sizeBytes": 3013027808,
+      "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983",
+      "licence": "Apache-2.0",
+      "model": "qwen3.5-4b-q4_k_m",
+      "parts": [
+        {
+          "name": "Qwen_Qwen3.5-4B-Q4_K_M.gguf.part1",
+          "sizeBytes": 1073741824,
+          "sha256": "fac18a477f5bacd41121f5f932e033f4d059ac0dbf0f7f523b0f18a4f554148d"
+        },
+        {
+          "name": "Qwen_Qwen3.5-4B-Q4_K_M.gguf.part2",
+          "sizeBytes": 1073741824,
+          "sha256": "f99ace15cef06e37acb377b026b4d9d87b9c04003d2f1da820bbb4d03d183ab2"
+        },
+        {
+          "name": "Qwen_Qwen3.5-4B-Q4_K_M.gguf.part3",
+          "sizeBytes": 865544160,
+          "sha256": "bd2996e9987c7e01ab276290f55748f080662b9c0e541417987869ef79f88a84"
+        }
+      ]
+    }
+  ]
+}

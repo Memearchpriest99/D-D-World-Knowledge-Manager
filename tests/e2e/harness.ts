@@ -103,6 +103,8 @@ export interface FakeAi {
   loadCrashes?: number;
   /** How long each embedding takes, so a backfill can be watched. */
   embedDelayMs?: number;
+  /** Loads that report a missing model file before one works. */
+  missingLoads?: number;
   /** Canned replies by request kind, such as "onboarding.turn". */
   replies?: Record<string, string>;
 }

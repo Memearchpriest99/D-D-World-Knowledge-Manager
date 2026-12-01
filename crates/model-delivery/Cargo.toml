@@ -1,0 +1,23 @@
+[package]
+name = "model-delivery"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Model delivery (ADR 0011): downloads the chosen tier's pinned, checksummed release assets into the model
+# folder. The only crate that talks to the network; the inference crate stays offline (ADR 0006).
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls"] }
+diagnostics = { path = "../diagnostics" }
+inference = { path = "../inference" }
+world-engine = { path = "../world-engine" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/world-engine", "crates/diagnostics", "crates/inference", "crates/embeddings", "src-tauri"]
+members = ["crates/world-engine", "crates/diagnostics", "crates/inference", "crates/embeddings", "crates/model-delivery", "src-tauri"]
 
 # Model checksums are hashed at load; unoptimised sha2 would take a minute per gigabyte file in dev builds.
 [profile.dev.package.sha2]
