@@ -1238,6 +1238,34 @@ dialog.restore-dialog::backdrop {
   margin: var(--space-1) 0;
 }
 
+.onboarding-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.onboarding-stages li {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--content-muted);
+}
+
+.onboarding-stages .onboarding-stage-current {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--content);
+  font-weight: 600;
+}
+
+.onboarding-stages .onboarding-stage-done {
+  text-decoration: line-through;
+}
+
 .onboarding-checklist {
   margin: var(--space-2) 0;
   border: 1px solid var(--border-control);

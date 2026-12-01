@@ -12,6 +12,7 @@ import {
   proposalFromForm,
   skippedNote,
   stageLine,
+  stageSteps,
   type AcceptedProposal,
   type ChatMessage,
   type NodeProposal,
@@ -175,6 +176,15 @@ export function Onboarding({ worldPath, onDone }: { worldPath: string; onDone: (
           <p className="muted" role="status" aria-label="Onboarding stage">
             {stageLine(mode, stage)}
           </p>
+          {mode.stages.length > 1 && (
+            <ol className="onboarding-stages" aria-label="Onboarding stages">
+              {stageSteps(mode, stage).map((s) => (
+                <li key={s.id} className={`onboarding-stage-${s.state}`} aria-current={s.state === "current" ? "step" : undefined}>
+                  {s.name}
+                </li>
+              ))}
+            </ol>
+          )}
           <ol className="onboarding-chat" aria-label="Onboarding conversation">
             {messages.map((m, i) => (
               <li key={i} className={`onboarding-${m.role}`}>
