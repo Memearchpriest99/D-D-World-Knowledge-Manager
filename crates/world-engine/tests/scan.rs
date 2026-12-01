@@ -63,7 +63,7 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 23] = [
+const TAURI_ONLY: [(&str, &str); 25] = [
     (
         "embedding_status",
         "reports the open World's search index counts (lore.rs); reads no World data itself",
@@ -71,6 +71,14 @@ const TAURI_ONLY: [(&str, &str); 23] = [
     (
         "search_lore",
         "searches through embeddings::search, which calls semantic_search or keyword_search (both Reads)",
+    ),
+    (
+        "ask_lore",
+        "answers through embeddings::ask: semantic_search or keyword_search, get_node and edges_of_node (all Reads); the reply is not written anywhere",
+    ),
+    (
+        "cancel_lore_answer",
+        "cancels an assistant answer (lore.rs)",
     ),
     (
         "log_ui",
