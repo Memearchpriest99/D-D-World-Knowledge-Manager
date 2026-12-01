@@ -1,5 +1,5 @@
 // Pins what the lore assistant shows: citations as chips inside the answer, the chips under it, the secrets
-// marking, the notice when AI is off, and the conversation value the panel keeps (ticket 10 persists it).
+// marking, the notice when AI is off, the conversation value the panel keeps, and the saved list (ticket 10).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

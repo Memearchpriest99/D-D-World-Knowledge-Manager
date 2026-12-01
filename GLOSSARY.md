@@ -53,7 +53,7 @@ One of three AI-guided ways to seed a new World: Top-Down, Bottom-Up or Conversa
 _Avoid_: Wizard, template
 
 **Lore Assistant**:
-The panel where the DM asks questions about their World in plain language. Answers come only from the Nodes retrieved for the question and cite them; when nothing relevant is found it says "I don't have that in your world".
+The panel where the DM asks questions about their World in plain language. Answers come only from the Nodes retrieved for the question and cite them; when nothing relevant is found it says "I don't have that in your world". Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
 _Avoid_: Chatbot, AI chat
 
 **Proposal**:

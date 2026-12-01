@@ -1258,6 +1258,25 @@ dialog.restore-dialog::backdrop {
   font-style: italic;
 }
 
+/* Saved assistant conversations (ticket 10). */
+.assistant-saved h3 {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+.assistant-saved ul {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.assistant-saved li {
+  margin: var(--space-1) 0;
+}
+
+.assistant-saved li.current .saved-open {
+  font-weight: 600;
+}
+
 /* Onboarding at World creation (ticket P3-06). */
 .onboarding {
   margin: var(--space-2) 0;

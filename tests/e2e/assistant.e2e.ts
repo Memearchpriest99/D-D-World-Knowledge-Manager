@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
 
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
@@ -69,6 +71,75 @@ test.describe("with AI on", () => {
     await toggle.uncheck();
     await expect(app.page.getByRole("status", { name: "Secrets marking" })).toHaveCount(0);
     await expect(panel).not.toHaveClass(/secrets-included/);
+  });
+});
+
+test.describe("saved conversations", () => {
+  test.use({ fakeAi: AI_ON });
+
+  test.beforeEach(async ({ app }) => {
+    await openAssistant(app);
+    await expect(app.page.getByRole("status", { name: "Search index" })).toHaveText(/Search by meaning is ready/, {
+      timeout: 30_000,
+    });
+  });
+
+  const saved = (app: AppSession) => app.page.getByRole("list", { name: "Chat history" });
+
+  async function reopenAfterReload(app: AppSession) {
+    await app.page.reload();
+    await openSeededWorld(app);
+    await app.page.getByRole("button", { name: "Lore Assistant" }).click();
+  }
+
+  test("a conversation is saved, reopens after a reload, and is deleted for good", async ({ app }) => {
+    await ask(app, "Who rules Eldermarch?");
+    await expect(saved(app).getByRole("listitem")).toHaveCount(1);
+    await expect(saved(app).getByRole("listitem")).toContainText("Who rules Eldermarch?");
+    await expect(saved(app).getByRole("listitem")).toContainText("1 question");
+    await ask(app, "What about Quillwick?");
+    await expect(saved(app).getByRole("listitem")).toContainText("2 questions");
+    await expect(saved(app).getByRole("listitem")).toHaveCount(1);
+    await app.page.getByRole("button", { name: "New Conversation" }).click();
+    await expect(app.page.getByRole("list", { name: "Conversation", exact: true })).toHaveCount(0);
+
+    await reopenAfterReload(app);
+    await saved(app).getByRole("button", { name: "Who rules Eldermarch?", exact: true }).click();
+    const turns = app.page.getByRole("list", { name: "Conversation", exact: true }).getByRole("listitem");
+    await expect(turns).toHaveCount(2);
+    await expect(turns.first().locator(".assistant-answer")).toHaveText("The ruler is named in Eldermarch.");
+    await expect(turns.last().locator(".assistant-question")).toHaveText("What about Quillwick?");
+
+    expect(readFileSync(app.worldPath).includes("Quillwick"), "the saved conversation is in the World file").toBe(true);
+    await saved(app).getByRole("button", { name: "Delete Who rules Eldermarch?" }).click();
+    await saved(app).getByRole("group", { name: "Confirm delete" }).getByRole("button", { name: "Delete for good" }).click();
+    await expect(saved(app)).toHaveCount(0);
+    await expect(app.page.getByRole("list", { name: "Conversation", exact: true })).toHaveCount(0);
+    // Deleted for real: the text is gone from the World file's bytes, and the log never held it.
+    expect(readFileSync(app.worldPath).includes("Quillwick")).toBe(false);
+    expect(readFileSync(path.join(app.dataDir, "logs", "app.jsonl"), "utf8")).not.toContain("Quillwick");
+
+    await reopenAfterReload(app);
+    await expect(app.page.locator(".lore-assistant").getByRole("textbox", { name: "Ask about your World" })).toBeVisible();
+    await expect(saved(app)).toHaveCount(0);
+  });
+
+  test("a conversation that read DM Secrets is marked in the list, even after the toggle is off", async ({ app }) => {
+    const panel = app.page.locator(".lore-assistant");
+    await ask(app, "Who rules Eldermarch?");
+    await expect(saved(app).getByRole("listitem")).not.toContainText("Read DM Secrets");
+
+    await app.page.getByRole("button", { name: "New Conversation" }).click();
+    const toggle = panel.getByRole("checkbox", { name: "Include DM Secrets in this conversation" });
+    await toggle.check();
+    await ask(app, "Who rules Eldermarch?");
+    await expect(saved(app).getByRole("listitem")).toHaveCount(2);
+    await expect(saved(app).getByRole("listitem").first()).toContainText("Read DM Secrets");
+    await toggle.uncheck();
+    await ask(app, "Who rules Eldermarch?");
+    await expect(saved(app).getByRole("listitem").first()).toContainText("2 questions");
+    await expect(saved(app).getByRole("listitem").first()).toContainText("Read DM Secrets");
+    await expect(saved(app).getByRole("listitem").last()).not.toContainText("Read DM Secrets");
   });
 });
 
