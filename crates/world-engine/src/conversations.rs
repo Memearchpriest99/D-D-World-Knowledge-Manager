@@ -1,5 +1,6 @@
-//! The Lore Assistant's saved conversations (Phase 3 ticket 10, ADR 0023). Each is one row of the World
-//! file's `conversations` table: a random id never reused, times, a title, the number of turns, whether any
+//! The Lore Assistant's saved conversations (Phase 3 ticket 10, ADR 0023) and onboarding summaries. Each is
+//! one row of the World file's `conversations` table: a random id never reused, its kind (an assistant chat
+//! or the summary that replaces an onboarding conversation), times, a title, the number of turns, whether any
 //! answer read DM Secrets, and the conversation itself as JSON, which the engine stores without reading.
 //!
 //! These writes are outside the shared write path, like saved hop buttons: not undoable and not counted in
@@ -16,11 +17,42 @@ use serde::{Deserialize, Serialize};
 
 use super::{classify, connect, EngineError};
 
-/// What the caller saves: the title shown in the list (the first question), the number of turns, whether
-/// any answer read DM Secrets, and the conversation as JSON.
+/// What a saved conversation is. Each kind is listed on its own; a save with an id only updates a row of
+/// the same kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationKind {
+    /// A Lore Assistant chat, kept turn by turn.
+    #[default]
+    Assistant,
+    /// The summary of an onboarding conversation, kept in place of its transcript once the DM approved it.
+    OnboardingSummary,
+}
+
+impl ConversationKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            ConversationKind::Assistant => "assistant",
+            ConversationKind::OnboardingSummary => "onboarding_summary",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "assistant" => Some(ConversationKind::Assistant),
+            "onboarding_summary" => Some(ConversationKind::OnboardingSummary),
+            _ => None,
+        }
+    }
+}
+
+/// What the caller saves: its kind, the title shown in the list (the first question), the number of turns,
+/// whether any answer read DM Secrets, and the conversation as JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationRecord {
+    #[serde(default)]
+    pub kind: ConversationKind,
     pub title: String,
     pub turns: u32,
     pub read_secrets: bool,
@@ -32,6 +64,7 @@ pub struct ConversationRecord {
 #[serde(rename_all = "camelCase")]
 pub struct ConversationSummary {
     pub id: String,
+    pub kind: ConversationKind,
     pub title: String,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -55,7 +88,7 @@ pub(crate) struct ConversationRow {
     body: String,
 }
 
-const SUMMARY_COLUMNS: &str = "id, title, created_ms, updated_ms, turns, read_secrets";
+const SUMMARY_COLUMNS: &str = "id, title, created_ms, updated_ms, turns, read_secrets, kind";
 
 fn summary_of(row: &Row) -> rusqlite::Result<ConversationSummary> {
     Ok(ConversationSummary {
@@ -65,6 +98,16 @@ fn summary_of(row: &Row) -> rusqlite::Result<ConversationSummary> {
         updated_ms: row.get::<_, i64>(3)?.max(0) as u64,
         turns: row.get::<_, i64>(4)?.clamp(0, i64::from(u32::MAX)) as u32,
         read_secrets: row.get::<_, i64>(5)? != 0,
+        kind: {
+            let text: String = row.get(6)?;
+            ConversationKind::parse(&text).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    6,
+                    rusqlite::types::Type::Text,
+                    format!("unknown conversation kind {text}").into(),
+                )
+            })?
+        },
     })
 }
 
@@ -103,7 +146,7 @@ fn summary_on(
     .ok_or_else(|| EngineError::ConversationNotFound(id.to_string()))
 }
 
-/// Saves a conversation: a new one when `id` is None, else the one with that id. Its updated time is later
+/// Saves a conversation: a new one when `id` is None, else the one with that id and the record's kind. Its updated time is later
 /// than every other conversation's, so the list shows it first. The secrets mark only ever turns on.
 /// Not undoable and does not move the revision.
 pub fn save_conversation(
@@ -127,14 +170,15 @@ pub fn save_conversation(
                 .execute(
                     "UPDATE conversations SET updated_ms = ?2, title = ?3, turns = ?4,
                          read_secrets = MAX(read_secrets, ?5), body = ?6
-                     WHERE id = ?1",
+                     WHERE id = ?1 AND kind = ?7",
                     params![
                         id,
                         stamp,
                         record.title,
                         turns,
                         record.read_secrets,
-                        record.body
+                        record.body,
+                        record.kind.as_str()
                     ],
                 )
                 .map_err(|e| classify(path, e))?;
@@ -146,9 +190,17 @@ pub fn save_conversation(
         None => {
             let id = super::checkpoint::random_uuid()?;
             conn.execute(
-                "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body)
-                 VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6)",
-                params![id, stamp, record.title, turns, record.read_secrets, record.body],
+                "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body, kind)
+                 VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    id,
+                    stamp,
+                    record.title,
+                    turns,
+                    record.read_secrets,
+                    record.body,
+                    record.kind.as_str()
+                ],
             )
             .map_err(|e| classify(path, e))?;
             id
@@ -157,23 +209,26 @@ pub fn save_conversation(
     summary_on(&conn, path, &id)
 }
 
-/// The saved conversations, most recently updated first.
-pub fn list_conversations(path: &Path) -> Result<Vec<ConversationSummary>, EngineError> {
+/// The saved conversations of one kind, most recently updated first.
+pub fn list_conversations(
+    path: &Path,
+    kind: ConversationKind,
+) -> Result<Vec<ConversationSummary>, EngineError> {
     let conn = connect(path)?;
     let mut stmt = conn
         .prepare(&format!(
-            "SELECT {SUMMARY_COLUMNS} FROM conversations ORDER BY updated_ms DESC, id"
+            "SELECT {SUMMARY_COLUMNS} FROM conversations WHERE kind = ?1 ORDER BY updated_ms DESC, id"
         ))
         .map_err(|e| classify(path, e))?;
     let rows = stmt
-        .query_map([], summary_of)
+        .query_map(params![kind.as_str()], summary_of)
         .map_err(|e| classify(path, e))?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| classify(path, e))?;
     Ok(rows)
 }
 
-/// One saved conversation with its JSON.
+/// One saved conversation with its JSON, of whichever kind (the summary says which).
 pub fn load_conversation(path: &Path, id: &str) -> Result<StoredConversation, EngineError> {
     let conn = connect(path)?;
     let summary = summary_on(&conn, path, id)?;
@@ -254,7 +309,7 @@ pub(crate) fn read_all(path: &Path) -> Result<Vec<ConversationRow>, EngineError>
         .query_map([], |row| {
             Ok(ConversationRow {
                 summary: summary_of(row)?,
-                body: row.get(6)?,
+                body: row.get(7)?,
             })
         })
         .map_err(|e| classify(path, e))?
@@ -275,8 +330,8 @@ pub(crate) fn replace_all(path: &Path, rows: &[ConversationRow]) -> Result<(), E
     for row in rows {
         let s = &row.summary;
         tx.execute(
-            "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 s.id,
                 s.created_ms as i64,
@@ -284,7 +339,8 @@ pub(crate) fn replace_all(path: &Path, rows: &[ConversationRow]) -> Result<(), E
                 s.title,
                 i64::from(s.turns),
                 s.read_secrets,
-                row.body
+                row.body,
+                s.kind.as_str()
             ],
         )
         .map_err(|e| classify(path, e))?;

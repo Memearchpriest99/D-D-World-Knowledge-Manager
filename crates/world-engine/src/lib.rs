@@ -59,7 +59,7 @@ pub use onboarding::{
 mod conversations;
 pub use conversations::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
-    ConversationRecord, ConversationSummary, StoredConversation,
+    ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
 mod session_ai;
 pub use session_ai::{
@@ -71,7 +71,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 10;
+pub const CURRENT_SCHEMA_VERSION: u32 = 11;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -579,6 +579,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             7 => upgrade_7_to_8(&tx, path)?,
             8 => upgrade_8_to_9(&tx, path)?,
             9 => upgrade_9_to_10(&tx, path)?,
+            10 => upgrade_10_to_11(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -852,6 +853,16 @@ fn upgrade_9_to_10(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
              read_secrets INTEGER NOT NULL CHECK (read_secrets IN (0, 1)),
              body TEXT NOT NULL
          );",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Gives each saved conversation a kind, so an onboarding summary is kept beside the assistant's chats (ADR
+/// 0023). Every conversation saved before is an assistant chat.
+fn upgrade_10_to_11(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL
+             DEFAULT 'assistant' CHECK (kind IN ('assistant', 'onboarding_summary'));",
     )
     .map_err(|e| classify(path, e))
 }

@@ -19,7 +19,7 @@ use world_engine::{
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
-    ConversationRecord,
+    ConversationKind, ConversationRecord,
 };
 use world_engine::{
     embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
@@ -88,6 +88,7 @@ fn fixture() -> Fixture {
 /// A saved assistant conversation for the conversation commands (ADR 0023).
 fn conversation() -> ConversationRecord {
     ConversationRecord {
+        kind: ConversationKind::Assistant,
         title: "Who rules Harasia?".into(),
         turns: 1,
         read_secrets: false,
@@ -316,7 +317,7 @@ fn commands() -> Vec<Command> {
             name: "list_conversations",
             kind: NoWorldData,
             run: |f| {
-                list_conversations(&f.path).unwrap();
+                list_conversations(&f.path, ConversationKind::Assistant).unwrap();
             },
         },
         Command {

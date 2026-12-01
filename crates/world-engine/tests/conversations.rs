@@ -10,8 +10,8 @@ use tempfile::{tempdir, TempDir};
 use world_engine::{
     checkpoint_on_open, create_node, create_world, delete_conversation, history_labels,
     list_checkpoints, list_conversations, list_nodes, load_conversation, restore_checkpoint,
-    save_conversation, set_checkpoint_dir, undo, world_revision, ConversationRecord, EngineError,
-    RestoreChats,
+    save_conversation, set_checkpoint_dir, undo, world_revision, ConversationKind,
+    ConversationRecord, EngineError, RestoreChats,
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -44,6 +44,7 @@ fn new_world() -> World {
 
 fn record(title: &str, turns: u32, read_secrets: bool, body: &str) -> ConversationRecord {
     ConversationRecord {
+        kind: ConversationKind::Assistant,
         title: title.to_string(),
         turns,
         read_secrets,
@@ -89,7 +90,10 @@ fn a_saved_conversation_is_listed_and_reopens_with_its_body() {
     assert_eq!(saved.title, "Who rules Eldermarch?");
     assert_eq!(saved.turns, 1);
     assert!(!saved.read_secrets);
-    assert_eq!(list_conversations(&w.path).unwrap(), vec![saved.clone()]);
+    assert_eq!(
+        list_conversations(&w.path, ConversationKind::Assistant).unwrap(),
+        vec![saved.clone()]
+    );
     let loaded = load_conversation(&w.path, &saved.id).unwrap();
     assert_eq!(loaded.summary, saved);
     assert_eq!(loaded.body, r#"{"turns":[1]}"#);
@@ -109,7 +113,7 @@ fn saving_again_with_the_id_updates_that_conversation_and_lists_it_first() {
     assert_eq!(updated.id, first.id);
     assert_eq!(updated.turns, 2);
     assert_eq!(updated.created_ms, first.created_ms);
-    let listed: Vec<String> = list_conversations(&w.path)
+    let listed: Vec<String> = list_conversations(&w.path, ConversationKind::Assistant)
         .unwrap()
         .into_iter()
         .map(|c| c.id)
@@ -158,7 +162,10 @@ fn undoing_a_lore_edit_leaves_conversations_alone() {
 
     undo(&w.path).unwrap();
 
-    assert_eq!(list_conversations(&w.path).unwrap(), vec![saved]);
+    assert_eq!(
+        list_conversations(&w.path, ConversationKind::Assistant).unwrap(),
+        vec![saved]
+    );
 }
 
 #[test]
@@ -169,7 +176,9 @@ fn a_deleted_conversation_is_gone_and_a_second_delete_says_so() {
 
     delete_conversation(&w.path, &saved.id).unwrap();
 
-    assert!(list_conversations(&w.path).unwrap().is_empty());
+    assert!(list_conversations(&w.path, ConversationKind::Assistant)
+        .unwrap()
+        .is_empty());
     assert!(matches!(
         load_conversation(&w.path, &saved.id),
         Err(EngineError::ConversationNotFound(_))
@@ -201,7 +210,10 @@ fn deleting_overwrites_the_text_in_the_world_file() {
         !bytes_contain(&w.path, "Stonemere-QX7"),
         "the deleted conversation's text is still in the World file's bytes"
     );
-    assert_eq!(list_conversations(&w.path).unwrap(), vec![keep]);
+    assert_eq!(
+        list_conversations(&w.path, ConversationKind::Assistant).unwrap(),
+        vec![keep]
+    );
 }
 
 #[test]
@@ -261,7 +273,7 @@ fn restoring_keeps_the_conversations_the_world_has_now() {
 
     restore_checkpoint(&w.path, &target, RestoreChats::KeepCurrent).unwrap();
 
-    let mut ids: Vec<String> = list_conversations(&w.path)
+    let mut ids: Vec<String> = list_conversations(&w.path, ConversationKind::Assistant)
         .unwrap()
         .into_iter()
         .map(|c| c.id)
@@ -289,7 +301,9 @@ fn restoring_does_not_bring_back_a_deleted_conversation() {
     delete_conversation(&w.path, &gone.id).unwrap();
     restore_checkpoint(&w.path, &target, RestoreChats::KeepCurrent).unwrap();
 
-    assert!(list_conversations(&w.path).unwrap().is_empty());
+    assert!(list_conversations(&w.path, ConversationKind::Assistant)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -306,7 +320,7 @@ fn restoring_chats_as_they_were_brings_back_that_versions_conversations_and_remo
 
     restore_checkpoint(&w.path, &target, RestoreChats::AsTheyWere).unwrap();
 
-    let listed = list_conversations(&w.path).unwrap();
+    let listed = list_conversations(&w.path, ConversationKind::Assistant).unwrap();
     assert_eq!(
         listed,
         vec![old.clone()],
@@ -334,7 +348,7 @@ fn restoring_chats_as_they_were_does_not_bring_back_a_chat_deleted_for_good() {
     delete_conversation(&w.path, &gone.id).unwrap();
     restore_checkpoint(&w.path, &target, RestoreChats::AsTheyWere).unwrap();
 
-    let ids: Vec<String> = list_conversations(&w.path)
+    let ids: Vec<String> = list_conversations(&w.path, ConversationKind::Assistant)
         .unwrap()
         .into_iter()
         .map(|c| c.id)

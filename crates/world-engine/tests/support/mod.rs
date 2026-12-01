@@ -161,10 +161,15 @@ const STEP_10_CONVERSATIONS: &str = "CREATE TABLE conversations (
          body TEXT NOT NULL
      );";
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=10;
+/// Schema version 11 (onboarding summaries, ADR 0023): a conversation's kind, assistant chat or onboarding
+/// summary.
+const STEP_11_CONVERSATION_KIND: &str = "ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL
+         DEFAULT 'assistant' CHECK (kind IN ('assistant', 'onboarding_summary'));";
 
-/// Builds a World file at `version` (1 to 10) in `dir`, named `<stem>.world`, and returns its path.
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=11;
+
+/// Builds a World file at `version` (1 to 11) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -221,6 +226,7 @@ fn apply_step(conn: &Connection, to: u32) {
         8 => conn.execute_batch(STEP_8_DISMISSALS).unwrap(),
         9 => conn.execute_batch(STEP_9_VECTORS).unwrap(),
         10 => conn.execute_batch(STEP_10_CONVERSATIONS).unwrap(),
+        11 => conn.execute_batch(STEP_11_CONVERSATION_KIND).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }

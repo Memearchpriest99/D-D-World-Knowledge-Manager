@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
-    ConversationRecord, ConversationSummary, EngineError,
+    ConversationKind, ConversationRecord, ConversationSummary, EngineError,
 };
 
 use crate::assistant::Conversation;
@@ -58,6 +58,7 @@ pub fn save_chat(
     let body = serde_json::to_string(conversation)
         .map_err(|e| EngineError::Io(std::io::Error::other(e.to_string())))?;
     let record = ConversationRecord {
+        kind: ConversationKind::Assistant,
         title: title_of(conversation),
         turns: u32::try_from(conversation.turns.len()).unwrap_or(u32::MAX),
         read_secrets: conversation.turns.iter().any(|t| t.answer.include_secrets),
@@ -82,7 +83,7 @@ pub fn save_chat(
 
 /// The saved conversations, most recently updated first.
 pub fn list_saved_conversations(world: &Path) -> Result<Vec<ConversationSummary>, EngineError> {
-    list_conversations(world)
+    list_conversations(world, ConversationKind::Assistant)
 }
 
 /// Reopens a saved conversation. A body this build cannot read reports the World as damaged.
