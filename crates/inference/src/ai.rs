@@ -1,0 +1,700 @@
+//! The supervisor: owns the rules around the backend. It picks the GPU, sizes the tier to the budget,
+//! loads and self-tests, runs one request at a time, counts load crashes, and turns proposal output into
+//! checked values. It never writes a World.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use diagnostics::{ai_text, log, Level, Origin};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use world_engine::{ModelTier, ModelTiers};
+
+use crate::backend::{
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply,
+};
+use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
+use crate::scheduler::{Priority, Scheduler};
+use crate::settings::AiSettings;
+use crate::status::{AiState, AiStatus, Notice, PickerDevice, TierSummary, Unavailable};
+
+/// Load crashes in a row that mark a GPU failed.
+const FAILED_AFTER_CRASHES: u32 = 2;
+/// What the self-test embeds.
+const SELF_TEST_TEXT: &str = "Self-test: the app checks that the embedding model answers.";
+
+/// Why a generation or embedding was refused or failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AiError {
+    /// AI is not ready; the reason when it is unavailable (None while starting).
+    Unavailable(Option<Unavailable>),
+    Backend(BackendError),
+}
+
+impl std::fmt::Display for AiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AiError::Unavailable(_) => write!(f, "AI is unavailable."),
+            AiError::Backend(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// Why a proposal call produced nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProposeError {
+    Unavailable(Option<Unavailable>),
+    /// Two attempts gave unreadable or nonsensical output.
+    CouldNotPropose,
+}
+
+impl std::fmt::Display for ProposeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ProposeError::Unavailable(_) => write!(f, "AI is unavailable."),
+            ProposeError::CouldNotPropose => write!(f, "Couldn't propose anything. Try again."),
+        }
+    }
+}
+
+fn ai_log(level: Level, event: &str, fields: Value) {
+    log(level, Origin::Sidecar, event, fields);
+}
+
+fn verbose_ai() -> bool {
+    diagnostics::global().is_some_and(|l| l.verbose_ai())
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn summary(tier: &ModelTier) -> TierSummary {
+    TierSummary {
+        id: tier.id.clone(),
+        label: tier.label.clone(),
+    }
+}
+
+/// The supervisor. Share it behind an `Arc`; every method takes `&self`.
+pub struct Ai {
+    backend: Arc<dyn Backend>,
+    tiers: ModelTiers,
+    settings_file: PathBuf,
+    status: Mutex<AiStatus>,
+    /// Serialises start, recheck and choose_gpu: one load decision at a time.
+    loading: Mutex<()>,
+    scheduler: Scheduler,
+}
+
+/// The GPU to use and any notice the choice raises.
+struct Chosen {
+    gpu: Gpu,
+    notice: Option<Notice>,
+}
+
+impl Ai {
+    /// A supervisor over a backend, the validated tier file, and this machine's AI settings file. Nothing
+    /// is loaded until `start`.
+    pub fn new(backend: Arc<dyn Backend>, tiers: ModelTiers, settings_file: PathBuf) -> Ai {
+        Ai {
+            backend,
+            tiers,
+            settings_file,
+            status: Mutex::new(AiStatus::starting()),
+            loading: Mutex::new(()),
+            scheduler: Scheduler::default(),
+        }
+    }
+
+    fn status_lock(&self) -> MutexGuard<'_, AiStatus> {
+        self.status.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn loading_lock(&self) -> MutexGuard<'_, ()> {
+        self.loading.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_status(&self, status: AiStatus) -> AiStatus {
+        if let Some(reason) = &status.unavailable {
+            ai_log(
+                Level::Warn,
+                "ai_unavailable",
+                json!({ "reason": reason.kind(), "detail": reason }),
+            );
+        }
+        *self.status_lock() = status.clone();
+        status
+    }
+
+    /// The state now. Never blocks on a load.
+    pub fn status(&self) -> AiStatus {
+        self.status_lock().clone()
+    }
+
+    /// Chooses the GPU, loads the largest tier that fits its budget, and runs the first-run self-test.
+    /// Blocks until done; call it off the UI thread.
+    pub fn start(&self) -> AiStatus {
+        let _loading = self.loading_lock();
+        self.bring_up()
+    }
+
+    /// Checks VRAM again. A running model is kept whatever the memory now says (it is never evicted);
+    /// otherwise this tries to load again, so memory freed in another program takes effect.
+    pub fn recheck(&self) -> AiStatus {
+        let _loading = self.loading_lock();
+        let current = self.status();
+        if current.state == AiState::Ready {
+            let mut status = current;
+            if let Some(device) = status.device.as_mut() {
+                if let Some(now) = self
+                    .backend
+                    .devices()
+                    .into_iter()
+                    .find(|g| g.key == device.key)
+                {
+                    *device = now;
+                }
+            }
+            return self.set_status(status);
+        }
+        self.bring_up()
+    }
+
+    /// Every GPU with its memory now, which one is selected, which are marked failed, and the largest
+    /// tier each would fit.
+    pub fn picker(&self) -> Vec<PickerDevice> {
+        let devices = self.backend.devices();
+        let settings = AiSettings::load(&self.settings_file);
+        let status = self.status();
+        let selected = status
+            .device
+            .as_ref()
+            .map(|g| g.key.clone())
+            .or_else(|| choose(&devices, &settings, &self.tiers).map(|c| c.gpu.key));
+        devices
+            .into_iter()
+            .map(|gpu| {
+                let in_use = status.state == AiState::Ready
+                    && status.device.as_ref().is_some_and(|d| d.key == gpu.key);
+                // The running model's memory is not free any more; the device fits what it runs.
+                let fits = if in_use {
+                    status.tier.clone()
+                } else {
+                    let budget =
+                        budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+                    tiers_that_fit(&self.tiers, budget)
+                        .first()
+                        .map(|t| summary(t))
+                };
+                PickerDevice {
+                    selected: selected.as_deref() == Some(gpu.key.as_str()),
+                    failed: settings.load_attempts.get(&gpu.key).copied().unwrap_or(0)
+                        >= FAILED_AFTER_CRASHES,
+                    fits,
+                    gpu,
+                }
+            })
+            .collect()
+    }
+
+    /// Remembers the GPU, clears its failed mark (this is the picker's Retry), and loads on it.
+    pub fn choose_gpu(&self, key: &str) -> AiStatus {
+        let _loading = self.loading_lock();
+        let mut settings = AiSettings::load(&self.settings_file);
+        let name = self
+            .backend
+            .devices()
+            .into_iter()
+            .find(|g| g.key == key)
+            .map(|g| g.name);
+        settings.device = Some(key.to_string());
+        settings.device_name = name;
+        settings.load_attempts.remove(key);
+        self.save(&settings);
+        ai_log(Level::Info, "ai_gpu_chosen", json!({ "device": key }));
+        self.scheduler
+            .run(Priority::Foreground, || self.backend.unload());
+        self.bring_up()
+    }
+
+    /// The GPU AI would use and the largest tier that fits its budget now: what the installer fetches
+    /// (ADR 0011). None when there is no GPU or nothing fits.
+    pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
+        let settings = AiSettings::load(&self.settings_file);
+        let Chosen { gpu, .. } = choose(&self.backend.devices(), &settings, &self.tiers)?;
+        let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+        let tier = tiers_that_fit(&self.tiers, budget)
+            .first()
+            .map(|t| (*t).clone())?;
+        Some((gpu, tier))
+    }
+
+    /// Frees the GPU. The app calls it on exit.
+    pub fn shutdown(&self) {
+        self.backend.unload();
+    }
+
+    fn save(&self, settings: &AiSettings) {
+        if let Err(e) = settings.save(&self.settings_file) {
+            ai_log(
+                Level::Warn,
+                "ai_settings_not_saved",
+                json!({ "io_kind": format!("{:?}", e.kind()) }),
+            );
+        }
+    }
+
+    fn unavailable(
+        &self,
+        reason: Unavailable,
+        device: Option<Gpu>,
+        notices: Vec<Notice>,
+    ) -> AiStatus {
+        self.set_status(AiStatus {
+            state: AiState::Unavailable,
+            unavailable: Some(reason),
+            tier: None,
+            device,
+            budget_bytes: None,
+            notices,
+        })
+    }
+
+    fn bring_up(&self) -> AiStatus {
+        self.set_status(AiStatus::starting());
+        let mut settings = AiSettings::load(&self.settings_file);
+        let devices = self.backend.devices();
+        ai_log(
+            Level::Info,
+            "ai_devices",
+            json!({ "count": devices.len(), "devices": devices }),
+        );
+        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &self.tiers) else {
+            return self.unavailable(Unavailable::NoGpu, None, Vec::new());
+        };
+        let mut notices: Vec<Notice> = notice.into_iter().collect();
+        let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
+        if attempts >= FAILED_AFTER_CRASHES {
+            let reason = Unavailable::DeviceFailed {
+                device: gpu.name.clone(),
+            };
+            return self.unavailable(reason, Some(gpu), notices);
+        }
+
+        let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+        let fits: Vec<ModelTier> = tiers_that_fit(&self.tiers, budget)
+            .into_iter()
+            .cloned()
+            .collect();
+        ai_log(
+            Level::Info,
+            "ai_plan",
+            json!({
+                "device": gpu.key,
+                "free_bytes": gpu.free_bytes,
+                "free_measured": gpu.free_measured,
+                "budget_bytes": budget,
+                "budget_override_bytes": settings.budget_override_bytes,
+                "tiers": fits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            }),
+        );
+        let nothing_fits = |gpu: &Gpu| Unavailable::NothingFits {
+            device: gpu.name.clone(),
+            free_bytes: gpu.free_bytes,
+            needed_free_bytes: smallest_need(&self.tiers),
+        };
+        let largest = largest_tier(&self.tiers).map(|t| t.id.clone());
+        let mut forced_smaller = fits.first().map(|t| &t.id) != largest.as_ref();
+        let mut missing: Option<Unavailable> = None;
+
+        for tier in &fits {
+            let plan = match self.plan(&gpu, tier, budget) {
+                Some(plan) => plan,
+                None => continue,
+            };
+            *settings.load_attempts.entry(gpu.key.clone()).or_insert(0) += 1;
+            self.save(&settings);
+            let started = Instant::now();
+            let result = self
+                .scheduler
+                .run(Priority::Foreground, || self.backend.load(&plan));
+            let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
+            match result {
+                Ok(loaded) => {
+                    settings.load_attempts.remove(&gpu.key);
+                    self.save(&settings);
+                    log_load(&plan, &loaded, started.elapsed());
+                    if let Some(used) = loaded.device_bytes_used.filter(|used| *used > budget) {
+                        ai_log(
+                            Level::Warn,
+                            "ai_over_budget",
+                            json!({ "tier": tier.id, "used_bytes": used, "budget_bytes": budget }),
+                        );
+                        self.backend.unload();
+                        forced_smaller = true;
+                        continue;
+                    }
+                    if let Err(detail) = self.self_test_once(&mut settings, &gpu, tier) {
+                        self.backend.unload();
+                        let reason = Unavailable::SelfTestFailed {
+                            device: gpu.name.clone(),
+                            detail,
+                        };
+                        return self.unavailable(reason, Some(gpu), notices);
+                    }
+                    if forced_smaller {
+                        notices.push(Notice::SmallerTier {
+                            tier: tier.label.clone(),
+                            device: gpu.name.clone(),
+                            free_bytes: gpu.free_bytes,
+                        });
+                    }
+                    ai_log(
+                        Level::Info,
+                        "ai_ready",
+                        json!({ "device": gpu.key, "tier": tier.id, "budget_bytes": budget }),
+                    );
+                    return self.set_status(AiStatus {
+                        state: AiState::Ready,
+                        unavailable: None,
+                        tier: Some(summary(tier)),
+                        device: Some(gpu),
+                        budget_bytes: Some(budget),
+                        notices,
+                    });
+                }
+                Err(BackendError::Crashed { exit }) => {
+                    ai_log(
+                        Level::Error,
+                        "ai_load_crashed",
+                        json!({ "device": gpu.key, "tier": tier.id, "exit": exit, "attempts": attempts }),
+                    );
+                    let reason = if attempts >= FAILED_AFTER_CRASHES {
+                        Unavailable::DeviceFailed {
+                            device: gpu.name.clone(),
+                        }
+                    } else {
+                        Unavailable::LoadCrashed {
+                            device: gpu.name.clone(),
+                            exit,
+                        }
+                    };
+                    return self.unavailable(reason, Some(gpu), notices);
+                }
+                Err(error) => {
+                    // Not a crash: the GPU is not to blame, so the attempt does not count.
+                    settings.load_attempts.remove(&gpu.key);
+                    self.save(&settings);
+                    ai_log(
+                        Level::Warn,
+                        "ai_load_failed",
+                        json!({ "device": gpu.key, "tier": tier.id, "error": error.kind() }),
+                    );
+                    match error {
+                        BackendError::ModelMissing { file } => {
+                            missing = Some(Unavailable::ModelMissing { file });
+                        }
+                        BackendError::ChecksumMismatch { file } => {
+                            missing = Some(Unavailable::ChecksumMismatch { file });
+                        }
+                        BackendError::EngineMissing => {
+                            return self.unavailable(
+                                Unavailable::EngineMissing,
+                                Some(gpu),
+                                notices,
+                            );
+                        }
+                        other => {
+                            let reason = Unavailable::LoadFailed {
+                                device: gpu.name.clone(),
+                                detail: other.to_string(),
+                            };
+                            return self.unavailable(reason, Some(gpu), notices);
+                        }
+                    }
+                }
+            }
+        }
+        let reason = missing.unwrap_or_else(|| nothing_fits(&gpu));
+        self.unavailable(reason, Some(gpu), notices)
+    }
+
+    fn plan(&self, gpu: &Gpu, tier: &ModelTier, budget: u64) -> Option<LoadPlan> {
+        let model = |id: &str| self.tiers.models.iter().find(|m| m.id == id).cloned();
+        Some(LoadPlan {
+            gpu: gpu.clone(),
+            tier: tier.clone(),
+            generation: model(&tier.generation)?,
+            embedding: model(&tier.embedding)?,
+            budget_bytes: budget,
+        })
+    }
+
+    /// The first-run self-test, once per GPU and tier: embed a string and generate a few tokens.
+    fn self_test_once(
+        &self,
+        settings: &mut AiSettings,
+        gpu: &Gpu,
+        tier: &ModelTier,
+    ) -> Result<(), String> {
+        let passed = settings
+            .self_tests
+            .get(&gpu.key)
+            .is_some_and(|tiers| tiers.contains(&tier.id));
+        if passed {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let outcome = self
+            .scheduler
+            .run(Priority::Foreground, || self.self_test());
+        ai_log(
+            if outcome.is_ok() {
+                Level::Info
+            } else {
+                Level::Error
+            },
+            "ai_self_test",
+            json!({
+                "device": gpu.key,
+                "tier": tier.id,
+                "ok": outcome.is_ok(),
+                "ms": millis(started.elapsed()),
+                "error": outcome.as_ref().err(),
+            }),
+        );
+        if outcome.is_ok() {
+            settings
+                .self_tests
+                .entry(gpu.key.clone())
+                .or_default()
+                .push(tier.id.clone());
+            self.save(settings);
+        }
+        outcome
+    }
+
+    fn self_test(&self) -> Result<(), String> {
+        let vector = self
+            .backend
+            .embed(SELF_TEST_TEXT)
+            .map_err(|e| e.to_string())?;
+        if vector.is_empty() || vector.iter().any(|x| !x.is_finite()) {
+            return Err("the embedding model returned an unusable vector".into());
+        }
+        let request = GenerateRequest::chat(
+            "self-test",
+            vec![
+                Message::system("Answer with one word."),
+                Message::user("Say ready."),
+            ],
+            8,
+        );
+        let reply = self
+            .backend
+            .generate(&request, &mut |_| {}, &Cancel::new())
+            .map_err(|e| e.to_string())?;
+        if reply.text.trim().is_empty() {
+            return Err("the generation model returned no text".into());
+        }
+        Ok(())
+    }
+
+    fn ready(&self) -> Result<(), AiError> {
+        let status = self.status();
+        match status.state {
+            AiState::Ready => Ok(()),
+            _ => Err(AiError::Unavailable(status.unavailable)),
+        }
+    }
+
+    /// A backend failure while running: a crash marks AI unavailable until rechecked.
+    fn backend_failed(&self, error: BackendError) -> AiError {
+        if let BackendError::Crashed { exit } = error {
+            ai_log(Level::Error, "ai_crashed", json!({ "exit": exit }));
+            let mut status = self.status();
+            status.state = AiState::Unavailable;
+            status.unavailable = Some(Unavailable::Crashed { exit });
+            status.tier = None;
+            status.notices.clear();
+            self.set_status(status);
+        }
+        AiError::Backend(error)
+    }
+
+    /// Generates a reply, streaming each piece to `on_token`. Requests run one at a time in arrival order;
+    /// `cancel` stops this one (also while it waits its turn).
+    pub fn generate(
+        &self,
+        request: &GenerateRequest,
+        on_token: &mut dyn FnMut(&str),
+        cancel: &Cancel,
+    ) -> Result<Reply, AiError> {
+        self.ready()?;
+        let result = self.scheduler.run(Priority::Foreground, || {
+            if cancel.is_cancelled() {
+                return Ok(Reply {
+                    cancelled: true,
+                    ..Reply::default()
+                });
+            }
+            self.ready()?;
+            self.backend
+                .generate(request, on_token, cancel)
+                .map_err(AiError::Backend)
+        });
+        match result {
+            Ok(reply) => {
+                log_generation(request, &reply);
+                Ok(reply)
+            }
+            Err(AiError::Backend(e)) => Err(self.backend_failed(e)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// One embedding vector. Background requests yield to every foreground request.
+    pub fn embed(&self, text: &str, priority: Priority) -> Result<Vec<f32>, AiError> {
+        self.ready()?;
+        let result = self.scheduler.run(priority, || {
+            self.ready()?;
+            self.backend.embed(text).map_err(AiError::Backend)
+        });
+        match result {
+            Err(AiError::Backend(e)) => Err(self.backend_failed(e)),
+            other => other,
+        }
+    }
+
+    /// A proposal call. The request must carry a JSON schema (constrained decoding). The reply is parsed
+    /// as `T` and passed to `check` (for example: every Node id exists). Unreadable or rejected output is
+    /// retried once; a second failure is `CouldNotPropose`. The value is returned to the caller, never
+    /// applied: accepting it is the engine's ordinary command.
+    pub fn propose<T: DeserializeOwned>(
+        &self,
+        request: &GenerateRequest,
+        check: impl Fn(&T) -> Result<(), String>,
+    ) -> Result<T, ProposeError> {
+        debug_assert!(
+            request.json_schema.is_some(),
+            "proposal calls use constrained decoding"
+        );
+        for attempt in 1..=2 {
+            let reply = match self.generate(request, &mut |_| {}, &Cancel::new()) {
+                Ok(reply) => reply,
+                Err(AiError::Unavailable(reason)) => return Err(ProposeError::Unavailable(reason)),
+                Err(AiError::Backend(_)) if self.status().state != AiState::Ready => {
+                    return Err(ProposeError::Unavailable(self.status().unavailable))
+                }
+                Err(AiError::Backend(_)) => continue,
+            };
+            let rejected = match serde_json::from_str::<T>(reply.text.trim()) {
+                Ok(value) => match check(&value) {
+                    Ok(()) => return Ok(value),
+                    Err(_) => "check",
+                },
+                Err(_) => "parse",
+            };
+            ai_log(
+                Level::Warn,
+                "ai_proposal_rejected",
+                json!({ "kind": request.kind, "attempt": attempt, "reason": rejected }),
+            );
+        }
+        Err(ProposeError::CouldNotPropose)
+    }
+}
+
+/// The saved GPU when it is present. Otherwise the default, with a notice when a saved GPU has gone: a GPU
+/// that fits a tier before one that does not, a discrete GPU before an integrated one (which shares system
+/// memory and reports it as free), then the most free memory.
+fn choose(devices: &[Gpu], settings: &AiSettings, tiers: &ModelTiers) -> Option<Chosen> {
+    let best = devices.iter().max_by_key(|g| {
+        let budget = budget_bytes(tiers, g.free_bytes, settings.budget_override_bytes);
+        (
+            !tiers_that_fit(tiers, budget).is_empty(),
+            !g.integrated,
+            g.free_bytes,
+        )
+    })?;
+    match &settings.device {
+        Some(key) => match devices.iter().find(|g| &g.key == key) {
+            Some(saved) => Some(Chosen {
+                gpu: saved.clone(),
+                notice: None,
+            }),
+            None => Some(Chosen {
+                gpu: best.clone(),
+                notice: Some(Notice::DeviceGone {
+                    saved: settings.device_name.clone().unwrap_or_else(|| key.clone()),
+                    using: best.name.clone(),
+                }),
+            }),
+        },
+        None => Some(Chosen {
+            gpu: best.clone(),
+            notice: None,
+        }),
+    }
+}
+
+fn log_load(plan: &LoadPlan, loaded: &Loaded, took: Duration) {
+    for model in &loaded.models {
+        ai_log(
+            Level::Info,
+            "model_load",
+            json!({
+                "tier": plan.tier.id,
+                "device": plan.gpu.key,
+                "role": model.role,
+                "path": model.path,
+                "size_bytes": model.size_bytes,
+                "sha256": model.sha256,
+                "load_ms": model.load_ms,
+            }),
+        );
+    }
+    ai_log(
+        Level::Info,
+        "ai_loaded",
+        json!({
+            "tier": plan.tier.id,
+            "device": plan.gpu.key,
+            "load_ms": millis(took),
+            "estimated_bytes": plan.tier.footprint_bytes,
+            "measured_bytes": loaded.device_bytes_used,
+            "budget_bytes": plan.budget_bytes,
+        }),
+    );
+}
+
+fn log_generation(request: &GenerateRequest, reply: &Reply) {
+    let generating = reply
+        .total
+        .saturating_sub(reply.first_token.unwrap_or_default())
+        .max(Duration::from_millis(1));
+    let verbose = verbose_ai();
+    let prompt: String = request
+        .messages
+        .iter()
+        .map(|m| format!("{}: {}", m.role, m.content))
+        .collect::<Vec<_>>()
+        .join("\n");
+    ai_log(
+        Level::Info,
+        "ai_generation",
+        json!({
+            "kind": request.kind,
+            "tokens": reply.tokens,
+            "first_token_ms": reply.first_token.map(millis),
+            "total_ms": millis(reply.total),
+            "tokens_per_second": f64::from(reply.tokens) / generating.as_secs_f64(),
+            "cancelled": reply.cancelled,
+            "constrained": request.json_schema.is_some(),
+            "prompt": ai_text(verbose, &prompt),
+            "reply": ai_text(verbose, &reply.text),
+        }),
+    );
+}

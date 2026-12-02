@@ -1,12 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
+mod delivery;
+mod diag;
+mod lore;
+mod onboarding;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
     Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent,
     NodeEdge, NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TierRef,
@@ -370,7 +376,8 @@ impl From<NodePage> for NodePageDto {
     }
 }
 
-fn to_message<E: std::fmt::Display>(e: E) -> String {
+fn to_message<E: std::fmt::Display + 'static>(e: E) -> String {
+    diag::record_failure(&e);
     e.to_string()
 }
 
@@ -489,6 +496,7 @@ fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
     remember(&app, &info)?;
     let dto: WorldInfoDto = info.into();
     set_open_world(&app, &dto.path);
+    lore::world_opened(&app, &dto.path);
     Ok(dto)
 }
 
@@ -500,6 +508,7 @@ fn open_world(app: AppHandle, path: String) -> Result<WorldInfoDto, String> {
     remember(&app, &info)?;
     let dto: WorldInfoDto = info.into();
     set_open_world(&app, &dto.path);
+    lore::world_opened(&app, &dto.path);
     Ok(dto)
 }
 
@@ -951,6 +960,7 @@ fn history_labels(world_path: String) -> Result<world_engine::History, String> {
 fn close_world(app: AppHandle, world_path: String) {
     log_close_checkpoint(world_engine::close_world(Path::new(&world_path)));
     clear_open_world(&app);
+    lore::world_closed(&app);
 }
 
 #[tauri::command]
@@ -959,8 +969,15 @@ fn list_checkpoints(world_path: String) -> Result<Vec<world_engine::Checkpoint>,
 }
 
 #[tauri::command]
-fn restore_checkpoint(world_path: String, id: String) -> Result<WorldInfoDto, String> {
-    let info = world_engine::restore_checkpoint(Path::new(&world_path), &id).map_err(to_message)?;
+fn restore_checkpoint(
+    app: AppHandle,
+    world_path: String,
+    id: String,
+    chats: world_engine::RestoreChats,
+) -> Result<WorldInfoDto, String> {
+    let info =
+        world_engine::restore_checkpoint(Path::new(&world_path), &id, chats).map_err(to_message)?;
+    lore::world_opened(&app, &world_path);
     Ok(info.into())
 }
 
@@ -1046,10 +1063,48 @@ fn main() {
             }
         })
         .setup(|app| {
-            world_engine::set_checkpoint_dir(&data_dir(app.handle())?.join("checkpoints"));
+            let data = data_dir(app.handle())?;
+            diag::init(app.handle(), &data)?;
+            ai::init(app.handle(), &data)?;
+            lore::init(app.handle())?;
+            delivery::init(app.handle(), &data);
+            world_engine::set_checkpoint_dir(&data.join("checkpoints"));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(diag::logged(tauri::generate_handler![
+            diag::log_ui,
+            diag::diagnostic_settings,
+            diag::set_diagnostic_settings,
+            diag::previous_exit,
+            diag::export_diagnostic_bundle,
+            ai::ai_status,
+            ai::gpu_picker,
+            ai::choose_gpu,
+            ai::recheck_ai,
+            ai::ai_generate,
+            ai::ai_cancel,
+            lore::embedding_status,
+            lore::search_lore,
+            lore::ask_lore,
+            lore::cancel_lore_answer,
+            lore::save_conversation,
+            lore::list_conversations,
+            lore::load_conversation,
+            lore::delete_conversation,
+            delivery::model_download_plan,
+            delivery::download_models,
+            delivery::cancel_model_download,
+            onboarding::onboarding_modes,
+            onboarding::onboarding_turn,
+            onboarding::onboarding_redo,
+            onboarding::accept_node_proposal,
+            onboarding::onboarding_created_nodes,
+            onboarding::onboarding_summary,
+            onboarding::save_onboarding_summary,
+            onboarding::list_onboarding_summaries,
+            onboarding::load_onboarding_summary,
+            onboarding::delete_onboarding_summary,
+            ai::ai_session_proposals,
             create_world,
             open_world,
             world_revision,
@@ -1098,9 +1153,15 @@ fn main() {
             dismiss_proposals,
             create_historical_event,
             close_flush_done
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running DM World Knowledge Graph");
+        ]))
+        .build(tauri::generate_context!())
+        .expect("error while building DM World Knowledge Graph")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                ai::end(app);
+                diag::end(app);
+            }
+        });
 }
 
 #[cfg(test)]

@@ -1,0 +1,256 @@
+//! The asset manifest: which files a delivery may fetch, how each is split into parts, and the pinned
+//! sha256 of every part and every whole file. Model entries must agree with the tier file (ADR 0010) and
+//! carry an Apache-2.0 or MIT licence (ADR 0013).
+
+use std::collections::HashSet;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use world_engine::{ModelTiers, ALLOWED_LICENCES};
+
+/// The only schema version this build reads.
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
+/// The largest part allowed: GitHub Releases refuses files of 2 GiB or more.
+pub const MAX_PART_BYTES: u64 = 2 * 1024 * 1024 * 1024 - 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetManifest {
+    pub schema_version: u32,
+    /// Where parts without their own `url` are hosted: a part's URL is `baseUrl/name`. Empty means
+    /// downloads are not set up in this build.
+    pub base_url: String,
+    pub files: Vec<AssetFile>,
+}
+
+/// One file of the model folder, as it is installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetFile {
+    /// Relative to the model folder: `models/<file>.gguf` or `bin/<file>`.
+    pub path: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    /// The licence the file is redistributed under.
+    pub licence: String,
+    /// The tier file's model id, for model files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// In order; concatenated they are the file.
+    pub parts: Vec<Part>,
+}
+
+impl AssetFile {
+    /// Part of the inference engine rather than a model.
+    pub fn is_engine(&self) -> bool {
+        self.path.starts_with("bin/")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    /// The release asset's file name.
+    pub name: String,
+    /// A full URL for this part, instead of `baseUrl/name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+/// Why a manifest was refused; `rule` names the check that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManifestError {
+    Json(String),
+    Invalid { rule: &'static str, detail: String },
+}
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ManifestError::Json(message) => {
+                write!(f, "asset manifest is not valid JSON: {message}")
+            }
+            ManifestError::Invalid { rule, detail } => {
+                write!(f, "asset manifest rule `{rule}` failed: {detail}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ManifestError {}
+
+fn invalid(rule: &'static str, detail: impl Into<String>) -> ManifestError {
+    ManifestError::Invalid {
+        rule,
+        detail: detail.into(),
+    }
+}
+
+/// Parses the manifest and checks it against the tier file.
+pub fn parse_asset_manifest(
+    json: &str,
+    tiers: &ModelTiers,
+) -> Result<AssetManifest, ManifestError> {
+    let manifest: AssetManifest =
+        serde_json::from_str(json).map_err(|e| ManifestError::Json(e.to_string()))?;
+    validate_asset_manifest(&manifest, tiers)?;
+    Ok(manifest)
+}
+
+pub fn validate_asset_manifest(
+    manifest: &AssetManifest,
+    tiers: &ModelTiers,
+) -> Result<(), ManifestError> {
+    if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
+        return Err(invalid(
+            "schema-version",
+            format!("version {} is not supported", manifest.schema_version),
+        ));
+    }
+    let mut paths = HashSet::new();
+    let mut part_names = HashSet::new();
+    for file in &manifest.files {
+        if !paths.insert(file.path.as_str()) {
+            return Err(invalid(
+                "duplicate-file",
+                format!("{} appears twice", file.path),
+            ));
+        }
+        check_path(&file.path)?;
+        if !is_sha256(&file.sha256) {
+            return Err(invalid(
+                "checksum",
+                format!("{} has no valid sha256", file.path),
+            ));
+        }
+        if file.licence.trim().is_empty() {
+            return Err(invalid(
+                "licence",
+                format!("{} records no licence", file.path),
+            ));
+        }
+        if file.parts.is_empty() {
+            return Err(invalid("parts", format!("{} has no parts", file.path)));
+        }
+        let mut sum: u64 = 0;
+        for part in &file.parts {
+            if !part_names.insert(part.name.as_str()) {
+                return Err(invalid(
+                    "duplicate-part",
+                    format!("part {} appears twice", part.name),
+                ));
+            }
+            if part.name.is_empty() || part.name.contains(['/', '\\']) {
+                return Err(invalid(
+                    "part-name",
+                    format!("{} has a bad part name", file.path),
+                ));
+            }
+            if part.size_bytes == 0 || part.size_bytes > MAX_PART_BYTES {
+                return Err(invalid(
+                    "part-size",
+                    format!("part {} is not between 1 byte and 2 GiB", part.name),
+                ));
+            }
+            if !is_sha256(&part.sha256) {
+                return Err(invalid(
+                    "checksum",
+                    format!("part {} has no valid sha256", part.name),
+                ));
+            }
+            sum += part.size_bytes;
+        }
+        if sum != file.size_bytes {
+            return Err(invalid(
+                "part-sum",
+                format!("the parts of {} do not add up to its size", file.path),
+            ));
+        }
+        if file.path.starts_with("models/") {
+            check_model(file, tiers)?;
+        } else if file.model.is_some() {
+            return Err(invalid(
+                "model",
+                format!("{} is not under models/", file.path),
+            ));
+        }
+    }
+    for tier in &tiers.tiers {
+        for id in [&tier.generation, &tier.embedding] {
+            if !manifest
+                .files
+                .iter()
+                .any(|f| f.model.as_deref() == Some(id.as_str()))
+            {
+                return Err(invalid(
+                    "tier-model",
+                    format!(
+                        "tier {} uses {id}, which the manifest does not deliver",
+                        tier.id
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_path(path: &str) -> Result<(), ManifestError> {
+    let bad = || invalid("path", format!("{path} is not models/<file> or bin/<file>"));
+    let (folder, name) = path.split_once('/').ok_or_else(bad)?;
+    if !matches!(folder, "models" | "bin")
+        || name.is_empty()
+        || name.contains(['/', '\\', ':'])
+        || name == "."
+        || name == ".."
+    {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+fn check_model(file: &AssetFile, tiers: &ModelTiers) -> Result<(), ManifestError> {
+    let id = file
+        .model
+        .as_deref()
+        .ok_or_else(|| invalid("model", format!("{} names no model", file.path)))?;
+    let model = tiers
+        .models
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| invalid("model", format!("{} is not in the tier file", id)))?;
+    if file.path != format!("models/{}", model.file) {
+        return Err(invalid(
+            "model",
+            format!("{} is not the file of {id}", file.path),
+        ));
+    }
+    if file.sha256 != model.sha256 || file.size_bytes != model.size_bytes {
+        return Err(invalid(
+            "model",
+            format!(
+                "{} differs from the tier file's checksum or size",
+                file.path
+            ),
+        ));
+    }
+    if file.licence != model.licence || !ALLOWED_LICENCES.contains(&file.licence.as_str()) {
+        return Err(invalid(
+            "licence",
+            format!(
+                "{} must record the tier file's Apache-2.0 or MIT licence",
+                file.path
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}

@@ -140,10 +140,36 @@ const STEP_8_DISMISSALS: &str = "CREATE TABLE dismissed_proposals (
          PRIMARY KEY (session_node_id, fingerprint)
      );";
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=8;
+/// Schema version 9 (Phase 3 ticket 04): the derived vector table, two vectors per Node (ADR 0012).
+const STEP_9_VECTORS: &str = "CREATE TABLE node_vectors (
+         node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+         kind TEXT NOT NULL CHECK (kind IN ('public', 'full')),
+         model TEXT NOT NULL,
+         content_hash TEXT NOT NULL,
+         vector BLOB NOT NULL,
+         PRIMARY KEY (node_id, kind)
+     );";
 
-/// Builds a World file at `version` (1 to 8) in `dir`, named `<stem>.world`, and returns its path.
+/// Schema version 10 (Phase 3 ticket 10, ADR 0023): the Lore Assistant's saved conversations.
+const STEP_10_CONVERSATIONS: &str = "CREATE TABLE conversations (
+         id TEXT PRIMARY KEY,
+         created_ms INTEGER NOT NULL,
+         updated_ms INTEGER NOT NULL,
+         title TEXT NOT NULL,
+         turns INTEGER NOT NULL CHECK (turns >= 0),
+         read_secrets INTEGER NOT NULL CHECK (read_secrets IN (0, 1)),
+         body TEXT NOT NULL
+     );";
+
+/// Schema version 11 (onboarding summaries, ADR 0023): a conversation's kind, assistant chat or onboarding
+/// summary.
+const STEP_11_CONVERSATION_KIND: &str = "ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL
+         DEFAULT 'assistant' CHECK (kind IN ('assistant', 'onboarding_summary'));";
+
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=11;
+
+/// Builds a World file at `version` (1 to 11) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -198,6 +224,9 @@ fn apply_step(conn: &Connection, to: u32) {
             seed_tiers_v7(conn);
         }
         8 => conn.execute_batch(STEP_8_DISMISSALS).unwrap(),
+        9 => conn.execute_batch(STEP_9_VECTORS).unwrap(),
+        10 => conn.execute_batch(STEP_10_CONVERSATIONS).unwrap(),
+        11 => conn.execute_batch(STEP_11_CONVERSATION_KIND).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }
@@ -318,4 +347,35 @@ pub fn use_temp_checkpoints() -> &'static Path {
     });
     world_engine::set_checkpoint_dir(folder);
     folder
+}
+
+/// Every table and its columns, in name order, read from the file's own schema.
+pub fn columns(path: &Path) -> Vec<String> {
+    let conn = open(path);
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .unwrap();
+    let tables: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    let mut out = Vec::new();
+    for table in tables {
+        let mut info = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        let rows = info
+            .query_map([], |r| {
+                let column: String = r.get(1)?;
+                let kind: String = r.get(2)?;
+                let not_null: i64 = r.get(3)?;
+                Ok(format!("{table}.{column} {kind} not_null={not_null}"))
+            })
+            .unwrap();
+        for row in rows {
+            out.push(row.unwrap());
+        }
+    }
+    out
 }

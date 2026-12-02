@@ -1,0 +1,214 @@
+//! The backend trait: the one seam between the app and whatever runs the model. The sidecar
+//! (llama.cpp's server, ADR 0022) implements it for real; `FakeBackend` implements it for tests, the e2e
+//! build and CI.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use world_engine::{Model, ModelTier};
+
+/// One GPU as the picker shows it and the budget reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gpu {
+    /// Stable across launches (vendor, device and name), so the saved choice survives a reorder.
+    pub key: String,
+    /// Vulkan's physical-device index, which the sidecar is given.
+    pub index: u32,
+    pub name: String,
+    /// Shares system memory.
+    pub integrated: bool,
+    /// The size of the device-local heap.
+    pub device_local_bytes: u64,
+    /// Free device-local memory now. Measured with VK_EXT_memory_budget when `free_measured`; else the heap
+    /// size, which overstates it.
+    pub free_bytes: u64,
+    pub free_measured: bool,
+}
+
+/// What to load: the tier's two models on one GPU, within a budget.
+#[derive(Clone, Debug)]
+pub struct LoadPlan {
+    pub gpu: Gpu,
+    pub tier: ModelTier,
+    pub generation: Model,
+    pub embedding: Model,
+    pub budget_bytes: u64,
+}
+
+/// What a load reports back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Loaded {
+    /// Device memory the load took, measured after it (VK_EXT_memory_budget). None when it cannot be
+    /// measured; the estimate from the tier file then stands.
+    pub device_bytes_used: Option<u64>,
+    /// Each model file that was loaded, for the log.
+    pub models: Vec<LoadedModel>,
+}
+
+/// One loaded model file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedModel {
+    /// `generation` or `embedding`.
+    pub role: String,
+    pub path: String,
+    pub size_bytes: u64,
+    /// The file's sha256 as checked at load.
+    pub sha256: String,
+    /// From starting the load to the model answering.
+    pub load_ms: u64,
+}
+
+/// One chat message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Message {
+    /// `system`, `user` or `assistant`.
+    pub role: String,
+    pub content: String,
+}
+
+impl Message {
+    pub fn system(content: impl Into<String>) -> Self {
+        Message {
+            role: "system".into(),
+            content: content.into(),
+        }
+    }
+    pub fn user(content: impl Into<String>) -> Self {
+        Message {
+            role: "user".into(),
+            content: content.into(),
+        }
+    }
+}
+
+/// A generation request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenerateRequest {
+    /// What the request is for, a code word such as `chat`, `proposal.predicate` or `self-test`. Logged,
+    /// and the fake backend keys its canned replies by it.
+    pub kind: String,
+    pub messages: Vec<Message>,
+    pub max_tokens: u32,
+    /// Constrains the reply to JSON matching this schema (constrained decoding).
+    pub json_schema: Option<serde_json::Value>,
+}
+
+impl GenerateRequest {
+    pub fn chat(kind: impl Into<String>, messages: Vec<Message>, max_tokens: u32) -> Self {
+        GenerateRequest {
+            kind: kind.into(),
+            messages,
+            max_tokens,
+            json_schema: None,
+        }
+    }
+}
+
+/// A finished (or cancelled) generation.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reply {
+    pub text: String,
+    pub tokens: u32,
+    /// From the request to the first token.
+    pub first_token: Option<Duration>,
+    pub total: Duration,
+    pub cancelled: bool,
+}
+
+/// Cancels a generation from another thread. Cheap to clone.
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn new() -> Self {
+        Cancel::default()
+    }
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Why a backend call failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackendError {
+    /// No model is loaded.
+    NotLoaded,
+    /// The inference engine (llama-server) is not installed.
+    EngineMissing,
+    /// A model file is not in the model folder.
+    ModelMissing { file: String },
+    /// A model file's sha256 is not the one in the tier file.
+    ChecksumMismatch { file: String },
+    /// The load failed without the process dying (for example it never became ready).
+    LoadFailed { detail: String },
+    /// The sidecar process died. `exit` is its exit code when it has one.
+    Crashed { exit: Option<i32> },
+    /// The sidecar answered with something unreadable.
+    Protocol { detail: String },
+}
+
+impl BackendError {
+    /// A code word for the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            BackendError::NotLoaded => "NotLoaded",
+            BackendError::EngineMissing => "EngineMissing",
+            BackendError::ModelMissing { .. } => "ModelMissing",
+            BackendError::ChecksumMismatch { .. } => "ChecksumMismatch",
+            BackendError::LoadFailed { .. } => "LoadFailed",
+            BackendError::Crashed { .. } => "Crashed",
+            BackendError::Protocol { .. } => "Protocol",
+        }
+    }
+}
+
+impl std::fmt::Display for BackendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BackendError::NotLoaded => write!(f, "no model is loaded"),
+            BackendError::EngineMissing => write!(f, "the inference engine is not installed"),
+            BackendError::ModelMissing { file } => write!(f, "model file {file} is missing"),
+            BackendError::ChecksumMismatch { file } => {
+                write!(f, "model file {file} does not match its checksum")
+            }
+            BackendError::LoadFailed { detail } => write!(f, "the model did not load: {detail}"),
+            BackendError::Crashed { exit: Some(code) } => {
+                write!(f, "the inference engine stopped (exit code {code})")
+            }
+            BackendError::Crashed { exit: None } => write!(f, "the inference engine stopped"),
+            BackendError::Protocol { detail } => {
+                write!(
+                    f,
+                    "the inference engine gave an unreadable answer: {detail}"
+                )
+            }
+        }
+    }
+}
+
+/// Runs models. One implementation per way of running them; the supervisor (`Ai`) owns the rules
+/// (budget, tiers, queueing, crash protection) and calls these one at a time.
+pub trait Backend: Send + Sync {
+    /// Every GPU that could run a model, with its free memory now.
+    fn devices(&self) -> Vec<Gpu>;
+    /// Loads both models of the plan. Replaces anything loaded before.
+    fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError>;
+    /// Frees the GPU. Safe to call when nothing is loaded.
+    fn unload(&self);
+    /// One embedding vector for the text.
+    fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError>;
+    /// Generates a reply, passing each piece of text to `on_token` as it arrives. Stops early, with
+    /// `cancelled` set, when `cancel` fires.
+    fn generate(
+        &self,
+        request: &GenerateRequest,
+        on_token: &mut dyn FnMut(&str),
+        cancel: &Cancel,
+    ) -> Result<Reply, BackendError>;
+}

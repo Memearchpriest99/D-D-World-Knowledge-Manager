@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "note": "Model tier data for Phase 3 (ADR 0010). Measured by scripts/model-spike with llama.cpp b12900 (Vulkan) on an NVIDIA GeForce RTX 5060 Laptop GPU. Footprints are device-local bytes: weights, KV and recurrent state, and the compute buffer. Host-side token tables are in measured.hostBytes and are not budgeted. Schema and rules: docs/ai/model-tier-spike.md; validated by crates/world-engine/src/model_tiers.rs.",
+  "budgetPercent": 50,
+  "hardCapBytes": 4294967296,
+  "tiers": [
+    {
+      "id": "small",
+      "label": "Small",
+      "generation": "qwen3.5-2b-q4_k_m",
+      "embedding": "qwen3-embedding-0.6b-q5_k_m",
+      "contextLength": 4096,
+      "footprintBytes": 1943158129,
+      "minFreeVramBytes": 3886316258
+    },
+    {
+      "id": "large",
+      "label": "Large",
+      "generation": "qwen3.5-4b-q4_k_m",
+      "embedding": "qwen3-embedding-0.6b-q5_k_m",
+      "contextLength": 4096,
+      "footprintBytes": 3622274335,
+      "minFreeVramBytes": 7244548670
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen3.5-0.8b-q4_k_m",
+      "role": "generation",
+      "family": "Qwen3.5",
+      "parameters": "0.8B",
+      "quantisation": "Q4_K_M",
+      "file": "Qwen_Qwen3.5-0.8B-Q4_K_M.gguf",
+      "sizeBytes": 579615840,
+      "sha256": "fb044e93939a70469c905781334f5de1e6c8b608ced6cbc8c9249bd4127d9526",
+      "licence": "Apache-2.0",
+      "source": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
+      "contextLength": 4096,
+      "measured": {
+        "weightsBytes": 546905784,
+        "kvBytes": 70537708,
+        "computeBytes": 22030582,
+        "footprintBytes": 639474074,
+        "hostBytes": 208593224
+      },
+      "evaluation": {
+        "passed": 6,
+        "total": 13
+      },
+      "note": "Rejected: fails the lore answers and predicate and structured checks; not in any tier."
+    },
+    {
+      "id": "qwen3.5-2b-q4_k_m",
+      "role": "generation",
+      "family": "Qwen3.5",
+      "parameters": "2B",
+      "quantisation": "Q4_K_M",
+      "file": "Qwen_Qwen3.5-2B-Q4_K_M.gguf",
+      "sizeBytes": 1396198496,
+      "sha256": "57a1085840f497d764a7fc5d346922dbde961efb54cc792ea81d694fd846a1d8",
+      "licence": "Apache-2.0",
+      "source": "bartowski/Qwen_Qwen3.5-2B-GGUF",
+      "contextLength": 4096,
+      "measured": {
+        "weightsBytes": 1320576614,
+        "kvBytes": 70537708,
+        "computeBytes": 31467766,
+        "footprintBytes": 1422582088,
+        "hostBytes": 417175962
+      },
+      "evaluation": {
+        "passed": 13,
+        "total": 13
+      }
+    },
+    {
+      "id": "qwen3.5-4b-q4_k_m",
+      "role": "generation",
+      "family": "Qwen3.5",
+      "parameters": "4B",
+      "quantisation": "Q4_K_M",
+      "file": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+      "sizeBytes": 3013027808,
+      "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983",
+      "licence": "Apache-2.0",
+      "source": "bartowski/Qwen_Qwen3.5-4B-GGUF",
+      "contextLength": 4096,
+      "measured": {
+        "weightsBytes": 2873884672,
+        "kvBytes": 186908672,
+        "computeBytes": 40904950,
+        "footprintBytes": 3101698294,
+        "hostBytes": 521467331
+      },
+      "evaluation": {
+        "passed": 13,
+        "total": 13
+      }
+    },
+    {
+      "id": "qwen3-embedding-0.6b-q5_k_m",
+      "role": "embedding",
+      "family": "Qwen3-Embedding",
+      "parameters": "0.6B",
+      "quantisation": "Q5_K_M",
+      "file": "Qwen3-Embedding-0.6B-Q5_K_M.gguf",
+      "sizeBytes": 444184768,
+      "sha256": "86547133f826af4a2649bb4ca4793b5d0bb49fa1b5726df3b396007755d4afb6",
+      "licence": "Apache-2.0",
+      "source": "requantised locally from Qwen/Qwen3-Embedding-0.6B-GGUF (f16)",
+      "dimensions": 1024,
+      "contextLength": 512,
+      "measured": {
+        "weightsBytes": 438241853,
+        "kvBytes": 58720256,
+        "computeBytes": 23613932,
+        "footprintBytes": 520576041,
+        "hostBytes": 127401984
+      },
+      "evaluation": {
+        "queries": 15,
+        "recallAt5At1024": 1
+      }
+    },
+    {
+      "id": "qwen3-embedding-0.6b-q8_0",
+      "role": "embedding",
+      "family": "Qwen3-Embedding",
+      "parameters": "0.6B",
+      "quantisation": "Q8_0",
+      "file": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "sizeBytes": 639150592,
+      "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+      "licence": "Apache-2.0",
+      "source": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      "dimensions": 1024,
+      "contextLength": 512,
+      "measured": {
+        "weightsBytes": 633203589,
+        "kvBytes": 58720256,
+        "computeBytes": 23613932,
+        "footprintBytes": 715537777,
+        "hostBytes": 165014405
+      },
+      "evaluation": {
+        "queries": 15,
+        "recallAt5At1024": 0.933
+      }
+    },
+    {
+      "id": "qwen3-embedding-0.6b-f16",
+      "role": "embedding",
+      "family": "Qwen3-Embedding",
+      "parameters": "0.6B",
+      "quantisation": "F16",
+      "file": "Qwen3-Embedding-0.6B-f16.gguf",
+      "sizeBytes": 1197629632,
+      "sha256": "421a27e58d165478cc7acb984a688c2aa41404968b0203e7cd743ece44c54340",
+      "licence": "Apache-2.0",
+      "source": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      "dimensions": 1024,
+      "contextLength": 512,
+      "measured": {
+        "weightsBytes": 1191685652,
+        "kvBytes": 58720256,
+        "computeBytes": 23613932,
+        "footprintBytes": 1274019840,
+        "hostBytes": 310619668
+      },
+      "evaluation": {
+        "queries": 15,
+        "recallAt5At1024": 0.933
+      },
+      "note": "Reference only; the source for the local Q5_K_M requantisation."
+    }
+  ],
+  "measuredWith": {
+    "llamaCpp": "b12900",
+    "commit": "441d04598",
+    "backend": "vulkan",
+    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+    "generationLoad": {
+      "batchSize": 512,
+      "ubatchSize": 256,
+      "parallelSlots": 1,
+      "fitOff": true
+    },
+    "embeddingLoad": {
+      "batchSize": 2048,
+      "ubatchSize": 512,
+      "parallelSlots": 1,
+      "pooling": "last"
+    }
+  }
+}

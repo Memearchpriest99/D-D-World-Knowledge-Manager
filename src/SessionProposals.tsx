@@ -5,7 +5,13 @@ import { useWorldRevision } from "./WorldRevision";
 import { useFlushRegistry } from "./FlushContext";
 import { flushThen } from "./flush";
 import { edgeStateWords } from "./edgeState";
+import { useAiState } from "./AiPanel";
 import {
+  aiEdgeLine,
+  aiFlipFor,
+  aiPredicateFor,
+  aiSuggestionsMessage,
+  canAskAi,
   canAccept,
   createEdgeArgs,
   edgeCreatedMessage,
@@ -18,6 +24,9 @@ import {
   proposalCount,
   swapDirection,
   uniqueEdgeIds,
+  type AiFlipSuggestion,
+  type AiPredicateSuggestion,
+  type AiSessionSuggestions,
   type EdgeDraft,
   type EndEdgeGroup,
   type EndEdgeProposal,
@@ -28,6 +37,7 @@ import {
 
 export const NOTHING_TO_REVIEW = "Nothing to review. Mention other Nodes with @ in a bullet to get proposals.";
 const DISMISSED = "Proposal dismissed.";
+const AI_REJECTED = "AI suggestion rejected.";
 
 // The Proposals section of a Session Log's card (ticket 29). The engine derives every proposal from the
 // saved bullets; this section only shows them and sends writes through mutate, after flushing pending typing.
@@ -51,6 +61,41 @@ export function SessionProposalsSection({
   const baseId = useId();
   // The newest load wins, so an older answer cannot overwrite a later one.
   const latestLoad = useRef(0);
+  // Model-assisted proposals (ticket 09): asked for on demand, kept until another Node is shown. Rejecting one
+  // only hides it; nothing is written.
+  const aiState = useAiState();
+  const [ai, setAi] = useState<AiSessionSuggestions | null>(null);
+  const [rejected, setRejected] = useState<Set<string>>(new Set());
+  const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    setAi(null);
+    setRejected(new Set());
+  }, [worldPath, node.id]);
+
+  async function askAi() {
+    setAsking(true);
+    setAnnouncement("Asking the model…");
+    try {
+      const found = await flushThen(flushes, () =>
+        invoke<AiSessionSuggestions>("ai_session_proposals", { worldPath, sessionNodeId: node.id }),
+      );
+      setAi(found);
+      setRejected(new Set());
+      setError("");
+      setAnnouncement(aiSuggestionsMessage(found));
+    } catch (e) {
+      setAnnouncement("");
+      setError(String(e));
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  function rejectAi(fingerprints: string[]) {
+    setRejected((r) => new Set([...r, ...fingerprints]));
+    setAnnouncement(AI_REJECTED);
+  }
 
   async function load() {
     const mine = ++latestLoad.current;
@@ -97,6 +142,11 @@ export function SessionProposalsSection({
           <button type="button" disabled={busy} onClick={() => reload(true)}>
             Refresh proposals
           </button>
+          {canAskAi(aiState, proposals) && (
+            <button type="button" disabled={busy || asking} onClick={() => void askAi()}>
+              Suggest with AI
+            </button>
+          )}
         </div>
         {count === 0 && <p>{NOTHING_TO_REVIEW}</p>}
         {newEdgeBullets.map((b) => {
@@ -110,6 +160,15 @@ export function SessionProposalsSection({
                     key={p.fingerprint}
                     proposal={p}
                     busy={busy}
+                    ai={aiPredicateFor(ai, p.fingerprint, rejected)}
+                    onAcceptAi={(s) =>
+                      act(async () => {
+                        const draft = { sourceId: s.sourceId, sourceTitle: s.sourceTitle, targetId: s.targetId, targetTitle: s.targetTitle };
+                        await mutate("create_edge", createEdgeArgs(draft, s.predicate));
+                        return edgeCreatedMessage(s.sourceTitle, s.predicate, s.targetTitle);
+                      })
+                    }
+                    onRejectAi={(s) => rejectAi(s.fingerprints)}
                     onAccept={(draft, predicate) =>
                       act(async () => {
                         await mutate("create_edge", createEdgeArgs(draft, predicate));
@@ -134,6 +193,8 @@ export function SessionProposalsSection({
               key={group.nodeId}
               group={group}
               busy={busy}
+              aiFlip={(edgeId) => aiFlipFor(ai, edgeId, rejected)}
+              onRejectAi={(flip) => rejectAi(flip.fingerprints)}
               fingerprintsFor={(edgeId) => fingerprintsForEdge(proposals, edgeId)}
               onMarkPast={(ids) =>
                 act(async () => {
@@ -191,11 +252,17 @@ export function SessionProposalsSection({
 function NewEdgeRow({
   proposal,
   busy,
+  ai,
+  onAcceptAi,
+  onRejectAi,
   onAccept,
   onDismiss,
 }: {
   proposal: NewEdgeProposal;
   busy: boolean;
+  ai: AiPredicateSuggestion | null;
+  onAcceptAi: (s: AiPredicateSuggestion) => Promise<void>;
+  onRejectAi: (s: AiPredicateSuggestion) => void;
   onAccept: (draft: EdgeDraft, predicate: string) => Promise<void>;
   onDismiss: () => Promise<void>;
 }) {
@@ -213,6 +280,15 @@ function NewEdgeRow({
   return (
     <li className="proposal-row">
       <p className="proposal-pair">{pair}</p>
+      {ai && (
+        <AiSuggestionRow
+          label={`AI-suggested Edge: ${aiEdgeLine(ai)}`}
+          text={aiEdgeLine(ai)}
+          busy={busy}
+          onAccept={() => void onAcceptAi(ai)}
+          onReject={() => onRejectAi(ai)}
+        />
+      )}
       <label htmlFor={predicateId}>Predicate</label>
       <input
         id={predicateId}
@@ -259,12 +335,16 @@ function NewEdgeRow({
 function EndEdgeGroupView({
   group,
   busy,
+  aiFlip,
+  onRejectAi,
   fingerprintsFor,
   onMarkPast,
   onDismiss,
 }: {
   group: EndEdgeGroup;
   busy: boolean;
+  aiFlip: (edgeId: number) => AiFlipSuggestion | null;
+  onRejectAi: (flip: AiFlipSuggestion) => void;
   fingerprintsFor: (edgeId: number) => string[];
   onMarkPast: (ids: number[]) => Promise<void>;
   onDismiss: (fingerprints: string[]) => Promise<void>;
@@ -287,9 +367,19 @@ function EndEdgeGroupView({
       <ul className="proposal-list">
         {group.edges.map((edge: EndEdgeProposal) => {
           const line = endEdgeLine(edge);
+          const flip = aiFlip(edge.edgeId);
           return (
             <li key={edge.edgeId} className="proposal-row">
               <span className="proposal-pair">{line}</span>
+              {flip && (
+                <AiSuggestionRow
+                  label={`AI-suggested: mark past: ${line}`}
+                  text="Mark past: the session ended it"
+                  busy={busy}
+                  onAccept={() => void onMarkPast([edge.edgeId])}
+                  onReject={() => onRejectAi(flip)}
+                />
+              )}
               <span className="proposal-state">{edgeStateWords({ time_state: "current", certainty: edge.certainty })}</span>
               <button type="button" disabled={busy} aria-label={`Mark Past: ${line}`} onClick={() => void onMarkPast([edge.edgeId])}>
                 Mark Past
@@ -307,6 +397,34 @@ function EndEdgeGroupView({
         })}
       </ul>
     </section>
+  );
+}
+
+// One AI-suggested change on a candidate row: labelled as AI-suggested, accepted or rejected by the DM.
+function AiSuggestionRow({
+  label,
+  text,
+  busy,
+  onAccept,
+  onReject,
+}: {
+  label: string;
+  text: string;
+  busy: boolean;
+  onAccept: () => void;
+  onReject: () => void;
+}) {
+  return (
+    <div className="proposal-ai" role="group" aria-label={label}>
+      <span className="proposal-ai-badge">AI-suggested</span>
+      <span className="proposal-ai-text">{text}</span>
+      <button type="button" disabled={busy} aria-label={`Accept ${label}`} onClick={onAccept}>
+        Accept
+      </button>
+      <button type="button" disabled={busy} aria-label={`Reject ${label}`} onClick={onReject}>
+        Reject
+      </button>
+    </div>
   );
 }
 

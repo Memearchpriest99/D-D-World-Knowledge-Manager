@@ -980,6 +980,26 @@ dialog.restore-dialog::backdrop {
   text-align: left;
 }
 
+.restore-chats {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.restore-chats label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.restore-chats small {
+  display: block;
+  color: var(--content-muted);
+}
+
 /* Session Log proposals (ticket 29). Tokens only; nothing moves, so reduced motion needs no override. */
 .proposals {
   padding-top: var(--space-2);
@@ -1070,4 +1090,337 @@ dialog.restore-dialog::backdrop {
   padding: 0 var(--space-2);
   border-radius: 999px;
   font-size: var(--text-xs);
+}
+
+/* Model-assisted Session Log Proposals (ticket 09): an AI suggestion inside a candidate row. */
+.proposal-ai {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--accent-ink);
+}
+
+.proposal-ai-badge {
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.proposal-ai-text {
+  flex: 1 1 auto;
+}
+
+/* Diagnostics: log switches, the bundle export and the offer after a crash (ticket P3-01). */
+.diagnostics {
+  margin: var(--space-2) 0;
+}
+
+.diagnostics summary {
+  cursor: pointer;
+}
+
+.diagnostics label {
+  display: block;
+  margin: var(--space-1) 0;
+}
+
+.ai-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.ai-banner p {
+  flex: 1;
+  margin: 0;
+}
+
+.ai-settings {
+  margin: var(--space-2) 0;
+}
+
+.ai-settings summary {
+  cursor: pointer;
+}
+
+.ai-notice {
+  color: var(--accent-ink);
+}
+
+.ai-picker {
+  margin: var(--space-2) 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}
+
+.ai-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0;
+}
+
+.ai-try textarea {
+  display: block;
+  width: 100%;
+  margin: var(--space-1) 0;
+}
+
+.ai-reply {
+  white-space: pre-wrap;
+}
+
+.ai-download progress {
+  width: 100%;
+}
+
+.crash-prompt {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.crash-prompt button {
+  margin-right: var(--space-2);
+}
+
+/* Search by meaning (ticket 04) */
+.lore-search form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.lore-search progress {
+  width: 100%;
+}
+
+.lore-fallback {
+  color: var(--accent-ink);
+}
+
+.lore-search .secrets-on {
+  color: var(--danger);
+}
+
+/* Lore assistant (ticket 05). Secrets included: the panel carries a danger edge as well as the marking. */
+.lore-assistant {
+  margin: var(--space-2) 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}
+
+.lore-assistant.secrets-included {
+  border-color: var(--danger);
+  border-left-width: 4px;
+}
+
+.lore-assistant h2 {
+  margin: 0;
+}
+
+.lore-assistant .secrets-on {
+  color: var(--danger);
+}
+
+.assistant-off {
+  color: var(--accent-ink);
+}
+
+.assistant-controls,
+.lore-assistant form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.assistant-turns {
+  margin: var(--space-2) 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.assistant-turn {
+  margin: var(--space-2) 0;
+}
+
+.assistant-question {
+  margin: 0;
+  font-weight: 600;
+}
+
+.assistant-answer {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
+}
+
+.assistant-answer .citation {
+  margin: 0 2px;
+  vertical-align: baseline;
+}
+
+.not-in-world {
+  color: var(--content-muted);
+  font-style: italic;
+}
+
+/* Saved assistant conversations (ticket 10). */
+.assistant-saved h3 {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+.assistant-saved ul {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.assistant-saved li {
+  margin: var(--space-1) 0;
+}
+
+.assistant-saved li.current .saved-open {
+  font-weight: 600;
+}
+
+/* Onboarding summaries, kept in place of the onboarding chat (ADR 0023). */
+.onboarding-summaries {
+  margin: var(--space-2) 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}
+
+.onboarding-summaries h2 {
+  margin: 0;
+}
+
+.onboarding-summaries ul {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.onboarding-summaries li {
+  margin: var(--space-1) 0;
+}
+
+.onboarding-summary-text p {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
+}
+
+/* Onboarding at World creation (ticket P3-06). */
+.onboarding {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.onboarding h2 {
+  margin: 0 0 var(--space-1);
+}
+
+.onboarding-modes,
+.onboarding-proposals,
+.onboarding-chat {
+  margin: var(--space-2) 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.onboarding-chat li {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
+}
+
+.onboarding-user {
+  text-align: right;
+}
+
+.onboarding-proposal {
+  margin: var(--space-2) 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+}
+
+.onboarding-proposal.accepted {
+  opacity: 0.7;
+}
+
+.onboarding-proposal label,
+.onboarding-checklist label {
+  display: block;
+  margin: var(--space-1) 0;
+}
+
+.onboarding-proposal input,
+.onboarding-proposal textarea,
+.onboarding > textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.onboarding-label {
+  color: var(--accent-ink);
+}
+
+.onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+}
+
+.onboarding-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.onboarding-stages li {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--content-muted);
+}
+
+.onboarding-stages .onboarding-stage-current {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--content);
+  font-weight: 600;
+}
+
+.onboarding-stages .onboarding-stage-done {
+  text-decoration: line-through;
+}
+
+.onboarding-checklist {
+  margin: var(--space-2) 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
 }
