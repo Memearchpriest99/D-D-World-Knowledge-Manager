@@ -72,7 +72,7 @@ test.describe("onboarding with AI", () => {
   test("a new World offers Conversational onboarding; proposals are accepted, edited or sent back, and accepts undo", { annotation: SOURCE }, async ({ app }) => {
     const { page } = app;
     await createWorld(app, "Brightmoor");
-    const panel = page.getByRole("region", { name: "Onboarding" });
+    const panel = page.getByRole("region", { name: "Onboarding", exact: true });
     await panel.getByRole("button", { name: "Conversational", exact: true }).click();
     await expect(panel.getByLabel("Onboarding stage")).toHaveText("Stage 1 of 1: Open conversation");
     await expect(panel.getByLabel("Onboarding conversation")).toContainText("Tell me about your world");
@@ -155,7 +155,7 @@ test.describe("staged onboarding modes", () => {
       const mode = dataMode(id);
       const { page } = app;
       await createWorld(app, `World ${id}`);
-      const panel = page.getByRole("region", { name: "Onboarding" });
+      const panel = page.getByRole("region", { name: "Onboarding", exact: true });
       await panel.getByRole("button", { name: mode.name, exact: true }).click();
       const conversation = panel.getByLabel("Onboarding conversation");
       const stages = panel.getByRole("list", { name: "All stages" });
@@ -200,7 +200,7 @@ test.describe("onboarding without a usable GPU", () => {
     const { page } = app;
     await createWorld(app, "Quietvale");
     await expect(page.getByRole("alert", { name: "AI unavailable" })).toBeVisible();
-    const panel = page.getByRole("region", { name: "Onboarding" });
+    const panel = page.getByRole("region", { name: "Onboarding", exact: true });
     const list = panel.getByLabel("Onboarding checklist");
     await expect(list.getByRole("group", { name: "Conversational" })).toBeVisible();
     await expect(list.getByRole("checkbox", { name: "Open conversation" })).toBeVisible();
@@ -226,6 +226,6 @@ test.describe("onboarding without a usable GPU", () => {
     // Onboarding is offered only at creation.
     await page.getByRole("button", { name: "Close World" }).click();
     await openSeededWorld(app);
-    await expect(page.getByRole("region", { name: "Onboarding" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Onboarding", exact: true })).toHaveCount(0);
   });
 });
