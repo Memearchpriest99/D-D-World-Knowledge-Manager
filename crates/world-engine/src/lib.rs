@@ -167,6 +167,10 @@ pub enum EngineError {
     NodeNeedsLabel,
     /// An Edge needs a Predicate.
     InvalidPredicate,
+    /// A Time State word that is neither `current` nor `past`.
+    UnknownTimeState(String),
+    /// A Certainty word that is neither `canon` nor `rumor`.
+    UnknownCertainty(String),
     /// An Edge must connect two different Nodes.
     SelfLoop,
     EdgeNotFound(i64),
@@ -253,6 +257,8 @@ impl EngineError {
             EngineError::LabelInUse { .. } => "LabelInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
+            EngineError::UnknownTimeState(_) => "UnknownTimeState",
+            EngineError::UnknownCertainty(_) => "UnknownCertainty",
             EngineError::SelfLoop => "SelfLoop",
             EngineError::EdgeNotFound(_) => "EdgeNotFound",
             EngineError::TraitNotFound(_) => "TraitNotFound",
@@ -336,6 +342,12 @@ impl fmt::Display for EngineError {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
             }
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
+            EngineError::UnknownTimeState(word) => {
+                write!(f, "Unknown Time State {word}: use current or past.")
+            }
+            EngineError::UnknownCertainty(word) => {
+                write!(f, "Unknown Certainty {word}: use canon or rumor.")
+            }
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
@@ -1966,12 +1978,36 @@ pub enum TimeState {
     Past,
 }
 
+impl TimeState {
+    /// Reads the word the UI sends for a state: `current` or `past`. Any other word is refused, and
+    /// nothing changes.
+    pub fn from_word(word: &str) -> Result<TimeState, EngineError> {
+        match word {
+            "current" => Ok(TimeState::Current),
+            "past" => Ok(TimeState::Past),
+            other => Err(EngineError::UnknownTimeState(other.to_string())),
+        }
+    }
+}
+
 /// Whether an Edge is established lore or unconfirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Certainty {
     Canon,
     Rumor,
+}
+
+impl Certainty {
+    /// Reads the word the UI sends for a certainty: `canon` or `rumor`. Any other word is refused, and
+    /// nothing changes.
+    pub fn from_word(word: &str) -> Result<Certainty, EngineError> {
+        match word {
+            "canon" => Ok(Certainty::Canon),
+            "rumor" => Ok(Certainty::Rumor),
+            other => Err(EngineError::UnknownCertainty(other.to_string())),
+        }
+    }
 }
 
 /// A directed, named link between two Nodes.

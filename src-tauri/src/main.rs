@@ -429,34 +429,25 @@ fn edge_filter(
     }
 }
 
-fn time_state_arg(state: &str) -> Result<world_engine::TimeState, String> {
-    match state {
-        "current" => Ok(world_engine::TimeState::Current),
-        "past" => Ok(world_engine::TimeState::Past),
-        other => Err(format!("Unknown Time State {other}: use current or past.")),
-    }
-}
-
-fn certainty_arg(state: &str) -> Result<world_engine::Certainty, String> {
-    match state {
-        "canon" => Ok(world_engine::Certainty::Canon),
-        "rumor" => Ok(world_engine::Certainty::Rumor),
-        other => Err(format!("Unknown Certainty {other}: use canon or rumor.")),
-    }
-}
-
 #[tauri::command]
 fn set_edge_time_state(world_path: String, id: i64, state: String) -> Result<Edge, String> {
-    let edge =
-        world_engine::set_edge_time_state(Path::new(&world_path), id, time_state_arg(&state)?)
-            .map_err(to_message)?;
+    let edge = world_engine::set_edge_time_state(
+        Path::new(&world_path),
+        id,
+        world_engine::TimeState::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
     Ok(edge)
 }
 
 #[tauri::command]
 fn set_edge_certainty(world_path: String, id: i64, state: String) -> Result<Edge, String> {
-    let edge = world_engine::set_edge_certainty(Path::new(&world_path), id, certainty_arg(&state)?)
-        .map_err(to_message)?;
+    let edge = world_engine::set_edge_certainty(
+        Path::new(&world_path),
+        id,
+        world_engine::Certainty::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
     Ok(edge)
 }
 
@@ -466,9 +457,12 @@ fn set_edges_time_state(
     ids: Vec<i64>,
     state: String,
 ) -> Result<Vec<Edge>, String> {
-    let edges =
-        world_engine::set_edges_time_state(Path::new(&world_path), &ids, time_state_arg(&state)?)
-            .map_err(to_message)?;
+    let edges = world_engine::set_edges_time_state(
+        Path::new(&world_path),
+        &ids,
+        world_engine::TimeState::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
     Ok(edges)
 }
 
@@ -478,9 +472,12 @@ fn set_edges_certainty(
     ids: Vec<i64>,
     state: String,
 ) -> Result<Vec<Edge>, String> {
-    let edges =
-        world_engine::set_edges_certainty(Path::new(&world_path), &ids, certainty_arg(&state)?)
-            .map_err(to_message)?;
+    let edges = world_engine::set_edges_certainty(
+        Path::new(&world_path),
+        &ids,
+        world_engine::Certainty::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
     Ok(edges)
 }
 

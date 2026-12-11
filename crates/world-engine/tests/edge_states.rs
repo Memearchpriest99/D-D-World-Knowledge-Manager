@@ -218,3 +218,37 @@ fn a_nodes_edge_list_shows_past_and_rumored_edges_whatever_the_canvas_filter() {
     assert_eq!(listed[0].edge.time_state, TimeState::Past);
     assert_eq!(listed[0].edge.certainty, Certainty::Rumor);
 }
+
+#[test]
+fn the_two_time_state_words_parse_to_their_states() {
+    use world_engine::TimeState;
+    assert_eq!(TimeState::from_word("current").unwrap(), TimeState::Current);
+    assert_eq!(TimeState::from_word("past").unwrap(), TimeState::Past);
+}
+
+#[test]
+fn the_two_certainty_words_parse_to_their_states() {
+    use world_engine::Certainty;
+    assert_eq!(Certainty::from_word("canon").unwrap(), Certainty::Canon);
+    assert_eq!(Certainty::from_word("rumor").unwrap(), Certainty::Rumor);
+}
+
+#[test]
+fn an_unknown_time_state_word_is_refused_with_the_message_the_ui_shows() {
+    use world_engine::TimeState;
+    let refused = TimeState::from_word("future").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Unknown Time State future: use current or past."
+    );
+}
+
+#[test]
+fn an_unknown_certainty_word_is_refused_with_the_message_the_ui_shows() {
+    use world_engine::Certainty;
+    let refused = Certainty::from_word("maybe").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "Unknown Certainty maybe: use canon or rumor."
+    );
+}
