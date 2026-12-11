@@ -147,5 +147,8 @@ fn an_unknown_edge_is_not_found_and_writes_nothing() {
 
     let err = reverse_edge(&path, 9999).unwrap_err();
 
-    assert!(matches!(err, EngineError::EdgeNotFound(9999)), "got {err:?}");
+    assert!(
+        matches!(err, EngineError::EdgeNotFound(9999)),
+        "got {err:?}"
+    );
 }
