@@ -2,7 +2,7 @@
 
 A free, local-first worldbuilding and session-logging tool for Dungeon Masters. Instead of a sprawling wiki, your world is a **knowledge graph**: small, structured cards connected by named relationships, shown as a clutter-free mind map. Everything runs on your own machine, including the optional AI assistant, which uses a small local model on your GPU. No accounts, no subscriptions, no API keys.
 
-> **Status:** design phase. The architecture is settled; implementation has not started.
+> **Status:** in implementation. The core graph and canvas, time and certainty states, session proposals, checkpoints and undo are built; local AI (phase 3) is next.
 
 ## Why
 
@@ -77,7 +77,7 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 
 **Not in v1:** map drawing or battlemaps, monster stat blocks and combat trackers, random name generators.
 
-**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0021); per-audience knowledge, meaning who knows an Edge (ADR 0023); maps as an image with Node pins (ADR 0024). For v1, use free-text era labels such as "Age of Ash".
+**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0021); per-audience knowledge, meaning who knows an Edge (ADR 0023); maps as an image with Node pins (ADR 0024); a built-in `Needs detail` Label with its own list (ADR 0025). For v1, use free-text era labels such as "Age of Ash".
 
 ## Roadmap
 

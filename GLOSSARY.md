@@ -60,6 +60,10 @@ _Avoid_: Suggestion, draft
 A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.
 _Avoid_: Placeholder, draft node
 
+**Needs detail** (planned, ADR 0025):
+A built-in Label marking a Node as provisional, such as a decision the DM has not made yet. Unlike a Stub, the Node may already have full content.
+_Avoid_: TODO, draft
+
 **Tier**:
 A named height band (e.g. Planet, Continent, City) that groups Labels and orders Nodes from highest to lowest in tree mode.
 _Avoid_: Level, layer, rank
