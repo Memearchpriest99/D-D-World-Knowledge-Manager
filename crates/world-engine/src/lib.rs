@@ -17,6 +17,8 @@ pub use graph::{
     neighbourhood_node_rows_loaded, neighbourhood_page, neighbourhood_uncapped, tree_view,
     EdgeFilter, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
+mod hop_buttons;
+pub use hop_buttons::{add_hop_button, list_hop_buttons, remove_hop_button, HOP_BUTTON_RANGE};
 mod search;
 pub use mentions::{set_node_text, visible_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
@@ -1090,57 +1092,6 @@ fn require_tier(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineErr
     } else {
         Ok(())
     }
-}
-
-/// The smallest and largest custom hop button (the number of hops it shows).
-pub const HOP_BUTTON_RANGE: std::ops::RangeInclusive<i64> = 1..=20;
-
-/// The custom hop buttons saved in this World, smallest first.
-pub fn list_hop_buttons(path: &Path) -> Result<Vec<u8>, EngineError> {
-    let conn = connect(path)?;
-    list_hop_buttons_on(&conn, path)
-}
-
-fn list_hop_buttons_on(conn: &Connection, path: &Path) -> Result<Vec<u8>, EngineError> {
-    let mut stmt = conn
-        .prepare("SELECT number FROM hop_buttons ORDER BY number")
-        .map_err(|e| classify(path, e))?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, i64>(0))
-        .map_err(|e| classify(path, e))?
-        .collect::<rusqlite::Result<Vec<i64>>>()
-        .map_err(|e| classify(path, e))?;
-    Ok(rows.into_iter().map(|n| n as u8).collect())
-}
-
-/// Saves a custom hop button for `number` hops (1 to 20, each once). Returns the saved buttons.
-pub fn add_hop_button(path: &Path, number: i64) -> Result<Vec<u8>, EngineError> {
-    if !HOP_BUTTON_RANGE.contains(&number) {
-        return Err(EngineError::HopButtonOutOfRange(number));
-    }
-    let conn = connect(path)?;
-    match conn.execute(
-        "INSERT INTO hop_buttons (number) VALUES (?1)",
-        params![number],
-    ) {
-        Ok(_) => list_hop_buttons_on(&conn, path),
-        Err(e) if e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
-            Err(EngineError::DuplicateHopButton(number))
-        }
-        Err(e) => Err(classify(path, e)),
-    }
-}
-
-/// Removes a custom hop button. Returns the buttons left.
-pub fn remove_hop_button(path: &Path, number: i64) -> Result<Vec<u8>, EngineError> {
-    let conn = connect(path)?;
-    let removed = conn
-        .execute("DELETE FROM hop_buttons WHERE number = ?1", params![number])
-        .map_err(|e| classify(path, e))?;
-    if removed == 0 {
-        return Err(EngineError::HopButtonNotFound(number));
-    }
-    list_hop_buttons_on(&conn, path)
 }
 
 /// A Tier as a Node sees it: enough to name its band and pick its colour.

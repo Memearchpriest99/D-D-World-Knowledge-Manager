@@ -37,12 +37,12 @@ const ALLOWED_WRITES: [(&str, &str, &str); 9] = [
         "gives a restored copy the identity row of the World it replaces",
     ),
     (
-        "lib.rs",
+        "hop_buttons.rs",
         "add_hop_button",
         "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
     ),
     (
-        "lib.rs",
+        "hop_buttons.rs",
         "remove_hop_button",
         "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
     ),

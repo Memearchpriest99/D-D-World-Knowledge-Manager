@@ -726,7 +726,8 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 12] = [
+const ENGINE_SOURCES: [&str; 13] = [
+    include_str!("../src/hop_buttons.rs"),
     include_str!("../src/conversations.rs"),
     include_str!("../src/embeddings.rs"),
     include_str!("../src/checkpoint.rs"),
