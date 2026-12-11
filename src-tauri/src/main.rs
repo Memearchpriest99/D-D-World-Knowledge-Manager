@@ -567,6 +567,13 @@ fn create_label(world_path: String, name: String) -> Result<LabelDto, String> {
 }
 
 #[tauri::command]
+fn rename_label(world_path: String, id: i64, name: String) -> Result<LabelDto, String> {
+    let label =
+        world_engine::rename_label(Path::new(&world_path), id, &name).map_err(to_message)?;
+    Ok(label.into())
+}
+
+#[tauri::command]
 fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<NodeDto, String> {
     let node = world_engine::set_node_labels(Path::new(&world_path), id, &label_ids)
         .map_err(to_message)?;
@@ -1059,6 +1066,7 @@ fn main() {
             update_node,
             list_labels,
             create_label,
+            rename_label,
             set_node_labels,
             list_nodes_with_label,
             create_edge,

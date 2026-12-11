@@ -119,6 +119,8 @@ pub enum EngineError {
     InvalidLabelName,
     /// A Label with this name (ignoring case) is already in the catalogue.
     DuplicateLabel(String),
+    /// A built-in Label (such as City or Session Log) is recognised by name and cannot be renamed.
+    BuiltInLabel(String),
     LabelNotFound(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
@@ -205,6 +207,10 @@ impl fmt::Display for EngineError {
             EngineError::DuplicateLabel(name) => {
                 write!(f, "A Label called \"{name}\" already exists. Nothing was saved.")
             }
+            EngineError::BuiltInLabel(name) => write!(
+                f,
+                "The built-in Label \"{name}\" cannot be renamed. Nothing was saved."
+            ),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
@@ -1482,6 +1488,49 @@ pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
             }
             Err(e) => Err(classify(path, e)),
         }
+    })
+}
+
+/// Renames a custom Label. The name is trimmed and must be non-empty and unique ignoring case, except that
+/// a case-only change to the Label's own name is allowed. The Label keeps its id, so Node and Tier
+/// assignments are unchanged. Built-in Labels are refused.
+pub fn rename_label(path: &Path, id: i64, name: &str) -> Result<Label, EngineError> {
+    let name = validate_label_name(name)?;
+    write_world(path, None, |tx| {
+        let (old_name, builtin): (String, bool) = tx
+            .query_row(
+                "SELECT name, builtin FROM labels WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => EngineError::LabelNotFound(id),
+                other => classify(path, other),
+            })?;
+        if builtin {
+            return Err(EngineError::BuiltInLabel(old_name));
+        }
+        let taken: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM labels WHERE name = ?1 COLLATE NOCASE AND id != ?2",
+                params![name, id],
+                |row| row.get(0),
+            )
+            .map_err(|e| classify(path, e))?;
+        if taken > 0 {
+            return Err(EngineError::DuplicateLabel(name));
+        }
+        tx.execute(
+            "UPDATE labels SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )
+        .map_err(|e| classify(path, e))?;
+        let label = Label {
+            id,
+            name: name.clone(),
+            builtin: false,
+        };
+        Ok((label, format!("Rename Label {old_name} to {name}")))
     })
 }
 
