@@ -12,7 +12,7 @@ use world_engine::{
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
     list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact,
     open_world, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
-    rename_label, resolve_tiers, restore_checkpoint, search_nodes, session_ai_request,
+    rename_label, resolve_tiers, restore_checkpoint, reverse_edge, search_nodes, session_ai_request,
     session_proposals, set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text,
     tree_view, unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
     NodeContent, RestoreChats, TextField,
@@ -651,6 +651,13 @@ fn commands() -> Vec<Command> {
             kind: Writes,
             run: |f| {
                 set_edge_containment(&f.path, f.edge, true).unwrap();
+            },
+        },
+        Command {
+            name: "reverse_edge",
+            kind: Writes,
+            run: |f| {
+                reverse_edge(&f.path, f.edge).unwrap();
             },
         },
         Command {
