@@ -82,11 +82,6 @@ export function canAccept(predicate: string): boolean {
   return predicate.trim() !== "";
 }
 
-// Labels that mark a Node as a Session Log. Matching ignores case, as the engine does.
-export function isSessionLog(labels: { name: string }[]): boolean {
-  return labels.some((l) => l.name.toLowerCase() === "session log");
-}
-
 export function edgeCreatedMessage(sourceTitle: string, predicate: string, targetTitle: string): string {
   return `Edge created: ${sourceTitle} ${predicate.trim()} ${targetTitle}`;
 }

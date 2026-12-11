@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_edge, create_node, create_world, delete_node, dismiss_proposal, dismiss_proposals,
-    list_labels, session_proposals, set_edge_certainty, set_edges_time_state, set_node_labels,
-    set_node_text, undo, Certainty, EndEdgeProposal, EngineError, NewEdgeProposal,
+    get_node, list_labels, list_nodes, session_proposals, set_edge_certainty, set_edges_time_state,
+    set_node_labels, set_node_text, undo, Certainty, EndEdgeProposal, EngineError, NewEdgeProposal,
     SessionProposals, TextField, TimeState,
 };
 
@@ -757,4 +757,36 @@ fn the_count_is_the_new_rows_plus_the_distinct_end_edges_plus_the_conversion() {
         p.new_edges.len() + distinct_edges.len() + usize::from(p.convert.is_some()),
     );
     assert_eq!(p.count, 2 + 1);
+}
+
+// --- Ticket 02: the Node payload carries the Session Log flag ---
+
+#[test]
+fn the_node_payload_flags_a_session_log_and_follows_the_label_being_added_and_removed() {
+    let w = world();
+    let flag = |id: i64| -> bool {
+        let node = get_node(&w.path, id).unwrap();
+        let listed = list_nodes(&w.path)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.id == id)
+            .unwrap();
+        assert_eq!(
+            node.is_session_log, listed.is_session_log,
+            "every read agrees"
+        );
+        node.is_session_log
+    };
+    assert!(
+        flag(w.session),
+        "a Node with the Session Log Label is flagged"
+    );
+    assert!(!flag(w.a), "a Node without the Label is not flagged");
+
+    // A Node must keep one Label, so the Session Log Label is swapped for another.
+    set_node_labels(&w.path, w.session, &[label_id(&w.path, "Person")]).unwrap();
+    assert!(!flag(w.session), "removing the Label clears the flag");
+
+    set_node_labels(&w.path, w.session, &[label_id(&w.path, "Session Log")]).unwrap();
+    assert!(flag(w.session), "adding the Label sets the flag again");
 }

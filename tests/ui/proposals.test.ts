@@ -13,7 +13,6 @@ import {
   createEdgeArgs,
   edgeCreatedMessage,
   historicalEventMessage,
-  isSessionLog,
   markedPastMessage,
   swapDirection,
   type AiSessionSuggestions,
@@ -50,13 +49,6 @@ test("the polite status lines name what happened", () => {
   assert.equal(markedPastMessage(3), "Marked 3 Edges past");
   assert.equal(markedPastMessage(1), "Marked 1 Edge past");
   assert.equal(historicalEventMessage("The Siege"), "Historical Event created: The Siege");
-});
-
-test("a Session Log is a Node carrying the Label Session Log, whatever its case", () => {
-  assert.equal(isSessionLog([{ name: "Session Log" }]), true);
-  assert.equal(isSessionLog([{ name: "session log" }, { name: "Person" }]), true);
-  assert.equal(isSessionLog([{ name: "Person" }]), false);
-  assert.equal(isSessionLog([]), false);
 });
 
 // Model-assisted Session Log Proposals (ticket 09): how AI suggestions attach to the candidates.
