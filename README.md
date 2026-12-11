@@ -2,7 +2,7 @@
 
 A free, local-first worldbuilding and session-logging tool for Dungeon Masters. Instead of a sprawling wiki, your world is a **knowledge graph**: small, structured cards connected by named relationships, shown as a clutter-free mind map. Everything runs on your own machine, including the optional AI assistant, which uses a small local model on your GPU. No accounts, no subscriptions, no API keys.
 
-> **Status:** in implementation. The core graph and canvas, time and certainty states, session proposals, checkpoints and undo are built; local AI (phase 3) is next.
+> **Status:** in implementation. The core graph and canvas, time and certainty states, session proposals, checkpoints and undo are built; local AI (phase 3) is built, with the model delivery, logging and onboarding it needs.
 
 ## Why
 
@@ -42,23 +42,22 @@ Containment edges ("located in", "part of") define the hierarchy used when you z
 
 - **Local only.** All generation and embedding happens on your GPU. Nothing is sent to a remote service.
 - **GPU required for AI features.** The rest of the app (graph, cards, canvas, session logging) works on any machine.
-- **VRAM-tiered models.** At startup the app measures free VRAM and picks a model from a fixed list. The total GPU footprint (generation model, embedding model and context cache) never exceeds **4 GB**, so it can sit alongside other software. With roughly under 1.5 GB free, AI features are unavailable.
+- **VRAM-tiered models.** When a model loads, the app measures the free VRAM of the GPU you chose and picks the largest tier that fits a budget of the smaller of 4 GB and half of that free VRAM, so it can sit alongside other software. If no tier fits, AI features are unavailable.
 - **Installed for you.** The installer detects your GPU and fetches the matching backend and models from this project's own release assets (and fetches another model later if your free VRAM calls for one), then everything works offline. You never have to find or install a model yourself.
 - **Apache-2.0 / MIT models only.** The project is Apache-2.0, and only equally permissive models are shipped.
-- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that call (off by default, clearly marked when on).
+- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that conversation (off by default, clearly marked when on).
 
-### Candidate models
+### Models
 
-The final list is chosen at implementation time from benchmarks, and lives in a data file so it can be updated without a new release. Current candidates, with sizes taken from community uploads and not yet verified by us:
+The list lives in `data/ai/model-tiers.json` and can be updated without a new release; the measurements are in `docs/ai/model-tier-spike.md`. Footprints were measured with llama.cpp (Vulkan) at a 4096-token context.
 
-| Tier | Free VRAM | Candidate | Weights (Q4, approx.) |
+| Tier | Needs free VRAM | Generation model | Footprint (measured) |
 |---|---|---|---|
-| Small | ~1.5 GB+ | Qwen3.5-0.8B or 2B | about 0.6–1.5 GB |
-| Medium | ~3 GB+ | Qwen3.5-2B | about 1.5 GB |
-| Large | 4 GB | Qwen3.5-4B, short context | about 2.8–3.0 GB |
-| Embeddings (all tiers) | | Qwen3-Embedding-0.6B | about 0.4 GB (Q5_K_M) |
+| Small | about 3.9 GB | Qwen3.5-2B (Q4_K_M) | about 1.9 GB |
+| Large | about 7.2 GB | Qwen3.5-4B (Q4_K_M) | about 3.6 GB |
+| Embeddings (all tiers) | | Qwen3-Embedding-0.6B (Q5_K_M) | included above |
 
-All of these are Apache-2.0. **Gemma 4** (also Apache-2.0) was considered, but its E4B model is about 5 GB at 4-bit and E2B is about 3.2 GB of weights alone, so neither fits the 4 GB total budget with an embedding model and context. This can be revisited as new releases arrive.
+All of these are Apache-2.0 (ADR 0013). **Gemma 4** (also Apache-2.0) was considered, but its models do not fit the budget with an embedding model and context. This can be revisited as new releases arrive.
 
 ## Architecture
 

@@ -1,0 +1,47 @@
+//! What the supervisor remembers on this machine (ai-settings.json in the data folder): the chosen GPU,
+//! load crashes per GPU, which self-tests passed, and the hidden developer budget override.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AiSettings {
+    /// The chosen GPU's key and, for the "device gone" notice, its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    /// Consecutive load attempts per GPU that did not finish. Counted before the load starts, so a load
+    /// that takes the whole app down still counts. Two mark the GPU failed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub load_attempts: BTreeMap<String, u32>,
+    /// GPU key to the tier ids whose self-test passed on it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub self_tests: BTreeMap<String, Vec<String>>,
+    /// Hidden developer override: the budget never exceeds this many bytes. Edited by hand only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_override_bytes: Option<u64>,
+}
+
+impl AiSettings {
+    /// The settings, or defaults when the file is missing or unreadable.
+    pub fn load(path: &Path) -> AiSettings {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Saves the settings. A failure is logged by the caller and otherwise ignored: losing a remembered
+    /// choice must never stop AI.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, serde_json::to_string_pretty(self)? + "\n")
+    }
+}

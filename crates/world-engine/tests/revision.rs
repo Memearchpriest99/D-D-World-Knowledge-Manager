@@ -12,10 +12,18 @@ use world_engine::{
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
     list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact,
     open_world, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
-    rename_label, resolve_tiers, restore_checkpoint, search_nodes, session_proposals,
-    set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
-    unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
-    NodeContent, TextField,
+    rename_label, resolve_tiers, restore_checkpoint, search_nodes, session_ai_request,
+    session_proposals, set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text,
+    tree_view, unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
+    NodeContent, RestoreChats, TextField,
+};
+use world_engine::{
+    delete_conversation, list_conversations, load_conversation, save_conversation,
+    ConversationKind, ConversationRecord,
+};
+use world_engine::{
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
+    VectorIndex, EMBEDDING_DIMENSIONS,
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
@@ -77,17 +85,31 @@ fn fixture() -> Fixture {
     }
 }
 
+/// A saved assistant conversation for the conversation commands (ADR 0023).
+fn conversation() -> ConversationRecord {
+    ConversationRecord {
+        kind: ConversationKind::Assistant,
+        title: "Who rules Harasia?".into(),
+        turns: 1,
+        read_secrets: false,
+        body: "{}".into(),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     /// Changes World data: the revision goes up by exactly one.
     Writes,
     /// Reads World data: the revision stays where it was.
     Reads,
-    /// Does not touch World data (view preferences, the recent list, opening or making files):
-    /// the revision stays where it was.
+    /// Does not touch World content (view preferences, saved assistant conversations, the recent list,
+    /// opening or making files): the revision stays where it was and no undo step is recorded.
     NoWorldData,
     /// Undo and redo: each moves the World to an earlier or later step. tests/undo.rs checks their effect.
     History,
+    /// Stores derived data (embedding vectors): the World's content is unchanged, so the revision stays and
+    /// no undo step is recorded. tests/embeddings.rs checks the undo side.
+    Derived,
     /// Restores a Checkpoint: the revision goes up by exactly one (the restored World is numbered one
     /// above the state it replaced). Undo is cleared rather than recorded, so tests/undo.rs skips it;
     /// tests/checkpoints.rs checks the restore itself.
@@ -106,10 +128,95 @@ fn commands() -> Vec<Command> {
     use Kind::*;
     vec![
         Command {
+            name: "stale_embeddings",
+            kind: Reads,
+            run: |f| {
+                stale_embeddings(&f.path, "model").unwrap();
+            },
+        },
+        Command {
+            name: "embedding_progress",
+            kind: Reads,
+            run: |f| {
+                embedding_progress(&f.path, "model").unwrap();
+            },
+        },
+        Command {
+            name: "store_embedding",
+            kind: Derived,
+            run: |f| {
+                let job = stale_embeddings(&f.path, "model").unwrap().remove(0);
+                let stored = store_embedding(
+                    &f.path,
+                    job.node_id,
+                    job.index,
+                    "model",
+                    &job.content_hash,
+                    &[0.5; EMBEDDING_DIMENSIONS],
+                )
+                .unwrap();
+                assert!(stored);
+            },
+        },
+        Command {
+            name: "semantic_search",
+            kind: Reads,
+            run: |f| {
+                semantic_search(
+                    &f.path,
+                    "model",
+                    &[0.5; EMBEDDING_DIMENSIONS],
+                    VectorIndex::Public,
+                    5,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "keyword_search",
+            kind: Reads,
+            run: |f| {
+                keyword_search(&f.path, "Harasia", 5).unwrap();
+            },
+        },
+        Command {
+            name: "accept_node_proposal",
+            kind: Writes,
+            run: |f| {
+                let proposal = world_engine::NodeProposal {
+                    title: "Port Veyl".into(),
+                    label: Some("Harbour".into()),
+                    hook: "A smugglers' harbour.".into(),
+                    traits: vec!["Fog every morning".into()],
+                    links: vec![world_engine::ProposedLink {
+                        predicate: "located in".into(),
+                        target: "Harasia".into(),
+                        containment: true,
+                    }],
+                };
+                world_engine::accept_node_proposal(&f.path, &proposal).unwrap();
+            },
+        },
+        Command {
+            name: "graph_summary",
+            kind: Reads,
+            run: |f| {
+                world_engine::graph_summary(&f.path, None).unwrap();
+                world_engine::graph_summary(&f.path, Some(&[f.a, f.b])).unwrap();
+            },
+        },
+        Command {
             name: "session_proposals",
             kind: Reads,
             run: |f| {
                 session_proposals(&f.path, f.session).unwrap();
+            },
+        },
+        Command {
+            name: "session_ai_request",
+            kind: Reads,
+            run: |f| {
+                session_ai_request(&f.path, f.session).unwrap();
             },
         },
         Command {
@@ -200,6 +307,40 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "save_conversation",
+            kind: NoWorldData,
+            run: |f| {
+                save_conversation(&f.path, None, &conversation()).unwrap();
+            },
+        },
+        Command {
+            name: "list_conversations",
+            kind: NoWorldData,
+            run: |f| {
+                list_conversations(&f.path, ConversationKind::Assistant).unwrap();
+            },
+        },
+        Command {
+            name: "load_conversation",
+            kind: NoWorldData,
+            run: |f| {
+                let id = save_conversation(&f.path, None, &conversation())
+                    .unwrap()
+                    .id;
+                load_conversation(&f.path, &id).unwrap();
+            },
+        },
+        Command {
+            name: "delete_conversation",
+            kind: NoWorldData,
+            run: |f| {
+                let id = save_conversation(&f.path, None, &conversation())
+                    .unwrap()
+                    .id;
+                delete_conversation(&f.path, &id).unwrap();
+            },
+        },
+        Command {
             name: "undo",
             kind: History,
             run: |f| {
@@ -247,7 +388,7 @@ fn commands() -> Vec<Command> {
                 set_checkpoint_dir(&f.dir.join("checkpoints"));
                 checkpoint_on_open(&f.path);
                 let id = list_checkpoints(&f.path).unwrap()[0].id.clone();
-                restore_checkpoint(&f.path, &id).unwrap();
+                restore_checkpoint(&f.path, &id, RestoreChats::KeepCurrent).unwrap();
             },
         },
         Command {
@@ -578,7 +719,9 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 8] = [
+const ENGINE_SOURCES: [&str; 12] = [
+    include_str!("../src/conversations.rs"),
+    include_str!("../src/embeddings.rs"),
     include_str!("../src/checkpoint.rs"),
     include_str!("../src/undo.rs"),
     include_str!("../src/edge_states.rs"),
@@ -587,6 +730,8 @@ const ENGINE_SOURCES: [&str; 8] = [
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
     include_str!("../src/proposals.rs"),
+    include_str!("../src/onboarding.rs"),
+    include_str!("../src/session_ai.rs"),
 ];
 
 /// The names of every `pub fn` in the engine whose parameter list takes a `&Path`.
@@ -681,7 +826,7 @@ fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
                 "{} numbers the restored World one above the replaced one",
                 command.name
             ),
-            Kind::Reads | Kind::NoWorldData => assert_eq!(
+            Kind::Reads | Kind::NoWorldData | Kind::Derived => assert_eq!(
                 after, before,
                 "{} must not change the revision",
                 command.name
@@ -791,7 +936,11 @@ fn only_the_shared_write_path_moves_the_revision() {
     let graph = include_str!("../src/graph.rs");
     let mentions = include_str!("../src/mentions.rs");
     let search = include_str!("../src/search.rs");
+    let embeddings = include_str!("../src/embeddings.rs");
+    let conversations = include_str!("../src/conversations.rs");
     for (name, source) in [
+        ("conversations.rs", conversations),
+        ("embeddings.rs", embeddings),
         ("lib.rs", lib),
         ("graph.rs", graph),
         ("mentions.rs", mentions),

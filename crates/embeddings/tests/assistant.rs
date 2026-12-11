@@ -1,0 +1,449 @@
+//! The lore assistant over the fake backend: answers from the top retrieved Nodes and their Edges, citations
+//! limited to the Nodes it was given, the refusal when retrieval is weak, the per-conversation secrets
+//! toggle, keyword results without AI, streaming with Cancel, and earlier turns in the conversation.
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use embeddings::{
+    ask, lore_context, shared_embedding_model, Answer, AnswerKind, ChatTurn, Conversation,
+    FallbackReason, ASSISTANT_KIND, CONTEXT_NODES, NOT_IN_WORLD,
+};
+use inference::{Ai, AiState, Cancel, FakeBackend, Gpu, Priority, Scripted};
+use tempfile::TempDir;
+use world_engine::{
+    create_edge, create_node, create_world, parse_model_tiers, stale_embeddings, store_embedding,
+    update_node, ModelTiers, NodeContent,
+};
+
+const MIB: u64 = 1024 * 1024;
+/// Low enough for the fake's word-overlap scores, high enough that texts sharing no word stay out.
+const MIN: f32 = 0.1;
+
+fn tiers() -> ModelTiers {
+    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
+}
+
+fn model() -> String {
+    shared_embedding_model(&tiers()).unwrap()
+}
+
+fn rtx() -> Gpu {
+    FakeBackend::gpu(
+        1,
+        "NVIDIA GeForce RTX 5060 Laptop GPU",
+        7899 * MIB,
+        7131 * MIB,
+        false,
+    )
+}
+
+fn tiny_gpu() -> Gpu {
+    FakeBackend::gpu(0, "Intel(R) UHD Graphics", 4096 * MIB, 1800 * MIB, true)
+}
+
+struct Rig {
+    _dir: TempDir,
+    fake: Arc<FakeBackend>,
+    ai: Arc<Ai>,
+    world: PathBuf,
+}
+
+fn rig(devices: Vec<Gpu>) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(FakeBackend::new(devices));
+    let ai = Arc::new(Ai::new(
+        fake.clone(),
+        tiers(),
+        dir.path().join("ai-settings.json"),
+    ));
+    ai.start();
+    let world = dir.path().join("campaign.world");
+    create_world(&world, "Eldermarch").unwrap();
+    Rig {
+        _dir: dir,
+        fake,
+        ai,
+        world,
+    }
+}
+
+impl Rig {
+    fn node(&self, title: &str, hook: &str, secrets: &str) -> i64 {
+        let id = create_node(&self.world, title).unwrap().id;
+        let content = NodeContent {
+            title: title.into(),
+            hook: hook.into(),
+            secrets: secrets.into(),
+            ..Default::default()
+        };
+        update_node(&self.world, id, content, None).unwrap();
+        id
+    }
+
+    /// Embeds every stale vector now, as the background refresh would.
+    fn index(&self) {
+        for job in stale_embeddings(&self.world, &model()).unwrap() {
+            let vector = self.ai.embed(&job.text, Priority::Background).unwrap();
+            store_embedding(
+                &self.world,
+                job.node_id,
+                job.index,
+                &model(),
+                &job.content_hash,
+                &vector,
+            )
+            .unwrap();
+        }
+    }
+
+    fn ask(&self, conversation: &Conversation, question: &str) -> Answer {
+        ask(
+            &self.ai,
+            &model(),
+            &self.world,
+            conversation,
+            question,
+            MIN,
+            &mut |_| {},
+            &Cancel::new(),
+        )
+        .unwrap()
+    }
+
+    fn generations(&self) -> usize {
+        let call = format!("generate:{ASSISTANT_KIND}");
+        self.fake.calls().iter().filter(|c| **c == call).count()
+    }
+}
+
+fn public() -> Conversation {
+    Conversation::default()
+}
+
+fn with_secrets() -> Conversation {
+    Conversation {
+        include_secrets: true,
+        ..Conversation::default()
+    }
+}
+
+#[test]
+fn a_conversation_starts_with_secrets_off_and_no_turns() {
+    let c = Conversation::default();
+    assert!(!c.include_secrets);
+    assert!(c.turns.is_empty());
+}
+
+#[test]
+fn the_answer_draws_on_at_most_the_top_six_nodes() {
+    let rig = rig(vec![rtx()]);
+    for i in 0..9 {
+        rig.node(&format!("Salt Market {i}"), "Salt is sold here.", "");
+    }
+    rig.node("The Gilded Flagon", "A tavern by the docks.", "");
+    rig.index();
+
+    let answer = rig.ask(&public(), "Where is salt sold?");
+
+    assert_eq!(answer.kind, AnswerKind::Answer);
+    assert_eq!(answer.sources.len(), CONTEXT_NODES);
+    assert!(answer
+        .sources
+        .iter()
+        .all(|s| s.title.starts_with("Salt Market")));
+    assert_eq!(rig.generations(), 1);
+}
+
+#[test]
+fn the_context_gives_each_node_its_one_hop_edges_and_secrets_only_when_included() {
+    let rig = rig(vec![rtx()]);
+    let harasia = rig.node(
+        "Harasia",
+        "A walled city on the river.",
+        "The walls are hollow.",
+    );
+    let duke = rig.node("Duke Arvel", "Lord of the river lands.", "");
+    let far = rig.node("The Far Isles", "Islands in the west.", "");
+    create_edge(&rig.world, duke, harasia, "rules", false).unwrap();
+    create_edge(&rig.world, duke, far, "exiled to", false).unwrap();
+
+    let public = lore_context(&rig.world, &[harasia], false).unwrap();
+    let full = lore_context(&rig.world, &[harasia], true).unwrap();
+
+    let node = &public.nodes[0];
+    assert_eq!(node.id, harasia);
+    assert_eq!(
+        node.edges.len(),
+        1,
+        "only Harasia's own Edges: {:?}",
+        node.edges
+    );
+    assert_eq!(node.edges[0].predicate, "rules");
+    assert_eq!(node.edges[0].other_id, duke);
+    assert_eq!(node.edges[0].other_title, "Duke Arvel");
+    assert!(node.secrets.is_none());
+    assert!(!public.to_text().contains("hollow"));
+    assert_eq!(
+        full.nodes[0].secrets.as_deref(),
+        Some("The walls are hollow.")
+    );
+    assert!(full.to_text().contains("hollow"));
+    assert!(public.to_text().contains("Duke Arvel"));
+}
+
+#[test]
+fn citations_are_the_cited_nodes_that_were_in_the_context() {
+    let rig = rig(vec![rtx()]);
+    let harasia = rig.node("Harasia", "A walled city on the river.", "");
+    let flagon = rig.node("The Gilded Flagon", "A tavern by the docks.", "");
+    let duke = rig.node("Duke Arvel", "Lord of the marches.", "");
+    create_edge(&rig.world, duke, harasia, "rules", false).unwrap();
+    rig.index();
+    rig.fake.set_reply(
+        ASSISTANT_KIND,
+        &format!("Harasia is a walled city [{harasia}] ruled by [{duke}]. See also [{flagon}] and [999]. Again [{harasia}]."),
+    );
+
+    let answer = rig.ask(&public(), "What is Harasia?");
+
+    assert_eq!(answer.kind, AnswerKind::Answer);
+    assert_eq!(
+        answer.sources.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![harasia]
+    );
+    let cited: Vec<(i64, &str)> = answer
+        .citations
+        .iter()
+        .map(|c| (c.id, c.title.as_str()))
+        .collect();
+    assert_eq!(
+        cited,
+        vec![(harasia, "Harasia"), (duke, "Duke Arvel")],
+        "the Duke is named by Harasia's Edge; the Flagon and 999 were not in the context"
+    );
+    assert!(answer.text.starts_with("Harasia is a walled city"));
+}
+
+#[test]
+fn weak_retrieval_says_so_without_asking_the_model() {
+    let rig = rig(vec![rtx()]);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.node("The Gilded Flagon", "A tavern by the docks.", "");
+    rig.index();
+
+    let answer = rig.ask(&public(), "What do dragons eat?");
+
+    assert_eq!(answer.kind, AnswerKind::NotInWorld);
+    assert_eq!(answer.text, NOT_IN_WORLD);
+    assert!(answer.citations.is_empty() && answer.sources.is_empty());
+    assert_eq!(rig.generations(), 0, "no lore is invented");
+}
+
+#[test]
+fn a_model_that_finds_nothing_in_the_context_gives_the_refusal_without_citations() {
+    let rig = rig(vec![rtx()]);
+    let harasia = rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+    rig.fake.set_reply(
+        ASSISTANT_KIND,
+        &format!("I don't have that in your world. [{harasia}]"),
+    );
+
+    let answer = rig.ask(&public(), "Who founded Harasia?");
+
+    assert_eq!(answer.kind, AnswerKind::NotInWorld);
+    assert!(answer.citations.is_empty());
+}
+
+#[test]
+fn secrets_are_searched_only_when_the_conversation_includes_them() {
+    let rig = rig(vec![rtx()]);
+    let duke = rig.node(
+        "Duke Arvel",
+        "Lord of the river lands.",
+        "He poisoned queen Ysolde.",
+    );
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+
+    let without = rig.ask(&public(), "Who poisoned queen Ysolde?");
+    let with = rig.ask(&with_secrets(), "Who poisoned queen Ysolde?");
+
+    assert_eq!(without.kind, AnswerKind::NotInWorld);
+    assert!(!without.include_secrets);
+    assert_eq!(with.kind, AnswerKind::Answer);
+    assert!(with.include_secrets);
+    assert_eq!(with.sources.first().map(|s| s.id), Some(duke));
+}
+
+#[test]
+fn without_ai_the_answer_is_keyword_results_and_no_generation() {
+    let rig = rig(vec![tiny_gpu()]);
+    assert_eq!(rig.ai.status().state, AiState::Unavailable);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.node(
+        "The Gilded Flagon",
+        "A tavern by the docks.",
+        "Secret cellar.",
+    );
+
+    let answer = rig.ask(&with_secrets(), "where is the flagon");
+
+    assert_eq!(answer.kind, AnswerKind::Keyword);
+    assert_eq!(answer.fallback, Some(FallbackReason::AiUnavailable));
+    assert!(
+        !answer.include_secrets,
+        "keyword results never read secrets"
+    );
+    assert_eq!(
+        answer.hits.first().map(|h| h.title.as_str()),
+        Some("The Gilded Flagon")
+    );
+    assert!(answer.text.is_empty());
+    assert_eq!(rig.generations(), 0);
+}
+
+#[test]
+fn the_reply_streams_and_cancel_stops_it() {
+    let rig = rig(vec![rtx()]);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+    let words: Vec<String> = (0..40).map(|i| format!("word{i}")).collect();
+    rig.fake.push_reply(Scripted::Slow {
+        text: words.join(" "),
+        per_token: Duration::from_millis(20),
+    });
+    let cancel = Cancel::new();
+    let stopper = cancel.clone();
+    let mut pieces = Vec::new();
+
+    let answer = ask(
+        &rig.ai,
+        &model(),
+        &rig.world,
+        &public(),
+        "What is Harasia?",
+        MIN,
+        &mut |piece| {
+            pieces.push(piece.to_string());
+            if pieces.len() == 3 {
+                stopper.cancel();
+            }
+        },
+        &cancel,
+    )
+    .unwrap();
+
+    assert!(answer.cancelled);
+    assert_eq!(pieces.len(), 3);
+    assert_eq!(answer.text, pieces.concat());
+}
+
+#[test]
+fn earlier_turns_go_to_the_model_but_secret_ones_only_while_secrets_are_on() {
+    let rig = rig(vec![rtx()]);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+    let turn = |answer: &str, include_secrets: bool| ChatTurn {
+        question: "Tell me about Harasia".into(),
+        answer: Answer {
+            kind: AnswerKind::Answer,
+            text: answer.into(),
+            include_secrets,
+            ..Answer::default()
+        },
+    };
+    let conversation = Conversation {
+        include_secrets: false,
+        turns: vec![turn("PUBLIC-EARLIER", false), turn("SECRET-EARLIER", true)],
+    };
+
+    rig.ask(&conversation, "What is Harasia?");
+
+    let request = rig.fake.requests().pop().unwrap();
+    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
+    assert!(sent.contains("PUBLIC-EARLIER"));
+    assert!(
+        !sent.contains("SECRET-EARLIER"),
+        "a turn that read secrets stays out once they are off"
+    );
+}
+
+/// Khazan, the DM's test World, over the real models: prints the top retrieval scores for questions the World
+/// answers and questions it does not (how MIN_SCORE was chosen), and the real model's answers. Local only: set
+/// DM_WORLD_KHAZAN to a copy of Khazan.world, DM_AI_REAL=1 and DM_WORLD_AI_DIR. CI and scripts/check.sh skip it.
+#[test]
+fn khazan_assistant() {
+    let Some(source) = std::env::var_os("DM_WORLD_KHAZAN").map(PathBuf::from) else {
+        eprintln!("skipped: set DM_WORLD_KHAZAN to a copy of Khazan.world to run");
+        return;
+    };
+    if !std::env::var("DM_AI_REAL").is_ok_and(|v| v == "1") {
+        eprintln!("skipped: set DM_AI_REAL=1 and DM_WORLD_AI_DIR to run over the real models");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let folder =
+        inference::ModelFolder::resolve(dir.path(), std::env::var_os(inference::MODEL_FOLDER_ENV));
+    let backend = Arc::new(inference::SidecarBackend::new(
+        folder,
+        dir.path().join("checksums.json"),
+    ));
+    let ai = Ai::new(backend, tiers(), dir.path().join("real-ai.json"));
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Ready, "{status:#?}");
+    let world = dir.path().join("Khazan.world");
+    std::fs::copy(&source, &world).unwrap();
+    world_engine::set_checkpoint_dir(&dir.path().join("checkpoints"));
+    world_engine::open_world(&world).unwrap();
+    for job in stale_embeddings(&world, &model()).unwrap() {
+        let vector = ai.embed(&job.text, Priority::Background).unwrap();
+        store_embedding(
+            &world,
+            job.node_id,
+            job.index,
+            &model(),
+            &job.content_hash,
+            &vector,
+        )
+        .unwrap();
+    }
+    for node in world_engine::list_nodes(&world).unwrap() {
+        eprintln!("node [{}] {} | {}", node.id, node.title, node.hook);
+    }
+    let questions: Vec<String> = std::env::var("DM_KHAZAN_QUESTIONS")
+        .map(|q| q.split('|').map(str::to_string).collect())
+        .unwrap_or_default();
+    for question in &questions {
+        let found = embeddings::search(&ai, &model(), &world, question, false).unwrap();
+        let top: Vec<String> = found
+            .hits
+            .iter()
+            .take(3)
+            .map(|h| format!("{} ({:.3})", h.title, h.score.unwrap_or_default()))
+            .collect();
+        let min = std::env::var("DM_KHAZAN_MIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(embeddings::MIN_SCORE);
+        let answer = ask(
+            &ai,
+            &model(),
+            &world,
+            &public(),
+            question,
+            min,
+            &mut |_| {},
+            &Cancel::new(),
+        )
+        .unwrap();
+        eprintln!(
+            "Q: {question}\n   top: {top:?}\n   {:?}: {}\n   cited: {:?}",
+            answer.kind,
+            answer.text.trim(),
+            answer.citations
+        );
+    }
+    ai.shutdown();
+}

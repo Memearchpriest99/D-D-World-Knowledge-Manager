@@ -32,3 +32,47 @@ test.describe("Session Log proposals", () => {
     await expect(page.getByRole("button", { name: "Accept new Edge Lord Mire → The Far Isles" })).toHaveCount(0);
   });
 });
+
+test.describe("Model-assisted Session Log proposals", () => {
+  // The default fake GPU fits a model, so AI is on. The fake answers within the engine's schema: the first
+  // candidate pair in mention order with the Predicate "fake predicate", and the first candidate Edge to end.
+  test("an AI-suggested Edge is accepted and undone, and an AI-suggested flip is rejected", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Session 12");
+    await page.getByRole("button", { name: "Suggest with AI" }).click();
+
+    const edge = page.getByRole("group", { name: "AI-suggested Edge: Lord Mire fake predicate The Far Isles" });
+    await expect(edge).toContainText("AI-suggested");
+    const flip = page.getByRole("group", { name: /^AI-suggested: mark past: / }).first();
+    await expect(flip).toContainText("AI-suggested");
+    const flipName = (await flip.getAttribute("aria-label"))!;
+
+    // Rejecting hides the suggestion and writes nothing; the mention-based row stays.
+    await flip.getByRole("button", { name: `Reject ${flipName}` }).click();
+    await expect(page.getByRole("group", { name: flipName })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "AI suggestion rejected." })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Mark Past: ${flipName.replace("AI-suggested: mark past: ", "")}` })).toBeVisible();
+
+    // Accepting creates the Edge through the shared write path, so Undo takes it back.
+    await edge.getByRole("button", { name: "Accept AI-suggested Edge: Lord Mire fake predicate The Far Isles" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Edge created: Lord Mire fake predicate The Far Isles" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Accept new Edge Lord Mire → The Far Isles" })).toHaveCount(0);
+    await page.getByRole("button", { name: /^Undo/ }).click();
+    await expect(page.getByRole("button", { name: "Accept new Edge Lord Mire → The Far Isles" })).toBeVisible();
+  });
+});
+
+test.describe("Session Log proposals without AI", () => {
+  test.use({ fakeAi: { devices: [{ name: "Intel(R) UHD Graphics", totalMib: 4096, freeMib: 1800, integrated: true }] } });
+
+  test("the mention-based proposals show as before and nothing offers AI", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await expect(page.getByRole("alert", { name: "AI unavailable" })).toBeVisible();
+    await selectNode(page, "Session 12");
+    await expect(page.getByRole("button", { name: "Accept new Edge Lord Mire → The Far Isles" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Suggest with AI" })).toHaveCount(0);
+    await expect(page.getByText("AI-suggested")).toHaveCount(0);
+  });
+});

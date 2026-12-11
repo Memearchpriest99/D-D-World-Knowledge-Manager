@@ -19,14 +19,13 @@ fn names_of(path: &Path, id: i64) -> Vec<String> {
 }
 
 #[test]
-fn the_current_schema_is_version_nine_and_a_new_world_seeds_the_default_label() {
+fn a_new_world_seeds_the_default_label() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("fresh.world");
 
     let info = create_world(&path, "Eldermarch").unwrap();
 
-    assert_eq!(CURRENT_SCHEMA_VERSION, 9);
-    assert_eq!(info.schema_version, 9);
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     let default = list_labels(&path)
         .unwrap()
         .into_iter()
@@ -47,7 +46,7 @@ fn a_version_eight_world_gives_the_default_label_to_bare_nodes_only() {
 
     let info = open_world(&path).expect("a version 8 World should upgrade on open");
 
-    assert_eq!(info.schema_version, 9);
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(names_of(&path, bare), vec![DEFAULT_LABEL]);
     assert_eq!(names_of(&path, person_node), vec!["Person"]);
 }

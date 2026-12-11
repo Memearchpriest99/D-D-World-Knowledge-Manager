@@ -1,0 +1,202 @@
+//! Model-assisted Session Log Proposals (Phase 3 ticket 09, ADR 0009): what the engine asks the model, the
+//! JSON schema that constrains its answer, the check that rejects unknown Nodes and Edges, and how its choices
+//! map onto the mention-based candidates. The model itself is the inference crate's; these tests feed the
+//! engine replies directly.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+use tempfile::{tempdir, TempDir};
+use world_engine::{
+    create_edge, create_node, create_world, list_labels, session_ai_request, session_proposals,
+    set_node_labels, set_node_text, world_revision, AiSessionReply, TextField,
+};
+
+struct World {
+    _dir: TempDir,
+    path: PathBuf,
+    a: i64,
+    b: i64,
+    c: i64,
+    session: i64,
+}
+
+fn label_id(path: &Path, name: &str) -> i64 {
+    list_labels(path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == name)
+        .unwrap()
+        .id
+}
+
+fn mention(id: i64, title: &str) -> String {
+    format!("@[{title}](node:{id})")
+}
+
+/// Harasia and the Sapphire Empire are mentioned together; Harasia already rules Kazan.
+fn world() -> (World, i64) {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("campaign.world");
+    create_world(&path, "Eldermarch").unwrap();
+    let a = create_node(&path, "Harasia").unwrap().id;
+    let b = create_node(&path, "The Sapphire Empire").unwrap().id;
+    let c = create_node(&path, "Kazan").unwrap().id;
+    let session = create_node(&path, "Session 1").unwrap().id;
+    set_node_labels(&path, session, &[label_id(&path, "Session Log")]).unwrap();
+    let rules = create_edge(&path, a, c, "rules", false).unwrap().id;
+    set_node_text(
+        &path,
+        session,
+        TextField::Trait(0),
+        &format!(
+            "{} lost the war to {}",
+            mention(a, "Harasia"),
+            mention(b, "The Sapphire Empire")
+        ),
+        None,
+    )
+    .unwrap();
+    (
+        World {
+            _dir: dir,
+            path,
+            a,
+            b,
+            c,
+            session,
+        },
+        rules,
+    )
+}
+
+fn reply(value: serde_json::Value) -> AiSessionReply {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn the_request_shows_the_model_the_bullets_and_candidates_and_writes_nothing() {
+    let (w, rules) = world();
+    let before = world_revision(&w.path).unwrap();
+
+    let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
+
+    assert_eq!(world_revision(&w.path).unwrap(), before);
+    assert_eq!(
+        request.proposals,
+        session_proposals(&w.path, w.session).unwrap()
+    );
+    assert!(request
+        .prompt
+        .contains("Harasia lost the war to The Sapphire Empire"));
+    assert!(
+        !request.prompt.contains("node:"),
+        "mention tokens are shown as titles"
+    );
+    assert!(request.prompt.contains(&format!("edge {rules}")));
+}
+
+#[test]
+fn the_schema_allows_only_candidate_pairs_in_either_direction_and_candidate_edges() {
+    let (w, rules) = world();
+    let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
+    let schema = &request.schema;
+
+    let pairs: Vec<(i64, i64)> = schema["properties"]["edges"]["items"]["anyOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            (
+                o["properties"]["source"]["const"].as_i64().unwrap(),
+                o["properties"]["target"]["const"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(pairs, vec![(w.a, w.b), (w.b, w.a)]);
+    assert_eq!(
+        schema["properties"]["flips"]["items"]["properties"]["edge"]["enum"],
+        json!([rules])
+    );
+    assert_eq!(schema["required"], json!(["edges", "flips"]));
+}
+
+#[test]
+fn a_session_log_with_no_candidates_asks_the_model_nothing() {
+    let (w, _) = world();
+    set_node_text(
+        &w.path,
+        w.session,
+        TextField::Trait(0),
+        "A quiet night.",
+        None,
+    )
+    .unwrap();
+
+    assert!(session_ai_request(&w.path, w.session).unwrap().is_none());
+}
+
+#[test]
+fn a_reply_naming_an_unknown_node_or_edge_or_a_pair_that_is_not_a_candidate_is_rejected() {
+    let (w, rules) = world();
+    let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
+
+    let unknown_node = reply(json!({
+        "edges": [{ "source": w.a, "target": 9999, "predicate": "rules" }],
+        "flips": []
+    }));
+    let not_a_candidate = reply(json!({
+        "edges": [{ "source": w.a, "target": w.c, "predicate": "rules" }],
+        "flips": []
+    }));
+    let unknown_edge = reply(json!({ "edges": [], "flips": [{ "edge": 9999 }] }));
+    let blank_predicate = reply(json!({
+        "edges": [{ "source": w.a, "target": w.b, "predicate": "  " }],
+        "flips": []
+    }));
+    for bad in [unknown_node, not_a_candidate, unknown_edge, blank_predicate] {
+        assert!(request.check(&bad).is_err(), "{bad:?} should be rejected");
+    }
+
+    let good = reply(json!({
+        "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered" }],
+        "flips": [{ "edge": rules }]
+    }));
+    assert_eq!(request.check(&good), Ok(()));
+}
+
+#[test]
+fn suggestions_carry_the_model_direction_and_predicate_and_the_candidate_fingerprints() {
+    let (w, rules) = world();
+    let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
+    let new_fp = request.proposals.bullets[0].new_edges[0]
+        .fingerprint
+        .clone();
+    let end_fp = request.proposals.bullets[0]
+        .end_edges
+        .iter()
+        .find(|e| e.edge_id == rules)
+        .unwrap()
+        .fingerprint
+        .clone();
+
+    let s = request.suggestions(&reply(json!({
+        "edges": [
+            { "source": w.b, "target": w.a, "predicate": " conquered " },
+            { "source": w.a, "target": w.b, "predicate": "a second opinion" }
+        ],
+        "flips": [{ "edge": rules }, { "edge": rules }]
+    })));
+
+    assert_eq!(s.session_node_id, w.session);
+    assert_eq!(s.predicates.len(), 1, "one suggestion per pair");
+    let p = &s.predicates[0];
+    assert_eq!((p.source_id, p.target_id), (w.b, w.a));
+    assert_eq!(p.source_title, "The Sapphire Empire");
+    assert_eq!(p.target_title, "Harasia");
+    assert_eq!(p.predicate, "conquered");
+    assert_eq!(p.fingerprints, vec![new_fp]);
+    assert_eq!(s.flips.len(), 1);
+    assert_eq!(s.flips[0].edge_id, rules);
+    assert_eq!(s.flips[0].fingerprints, vec![end_fp]);
+}

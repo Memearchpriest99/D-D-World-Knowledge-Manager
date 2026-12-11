@@ -52,6 +52,14 @@ _Avoid_: Parent link, hierarchy edge
 One of three AI-guided ways to seed a new World: Top-Down, Bottom-Up or Conversational.
 _Avoid_: Wizard, template
 
+**Onboarding Summary**:
+A short note of what an onboarding established and which Nodes it created, kept in the World file in place of the onboarding chat, which is never saved. The model drafts it from the accepted Nodes, or the DM writes it without AI; it is saved only when the DM saves it, and can be read or deleted for good later (ADR 0023).
+_Avoid_: Transcript, onboarding log
+
+**Lore Assistant**:
+The panel where the DM asks questions about their World in plain language. Answers come only from the Nodes retrieved for the question and cite them; when nothing relevant is found it says "I don't have that in your world". Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
+_Avoid_: Chatbot, AI chat
+
 **Proposal**:
 A Node or Edge suggested by the AI or by Session Log processing that is not part of the World until the DM accepts it.
 _Avoid_: Suggestion, draft
@@ -67,6 +75,10 @@ _Avoid_: TODO, draft
 **Tier**:
 A named height band (e.g. Planet, Continent, City) that groups Labels and orders Nodes from highest to lowest in tree mode.
 _Avoid_: Level, layer, rank
+
+**Model Tier**:
+A pair of local models (one generation model and the shared embedding model) that fits a GPU's VRAM budget, chosen by the app per ADR 0010. The UI calls it by its label, as in "Small model".
+_Avoid_: Tier on its own (that is the height band), model size
 
 **Graph Mode / Tree Mode**:
 The two ways the canvas shows a World: as a web of Edges around a focus Node, or as containment sorted into Tier bands.

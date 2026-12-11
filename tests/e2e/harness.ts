@@ -4,6 +4,7 @@
 import { test as base, chromium, expect, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { appendFileSync, copyFileSync, createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { SCENARIOS, type Scenario } from "./scenarios";
@@ -94,6 +95,66 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+/** The path every model download URL starts with in e2e runs. */
+const MODEL_PATH = "e2e-models";
+
+/** Where the e2e app downloads model files from: a local server that answers 404 to everything and records
+ * what was asked, so no test ever reaches the real release (data/ai/model-assets.json baseUrl). One per
+ * worker process, started on first use. */
+const modelServer = (() => {
+  const requests: string[] = [];
+  let started: Promise<string> | null = null;
+  return {
+    requests,
+    baseUrl(): Promise<string> {
+      started ??= new Promise((resolve, reject) => {
+        const server = createHttpServer((req, res) => {
+          requests.push(req.url ?? "");
+          res.statusCode = 404;
+          res.end();
+        });
+        server.on("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          const address = server.address();
+          const port = typeof address === "object" && address ? address.port : 0;
+          server.unref();
+          resolve(`http://127.0.0.1:${port}/${MODEL_PATH}`);
+        });
+      });
+      return started;
+    },
+  };
+})();
+
+/** The request paths the e2e model server has seen in this worker, oldest first. */
+export function modelDownloadRequests(): string[] {
+  return [...modelServer.requests];
+}
+
+/** The fake AI backend the e2e app runs (crates/inference fake.rs): its GPUs and how it behaves. */
+export interface FakeAi {
+  devices: { name: string; totalMib: number; freeMib: number; integrated?: boolean }[];
+  reply?: string;
+  replyDelayMs?: number;
+  /** Loads that crash before one works. */
+  loadCrashes?: number;
+  /** How long each embedding takes, so a backfill can be watched. */
+  embedDelayMs?: number;
+  /** Loads that report a missing model file before one works. */
+  missingLoads?: number;
+  /** Canned replies by request kind, such as "onboarding.turn". */
+  replies?: Record<string, string>;
+  /** The lore assistant's weak-retrieval threshold, read by the e2e app (src-tauri lore.rs) to suit the fake's
+   * word-overlap scores. */
+  assistantMinScore?: number;
+}
+
+/** One discrete GPU with room for the largest tier: AI is on and no notice shows. */
+export const DEFAULT_FAKE_AI: FakeAi = {
+  devices: [{ name: "Fake Discrete GPU", totalMib: 8192, freeMib: 7600 }],
+};
+
+
 /**
  * Moves the app's window to the leftmost screen without activating it or changing its stacking, so a
  * test run never takes focus. Best effort: a failure here never fails a test.
@@ -115,7 +176,8 @@ if ($p -and $p.MainWindowHandle -ne 0) {
   spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 20_000 });
 }
 
-async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
+
+async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
   const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
   rmSync(runDir, { recursive: true, force: true });
   const dataDir = path.join(runDir, "data");
@@ -128,6 +190,16 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
     path.join(dataDir, "recent-worlds.json"),
     JSON.stringify([{ path: worldPath, name: worldName }], null, 2),
   );
+
+  // A run that never ended cleanly leaves this marker in the log folder (crates/diagnostics session.rs).
+  if (previousRunCrashed) {
+    mkdirSync(path.join(dataDir, "logs"), { recursive: true });
+    writeFileSync(path.join(dataDir, "logs", "running.marker"), "pid 1 since an earlier run\n");
+  }
+
+  // The e2e app never touches a real GPU: debug builds run the fake AI backend this file describes.
+  const fakeAiPath = path.join(dataDir, "fake-ai.json");
+  writeFileSync(fakeAiPath, JSON.stringify(fakeAi, null, 2));
 
   // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
   // program on this port, would answer instead of this run's app.
@@ -143,6 +215,9 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
     env: {
       ...process.env,
       DM_WORLD_DATA_DIR: dataDir,
+      DM_WORLD_FAKE_AI: fakeAiPath,
+      // Overrides the release baseUrl the build carries (crates/model-delivery BASE_URL_ENV).
+      DM_WORLD_MODEL_BASE_URL: await modelServer.baseUrl(),
       WEBVIEW2_USER_DATA_FOLDER: path.join(runDir, "webview"),
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -247,10 +322,14 @@ async function saveFailureSnapshot(run: Run, testInfo: TestInfo): Promise<void> 
   writeFileSync(path.join(dir, "failure.json"), JSON.stringify(record, null, 2) + "\n");
 }
 
-export const test = base.extend<{ scenario: Scenario; app: AppSession }>({
+export const test = base.extend<{ scenario: Scenario; previousRunCrashed: boolean; fakeAi: FakeAi; app: AppSession }>({
   scenario: ["hierarchy", { option: true }],
-  app: async ({ scenario }, use, testInfo) => {
-    const run = await launch(scenario, testInfo);
+  /** Start the app as if its last run had been killed: the next launch should offer a diagnostic bundle. */
+  previousRunCrashed: [false, { option: true }],
+  /** The fake GPUs and AI behaviour for this test. */
+  fakeAi: [DEFAULT_FAKE_AI, { option: true }],
+  app: async ({ scenario, previousRunCrashed, fakeAi }, use, testInfo) => {
+    const run = await launch(scenario, testInfo, previousRunCrashed, fakeAi);
     try {
       await use(run.session);
     } finally {

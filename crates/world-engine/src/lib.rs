@@ -18,7 +18,7 @@ pub use graph::{
     EdgeFilter, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
 mod search;
-pub use mentions::{set_node_text, TextChange, TextField, MENTION_PREDICATE};
+pub use mentions::{set_node_text, visible_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 mod edge_states;
 mod undo;
@@ -31,8 +31,19 @@ pub use undo::{
 mod checkpoint;
 pub use checkpoint::{
     checkpoint_on_open, clear_checkpoint_dir, list_checkpoints, restore_checkpoint,
-    set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointOutcome,
+    set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointOutcome, RestoreChats,
     CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
+};
+mod embeddings;
+pub use embeddings::{
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
+    EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex, EMBEDDING_DIMENSIONS,
+    EMBED_TEXT_LIMIT,
+};
+mod model_tiers;
+pub use model_tiers::{
+    parse_model_tiers, Measured, Model, ModelTier, ModelTiers, TierFileError, ALLOWED_LICENCES,
+    SUPPORTED_SCHEMA_VERSION,
 };
 mod proposals;
 pub use proposals::{
@@ -40,11 +51,27 @@ pub use proposals::{
     BulletProposals, ConvertProposal, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
     SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
+mod onboarding;
+pub use onboarding::{
+    accept_node_proposal, graph_summary, AcceptedProposal, GraphSummary, NodeProposal,
+    ProposedLink, SummaryEdge, SummaryNode, SUMMARY_NODE_LIMIT,
+};
+mod conversations;
+pub use conversations::{
+    delete_conversation, list_conversations, load_conversation, save_conversation,
+    ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
+};
+mod session_ai;
+pub use session_ai::{
+    session_ai_request, session_ai_schema, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion,
+    AiPredicateSuggestion, AiSessionReply, AiSessionSuggestions, SessionAiRequest,
+    AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
+};
 use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 9;
+pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -183,6 +210,78 @@ pub enum EngineError {
         path: PathBuf,
         reason: String,
     },
+    /// An embedding vector is not EMBEDDING_DIMENSIONS finite numbers.
+    InvalidVector {
+        length: usize,
+        expected: usize,
+    },
+    /// No saved assistant conversation with this id in the World.
+    ConversationNotFound(String),
+    /// The conversation was deleted from the World, but this Checkpoint could not be cleaned of it.
+    ConversationScrubFailed {
+        checkpoint: PathBuf,
+        reason: String,
+    },
+}
+
+impl EngineError {
+    /// The variant's name, for logs. It never quotes a title, a Label or a path, unlike the message.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            EngineError::Sqlite(_) => "Sqlite",
+            EngineError::Io(_) => "Io",
+            EngineError::NotFound(_) => "NotFound",
+            EngineError::AlreadyExists(_) => "AlreadyExists",
+            EngineError::NotAWorld(_) => "NotAWorld",
+            EngineError::CorruptWorld(_) => "CorruptWorld",
+            EngineError::SchemaTooNew { .. } => "SchemaTooNew",
+            EngineError::InvalidName => "InvalidName",
+            EngineError::InvalidTitle => "InvalidTitle",
+            EngineError::TitleContainsMentionToken => "TitleContainsMentionToken",
+            EngineError::HookTooLong { .. } => "HookTooLong",
+            EngineError::NodeNotFound(_) => "NodeNotFound",
+            EngineError::InvalidLabelName => "InvalidLabelName",
+            EngineError::DuplicateLabel(_) => "DuplicateLabel",
+            EngineError::LabelNotFound(_) => "LabelNotFound",
+            EngineError::BuiltInLabel(_) => "BuiltInLabel",
+            EngineError::LabelInUse { .. } => "LabelInUse",
+            EngineError::NodeNeedsLabel => "NodeNeedsLabel",
+            EngineError::InvalidPredicate => "InvalidPredicate",
+            EngineError::SelfLoop => "SelfLoop",
+            EngineError::EdgeNotFound(_) => "EdgeNotFound",
+            EngineError::TraitNotFound(_) => "TraitNotFound",
+            EngineError::InvalidHopCount(_) => "InvalidHopCount",
+            EngineError::ContainmentLoop { .. } => "ContainmentLoop",
+            EngineError::BackupFailed { .. } => "BackupFailed",
+            EngineError::TierNotFound(_) => "TierNotFound",
+            EngineError::NotSessionLog(_) => "NotSessionLog",
+            EngineError::AlreadyConverted(_) => "AlreadyConverted",
+            EngineError::InvalidFingerprint => "InvalidFingerprint",
+            EngineError::HopButtonOutOfRange(_) => "HopButtonOutOfRange",
+            EngineError::DuplicateHopButton(_) => "DuplicateHopButton",
+            EngineError::HopButtonNotFound(_) => "HopButtonNotFound",
+            EngineError::CheckpointFolderNotSet => "CheckpointFolderNotSet",
+            EngineError::CheckpointNotFound(_) => "CheckpointNotFound",
+            EngineError::CheckpointDamaged { .. } => "CheckpointDamaged",
+            EngineError::UpgradeRefused { .. } => "UpgradeRefused",
+            EngineError::RestoreRefused { .. } => "RestoreRefused",
+            EngineError::InvalidVector { .. } => "InvalidVector",
+            EngineError::ConversationNotFound(_) => "ConversationNotFound",
+            EngineError::ConversationScrubFailed { .. } => "ConversationScrubFailed",
+        }
+    }
+
+    /// A code-level detail for logs: the SQLite error code or the I/O error kind. None for the other
+    /// variants, and never a message that could quote lore.
+    pub fn diagnostic_detail(&self) -> Option<String> {
+        match self {
+            EngineError::Sqlite(rusqlite::Error::SqliteFailure(e, _)) => {
+                Some(format!("{:?}", e.code))
+            }
+            EngineError::Io(e) => Some(format!("{:?}", e.kind())),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for EngineError {
@@ -271,6 +370,18 @@ impl fmt::Display for EngineError {
                 f,
                 "Could not checkpoint the current {} before restoring, so nothing was restored. ({reason})",
                 path.display()
+            ),
+            EngineError::InvalidVector { length, expected } => write!(
+                f,
+                "An embedding vector must be {expected} finite numbers, not {length}. Nothing was stored."
+            ),
+            EngineError::ConversationNotFound(_) => {
+                write!(f, "That conversation is no longer saved in this World.")
+            }
+            EngineError::ConversationScrubFailed { checkpoint, reason } => write!(
+                f,
+                "The conversation was deleted from the World, but the automatic copy {} still holds it and could not be cleaned ({reason}). Try deleting again.",
+                checkpoint.display()
             ),
             EngineError::ContainmentLoop { child, container } => write!(
                 f,
@@ -494,6 +605,9 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             6 => notes.extend(upgrade_6_to_7(&tx, path)?),
             7 => upgrade_7_to_8(&tx, path)?,
             8 => upgrade_8_to_9(&tx, path)?,
+            9 => upgrade_9_to_10(&tx, path)?,
+            10 => upgrade_10_to_11(&tx, path)?,
+            11 => upgrade_11_to_12(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -772,6 +886,50 @@ fn give_default_label(tx: &Transaction, path: &Path, node_id: i64) -> Result<(),
     )
     .map_err(|e| classify(path, e))?;
     Ok(())
+}
+
+/// Adds the derived vector table (Phase 3 ticket 04, ADR 0012): each Node's public and full embedding,
+/// tagged with the model that made it and the hash of the text it was made from. Not journaled for undo;
+/// a Node delete removes its vectors.
+fn upgrade_9_to_10(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE node_vectors (
+             node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
+             kind TEXT NOT NULL CHECK (kind IN ('public', 'full')),
+             model TEXT NOT NULL,
+             content_hash TEXT NOT NULL,
+             vector BLOB NOT NULL,
+             PRIMARY KEY (node_id, kind)
+         );",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Adds the Lore Assistant's saved conversations (Phase 3 ticket 10, ADR 0023). Not journaled for undo;
+/// the id is random and never reused, so a delete can find the same conversation in a Checkpoint.
+fn upgrade_10_to_11(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE conversations (
+             id TEXT PRIMARY KEY,
+             created_ms INTEGER NOT NULL,
+             updated_ms INTEGER NOT NULL,
+             title TEXT NOT NULL,
+             turns INTEGER NOT NULL CHECK (turns >= 0),
+             read_secrets INTEGER NOT NULL CHECK (read_secrets IN (0, 1)),
+             body TEXT NOT NULL
+         );",
+    )
+    .map_err(|e| classify(path, e))
+}
+
+/// Gives each saved conversation a kind, so an onboarding summary is kept beside the assistant's chats (ADR
+/// 0023). Every conversation saved before is an assistant chat.
+fn upgrade_11_to_12(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute_batch(
+        "ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL
+             DEFAULT 'assistant' CHECK (kind IN ('assistant', 'onboarding_summary'));",
+    )
+    .map_err(|e| classify(path, e))
 }
 
 /// True when `to` is reached from `from` by following containers upwards (child to container).

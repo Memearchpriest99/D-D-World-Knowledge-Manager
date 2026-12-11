@@ -226,19 +226,7 @@ fn ensure_world_id(path: &Path) -> Result<String, EngineError> {
     if let Some(id) = read_world_id(path)? {
         return Ok(id);
     }
-    let mut b = [0u8; 16];
-    getrandom::fill(&mut b).map_err(|e| EngineError::Io(io::Error::other(e.to_string())))?;
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let hex: String = b.iter().map(|byte| format!("{byte:02x}")).collect();
-    let id = format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    );
+    let id = random_uuid()?;
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| classify(path, e))?;
     conn.execute(
@@ -247,6 +235,36 @@ fn ensure_world_id(path: &Path) -> Result<String, EngineError> {
     )
     .map_err(|e| classify(path, e))?;
     Ok(id)
+}
+
+/// A random version 4 UUID.
+pub(crate) fn random_uuid() -> Result<String, EngineError> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| EngineError::Io(io::Error::other(e.to_string())))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
+
+/// Every Checkpoint file of this World, newest first. None when no folder is set or the World has never
+/// been checkpointed.
+pub(crate) fn checkpoint_files(path: &Path) -> Result<Vec<PathBuf>, EngineError> {
+    let (Some(dir), Some(world_id)) = (folder(), read_world_id(path)?) else {
+        return Ok(Vec::new());
+    };
+    let world_dir = dir.join(world_id);
+    Ok(scan(&world_dir)
+        .into_iter()
+        .map(|(_, _, stem)| world_dir.join(format!("{stem}.{EXTENSION}")))
+        .collect())
 }
 
 fn read_revision(path: &Path) -> Result<u64, EngineError> {
@@ -471,10 +489,29 @@ pub fn list_checkpoints(path: &Path) -> Result<Vec<Checkpoint>, EngineError> {
     Ok(list)
 }
 
+/// What a restore does with the Lore Assistant's conversations (ADR 0023). The DM chooses in the
+/// Restore dialog; keeping the current ones is the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreChats {
+    /// The restored World keeps the conversations the World has now: none lost, none brought back.
+    #[default]
+    KeepCurrent,
+    /// The restored World has the conversations the Checkpoint holds, as they were then: newer ones are
+    /// removed and later turns are dropped. A conversation deleted since was scrubbed from every
+    /// Checkpoint, so it does not come back.
+    AsTheyWere,
+}
+
 /// Restores a Checkpoint over the World file. The current state is checkpointed first; if that
 /// fails nothing changes. The chosen copy is verified, copied beside the World, numbered one above
 /// the replaced revision, and renamed over the World (atomic on the same volume). Undo is cleared.
-pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineError> {
+/// `chats` says whether the World keeps its current conversations or takes the Checkpoint's.
+pub fn restore_checkpoint(
+    path: &Path,
+    id: &str,
+    chats: RestoreChats,
+) -> Result<WorldInfo, EngineError> {
     let dir = folder().ok_or(EngineError::CheckpointFolderNotSet)?;
     let not_found = || EngineError::CheckpointNotFound(id.to_string());
     if id.is_empty() || id.contains(['/', '\\', '.']) {
@@ -504,6 +541,12 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
         }
     }
     let replaced = read_revision(path)?;
+    // Conversations are not World content (ADR 0023): unless the DM chose the Checkpoint's, the
+    // restored file keeps the ones the World has now.
+    let conversations = match chats {
+        RestoreChats::KeepCurrent => Some(super::conversations::read_all(path)?),
+        RestoreChats::AsTheyWere => None,
+    };
 
     let file_name = path
         .file_name()
@@ -543,5 +586,9 @@ pub fn restore_checkpoint(path: &Path, id: &str) -> Result<WorldInfo, EngineErro
     drop(histories);
     super::graph::forget_cached_graph(path);
     newest_map().remove(path);
-    open_world(path)
+    let info = open_world(path)?;
+    if let Some(conversations) = conversations {
+        super::conversations::replace_all(path, &conversations)?;
+    }
+    Ok(info)
 }

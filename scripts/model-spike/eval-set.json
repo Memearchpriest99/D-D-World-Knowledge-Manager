@@ -1,0 +1,384 @@
+{
+  "note": "Eval fixture for the ticket 02 model spike. Khazan nodes are read from the test World at run time (ids as k:<id>). Synthetic nodes (s-*) are distractors for near-duplicate recall; they hold no real lore.",
+  "labels": [
+    "Planet",
+    "Continent",
+    "Country",
+    "Kingdom",
+    "City",
+    "Town/Village",
+    "Dungeon/POI",
+    "Person",
+    "Family",
+    "Faction",
+    "Pantheon/God",
+    "Magic System",
+    "Artifact/Object",
+    "Historical Event/War",
+    "Session Log"
+  ],
+  "synthetic": [
+    {
+      "id": "s-t1",
+      "title": "The Gilded Lantern",
+      "labels": [
+        "Town/Village"
+      ],
+      "hook": "A tavern in Harbour Reach run by Dace Morrow, known for its cellar of smuggled Verdant wine.",
+      "traits": [
+        "smuggling"
+      ]
+    },
+    {
+      "id": "s-t2",
+      "title": "The Gilded Lantern",
+      "labels": [
+        "Town/Village"
+      ],
+      "hook": "A tavern in Stonemere run by Ilse Varn, known for its ghost-story nights and a cellar that never warms.",
+      "traits": [
+        "ghost stories"
+      ]
+    },
+    {
+      "id": "s-t3",
+      "title": "The Rusted Kettle",
+      "labels": [
+        "Town/Village"
+      ],
+      "hook": "A tavern in Ashford run by Tomas Brill, known for cheap ale and a cellar hiding a deserter's ledger.",
+      "traits": [
+        "deserters"
+      ]
+    },
+    {
+      "id": "s-t4",
+      "title": "The Copper Hen",
+      "labels": [
+        "Town/Village"
+      ],
+      "hook": "A tavern in Millbrook run by Sela Upton, known for brawls and a cellar of forged deeds.",
+      "traits": [
+        "forgery"
+      ]
+    },
+    {
+      "id": "s-t5",
+      "title": "The Silver Gull",
+      "labels": [
+        "Town/Village"
+      ],
+      "hook": "A tavern in Port Tessal run by Renn Achterby, known for sea shanties and a back room where the Thieves' Guild meets.",
+      "traits": [
+        "thieves"
+      ]
+    },
+    {
+      "id": "s-p1",
+      "title": "Dace Morrow",
+      "labels": [
+        "Person"
+      ],
+      "hook": "A smuggler in Harbour Reach who owes a debt to the Thieves' Guild.",
+      "traits": []
+    },
+    {
+      "id": "s-p2",
+      "title": "Ilse Varn",
+      "labels": [
+        "Person"
+      ],
+      "hook": "A widow in Stonemere who keeps the Gilded Lantern and owes a debt to the Fighter's Guild.",
+      "traits": []
+    },
+    {
+      "id": "s-p3",
+      "title": "Tomas Brill",
+      "labels": [
+        "Person"
+      ],
+      "hook": "A deserter from the Sapphire army hiding in Ashford, who owes a debt to a Millbrook moneylender.",
+      "traits": []
+    },
+    {
+      "id": "s-f1",
+      "title": "Order of the Tide Bell",
+      "labels": [
+        "Faction"
+      ],
+      "hook": "Priests who ring bells over drowned villages to call the dead back to the shore.",
+      "traits": []
+    },
+    {
+      "id": "s-a1",
+      "title": "Stormglass",
+      "labels": [
+        "Artifact/Object"
+      ],
+      "hook": "A lens that shows the weather three days ahead, lost in the wreck of the Sable Gull.",
+      "traits": []
+    },
+    {
+      "id": "s-h1",
+      "title": "The Blood Accord",
+      "labels": [
+        "Historical Event/War"
+      ],
+      "hook": "A treaty that ended the Salt War, signed aboard a ship in the Sapphire Sea.",
+      "traits": []
+    },
+    {
+      "id": "s-fa1",
+      "title": "House Vael",
+      "labels": [
+        "Family"
+      ],
+      "hook": "A merchant house that controls the salt trade out of Port Tessal.",
+      "traits": []
+    },
+    {
+      "id": "s-d1",
+      "title": "Greywater Mine",
+      "labels": [
+        "Dungeon/POI"
+      ],
+      "hook": "An abandoned silver mine flooded by a sunken shrine to a sea god.",
+      "traits": []
+    },
+    {
+      "id": "s-c1",
+      "title": "The Ashen Cliffs",
+      "labels": [
+        "Dungeon/POI"
+      ],
+      "hook": "Sheer grey cliffs on the northern coast where gulls nest in the ruins of an old watchtower.",
+      "traits": []
+    },
+    {
+      "id": "s-m1",
+      "title": "Veyl Academy",
+      "labels": [
+        "Magic System"
+      ],
+      "hook": "A school of wind magic that trains sky-sailors and forbids the study of tides.",
+      "traits": []
+    },
+    {
+      "id": "s-g1",
+      "title": "Stonemere Masons",
+      "labels": [
+        "Faction"
+      ],
+      "hook": "A guild of masons who built the walls of Stonemere and control its quarries.",
+      "traits": []
+    }
+  ],
+  "embeddingQueries": [
+    {
+      "query": "Which tavern has a cellar of smuggled Verdant wine?",
+      "relevant": [
+        "s-t1"
+      ]
+    },
+    {
+      "query": "Where is the tavern whose cellar never warms and that tells ghost stories?",
+      "relevant": [
+        "s-t2"
+      ]
+    },
+    {
+      "query": "Which tavern hides a deserter's ledger in its cellar?",
+      "relevant": [
+        "s-t3"
+      ]
+    },
+    {
+      "query": "Which inn has forged deeds stored under the bar?",
+      "relevant": [
+        "s-t4"
+      ]
+    },
+    {
+      "query": "Where does the Thieves' Guild meet in Port Tessal?",
+      "relevant": [
+        "s-t5"
+      ]
+    },
+    {
+      "query": "Who in Harbour Reach owes money to the Thieves' Guild?",
+      "relevant": [
+        "s-p1"
+      ]
+    },
+    {
+      "query": "Which faction rings bells to honour the drowned?",
+      "relevant": [
+        "s-f1"
+      ]
+    },
+    {
+      "query": "What magical lens predicts storms days in advance?",
+      "relevant": [
+        "s-a1"
+      ]
+    },
+    {
+      "query": "Which peace treaty ended the salt conflict?",
+      "relevant": [
+        "s-h1"
+      ]
+    },
+    {
+      "query": "Which merchant house dominates the salt trade?",
+      "relevant": [
+        "s-fa1"
+      ]
+    },
+    {
+      "query": "Where is a flooded silver mine with a sea god shrine?",
+      "relevant": [
+        "s-d1"
+      ]
+    },
+    {
+      "query": "Which masons control the quarries of Stonemere?",
+      "relevant": [
+        "s-g1"
+      ]
+    },
+    {
+      "query": "Which realm lies inside Khazan?",
+      "relevant": [
+        "k:7"
+      ]
+    },
+    {
+      "query": "Tell me about the Sapphire Empire.",
+      "relevant": [
+        "k:8"
+      ]
+    },
+    {
+      "query": "Which Mordin is a city?",
+      "relevant": [
+        "k:1",
+        "k:3"
+      ]
+    }
+  ],
+  "loreItems": [
+    {
+      "question": "Which realm is Harasia located in?",
+      "nodes": [
+        "k:7",
+        "k:6"
+      ],
+      "expect": "khazan",
+      "refusal": false
+    },
+    {
+      "question": "Where is the Sapphire Empire?",
+      "nodes": [
+        "k:8",
+        "k:7"
+      ],
+      "expect": "harasia",
+      "refusal": false
+    },
+    {
+      "question": "Is Ishela located in Harasia?",
+      "nodes": [
+        "k:5",
+        "k:7"
+      ],
+      "expect": "yes|harasia",
+      "refusal": false
+    },
+    {
+      "question": "Who runs The Gilded Lantern in Stonemere?",
+      "nodes": [
+        "s-t2"
+      ],
+      "expect": "ilse varn",
+      "refusal": false
+    },
+    {
+      "question": "Who in Harbour Reach owes a debt to the Thieves' Guild?",
+      "nodes": [
+        "s-p1"
+      ],
+      "expect": "dace morrow",
+      "refusal": false
+    },
+    {
+      "question": "Who is the high priest of Khazan?",
+      "nodes": [
+        "k:6"
+      ],
+      "expect": "don.t have that in your world",
+      "refusal": true
+    },
+    {
+      "question": "What does a bottle of Verdant wine cost in Stonemere?",
+      "nodes": [
+        "s-t2"
+      ],
+      "expect": "don.t have that in your world",
+      "refusal": true
+    }
+  ],
+  "predicateItems": [
+    {
+      "note": "Ishela swore fealty to the Sapphire Empire at the spring council.",
+      "source": "k:5",
+      "target": "k:8",
+      "accept": [
+        "owes fealty to",
+        "member of"
+      ]
+    },
+    {
+      "note": "Mordin and the Thieves' Guild have been at open war since the flood.",
+      "source": "k:1",
+      "target": "k:2",
+      "accept": [
+        "rival of"
+      ]
+    },
+    {
+      "note": "Dace Morrow pays the Thieves' Guild a tithe from every smuggled cask.",
+      "source": "s-p1",
+      "target": "k:2",
+      "accept": [
+        "pays tithe to",
+        "owes fealty to"
+      ]
+    }
+  ],
+  "predicateVocabulary": [
+    "located in",
+    "rules",
+    "member of",
+    "allied with",
+    "rival of",
+    "owes fealty to",
+    "pays tithe to",
+    "founded",
+    "employs",
+    "parent of"
+  ],
+  "structuredItems": [
+    {
+      "text": "A grim fishing village on the Ashen coast where the tide bells never ring.",
+      "expectType": "Town/Village"
+    },
+    {
+      "text": "A rune-carved greatsword said to drink the light of the sun.",
+      "expectType": "Artifact/Object"
+    },
+    {
+      "text": "A guild of masons who control the quarries and walls of a northern city.",
+      "expectType": "Faction"
+    }
+  ]
+}

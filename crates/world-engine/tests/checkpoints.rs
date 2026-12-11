@@ -12,7 +12,7 @@ use tempfile::{tempdir, TempDir};
 use world_engine::{
     checkpoint_on_open, close_world, create_edge, create_node, create_world, history_labels,
     list_checkpoints, list_nodes, open_world, restore_checkpoint, set_checkpoint_clock,
-    set_checkpoint_dir, undo, world_revision, CheckpointOutcome, EngineError,
+    set_checkpoint_dir, undo, world_revision, CheckpointOutcome, EngineError, RestoreChats,
 };
 
 /// 2027-01-15T08:00:00Z in milliseconds.
@@ -269,7 +269,7 @@ fn checkpoints_do_not_change_the_schema_or_the_revision() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, "9");
+    assert_eq!(version, world_engine::CURRENT_SCHEMA_VERSION.to_string());
     assert_eq!(world_revision(&w.path).unwrap(), 1);
 }
 
@@ -370,7 +370,7 @@ fn restoring_brings_back_the_checkpointed_content_after_checkpointing_the_curren
     create_node(&w.path, "Lost after the checkpoint").unwrap(); // rev 2
     assert!(history_labels(&w.path).unwrap().undo_label.is_some());
 
-    let info = restore_checkpoint(&w.path, &kept).unwrap();
+    let info = restore_checkpoint(&w.path, &kept, RestoreChats::KeepCurrent).unwrap();
 
     assert_eq!(info.path, w.path);
     assert_eq!(titles(&w.path), vec!["Harasia".to_string()]);
@@ -400,7 +400,7 @@ fn restoring_numbers_the_restored_world_one_above_the_revision_it_replaced() {
     create_node(&w.path, "Later").unwrap(); // rev 2
     create_node(&w.path, "Later still").unwrap(); // rev 3
 
-    restore_checkpoint(&w.path, &kept).unwrap();
+    restore_checkpoint(&w.path, &kept, RestoreChats::KeepCurrent).unwrap();
 
     assert_eq!(
         world_revision(&w.path).unwrap(),
@@ -424,7 +424,7 @@ fn restoring_clears_the_undo_history() {
     create_node(&w.path, "Later").unwrap();
     assert!(history_labels(&w.path).unwrap().undo_label.is_some());
 
-    restore_checkpoint(&w.path, &kept).unwrap();
+    restore_checkpoint(&w.path, &kept, RestoreChats::KeepCurrent).unwrap();
 
     assert!(history_labels(&w.path).unwrap().undo_label.is_none());
     assert!(undo(&w.path).is_ok());
@@ -438,7 +438,8 @@ fn a_missing_checkpoint_is_reported_and_the_world_is_untouched() {
     checkpoint_on_open(&w.path);
     let before = std::fs::read(&w.path).unwrap();
 
-    let err = restore_checkpoint(&w.path, "20000101-000000-r1").unwrap_err();
+    let err =
+        restore_checkpoint(&w.path, "20000101-000000-r1", RestoreChats::KeepCurrent).unwrap_err();
 
     assert!(
         matches!(err, EngineError::CheckpointNotFound(_)),
@@ -464,7 +465,7 @@ fn a_corrupt_checkpoint_is_reported_and_never_overwrites_the_world() {
     std::fs::write(&damaged, b"this is not a World file at all").unwrap();
     let before = std::fs::read(&w.path).unwrap();
 
-    let err = restore_checkpoint(&w.path, &id).unwrap_err();
+    let err = restore_checkpoint(&w.path, &id, RestoreChats::KeepCurrent).unwrap_err();
 
     assert!(
         matches!(err, EngineError::CheckpointDamaged { .. }),
@@ -508,7 +509,7 @@ fn restore_refuses_when_the_current_state_cannot_be_checkpointed() {
     std::fs::create_dir_all(&blocker).unwrap();
     let before = std::fs::read(&w.path).unwrap();
 
-    let err = restore_checkpoint(&w.path, &kept).unwrap_err();
+    let err = restore_checkpoint(&w.path, &kept, RestoreChats::KeepCurrent).unwrap_err();
     std::fs::remove_dir(&blocker).unwrap();
 
     assert!(

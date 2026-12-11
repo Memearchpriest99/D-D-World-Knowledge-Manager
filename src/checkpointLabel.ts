@@ -53,3 +53,22 @@ export function restoreConfirmText(when: string): string {
 export function restoredNotice(when: string): string {
   return `Restored the version from ${when}.`;
 }
+
+// What a restore does with the Lore Assistant's chats (ADR 0023). The values are the engine's
+// RestoreChats choices; the first is the default.
+export type RestoreChats = "keep_current" | "as_they_were";
+
+export const restoreChatsChoices: readonly { value: RestoreChats; label: string; detail: string }[] = [
+  {
+    value: "keep_current",
+    label: "Keep my current chats",
+    detail: "Your Lore Assistant chats stay as they are now.",
+  },
+  {
+    value: "as_they_were",
+    label: "Restore the chats as they were in that version",
+    detail:
+      "Chats started since then are removed, and chats continued since then go back to how they were. " +
+      "Chats you deleted do not come back: deleting removes a chat from every earlier version.",
+  },
+];
