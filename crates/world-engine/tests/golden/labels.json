@@ -1,0 +1,92 @@
+[
+  {
+    "builtin": true,
+    "id": 13,
+    "name": "Artifact/Object"
+  },
+  {
+    "builtin": true,
+    "id": 5,
+    "name": "City"
+  },
+  {
+    "builtin": true,
+    "id": 2,
+    "name": "Continent"
+  },
+  {
+    "builtin": true,
+    "id": 3,
+    "name": "Country"
+  },
+  {
+    "builtin": true,
+    "id": 7,
+    "name": "Dungeon/POI"
+  },
+  {
+    "builtin": true,
+    "id": 10,
+    "name": "Faction"
+  },
+  {
+    "builtin": true,
+    "id": 9,
+    "name": "Family"
+  },
+  {
+    "builtin": true,
+    "id": 14,
+    "name": "Historical Event/War"
+  },
+  {
+    "builtin": true,
+    "id": 4,
+    "name": "Kingdom"
+  },
+  {
+    "builtin": true,
+    "id": 12,
+    "name": "Magic System"
+  },
+  {
+    "builtin": true,
+    "id": 11,
+    "name": "Pantheon/God"
+  },
+  {
+    "builtin": true,
+    "id": 8,
+    "name": "Person"
+  },
+  {
+    "builtin": true,
+    "id": 1,
+    "name": "Planet"
+  },
+  {
+    "builtin": false,
+    "id": 18,
+    "name": "Ruin"
+  },
+  {
+    "builtin": true,
+    "id": 15,
+    "name": "Session Log"
+  },
+  {
+    "builtin": true,
+    "id": 6,
+    "name": "Town/Village"
+  },
+  {
+    "builtin": true,
+    "id": 17,
+    "name": "Unsorted"
+  },
+  {
+    "builtin": true,
+    "id": 16,
+    "name": "World"
+  }
+]

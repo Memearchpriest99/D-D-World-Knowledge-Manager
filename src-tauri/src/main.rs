@@ -6,6 +6,12 @@ mod diag;
 mod lore;
 mod onboarding;
 
+#[cfg(test)]
+mod golden_tests;
+#[cfg(test)]
+#[path = "../../crates/world-engine/tests/golden/world.rs"]
+mod golden_world;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};

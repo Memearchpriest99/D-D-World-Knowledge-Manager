@@ -1,0 +1,27 @@
+{
+  "edge": {
+    "certainty": "canon",
+    "containment": true,
+    "id": 11,
+    "predicate": "within",
+    "source": 8,
+    "target": 3,
+    "time_state": "current"
+  },
+  "node": {
+    "hook": "",
+    "id": 8,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 17,
+        "name": "Unsorted"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": true,
+    "title": "Stable Yard",
+    "traits": []
+  }
+}
