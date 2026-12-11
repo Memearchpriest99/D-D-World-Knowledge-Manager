@@ -82,6 +82,7 @@ struct NodeDto {
     secrets: String,
     stub: bool,
     over_trait_nudge: bool,
+    is_session_log: bool,
 }
 
 impl From<Node> for NodeDto {
@@ -95,6 +96,7 @@ impl From<Node> for NodeDto {
             secrets: n.secrets,
             stub: n.stub,
             over_trait_nudge: n.over_trait_nudge,
+            is_session_log: n.is_session_log,
         }
     }
 }
