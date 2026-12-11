@@ -22,6 +22,7 @@
   "node": {
     "hook": "",
     "id": 8,
+    "is_session_log": false,
     "labels": [
       {
         "builtin": true,

@@ -24,6 +24,7 @@
   "node": {
     "hook": "Trade with @[Hollow Keep](node:3).",
     "id": 2,
+    "is_session_log": false,
     "labels": [
       {
         "builtin": true,

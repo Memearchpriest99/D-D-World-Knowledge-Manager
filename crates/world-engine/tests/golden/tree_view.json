@@ -41,6 +41,7 @@
       "node": {
         "hook": "A river kingdom of salt and grain.",
         "id": 1,
+        "is_session_log": false,
         "labels": [
           {
             "builtin": true,
@@ -81,6 +82,7 @@
       "node": {
         "hook": "A port city. Its king sits in @[Kessel](node:1).",
         "id": 2,
+        "is_session_log": false,
         "labels": [
           {
             "builtin": true,
@@ -112,6 +114,7 @@
       "node": {
         "hook": "A ruined keep above the harbour.",
         "id": 3,
+        "is_session_log": false,
         "labels": [
           {
             "builtin": true,
@@ -141,6 +144,7 @@
       "node": {
         "hook": "A courier between the two courts.",
         "id": 5,
+        "is_session_log": false,
         "labels": [
           {
             "builtin": true,
