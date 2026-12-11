@@ -4,6 +4,7 @@ import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import type { NodeData } from "./Nodes";
 import { graphStyle, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
+import { markBlocked, useLabelHighlight } from "./LabelHighlight";
 import {
   longestPredicateByRing,
   predicateNotice,
@@ -86,6 +87,9 @@ export function EgoGraph({
 }) {
   // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
   const { revision } = useWorldRevision();
+  const { blocked } = useLabelHighlight();
+  // The live graph, so the blocked-by-label marks can follow the highlight without a rebuild.
+  const cyRef = useRef<Core | null>(null);
   // The hop range, picked in the switcher. The canvas redraws whenever it changes.
   const [range, setRange] = useState<HopRange>(1);
   // The canvas filter (Show past, Show rumors). Remembered per World path while this World is open; not saved to the file.
@@ -196,6 +200,7 @@ export function EgoGraph({
     });
 
     if (E2E) setCanvasProbe("graph", cy);
+    cyRef.current = cy;
 
     // The room between rings comes from the longest label on any ring, so every label fits; the widening
     // loop below adds room while a label still touches a Node, a Node title or another label.
@@ -318,9 +323,14 @@ export function EgoGraph({
       activeLayout?.stop();
       controlsRef.current = null;
       if (E2E) setCanvasProbe("graph", null);
+      cyRef.current = null;
       cy.destroy();
     };
   }, [hood, themeVersion, mode]);
+
+  useEffect(() => {
+    if (cyRef.current) markBlocked(cyRef.current, blocked);
+  }, [blocked, hood, themeVersion, mode]);
 
   const labelsOn = hood ? labelsAlwaysVisible(hood.edges.length) : true;
   const notice = hood ? predicateNotice(hood.edges.length) : null;

@@ -129,9 +129,14 @@ fn label_id_named(path: &Path, name: &str) -> i64 {
         .id
 }
 
-/// A Node with the named Labels (Labels must already exist in the World).
+/// A Node with the named Labels (Labels must already exist in the World). With no names it keeps the
+/// default Label, which is in no Tier, so it is still a Node with no tiered Label.
 fn node_labelled(path: &Path, title: &str, labels: &[&str]) -> i64 {
     let id = create_node(path, title).unwrap().id;
+    if labels.is_empty() {
+        // Unsorted is in no Tier, so this Node stays untiered.
+        return id;
+    }
     let ids: Vec<i64> = labels.iter().map(|n| label_id_named(path, n)).collect();
     set_node_labels(path, id, &ids).unwrap();
     id
