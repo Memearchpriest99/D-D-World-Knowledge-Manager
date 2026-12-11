@@ -121,6 +121,12 @@ pub enum EngineError {
     DuplicateLabel(String),
     /// A built-in Label (such as City or Session Log) is recognised by name and cannot be renamed.
     BuiltInLabel(String),
+    /// A custom Label that is still on Nodes cannot be deleted. Carries its name, how many Nodes use it, and every such Node id.
+    LabelInUse {
+        name: String,
+        count: usize,
+        node_ids: Vec<i64>,
+    },
     LabelNotFound(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
@@ -209,7 +215,12 @@ impl fmt::Display for EngineError {
             }
             EngineError::BuiltInLabel(name) => write!(
                 f,
-                "The built-in Label \"{name}\" cannot be renamed. Nothing was saved."
+                "The built-in Label \"{name}\" cannot be renamed or deleted. Nothing was saved."
+            ),
+            EngineError::LabelInUse { name, count, .. } => write!(
+                f,
+                "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
+                if *count == 1 { "Node" } else { "Nodes" }
             ),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
@@ -1497,16 +1508,7 @@ pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
 pub fn rename_label(path: &Path, id: i64, name: &str) -> Result<Label, EngineError> {
     let name = validate_label_name(name)?;
     write_world(path, None, |tx| {
-        let (old_name, builtin): (String, bool) = tx
-            .query_row(
-                "SELECT name, builtin FROM labels WHERE id = ?1",
-                params![id],
-                |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
-            )
-            .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => EngineError::LabelNotFound(id),
-                other => classify(path, other),
-            })?;
+        let (old_name, builtin) = label_name_and_kind(tx, path, id)?;
         if builtin {
             return Err(EngineError::BuiltInLabel(old_name));
         }
@@ -1531,6 +1533,54 @@ pub fn rename_label(path: &Path, id: i64, name: &str) -> Result<Label, EngineErr
             builtin: false,
         };
         Ok((label, format!("Rename Label {old_name} to {name}")))
+    })
+}
+
+/// Deletes a custom Label and its Tier membership, as one undoable step. Built-in Labels are refused, and so is a
+/// Label still on any Node: the refusal lists every Node that uses it. Delete never detaches Labels from Nodes.
+pub fn delete_label(path: &Path, id: i64) -> Result<(), EngineError> {
+    write_world(path, None, |tx| {
+        let (name, builtin) = label_name_and_kind(tx, path, id)?;
+        if builtin {
+            return Err(EngineError::BuiltInLabel(name));
+        }
+        let node_ids: Vec<i64> = {
+            let mut stmt = tx
+                .prepare("SELECT node_id FROM node_labels WHERE label_id = ?1 ORDER BY node_id")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map(params![id], |row| row.get(0))
+                .map_err(|e| classify(path, e))?;
+            rows.collect::<Result<Vec<i64>, _>>()
+                .map_err(|e| classify(path, e))?
+        };
+        if !node_ids.is_empty() {
+            return Err(EngineError::LabelInUse {
+                name,
+                count: node_ids.len(),
+                node_ids,
+            });
+        }
+        tx.execute("DELETE FROM labels WHERE id = ?1", params![id])
+            .map_err(|e| classify(path, e))?;
+        Ok(((), format!("Delete Label {name}")))
+    })
+}
+
+/// The name and built-in flag of a Label, or LabelNotFound when no Label has this id.
+fn label_name_and_kind(
+    tx: &Transaction,
+    path: &Path,
+    id: i64,
+) -> Result<(String, bool), EngineError> {
+    tx.query_row(
+        "SELECT name, builtin FROM labels WHERE id = ?1",
+        params![id],
+        |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => EngineError::LabelNotFound(id),
+        other => classify(path, other),
     })
 }
 
