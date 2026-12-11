@@ -261,13 +261,12 @@ fn a_node_in_a_lower_tier_than_its_container_is_flagged_as_a_mismatch() {
 }
 
 #[test]
-fn a_rumoured_containment_edge_places_a_node_by_default_and_not_when_rumors_are_hidden() {
+fn a_rumoured_containment_edge_places_a_node_under_no_filter_until_it_is_canon() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let (_, thornhold, _) = tiered_world(&path);
     let rumoured = node_labelled(&path, "Rumoured Lodger", &[]);
-    // The only containment Edge is a rumour. The default filter shows rumors (ticket 25), so the
-    // Node is placed by it; with rumors hidden the Node is unplaced again.
+    // The only containment Edge is a rumour.
     let rumour = create_edge(&path, rumoured, thornhold, "may live in", true).unwrap();
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -278,30 +277,28 @@ fn a_rumoured_containment_edge_places_a_node_by_default_and_not_when_rumors_are_
         .unwrap();
     }
 
-    let placed = resolved(&path, rumoured);
-    assert_eq!(placed.container_id, Some(thornhold));
-    assert!(
-        tier_name(&placed).is_some(),
-        "the rumoured container places the Node by default"
-    );
-
-    let hidden = world_engine::resolve_tiers(
-        &path,
+    // A rumored containment Edge is hearsay: it places the Node under no filter.
+    for f in [
+        world_engine::EdgeFilter::default(),
         world_engine::EdgeFilter {
             include_past: false,
             include_rumors: false,
         },
-    )
-    .unwrap()
-    .into_iter()
-    .find(|t| t.node_id == rumoured)
-    .unwrap();
-    assert_eq!(
-        tier_name(&hidden),
-        None,
-        "with rumors hidden the rumoured container places nothing"
-    );
-    assert_eq!(hidden.container_id, None);
+    ] {
+        let t = world_engine::resolve_tiers(&path, f)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.node_id == rumoured)
+            .unwrap();
+        assert_eq!(tier_name(&t), None, "{f:?}");
+        assert_eq!(t.container_id, None, "{f:?}");
+    }
+
+    // Confirmed as canon, it places the Node.
+    world_engine::set_edge_certainty(&path, rumour.id, world_engine::Certainty::Canon).unwrap();
+    let placed = resolved(&path, rumoured);
+    assert_eq!(placed.container_id, Some(thornhold));
+    assert!(tier_name(&placed).is_some());
 }
 
 #[test]

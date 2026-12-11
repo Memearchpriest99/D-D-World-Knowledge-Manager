@@ -1,14 +1,15 @@
-//! The past and rumor filter applies to every query: neighbourhood, tree, Tiers, unplaced and the loop check.
+//! The past and rumor filter applies to every query: neighbourhood, tree, Tiers and unplaced. Only
+//! current, canon containment Edges are structural, so the filter never changes the hierarchy.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    assign_label_to_tier, create_edge, create_label, create_node, create_world, get_edge,
-    graph_cache_loads, list_labels, list_tiers, list_unplaced, neighbourhood_page, resolve_tiers,
-    set_edge_certainty, set_edge_time_state, set_node_labels, tree_view, world_revision, Certainty,
-    EdgeFilter, HopLimit, TimeState,
+    assign_label_to_tier, create_edge, create_label, create_node, create_world, edges_of_node,
+    get_edge, graph_cache_loads, list_labels, list_tiers, list_unplaced, neighbourhood_page,
+    resolve_tiers, set_edge_certainty, set_edge_time_state, set_node_labels, tree_view,
+    world_revision, Certainty, EdgeFilter, HopLimit, TimeState,
 };
 
 const ALL_FOUR: [EdgeFilter; 4] = [
@@ -165,45 +166,28 @@ fn hop_counts_follow_the_filter() {
 }
 
 #[test]
-fn tree_membership_and_depths_follow_each_filter_combination() {
+fn tree_membership_and_depths_use_only_current_canon_containment_under_every_filter() {
+    // Vael has Brindle (current, canon). Old Shrine is in Brindle through a past Edge and Hamlet
+    // through a rumored one: neither places a Node, so no filter brings them into the tree.
     let k = kingdom();
-    assert_eq!(
-        tree(&k.path, k.realm, filter(false, true)),
-        BTreeMap::from([
-            ("Brindle".to_string(), 1),
-            ("Hamlet".to_string(), 2),
-            ("Vael".to_string(), 0),
-        ])
-    );
-    assert_eq!(
-        tree(&k.path, k.realm, filter(true, false)),
-        BTreeMap::from([
-            ("Brindle".to_string(), 1),
-            ("Old Shrine".to_string(), 2),
-            ("Vael".to_string(), 0),
-        ])
-    );
-    assert_eq!(
-        tree(&k.path, k.realm, filter(false, false)),
-        BTreeMap::from([("Brindle".to_string(), 1), ("Vael".to_string(), 0),])
-    );
-    assert_eq!(tree(&k.path, k.realm, filter(true, true)).len(), 4);
+    let expected = BTreeMap::from([("Brindle".to_string(), 1), ("Vael".to_string(), 0)]);
+    for f in ALL_FOUR {
+        assert_eq!(tree(&k.path, k.realm, f), expected, "{f:?}");
+    }
 }
 
 #[test]
-fn tree_child_ids_follow_the_filter() {
+fn tree_child_ids_use_only_current_canon_containment_under_every_filter() {
     let k = kingdom();
-    let shown = |f: EdgeFilter| {
+    for f in ALL_FOUR {
         let view = tree_view(&k.path, Some(k.realm), HopLimit::All, 0, false, f).unwrap();
-        view.nodes
+        let city = view
+            .nodes
             .into_iter()
             .find(|n| n.node.id == k.city)
-            .unwrap()
-            .child_ids
-    };
-    assert_eq!(shown(filter(false, true)), vec![k.hamlet]);
-    assert_eq!(shown(filter(true, true)), vec![k.shrine, k.hamlet]);
-    assert_eq!(shown(filter(false, false)), Vec::<i64>::new());
+            .unwrap();
+        assert_eq!(city.child_ids, Vec::<i64>::new(), "{f:?}");
+    }
 }
 
 #[test]
@@ -220,7 +204,8 @@ fn tier_mismatch_and_container_follow_the_filter() {
         &[label_named(&path, "Town/Village", "Town/Village")],
     )
     .unwrap();
-    // The World-tier Node is recorded as located in a town, but only through a past Edge.
+    // The World-tier Node is recorded as located in a town, but only through a past Edge, which
+    // places nothing under any filter.
     let located = create_edge(&path, realm, town, "located in", true)
         .unwrap()
         .id;
@@ -233,9 +218,12 @@ fn tier_mismatch_and_container_follow_the_filter() {
             .find(|t| t.node_id == realm)
             .unwrap()
     };
-    let hidden = node(EdgeFilter::default());
-    assert_eq!(hidden.container_id, None);
-    assert!(!hidden.mismatch);
+    for f in ALL_FOUR {
+        let past = node(f);
+        assert_eq!(past.container_id, None, "{f:?}");
+        assert!(!past.mismatch, "{f:?}");
+    }
+    set_edge_time_state(&path, located, TimeState::Current).unwrap();
     let shown = node(filter(true, true));
     assert_eq!(shown.container_id, Some(town));
     assert!(
@@ -249,7 +237,7 @@ fn tier_mismatch_and_container_follow_the_filter() {
 }
 
 #[test]
-fn unplaced_nodes_follow_the_filter() {
+fn unplaced_nodes_ignore_past_containment_under_every_filter() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("unplaced.world");
     create_world(&path, "Unplaced").unwrap();
@@ -268,20 +256,31 @@ fn unplaced_nodes_follow_the_filter() {
         assert_eq!(page.total, count, "the list and the count agree");
         page.nodes.into_iter().map(|n| n.title).collect::<Vec<_>>()
     };
-    assert_eq!(
-        unplaced(EdgeFilter::default()),
-        ["Vael", "Old Shrine"],
-        "unplaced Nodes come back in id order"
-    );
-    assert_eq!(unplaced(filter(true, true)), Vec::<String>::new());
+    // A past containment Edge places neither end, whatever the filter shows.
+    for f in ALL_FOUR {
+        assert_eq!(
+            unplaced(f),
+            ["Vael", "Old Shrine"],
+            "unplaced Nodes come back in id order ({f:?})"
+        );
+    }
 }
 
 #[test]
-fn the_containment_loop_check_ignores_the_filter() {
+fn the_containment_loop_check_ignores_the_filter_and_past_edges() {
     let k = kingdom();
-    // Shrine is located in Brindle through a past Edge, which the default filter hides. Brindle
-    // cannot now be located in its own shrine, because that closes a loop.
-    assert!(create_edge(&k.path, k.city, k.shrine, "located in", true).is_err());
+    // Shrine was located in Brindle (past). Brindle may now be located in its shrine...
+    create_edge(&k.path, k.city, k.shrine, "located in", true)
+        .expect("a past Edge does not forbid the reverse");
+    // ...and the past Edge cannot come back to current, which would close the loop.
+    let past = edges_of_node(&k.path, k.shrine)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.edge.source == k.shrine)
+        .unwrap()
+        .edge
+        .id;
+    assert!(set_edge_time_state(&k.path, past, TimeState::Current).is_err());
 }
 
 #[test]

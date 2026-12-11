@@ -82,6 +82,11 @@ struct Seeded {
     containment: bool,
 }
 
+/// Only current, canon containment Edges are structural, whatever the filter shows.
+fn structural(e: &Seeded) -> bool {
+    e.containment && !e.past && !e.rumor
+}
+
 fn admits(e: &Seeded, f: EdgeFilter) -> bool {
     (f.include_past || !e.past) && (f.include_rumors || !e.rumor)
 }
@@ -200,10 +205,10 @@ fn reference_reach(edges: &[Seeded], start: i64, f: EdgeFilter) -> HashMap<i64, 
     distance
 }
 
-/// Reference: depths below `root` over the admitted containment Edges (child to container).
-fn reference_tree(edges: &[Seeded], root: i64, f: EdgeFilter) -> HashMap<i64, u32> {
+/// Reference: depths below `root` over the structural containment Edges (child to container).
+fn reference_tree(edges: &[Seeded], root: i64) -> HashMap<i64, u32> {
     let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
-    for e in edges.iter().filter(|e| e.containment && admits(e, f)) {
+    for e in edges.iter().filter(|e| structural(e)) {
         children.entry(e.target).or_default().push(e.source);
     }
     let mut depth = HashMap::from([(root, 0u32)]);
@@ -220,10 +225,10 @@ fn reference_tree(edges: &[Seeded], root: i64, f: EdgeFilter) -> HashMap<i64, u3
     depth
 }
 
-/// Reference: the Nodes that no admitted containment Edge touches.
-fn reference_unplaced(edges: &[Seeded], node_count: usize, f: EdgeFilter) -> usize {
+/// Reference: the Nodes that no structural containment Edge touches.
+fn reference_unplaced(edges: &[Seeded], node_count: usize) -> usize {
     let mut placed: HashSet<i64> = HashSet::new();
-    for e in edges.iter().filter(|e| e.containment && admits(e, f)) {
+    for e in edges.iter().filter(|e| structural(e)) {
         placed.insert(e.source);
         placed.insert(e.target);
     }
@@ -299,7 +304,7 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
             "{f:?}: neighbourhood took {warm_time:?}"
         );
 
-        let tree_reference = reference_tree(&fx.edges, fx.hub, f);
+        let tree_reference = reference_tree(&fx.edges, fx.hub);
         let (tree, tree_time) =
             median_time(|| tree_view(&path, Some(fx.hub), HopLimit::All, 0, false, f).unwrap());
         assert_eq!(
@@ -323,7 +328,7 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
         let (unplaced, unplaced_time) = median_time(|| list_unplaced(&path, 0, f).unwrap());
         assert_eq!(
             unplaced.total,
-            reference_unplaced(&fx.edges, nodes, f),
+            reference_unplaced(&fx.edges, nodes),
             "{f:?}: unplaced count matches the reference"
         );
         assert!(
@@ -352,7 +357,7 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
     let index = fx
         .edges
         .iter()
-        .position(|e| e.containment && !e.past)
+        .position(|e| structural(e))
         .expect("a current containment Edge");
     let flipped = fx.edge_ids[index];
     set_edge_time_state(&path, flipped, TimeState::Past).unwrap();
@@ -378,8 +383,5 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
         rebuild_time <= budget(FIRST_QUERY_BUDGET),
         "rebuild after a flip took {rebuild_time:?}"
     );
-    assert_eq!(
-        tree.total,
-        reference_tree(&fx.edges, fx.hub, EdgeFilter::default()).len()
-    );
+    assert_eq!(tree.total, reference_tree(&fx.edges, fx.hub).len());
 }
