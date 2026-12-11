@@ -112,13 +112,25 @@ pub struct NodeTier {
 pub fn resolve_tiers(path: &Path, filter: EdgeFilter) -> Result<Vec<NodeTier>, EngineError> {
     let (first_container, ids) = graph::containment_for_tiers(path, filter)?;
     let conn = connect(path)?;
-    let bands = load_bands(&conn, path)?;
-    let own = own_bands(&conn, path, &bands)?;
-    Ok(resolve_bands(&bands, &own, &first_container, &ids))
+    place_nodes(&conn, path, &first_container, &ids)
+}
+
+/// Places each Node in `ids`: its Tier, whether that is inferred, its first container, and whether
+/// the container sits in a lower Tier. The one placement sequence, shared by the Tier command and
+/// the tree view. It loads the Tiers and each Node's own Tier, then resolves; it reads no Node rows.
+pub(crate) fn place_nodes(
+    conn: &Connection,
+    path: &Path,
+    first_container: &HashMap<i64, i64>,
+    ids: &[i64],
+) -> Result<Vec<NodeTier>, EngineError> {
+    let bands = load_bands(conn, path)?;
+    let own = own_bands(conn, path, &bands)?;
+    Ok(resolve_bands(&bands, &own, first_container, ids))
 }
 
 /// Every Tier in height order (the top Tier first), as the resolver sees them.
-pub(crate) fn load_bands(conn: &Connection, path: &Path) -> Result<Vec<TierRef>, EngineError> {
+fn load_bands(conn: &Connection, path: &Path) -> Result<Vec<TierRef>, EngineError> {
     let mut stmt = conn
         .prepare("SELECT id, name, position, colour_slot FROM tiers ORDER BY position")
         .map_err(|e| classify(path, e))?;
@@ -139,7 +151,7 @@ pub(crate) fn load_bands(conn: &Connection, path: &Path) -> Result<Vec<TierRef>,
 
 /// The band index (0 is the top Tier) of every Node with a tiered Label of its own: the
 /// highest-ranked of its Labels' Tiers.
-pub(crate) fn own_bands(
+fn own_bands(
     conn: &Connection,
     path: &Path,
     bands: &[TierRef],
@@ -183,7 +195,7 @@ pub(crate) fn own_bands(
 
 /// The Tier of each Node in `ids`, following containers upwards through `first_container`
 /// (each Node's earliest containment Edge). A container in a lower band than the Node is a mismatch.
-pub(crate) fn resolve_bands(
+fn resolve_bands(
     bands: &[TierRef],
     own: &HashMap<i64, usize>,
     first_container: &HashMap<i64, i64>,
