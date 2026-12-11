@@ -43,9 +43,9 @@ Containment edges ("located in", "part of") define the hierarchy used when you z
 - **Local only.** All generation and embedding happens on your GPU. Nothing is sent to a remote service.
 - **GPU required for AI features.** The rest of the app (graph, cards, canvas, session logging) works on any machine.
 - **VRAM-tiered models.** At startup the app measures free VRAM and picks a model from a fixed list. The total GPU footprint (generation model, embedding model and context cache) never exceeds **4 GB**, so it can sit alongside other software. With roughly under 1.5 GB free, AI features are unavailable.
-- **Installed for you.** The installer detects your GPU and fetches the matching model from this project's own release assets, then everything works offline. You never have to find or install a model yourself.
+- **Installed for you.** The installer detects your GPU and fetches the matching backend and models from this project's own release assets (and fetches another model later if your free VRAM calls for one), then everything works offline. You never have to find or install a model yourself.
 - **Apache-2.0 / MIT models only.** The project is Apache-2.0, and only equally permissive models are shipped.
-- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that conversation (off by default, clearly marked when on).
+- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that call (off by default, clearly marked when on).
 
 ### Candidate models
 
