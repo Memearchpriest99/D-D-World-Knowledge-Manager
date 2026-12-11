@@ -94,6 +94,27 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+/**
+ * Moves the app's window to the leftmost screen and behind every other window, without activating it, so a
+ * test run never covers the user's work or takes focus. Best effort: a failure here never fails a test.
+ */
+function parkWindow(pid: number | undefined): void {
+  if (!pid) return;
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Park { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags); }
+'@
+$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
+if ($p -and $p.MainWindowHandle -ne 0) {
+  $s = [System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X } | Select-Object -First 1
+  # HWND_BOTTOM = 1; SWP_NOSIZE 0x1 | SWP_NOACTIVATE 0x10
+  [void][Park]::SetWindowPos($p.MainWindowHandle, [IntPtr]1, $s.Bounds.X + 40, $s.Bounds.Y + 40, 0, 0, 0x11)
+}`;
+  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 20_000 });
+}
+
 async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
   const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
   rmSync(runDir, { recursive: true, force: true });
@@ -134,6 +155,7 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
   let tracing = false;
   try {
     await waitForDebugPort(port, child, logPath);
+    parkWindow(child.pid);
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 30_000 });
     page = await firstAppPage(browser);
     context = page.context();
