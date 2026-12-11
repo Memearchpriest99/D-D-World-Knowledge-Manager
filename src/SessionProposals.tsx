@@ -20,6 +20,7 @@ import {
   fingerprintsForEdge,
   historicalEventMessage,
   markedPastMessage,
+  newEdgeRows,
   plainBulletText,
   proposalCount,
   swapDirection,
@@ -130,7 +131,8 @@ export function SessionProposalsSection({
 
   const count = proposals ? proposalCount(proposals) : null;
   const endGroups = proposals ? endEdgeGroups(proposals.bullets.flatMap((b) => b.endEdges)) : [];
-  const newEdgeBullets = proposals ? proposals.bullets.filter((b) => b.newEdges.length > 0) : [];
+  const newEdges = proposals ? newEdgeRows(proposals) : [];
+  const newEdgesHeadingId = `${baseId}-new-edges`;
 
   return (
     <details className="proposals" open onToggle={(e) => { if (e.currentTarget.open) reload(true); }}>
@@ -149,44 +151,41 @@ export function SessionProposalsSection({
           )}
         </div>
         {count === 0 && <p>{NOTHING_TO_REVIEW}</p>}
-        {newEdgeBullets.map((b) => {
-          const headingId = `${baseId}-bullet-${b.bulletIndex}`;
-          return (
-            <section key={b.bulletIndex} role="group" aria-labelledby={headingId} className="proposal-group">
-              <h5 id={headingId}>{plainBulletText(b.bulletText)}</h5>
-              <ul className="proposal-list">
-                {b.newEdges.map((p) => (
-                  <NewEdgeRow
-                    key={p.fingerprint}
-                    proposal={p}
-                    busy={busy}
-                    ai={aiPredicateFor(ai, p.fingerprint, rejected)}
-                    onAcceptAi={(s) =>
-                      act(async () => {
-                        const draft = { sourceId: s.sourceId, sourceTitle: s.sourceTitle, targetId: s.targetId, targetTitle: s.targetTitle };
-                        await mutate("create_edge", createEdgeArgs(draft, s.predicate));
-                        return edgeCreatedMessage(s.sourceTitle, s.predicate, s.targetTitle);
-                      })
-                    }
-                    onRejectAi={(s) => rejectAi(s.fingerprints)}
-                    onAccept={(draft, predicate) =>
-                      act(async () => {
-                        await mutate("create_edge", createEdgeArgs(draft, predicate));
-                        return edgeCreatedMessage(draft.sourceTitle, predicate, draft.targetTitle);
-                      })
-                    }
-                    onDismiss={() =>
-                      act(async () => {
-                        await mutate("dismiss_proposal", { sessionNodeId: node.id, fingerprint: p.fingerprint });
-                        return DISMISSED;
-                      })
-                    }
-                  />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+        {newEdges.length > 0 && (
+          <section role="group" aria-labelledby={newEdgesHeadingId} className="proposal-group">
+            <h5 id={newEdgesHeadingId}>New Edges</h5>
+            <ul className="proposal-list">
+              {newEdges.map((p) => (
+                <NewEdgeRow
+                  key={p.fingerprint}
+                  proposal={p}
+                  busy={busy}
+                  ai={aiPredicateFor(ai, p.fingerprint, rejected)}
+                  onAcceptAi={(s) =>
+                    act(async () => {
+                      const draft = { sourceId: s.sourceId, sourceTitle: s.sourceTitle, targetId: s.targetId, targetTitle: s.targetTitle };
+                      await mutate("create_edge", createEdgeArgs(draft, s.predicate));
+                      return edgeCreatedMessage(s.sourceTitle, s.predicate, s.targetTitle);
+                    })
+                  }
+                  onRejectAi={(s) => rejectAi(s.fingerprints)}
+                  onAccept={(draft, predicate) =>
+                    act(async () => {
+                      await mutate("create_edge", createEdgeArgs(draft, predicate));
+                      return edgeCreatedMessage(draft.sourceTitle, predicate, draft.targetTitle);
+                    })
+                  }
+                  onDismiss={() =>
+                    act(async () => {
+                      await mutate("dismiss_proposal", { sessionNodeId: node.id, fingerprint: p.fingerprint });
+                      return DISMISSED;
+                    })
+                  }
+                />
+              ))}
+            </ul>
+          </section>
+        )}
         {proposals &&
           endGroups.map((group: EndEdgeGroup) => (
             <EndEdgeGroupView
@@ -280,6 +279,11 @@ function NewEdgeRow({
   return (
     <li className="proposal-row">
       <p className="proposal-pair">{pair}</p>
+      <ul className="proposal-evidence" aria-label={`Bullets mentioning ${pair}`}>
+        {proposal.evidence.map((e) => (
+          <li key={e.bulletIndex}>{plainBulletText(e.bulletText)}</li>
+        ))}
+      </ul>
       {ai && (
         <AiSuggestionRow
           label={`AI-suggested Edge: ${aiEdgeLine(ai)}`}

@@ -15,6 +15,7 @@ import {
   fingerprintsForEdge,
   historicalEventMessage,
   isSessionLog,
+  newEdgeRows,
   markedPastMessage,
   plainBulletText,
   proposalCount,
@@ -125,7 +126,7 @@ test("the proposal count adds new Edges, distinct end-Edge proposals and the con
       {
         bulletIndex: 0,
         bulletText: "a",
-        newEdges: [{ fingerprint: "new:h:3:9", sourceId: 3, sourceTitle: "A", targetId: 9, targetTitle: "B", suggestedPredicates: [] }],
+        newEdges: [{ fingerprint: "new:h:3:9", sourceId: 3, sourceTitle: "A", targetId: 9, targetTitle: "B", suggestedPredicates: [], evidence: [] }],
         endEdges: [endEdge({ fingerprint: "end:h:5", edgeId: 5 })],
       },
       { bulletIndex: 1, bulletText: "b", newEdges: [], endEdges: [endEdge({ fingerprint: "end:g:5", edgeId: 5 })] },
@@ -194,7 +195,7 @@ test("the DM can ask the model only when AI is on and there are Edge candidates"
         bulletIndex: 0,
         bulletText: "x",
         newEdges: [
-          { fingerprint: "new:aa:1:2", sourceId: 1, sourceTitle: "A", targetId: 2, targetTitle: "B", suggestedPredicates: [] },
+          { fingerprint: "new:aa:1:2", sourceId: 1, sourceTitle: "A", targetId: 2, targetTitle: "B", suggestedPredicates: [], evidence: [] },
         ],
         endEdges: [],
       },
@@ -216,4 +217,28 @@ test("the announcement counts what the model suggested", () => {
     "AI suggested 2 Predicates and 0 Edges to end.",
   );
   assert.equal(aiSuggestionsMessage({ sessionNodeId: 4, predicates: [], flips: [] }), "AI had no suggestions.");
+});
+
+test("new-Edge rows are the engine's pair proposals in bullet order, each keeping its evidence bullets", () => {
+  const pair = (fingerprint: string, texts: string[]) => ({
+    fingerprint,
+    sourceId: 1,
+    sourceTitle: "A",
+    targetId: 2,
+    targetTitle: "B",
+    suggestedPredicates: [],
+    evidence: texts.map((bulletText, bulletIndex) => ({ bulletIndex, bulletText })),
+  });
+  const proposals: SessionProposals = {
+    sessionNodeId: 1,
+    convert: null,
+    bullets: [
+      { bulletIndex: 0, bulletText: "x", newEdges: [pair("new:1:2", ["x", "y"])], endEdges: [] },
+      { bulletIndex: 2, bulletText: "z", newEdges: [pair("new:1:3", ["z"])], endEdges: [] },
+    ],
+  };
+  const rows = newEdgeRows(proposals);
+  assert.deepEqual(rows.map((r) => r.fingerprint), ["new:1:2", "new:1:3"]);
+  assert.equal(rows[0].evidence.length, 2);
+  assert.equal(proposalCount(proposals), 2);
 });
