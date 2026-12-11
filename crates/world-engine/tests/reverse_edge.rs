@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
 use world_engine::{
-    create_edge, create_node, create_world, get_edge, redo, reverse_edge, set_edge_certainty,
-    set_edge_containment, set_edge_time_state, undo, Certainty, EngineError, TimeState,
+    create_edge, create_node, create_world, edges_of_node, get_edge, redo, reverse_edge,
+    set_edge_certainty, set_edge_containment, set_edge_time_state, set_node_text, undo, Certainty,
+    EngineError, TextField, TimeState,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -63,7 +64,34 @@ fn reversing_swaps_source_and_target_and_keeps_the_rest_of_the_edge() {
     assert_eq!(after.certainty, before.certainty);
     assert_eq!(after.containment, before.containment);
     assert_eq!(get_edge(&path, edge).unwrap(), after);
-    assert!(from_mention(&path, edge), "the mention flag stays");
+    assert!(
+        !from_mention(&path, edge),
+        "a reversed Edge is the DM's own, no longer a mention Edge"
+    );
+}
+
+#[test]
+fn a_reversed_mention_edge_survives_a_save_of_its_new_source() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let king = node(&path, "King Aldric");
+    let hand = node(&path, "The Red Hand");
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &format!("Funds @[The Red Hand](node:{hand})"),
+        None,
+    )
+    .unwrap();
+    let mention_edge = edges_of_node(&path, king).unwrap()[0].edge.id;
+
+    reverse_edge(&path, mention_edge).unwrap();
+    // Saving the Red Hand's own text, which never mentions the King, must not drop the Edge.
+    set_node_text(&path, hand, TextField::Hook, "A secret cabal", None).unwrap();
+
+    let after = get_edge(&path, mention_edge).expect("the reversed Edge is still there");
+    assert_eq!((after.source, after.target), (hand, king));
 }
 
 #[test]

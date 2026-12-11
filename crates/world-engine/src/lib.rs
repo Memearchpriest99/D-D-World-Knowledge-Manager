@@ -2141,14 +2141,15 @@ pub fn set_edge_containment(path: &Path, id: i64, containment: bool) -> Result<E
 }
 
 /// Swaps an Edge's source and target (hardening decision 6). The predicate, Time State, Certainty,
-/// containment flag and mention flag stay as they were. A structural Edge that would close a loop
+/// containment flag stay as they were; the mention flag is cleared, since a reversed Edge is the
+/// DM's own and the new source's text never mentioned it. A structural Edge that would close a loop
 /// in its new direction is refused by the shared write path (see `structure`), and nothing changes.
 /// One undo step restores the original direction.
 pub fn reverse_edge(path: &Path, id: i64) -> Result<Edge, EngineError> {
     write_world(path, None, |tx| {
         let edge = load_edge(tx, path, id)?;
         tx.execute(
-            "UPDATE edges SET source = ?1, target = ?2 WHERE id = ?3",
+            "UPDATE edges SET source = ?1, target = ?2, from_mention = 0 WHERE id = ?3",
             params![edge.target, edge.source, id],
         )
         .map_err(|e| classify(path, e))?;
