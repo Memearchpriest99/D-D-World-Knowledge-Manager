@@ -871,3 +871,42 @@ fn the_view_serialises_with_the_field_names_the_panel_reads() {
         "the conversion offer",
     );
 }
+
+// --- Ticket 05: one row per end-Edge, so the count matches what is shown ---
+
+#[test]
+fn an_edge_raised_under_two_mentioned_nodes_is_listed_once_under_the_first_and_counted_once() {
+    let w = world();
+    // The Edge runs from Harasia to Kazan. Bullet 0 mentions Harasia, bullet 1 mentions Kazan.
+    let edge = create_edge(&w.path, w.a, w.c, "rivals", false).unwrap().id;
+    bullet(&w, 0, &mention(w.a, "Harasia"));
+    bullet(&w, 1, &mention(w.c, "Kazan"));
+
+    let p = proposals(&w);
+
+    let listed_under: Vec<i64> = p
+        .end_edge_groups
+        .iter()
+        .filter(|g| g.edge_ids.contains(&edge))
+        .map(|g| g.node_id)
+        .collect();
+    assert_eq!(
+        listed_under,
+        vec![w.a],
+        "listed under the first mentioned Node only"
+    );
+    let rows: Vec<&EndEdgeProposal> = end_rows(&p);
+    assert_eq!(rows.len(), 1, "one row for the Edge");
+    assert_eq!(
+        rows[0].fingerprints.len(),
+        2,
+        "the row keeps every fingerprint that raised the Edge"
+    );
+    // The count is the rows shown plus the conversion (two Nodes are mentioned).
+    assert_eq!(p.count, rows.len() + usize::from(p.convert.is_some()));
+    assert_eq!(p.count, 2);
+
+    // Dismissing the row hides every fingerprint, so the other Node's bullet no longer raises it either.
+    dismiss_proposals(&w.path, w.session, &rows[0].fingerprints.clone()).unwrap();
+    assert!(end_rows(&proposals(&w)).is_empty());
+}

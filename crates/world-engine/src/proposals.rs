@@ -261,6 +261,7 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
                 match edges.get_mut(&edge.edge_id) {
                     Some(known) => known.fingerprints.push(fingerprint),
                     None => {
+                        // An Edge is listed once, under the first mentioned Node that raised it.
                         edge_order.push(edge.edge_id);
                         edges.insert(
                             edge.edge_id,
@@ -274,24 +275,20 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
                                 fingerprints: vec![fingerprint],
                             },
                         );
-                    }
-                }
-                match groups.get_mut(node) {
-                    Some(group) => {
-                        if !group.edge_ids.contains(&edge.edge_id) {
-                            group.edge_ids.push(edge.edge_id);
+                        match groups.get_mut(node) {
+                            Some(group) => group.edge_ids.push(edge.edge_id),
+                            None => {
+                                group_order.push(*node);
+                                groups.insert(
+                                    *node,
+                                    GroupCandidate {
+                                        node_id: *node,
+                                        node_title: node_title.clone(),
+                                        edge_ids: vec![edge.edge_id],
+                                    },
+                                );
+                            }
                         }
-                    }
-                    None => {
-                        group_order.push(*node);
-                        groups.insert(
-                            *node,
-                            GroupCandidate {
-                                node_id: *node,
-                                node_title: node_title.clone(),
-                                edge_ids: vec![edge.edge_id],
-                            },
-                        );
                     }
                 }
             }
