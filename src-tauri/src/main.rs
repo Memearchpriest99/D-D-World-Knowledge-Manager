@@ -26,12 +26,6 @@ use world_engine::{
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
 
-#[derive(Serialize)]
-struct HookLengthDto {
-    length: usize,
-    limit: usize,
-}
-
 fn to_message<E: std::fmt::Display + 'static>(e: E) -> String {
     diag::record_failure(&e);
     e.to_string()
@@ -370,7 +364,7 @@ fn neighbourhood(
         focus_id,
         hops,
         offset.unwrap_or(0),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
     Ok(hood)
@@ -393,7 +387,7 @@ fn tree_view(
         levels,
         offset.unwrap_or(0),
         include_other_links.unwrap_or(false),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
     Ok(view)
@@ -410,23 +404,10 @@ fn list_unplaced(
     let page = world_engine::list_unplaced(
         Path::new(&world_path),
         offset.unwrap_or(0),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
     Ok(page)
-}
-
-/// The query filter from the optional UI flags. Absent flags take the engine default: past Edges
-/// hidden, rumored Edges shown.
-fn edge_filter(
-    include_past: Option<bool>,
-    include_rumors: Option<bool>,
-) -> world_engine::EdgeFilter {
-    let default = world_engine::EdgeFilter::default();
-    world_engine::EdgeFilter {
-        include_past: include_past.unwrap_or(default.include_past),
-        include_rumors: include_rumors.unwrap_or(default.include_rumors),
-    }
 }
 
 #[tauri::command]
@@ -494,11 +475,8 @@ fn search_nodes(
 
 /// The visible length of a hook being typed, and the limit the engine enforces.
 #[tauri::command]
-fn hook_length(text: String) -> HookLengthDto {
-    HookLengthDto {
-        length: world_engine::visible_hook_length(&text),
-        limit: world_engine::HOOK_LIMIT,
-    }
+fn hook_length(text: String) -> world_engine::HookLength {
+    world_engine::hook_length(&text)
 }
 
 #[tauri::command]
@@ -543,7 +521,7 @@ fn resolve_tiers(
 ) -> Result<Vec<NodeTier>, String> {
     let list = world_engine::resolve_tiers(
         Path::new(&world_path),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
     Ok(list)

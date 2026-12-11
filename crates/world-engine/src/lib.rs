@@ -1427,6 +1427,22 @@ pub fn visible_hook_length(text: &str) -> usize {
     mentions::visible_text(text.trim()).chars().count()
 }
 
+/// The visible length of a hook being typed, and the limit the engine enforces. Wire form: length,
+/// then limit (the UI's hook counter reads both).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct HookLength {
+    pub length: usize,
+    pub limit: usize,
+}
+
+/// The hook-length report for a hook being typed (see `visible_hook_length`).
+pub fn hook_length(text: &str) -> HookLength {
+    HookLength {
+        length: visible_hook_length(text),
+        limit: HOOK_LIMIT,
+    }
+}
+
 /// Trims the content and enforces the hard rules. Blank traits are dropped.
 fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
     let title = validate_title(&content.title)?;

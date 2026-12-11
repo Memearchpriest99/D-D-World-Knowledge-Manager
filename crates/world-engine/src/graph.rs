@@ -320,6 +320,18 @@ impl Default for EdgeFilter {
 }
 
 impl EdgeFilter {
+    /// The filter from the optional flags the UI sends. An absent flag takes the default (past Edges
+    /// hidden, rumored Edges shown); a present flag is taken as given, whatever the other flag is.
+    pub fn from_flags(include_past: Option<bool>, include_rumors: Option<bool>) -> EdgeFilter {
+        let default = EdgeFilter::default();
+        EdgeFilter {
+            include_past: include_past.unwrap_or(default.include_past),
+            include_rumors: include_rumors.unwrap_or(default.include_rumors),
+        }
+    }
+}
+
+impl EdgeFilter {
     fn admits(self, edge: &Edge) -> bool {
         (self.include_past || edge.time_state == TimeState::Current)
             && (self.include_rumors || edge.certainty == Certainty::Canon)

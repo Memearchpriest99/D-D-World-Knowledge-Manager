@@ -535,3 +535,14 @@ fn undoing_a_hand_deletion_brings_the_edge_back_and_a_save_does_not_duplicate_it
     set_node_text(&path, king, TextField::Hook, &text, None).unwrap();
     assert_eq!(edges_of_node(&path, king).unwrap().len(), 1);
 }
+
+#[test]
+fn the_hook_length_report_counts_a_mention_as_the_title_it_shows_and_carries_the_limit() {
+    let report = world_engine::hook_length("The capital is @[Kessel](node:1).");
+    assert_eq!(report.length, "The capital is Kessel.".chars().count());
+    assert_eq!(report.limit, world_engine::HOOK_LIMIT);
+    assert_eq!(
+        serde_json::to_value(report).unwrap(),
+        serde_json::json!({ "length": 22, "limit": 200 })
+    );
+}
