@@ -202,3 +202,63 @@ fn a_rename_bumps_the_revision_and_undo_and_redo_restore_and_reapply_the_name() 
     assert_eq!(label_id(&w.path, "Haunt"), ruin);
     assert!(!label_names(&w.path).contains(&"Ruin".to_string()));
 }
+
+#[test]
+fn renaming_a_label_to_its_exact_current_name_writes_nothing() {
+    let w = new_world();
+    let ruin = create_label(&w.path, "Ruin").unwrap().id;
+    let revision = world_revision(&w.path).unwrap();
+    let undo_label = history_labels(&w.path).unwrap().undo_label;
+
+    let same = rename_label(&w.path, ruin, "Ruin").expect("a rename to the same name is accepted");
+    let trimmed = rename_label(&w.path, ruin, "  Ruin  ")
+        .expect("whitespace around the same name is ignored");
+
+    assert_eq!((same.id, same.name.as_str()), (ruin, "Ruin"));
+    assert_eq!(trimmed.name, "Ruin");
+    assert_eq!(
+        world_revision(&w.path).unwrap(),
+        revision,
+        "no write, so no new revision"
+    );
+    assert_eq!(
+        history_labels(&w.path).unwrap().undo_label,
+        undo_label,
+        "no new undo step"
+    );
+}
+
+#[test]
+fn a_same_name_rename_of_a_built_in_or_unknown_label_is_still_refused() {
+    let w = new_world();
+    let city = label_id(&w.path, "City");
+
+    assert!(matches!(
+        rename_label(&w.path, city, "City").unwrap_err(),
+        EngineError::BuiltInLabel(_)
+    ));
+    assert!(matches!(
+        rename_label(&w.path, 9999, "Anything").unwrap_err(),
+        EngineError::LabelNotFound(9999)
+    ));
+}
+
+#[test]
+fn a_duplicate_name_says_label_already_exists_whether_it_is_built_in_or_custom() {
+    let w = new_world();
+    create_label(&w.path, "Ruin").unwrap();
+    let other = create_label(&w.path, "Haunt").unwrap().id;
+
+    let messages = [
+        create_label(&w.path, "City").unwrap_err(),
+        create_label(&w.path, "unsorted").unwrap_err(),
+        create_label(&w.path, " RUIN ").unwrap_err(),
+        rename_label(&w.path, other, "session log").unwrap_err(),
+        rename_label(&w.path, other, "ruin").unwrap_err(),
+    ]
+    .map(|e| e.to_string());
+
+    for message in messages {
+        assert_eq!(message, "Label already exists.");
+    }
+}

@@ -4,7 +4,7 @@ A Node has one or more Labels stored in a join table, and every Node shares the 
 
 ## Rename, delete, and at least one Label
 
-Custom Labels can be renamed and deleted; built-in Labels (`Session Log`, `World`, and the default `Unsorted`) cannot be renamed or deleted, and the engine refuses both with a dedicated error. A rename keeps the Label's id, so Node assignments and Tier membership are unchanged. Names are trimmed, must be non-empty, and must be unique ignoring case.
+Custom Labels can be renamed and deleted; built-in Labels (`Session Log`, `World`, and the default `Unsorted`) cannot be renamed or deleted, and the engine refuses both with a dedicated error. A rename keeps the Label's id, so Node assignments and Tier membership are unchanged. Names are trimmed, must be non-empty, and must be unique ignoring case, built-in names included, so a custom Label can never share a name with another Label. Creating or renaming to a name already taken is refused with "Label already exists." A rename to the Label's exact current name changes nothing and records no undo step.
 
 A Label that is still on any Node cannot be deleted. The refusal names the Label, the count, and the ids of every Node that uses it, so the UI can mark them. Delete never detaches Labels from Nodes. A deleted Label leaves any Tier it was in.
 

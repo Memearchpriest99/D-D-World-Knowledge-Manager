@@ -216,9 +216,7 @@ impl fmt::Display for EngineError {
             ),
             EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
             EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
-            EngineError::DuplicateLabel(name) => {
-                write!(f, "A Label called \"{name}\" already exists. Nothing was saved.")
-            }
+            EngineError::DuplicateLabel(_) => write!(f, "Label already exists."),
             EngineError::BuiltInLabel(name) => write!(
                 f,
                 "The built-in Label \"{name}\" cannot be renamed or deleted. Nothing was saved."
@@ -1556,6 +1554,22 @@ pub fn create_label(path: &Path, name: &str) -> Result<Label, EngineError> {
 /// assignments are unchanged. Built-in Labels are refused.
 pub fn rename_label(path: &Path, id: i64, name: &str) -> Result<Label, EngineError> {
     let name = validate_label_name(name)?;
+    // A rename to the exact current name changes nothing, so it writes nothing: no revision bump, no undo step.
+    // Built-in and unknown Labels are still refused first.
+    {
+        let conn = connect(path)?;
+        let (current, builtin) = label_name_and_kind(&conn, path, id)?;
+        if builtin {
+            return Err(EngineError::BuiltInLabel(current));
+        }
+        if current == name {
+            return Ok(Label {
+                id,
+                name: current,
+                builtin: false,
+            });
+        }
+    }
     write_world(path, None, |tx| {
         let (old_name, builtin) = label_name_and_kind(tx, path, id)?;
         if builtin {
@@ -1618,7 +1632,7 @@ pub fn delete_label(path: &Path, id: i64) -> Result<(), EngineError> {
 
 /// The name and built-in flag of a Label, or LabelNotFound when no Label has this id.
 fn label_name_and_kind(
-    tx: &Transaction,
+    tx: &Connection,
     path: &Path,
     id: i64,
 ) -> Result<(String, bool), EngineError> {
