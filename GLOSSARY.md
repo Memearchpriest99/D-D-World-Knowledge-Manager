@@ -75,3 +75,19 @@ _Avoid_: Backup, snapshot, save point
 **Proposal (session)**:
 A reviewable suggestion derived from a Session Log's mentions (a new Edge, ending current Edges, or a Historical Event) that changes nothing until the DM accepts it.
 _Avoid_: Auto-update, suggestion
+
+**World Rules** (planned, ADR 0022):
+Nodes carrying the built-in Label `World Rules`, whose short text is always in the AI's context. Prose for the DM and the model; the engine does not enforce them.
+_Avoid_: Constraints, validation
+
+**Audience** (planned, ADR 0023):
+A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone.
+_Avoid_: Viewer, permission
+
+**Era** (planned, ADR 0021):
+A named, ordered span of a World's history that in-world dates sit in.
+_Avoid_: Age, period
+
+**Map** (planned, ADR 0024):
+A reference image belonging to a Node, with Nodes pinned at positions on it.
+_Avoid_: Battlemap, canvas
