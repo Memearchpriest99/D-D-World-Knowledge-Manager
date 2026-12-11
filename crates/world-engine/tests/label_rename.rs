@@ -116,7 +116,24 @@ fn a_built_in_label_cannot_be_renamed() {
         "got {err:?}"
     );
     assert!(err.to_string().contains("City"), "message: {err}");
+    assert!(err.to_string().contains("built-in"), "message: {err}");
     assert_eq!(label_id(&w.path, "City"), city);
+}
+
+#[test]
+fn renaming_a_custom_label_to_a_built_in_name_in_other_case_is_a_duplicate() {
+    let w = new_world();
+    let ruin = create_label(&w.path, "Ruin").unwrap().id;
+    let before = label_names(&w.path);
+
+    let err = rename_label(&w.path, ruin, "city").unwrap_err();
+
+    assert!(
+        matches!(err, EngineError::DuplicateLabel(ref n) if n == "city"),
+        "got {err:?}"
+    );
+    assert_eq!(label_names(&w.path), before);
+    assert_eq!(label_id(&w.path, "Ruin"), ruin);
 }
 
 #[test]

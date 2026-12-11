@@ -104,6 +104,29 @@ fn a_label_on_nodes_is_refused_with_its_name_count_and_every_node_id_and_nothing
 }
 
 #[test]
+fn once_every_blocking_node_is_relabelled_the_delete_succeeds_and_the_label_is_gone() {
+    let w = new_world();
+    let ruin = create_label(&w.path, "Ruin").unwrap().id;
+    let person = label_id(&w.path, "Person");
+    let a = create_node(&w.path, "Harasia").unwrap().id;
+    let b = create_node(&w.path, "Sapphire").unwrap().id;
+    set_node_labels(&w.path, a, &[ruin]).unwrap();
+    set_node_labels(&w.path, b, &[ruin]).unwrap();
+    assert!(matches!(
+        delete_label(&w.path, ruin).unwrap_err(),
+        EngineError::LabelInUse { count: 2, .. }
+    ));
+
+    set_node_labels(&w.path, a, &[person]).unwrap();
+    set_node_labels(&w.path, b, &[person]).unwrap();
+    delete_label(&w.path, ruin).expect("no Node uses the Label any more, so it can be deleted");
+
+    assert!(!label_names(&w.path).contains(&"Ruin".to_string()));
+    assert_eq!(get_node(&w.path, a).unwrap().labels[0].name, "Person");
+    assert_eq!(get_node(&w.path, b).unwrap().labels[0].name, "Person");
+}
+
+#[test]
 fn the_in_use_refusal_lists_every_node_even_when_there_are_many() {
     let w = new_world();
     let ruin = create_label(&w.path, "Ruin").unwrap().id;

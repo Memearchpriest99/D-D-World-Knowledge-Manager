@@ -150,7 +150,7 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
     let swapped = set_node_labels(&path, id, &[city]).expect("a Town can become a City");
     let grown = set_node_labels(&path, id, &[city, person]).unwrap();
     let refused = set_node_labels(&path, id, &[]).unwrap_err();
-    let cleared = get_node(&path, id).unwrap();
+    let unchanged = get_node(&path, id).unwrap();
 
     assert_eq!(names_of(&swapped), vec!["City"]);
     assert_eq!(names_of(&grown), vec!["City", "Person"]);
@@ -158,10 +158,10 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
         matches!(refused, EngineError::NodeNeedsLabel),
         "got {refused:?}"
     );
-    assert_eq!(names_of(&cleared), vec!["City", "Person"]);
-    assert_eq!(cleared.hook, content.hook);
-    assert_eq!(cleared.traits, content.traits);
-    assert_eq!(cleared.secrets, content.secrets);
+    assert_eq!(names_of(&unchanged), vec!["City", "Person"]);
+    assert_eq!(unchanged.hook, content.hook);
+    assert_eq!(unchanged.traits, content.traits);
+    assert_eq!(unchanged.secrets, content.secrets);
 }
 
 #[test]
