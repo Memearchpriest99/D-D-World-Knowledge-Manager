@@ -464,3 +464,74 @@ fn the_hook_length_counts_what_a_mention_shows_not_its_stored_token() {
         "Visit The Far Isles at dusk".chars().count()
     );
 }
+
+#[test]
+fn a_hand_deleted_mention_edge_stays_deleted_while_its_mention_is_unchanged() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let king = create_node(&path, "King Aldric").unwrap().id;
+    let hand = create_node(&path, "The Red Hand").unwrap().id;
+    let text = format!("Funds {}", mention(hand, "The Red Hand"));
+    set_node_text(&path, king, TextField::Hook, &text, None).unwrap();
+    let edge = edges_of_node(&path, king).unwrap()[0].edge.id;
+    delete_edge(&path, edge).unwrap();
+
+    let change = set_node_text(&path, king, TextField::Hook, &text, None).unwrap();
+    assert!(change.created.is_empty());
+    assert!(edges_of_node(&path, king).unwrap().is_empty());
+
+    // A save of another field does not bring it back either.
+    set_node_text(&path, king, TextField::Secrets, "plots", None).unwrap();
+    assert!(edges_of_node(&path, king).unwrap().is_empty());
+
+    // update_node, the other text-saving path, does not either.
+    let node = get_node(&path, king).unwrap();
+    update_node(
+        &path,
+        king,
+        NodeContent {
+            title: node.title,
+            hook: node.hook,
+            traits: node.traits,
+            secrets: node.secrets,
+        },
+        None,
+    )
+    .unwrap();
+    assert!(edges_of_node(&path, king).unwrap().is_empty());
+}
+
+#[test]
+fn removing_then_re_adding_a_mention_recreates_its_edge_once() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let king = create_node(&path, "King Aldric").unwrap().id;
+    let hand = create_node(&path, "The Red Hand").unwrap().id;
+    let text = mention(hand, "The Red Hand");
+    set_node_text(&path, king, TextField::Hook, &text, None).unwrap();
+    let edge = edges_of_node(&path, king).unwrap()[0].edge.id;
+    delete_edge(&path, edge).unwrap();
+
+    set_node_text(&path, king, TextField::Hook, "", None).unwrap();
+    let change = set_node_text(&path, king, TextField::Hook, &text, None).unwrap();
+
+    assert_eq!(change.created.len(), 1);
+    assert_eq!(edges_of_node(&path, king).unwrap().len(), 1);
+}
+
+#[test]
+fn undoing_a_hand_deletion_brings_the_edge_back_and_a_save_does_not_duplicate_it() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let king = create_node(&path, "King Aldric").unwrap().id;
+    let hand = create_node(&path, "The Red Hand").unwrap().id;
+    let text = mention(hand, "The Red Hand");
+    set_node_text(&path, king, TextField::Hook, &text, None).unwrap();
+    let edge = edges_of_node(&path, king).unwrap()[0].edge.id;
+    delete_edge(&path, edge).unwrap();
+    world_engine::undo(&path).unwrap();
+    assert_eq!(edges_of_node(&path, king).unwrap().len(), 1);
+
+    set_node_text(&path, king, TextField::Hook, &text, None).unwrap();
+    assert_eq!(edges_of_node(&path, king).unwrap().len(), 1);
+}
