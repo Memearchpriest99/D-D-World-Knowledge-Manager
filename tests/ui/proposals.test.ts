@@ -120,3 +120,44 @@ test("the announcement counts what the model suggested", () => {
   );
   assert.equal(aiSuggestionsMessage({ sessionNodeId: 4, predicates: [], flips: [] }), "AI had no suggestions.");
 });
+
+// The field names the panel reads. The engine's own test (session_proposals.rs, the view serialises with the
+// field names the panel reads) checks the same names on the Rust side, so a rename on either side fails a check.
+test("the view's field names match what the panel reads, and the helpers run over a view in that shape", () => {
+  const view: SessionProposals = {
+    sessionNodeId: 4,
+    count: 2,
+    hasEdgeCandidates: true,
+    newEdges: [
+      {
+        fingerprint: "new:1:2",
+        sourceId: 1,
+        sourceTitle: "A",
+        targetId: 2,
+        targetTitle: "B",
+        suggestedPredicates: ["rules"],
+        evidence: [{ bulletIndex: 0, bulletText: "A met B" }],
+      },
+    ],
+    endEdgeGroups: [
+      {
+        nodeId: 1,
+        nodeTitle: "A",
+        edgeIds: [9],
+        rows: [{ edgeId: 9, line: "A · rules C", certainty: "canon", fingerprints: ["end:h:9"] }],
+      },
+    ],
+    convert: { fingerprint: "convert:4", title: "Session 12", mentionedCount: 3 },
+  };
+  assert.deepEqual(Object.keys(view).sort(), ["convert", "count", "endEdgeGroups", "hasEdgeCandidates", "newEdges", "sessionNodeId"]);
+  assert.deepEqual(Object.keys(view.newEdges[0]).sort(), [
+    "evidence", "fingerprint", "sourceId", "sourceTitle", "suggestedPredicates", "targetId", "targetTitle",
+  ]);
+  assert.deepEqual(Object.keys(view.newEdges[0].evidence[0]).sort(), ["bulletIndex", "bulletText"]);
+  assert.deepEqual(Object.keys(view.endEdgeGroups[0]).sort(), ["edgeIds", "nodeId", "nodeTitle", "rows"]);
+  assert.deepEqual(Object.keys(view.endEdgeGroups[0].rows[0]).sort(), ["certainty", "edgeId", "fingerprints", "line"]);
+  assert.deepEqual(Object.keys(view.convert!).sort(), ["fingerprint", "mentionedCount", "title"]);
+  // The helpers the panel calls read those names.
+  assert.equal(canAskAi("ready", view), true);
+  assert.equal(aiFlipFor(null, view.endEdgeGroups[0].rows[0].edgeId, new Set()), null);
+});

@@ -790,3 +790,84 @@ fn the_node_payload_flags_a_session_log_and_follows_the_label_being_added_and_re
     set_node_labels(&w.path, w.session, &[label_id(&w.path, "Session Log")]).unwrap();
     assert!(flag(w.session), "adding the Label sets the flag again");
 }
+
+// --- Ticket 04: the view's field names, pinned on the engine side ---
+
+/// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
+fn assert_keys(value: &serde_json::Value, expected: &[&str], what: &str) {
+    let object = value
+        .as_object()
+        .unwrap_or_else(|| panic!("{what} is not an object: {value}"));
+    let mut got: Vec<&str> = object.keys().map(String::as_str).collect();
+    got.sort();
+    let mut want = expected.to_vec();
+    want.sort();
+    assert_eq!(got, want, "field names of {what}");
+}
+
+#[test]
+fn the_view_serialises_with_the_field_names_the_panel_reads() {
+    let w = world();
+    let located = create_edge(&w.path, w.a, w.c, "rivals", false).unwrap().id;
+    bullet(
+        &w,
+        0,
+        &format!(
+            "{} and {}",
+            mention(w.a, "Harasia"),
+            mention(w.b, "The Sapphire Empire")
+        ),
+    );
+    let value = serde_json::to_value(proposals(&w)).unwrap();
+
+    assert_keys(
+        &value,
+        &[
+            "sessionNodeId",
+            "count",
+            "hasEdgeCandidates",
+            "newEdges",
+            "endEdgeGroups",
+            "convert",
+        ],
+        "the view",
+    );
+    let pair = &value["newEdges"][0];
+    assert_keys(
+        pair,
+        &[
+            "fingerprint",
+            "sourceId",
+            "sourceTitle",
+            "targetId",
+            "targetTitle",
+            "suggestedPredicates",
+            "evidence",
+        ],
+        "a new-Edge row",
+    );
+    assert_keys(
+        &pair["evidence"][0],
+        &["bulletIndex", "bulletText"],
+        "an evidence bullet",
+    );
+    let group = &value["endEdgeGroups"][0];
+    assert_keys(
+        group,
+        &["nodeId", "nodeTitle", "edgeIds", "rows"],
+        "an end-Edge group",
+    );
+    let row = &group["rows"][0];
+    assert_keys(
+        row,
+        &["edgeId", "line", "certainty", "fingerprints"],
+        "an end-Edge row",
+    );
+    assert_eq!(row["edgeId"], located);
+    assert_eq!(row["certainty"], "canon", "certainty is lower-case words");
+    assert_keys(
+        &value["convert"],
+        &["fingerprint", "title", "mentionedCount"],
+        "the conversion offer",
+    );
+}
