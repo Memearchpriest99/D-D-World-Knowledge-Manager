@@ -27,10 +27,40 @@ pub const NODE_CAP: usize = 500;
 
 /// How far a neighbourhood reaches from its focus: N hops (N of at least 1), or every Node in the
 /// focus's connected component.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Wire form (the UI's hop buttons and Tree levels): a number of hops, or the word `all`. Input takes
+/// a number, or `all` in any case, and refuses any other word with the same message the UI shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HopLimit {
     Hops(u32),
     All,
+}
+
+impl Serialize for HopLimit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            HopLimit::Hops(n) => serializer.serialize_u32(*n),
+            HopLimit::All => serializer.serialize_str("all"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for HopLimit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Count(u32),
+            Word(String),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Count(n) => Ok(HopLimit::Hops(n)),
+            Wire::Word(word) if word.eq_ignore_ascii_case("all") => Ok(HopLimit::All),
+            Wire::Word(word) => Err(serde::de::Error::custom(format!(
+                "Hops must be a number or \"all\", not \"{word}\"."
+            ))),
+        }
+    }
 }
 
 /// A Node in a neighbourhood and how many hops it is from the focus (0 for the focus itself).

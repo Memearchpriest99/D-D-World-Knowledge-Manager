@@ -20,9 +20,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent,
-    NodeEdge, NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TierRef,
-    TimeState, TreeNode, TreeView, WorldInfo,
+    Certainty, Edge, EdgeDirection, HopLimit, Label, NeighbourNode, Neighbourhood, Node,
+    NodeContent, NodeEdge, NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier,
+    TierRef, TimeState, TreeNode, TreeView, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -224,32 +224,6 @@ impl From<NodeEdge> for NodeEdgeDto {
     }
 }
 
-/// The hop range as the UI sends it: a number of hops, or the word "all".
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum HopsArg {
-    Count(u32),
-    Word(String),
-}
-
-impl HopsArg {
-    fn into_limit(self) -> Result<world_engine::HopLimit, String> {
-        match self {
-            HopsArg::Count(n) => Ok(world_engine::HopLimit::Hops(n)),
-            HopsArg::Word(w) if w.eq_ignore_ascii_case("all") => Ok(world_engine::HopLimit::All),
-            HopsArg::Word(w) => Err(format!("Hops must be a number or \"all\", not \"{w}\".")),
-        }
-    }
-}
-
-/// How the range is echoed back: a number, or "all".
-#[derive(Serialize)]
-#[serde(untagged)]
-enum HopsDto {
-    Count(u32),
-    Word(&'static str),
-}
-
 #[derive(Serialize)]
 struct NeighbourNodeDto {
     node: NodeDto,
@@ -268,7 +242,7 @@ impl From<NeighbourNode> for NeighbourNodeDto {
 #[derive(Serialize)]
 struct NeighbourhoodDto {
     focus_id: i64,
-    hops: HopsDto,
+    hops: HopLimit,
     /// Nodes within range in all, the focus included.
     total: usize,
     /// Where this batch starts in the nearest-first order.
@@ -283,13 +257,9 @@ struct NeighbourhoodDto {
 
 impl From<Neighbourhood> for NeighbourhoodDto {
     fn from(h: Neighbourhood) -> Self {
-        let hops = match h.hops {
-            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
-            world_engine::HopLimit::All => HopsDto::Word("all"),
-        };
         NeighbourhoodDto {
             focus_id: h.focus_id,
-            hops,
+            hops: h.hops,
             total: h.total,
             offset: h.offset,
             returned: h.returned,
@@ -329,7 +299,7 @@ impl From<TreeNode> for TreeNodeDto {
 #[derive(Serialize)]
 struct TreeViewDto {
     focus_id: Option<i64>,
-    levels: HopsDto,
+    levels: HopLimit,
     /// Nodes the levels reach in all, before the cap.
     total: usize,
     offset: usize,
@@ -343,13 +313,9 @@ struct TreeViewDto {
 
 impl From<TreeView> for TreeViewDto {
     fn from(v: TreeView) -> Self {
-        let levels = match v.levels {
-            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
-            world_engine::HopLimit::All => HopsDto::Word("all"),
-        };
         TreeViewDto {
             focus_id: v.focus_id,
-            levels,
+            levels: v.levels,
             total: v.total,
             offset: v.offset,
             returned: v.returned,
@@ -721,16 +687,15 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, Stri
 fn neighbourhood(
     world_path: String,
     focus_id: i64,
-    hops: HopsArg,
+    hops: HopLimit,
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
 ) -> Result<NeighbourhoodDto, String> {
-    let range = hops.into_limit()?;
     let hood = world_engine::neighbourhood_page(
         Path::new(&world_path),
         focus_id,
-        range,
+        hops,
         offset.unwrap_or(0),
         edge_filter(include_past, include_rumors),
     )
@@ -743,17 +708,16 @@ fn neighbourhood(
 fn tree_view(
     world_path: String,
     focus_id: Option<i64>,
-    levels: HopsArg,
+    levels: HopLimit,
     offset: Option<usize>,
     include_other_links: Option<bool>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
 ) -> Result<TreeViewDto, String> {
-    let range = levels.into_limit()?;
     let view = world_engine::tree_view(
         Path::new(&world_path),
         focus_id,
-        range,
+        levels,
         offset.unwrap_or(0),
         include_other_links.unwrap_or(false),
         edge_filter(include_past, include_rumors),
