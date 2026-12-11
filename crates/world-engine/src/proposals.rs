@@ -4,16 +4,19 @@
 //! the conversion write; accepting a proposal uses the ordinary Edge commands.
 //!
 //! Fingerprints. Each proposal has a string that stays the same while nothing relevant changes:
-//! - a new-Edge proposal is `new:<hash>:<source id>:<target id>`;
+//! - a new-Edge proposal is `new:<low id>:<high id>`, the unordered Node pair (one proposal per pair, however
+//!   many bullets mention it);
 //! - an end-Edge proposal is `end:<hash>:<edge id>`;
 //! - the conversion is `convert:<Session Log id>`.
 //!
-//! The hash is FNV-1a (64-bit, hex) of the bullet's text with each mention reduced to its Node id, so a
-//! rename does not change it but an edit does. Editing a bullet therefore makes its proposals new (old
-//! dismissals of them stop applying) and leaves the dismissals of other bullets in place.
-//! Proposals are per bullet: a pair or Edge that two bullets raise is offered once for each bullet.
+//! The end-Edge hash is FNV-1a (64-bit, hex) of the bullet's text with each mention reduced to its Node id,
+//! so a rename does not change it but an edit does. Editing a bullet therefore makes its end-Edge proposals
+//! new and leaves the dismissals of other bullets in place. A new-Edge proposal does not depend on bullet
+//! text: it sits under the first bullet that mentions the pair and lists every such bullet as evidence.
+//! Dismissals made under the older `new:<hash>:<source>:<target>` fingerprint are not migrated, so such a
+//! pair is proposed once more.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection, Transaction};
@@ -75,6 +78,16 @@ pub struct NewEdgeProposal {
     pub target_title: String,
     /// The World's most used non-default Predicates, most used first (up to 8), or a built-in list.
     pub suggested_predicates: Vec<String>,
+    /// Every bullet that mentions the pair, in bullet order.
+    pub evidence: Vec<ProposalEvidence>,
+}
+
+/// A bullet that raised a proposal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalEvidence {
+    pub bullet_index: usize,
+    pub bullet_text: String,
 }
 
 /// A current, non-mention Edge of a Node mentioned in a bullet, offered to be marked past.
@@ -128,26 +141,45 @@ pub fn session_proposals(
     let dismissed = dismissed_fingerprints(&conn, path, session_node_id)?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut suggestions: Option<Vec<String>> = None;
-    let mut bullets = Vec::new();
+    let mut bullets: Vec<BulletProposals> = Vec::new();
+    // Where each pair's proposal lives: (position in `bullets`, position in that bullet's `new_edges`).
+    let mut pair_slots: HashMap<(i64, i64), (usize, usize)> = HashMap::new();
     for (bullet_index, text) in bullets_of(&conn, path, session_node_id)?.iter().enumerate() {
         let targets = mention_targets(&conn, path, session_node_id, text)?;
         if targets.is_empty() {
             continue;
         }
         let hash = fnv_hex(&mentions::id_only_text(text));
-        let mut new_edges = Vec::new();
+        let slot = bullets.len();
+        let mut new_edges: Vec<NewEdgeProposal> = Vec::new();
         for (i, (a, a_title)) in targets.iter().enumerate() {
             for (b, b_title) in &targets[i + 1..] {
                 if linked(&conn, path, *a, *b)? {
                     continue;
                 }
-                let fingerprint = format!("new:{hash}:{a}:{b}");
-                if dismissed.contains(&fingerprint) || !seen.insert(fingerprint.clone()) {
+                let key = (*a.min(b), *a.max(b));
+                let evidence = ProposalEvidence {
+                    bullet_index,
+                    bullet_text: text.clone(),
+                };
+                if let Some(&(bullet_pos, edge_pos)) = pair_slots.get(&key) {
+                    if bullet_pos == slot {
+                        new_edges[edge_pos].evidence.push(evidence);
+                    } else {
+                        bullets[bullet_pos].new_edges[edge_pos]
+                            .evidence
+                            .push(evidence);
+                    }
+                    continue;
+                }
+                let fingerprint = format!("new:{}:{}", key.0, key.1);
+                if dismissed.contains(&fingerprint) {
                     continue;
                 }
                 if suggestions.is_none() {
                     suggestions = Some(predicate_suggestions(&conn, path)?);
                 }
+                pair_slots.insert(key, (slot, new_edges.len()));
                 new_edges.push(NewEdgeProposal {
                     fingerprint,
                     source_id: *a,
@@ -155,6 +187,7 @@ pub fn session_proposals(
                     target_id: *b,
                     target_title: b_title.clone(),
                     suggested_predicates: suggestions.clone().unwrap_or_default(),
+                    evidence: vec![evidence],
                 });
             }
         }
@@ -178,15 +211,15 @@ pub fn session_proposals(
                 });
             }
         }
-        if !new_edges.is_empty() || !end_edges.is_empty() {
-            bullets.push(BulletProposals {
-                bullet_index,
-                bullet_text: text.clone(),
-                new_edges,
-                end_edges,
-            });
-        }
+        bullets.push(BulletProposals {
+            bullet_index,
+            bullet_text: text.clone(),
+            new_edges,
+            end_edges,
+        });
     }
+    // Bullets that only repeated a pair already proposed above carry nothing of their own.
+    bullets.retain(|b| !b.new_edges.is_empty() || !b.end_edges.is_empty());
     let convert = {
         let fingerprint = format!("convert:{session_node_id}");
         let mentioned = log_mentions(&conn, path, session_node_id)?;
@@ -356,7 +389,7 @@ fn has_event(conn: &Connection, path: &Path, session: i64) -> Result<bool, Engin
             "SELECT COUNT(*) FROM edges e
              JOIN node_labels nl ON nl.node_id = e.source
              JOIN labels l ON l.id = nl.label_id
-             WHERE e.target = ?1 AND e.predicate = ?2 AND e.from_mention = 0
+             WHERE e.target = ?1 AND e.predicate = ?2 COLLATE NOCASE AND e.from_mention = 0
                AND l.name = ?3 COLLATE NOCASE",
             params![session, RECORDED_IN, HISTORICAL_EVENT_LABEL],
             |row| row.get(0),

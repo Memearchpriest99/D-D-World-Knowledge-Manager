@@ -279,3 +279,42 @@ fn a_convert_dismissal_hides_the_conversion_until_undone() {
         "undoing the dismissal brings the conversion back"
     );
 }
+
+// --- H03: "recorded in" is matched ignoring case ---
+
+fn set_recorded_in_predicate(w: &World, predicate: &str) {
+    let event = list_nodes(&w.path)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.title == "The Night of Ash" && n.id != w.session)
+        .unwrap();
+    let edge = edges_of_node(&w.path, event.id)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.other_id == w.session)
+        .unwrap();
+    world_engine::rename_edge(&w.path, edge.edge.id, predicate).unwrap();
+}
+
+#[test]
+fn a_recorded_in_edge_in_other_case_still_hides_convert_and_blocks_a_second_conversion() {
+    let w = world();
+    create_historical_event(&w.path, w.session, None).unwrap();
+    set_recorded_in_predicate(&w, "Recorded In");
+
+    assert!(!convert_offered(&w), "Convert stays hidden");
+    assert!(matches!(
+        create_historical_event(&w.path, w.session, None),
+        Err(EngineError::AlreadyConverted(_))
+    ));
+}
+
+#[test]
+fn a_hand_made_recorded_in_edge_from_a_node_without_the_event_label_does_not_hide_convert() {
+    let w = world();
+    let plain = create_node(&w.path, "Plain Node").unwrap().id;
+    world_engine::create_edge(&w.path, plain, w.session, "recorded in", false).unwrap();
+
+    assert!(convert_offered(&w));
+    assert!(create_historical_event(&w.path, w.session, None).is_ok());
+}

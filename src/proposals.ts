@@ -9,6 +9,13 @@ export interface NewEdgeProposal {
   targetId: number;
   targetTitle: string;
   suggestedPredicates: string[];
+  // Every bullet that mentions the pair, in bullet order.
+  evidence: ProposalEvidence[];
+}
+
+export interface ProposalEvidence {
+  bulletIndex: number;
+  bulletText: string;
 }
 
 export interface EndEdgeProposal {
@@ -105,6 +112,12 @@ export function endEdgeGroups(edges: EndEdgeProposal[]): EndEdgeGroup[] {
     if (!group.edges.some((e) => e.edgeId === edge.edgeId)) group.edges.push(edge);
   }
   return [...groups.values()];
+}
+
+// The new-Edge proposals as rows: one per Node pair, in bullet order. The engine already merges the bullets
+// that mention a pair into one proposal, so this only flattens the bullets that carry them.
+export function newEdgeRows(proposals: SessionProposals): NewEdgeProposal[] {
+  return proposals.bullets.flatMap((b) => b.newEdges);
 }
 
 // Every fingerprint that raised one Edge, across bullets: dismissing the row hides all of them.
