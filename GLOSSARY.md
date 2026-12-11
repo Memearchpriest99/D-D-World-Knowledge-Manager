@@ -60,7 +60,7 @@ _Avoid_: Suggestion, draft
 A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.
 _Avoid_: Placeholder, draft node
 
-**Needs detail** (planned, ADR 0025):
+**Needs detail** (planned, ADR 0030):
 A built-in Label marking a Node as provisional, such as a decision the DM has not made yet. Unlike a Stub, the Node may already have full content.
 _Avoid_: TODO, draft
 
@@ -80,18 +80,18 @@ _Avoid_: Backup, snapshot, save point
 A reviewable suggestion derived from a Session Log's mentions (a new Edge, ending current Edges, or a Historical Event) that changes nothing until the DM accepts it.
 _Avoid_: Auto-update, suggestion
 
-**World Rules** (planned, ADR 0022):
+**World Rules** (planned, ADR 0027):
 Nodes carrying the built-in Label `World Rules`, whose short text is always in the AI's context. Prose for the DM and the model; the engine does not enforce them.
 _Avoid_: Constraints, validation
 
-**Audience** (planned, ADR 0023):
+**Audience** (planned, ADR 0028):
 A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone.
 _Avoid_: Viewer, permission
 
-**Era** (planned, ADR 0021):
+**Era** (planned, ADR 0026):
 A named, ordered span of a World's history that in-world dates sit in.
 _Avoid_: Age, period
 
-**Map** (planned, ADR 0024):
+**Map** (planned, ADR 0029):
 A reference image belonging to a Node, with Nodes pinned at positions on it.
 _Avoid_: Battlemap, canvas

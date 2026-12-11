@@ -77,13 +77,13 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 
 **Not in v1:** map drawing or battlemaps, monster stat blocks and combat trackers, random name generators.
 
-**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0021); per-audience knowledge, meaning who knows an Edge (ADR 0023); maps as an image with Node pins (ADR 0024); a built-in `Needs detail` Label with its own list (ADR 0025). For v1, use free-text era labels such as "Age of Ash".
+**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0026); per-audience knowledge, meaning who knows an Edge (ADR 0028); maps as an image with Node pins (ADR 0029); a built-in `Needs detail` Label with its own list (ADR 0030). For v1, use free-text era labels such as "Age of Ash".
 
 ## Roadmap
 
 1. **Core data and canvas.** SQLite schema, open/save, index cards, `Tab` creation, `@mentions`, the 2-hop ego-graph.
 2. **Time and sessions.** Time state and certainty filtering, rule-based session log proposals, checkpoints and restore, undo.
-3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, the lore assistant, and pinned World Rules the model always sees (ADR 0022).
+3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, the lore assistant, and pinned World Rules the model always sees (ADR 0027).
 
 ## License
 

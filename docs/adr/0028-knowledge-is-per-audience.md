@@ -14,7 +14,7 @@ Until then, model a belief as a Faction Node with a rumor Edge ("believes").
 
 **Deleting or merging an Audience** must never widen who knows an Edge. Deleting a Node that is an Edge's only Audience is refused until the Edge is given another Audience or cleared on purpose; "no Audience" is then a choice the DM makes, not a side effect.
 
-**Visibility in a filtered view.** The audience filter applies before anything is shown or sent to the model, never as an instruction to the model. A Node appears "as known to" X when it has no Edges, or at least one Edge X knows. Its hook and traits are shown as they are, because Node text is not audience-scoped; a DM who needs a Node's text hidden uses a DM Secret. The assistant's 2-hop expansion (ADR 0022) applies the same filter when answering "what does X know".
+**Visibility in a filtered view.** The audience filter applies before anything is shown or sent to the model, never as an instruction to the model. A Node appears "as known to" X when it has no Edges, or at least one Edge X knows. Its hook and traits are shown as they are, because Node text is not audience-scoped; a DM who needs a Node's text hidden uses a DM Secret. The assistant's 2-hop expansion (ADR 0027) applies the same filter when answering "what does X know".
 
 **No inheritance.** Knowledge does not flow along containment or membership Edges. If a Faction knows a fact, its members do not unless they are named too. The containment loop check (ADR 0016) ignores Audiences.
 
@@ -22,4 +22,4 @@ Until then, model a belief as a Faction Node with a rumor Edge ("believes").
 
 ## Known gaps
 
-- Knowledge cannot change over time ("learned in session 12"); that waits for per-Edge versioning (ADR 0021).
+- Knowledge cannot change over time ("learned in session 12"); that waits for per-Edge versioning (ADR 0026).

@@ -12,4 +12,4 @@ It marks Nodes only. An open question about an Edge is recorded on one of its No
 
 **Upgrade.** A World that already has a custom Label named `Needs detail` has it adopted as the built-in one, keeping its Nodes.
 
-**The assistant's note is added by the harness**, from which retrieved Nodes carry the Label, not written by the model. A `Needs detail` World Rule is marked provisional in the pinned text (ADR 0022).
+**The assistant's note is added by the harness**, from which retrieved Nodes carry the Label, not written by the model. A `Needs detail` World Rule is marked provisional in the pinned text (ADR 0027).

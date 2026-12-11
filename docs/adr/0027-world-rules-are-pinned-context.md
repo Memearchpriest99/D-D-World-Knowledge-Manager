@@ -14,7 +14,7 @@ The engine does not enforce a rule. A rule is text for the DM and the model, and
 - The pinned text is identical on every turn and placed at the start of the prompt, so the inference process can reuse its cache of it. A rule that is also retrieved by search is sent once.
 - If the pinned text is over the budget, rules are included in a stable order (the DM's own order, then id) until the budget is full, and the rest are left out. The warning names the rules left out.
 - The budget is set per VRAM class (ADR 0010), because tokens differ by model and the Small class has little context. It is measured with the active model's tokenizer.
-- With the Secrets tickbox ticked (ADR 0012), a rule's DM Secrets are included like any other Node's. A rule marked `Needs detail` (ADR 0025) is marked provisional in the pinned text.
+- With the Secrets tickbox ticked (ADR 0012), a rule's DM Secrets are included like any other Node's. A rule marked `Needs detail` (ADR 0030) is marked provisional in the pinned text.
 - On upgrading a World that already has a custom Label named `World Rules`, that Label becomes the built-in one and keeps its Nodes.
 
 ## Known gaps
