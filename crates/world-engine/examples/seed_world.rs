@@ -9,6 +9,12 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+// The frozen-World builder the engine's upgrade tests use, so the `frozen` scenario is the file an old
+// version of the app left on disk.
+#[allow(dead_code)]
+#[path = "../tests/support/mod.rs"]
+mod support;
+
 use world_engine::{
     create_child_node, create_edge, create_node, create_world, list_labels, record_recent_world,
     set_edge_certainty, set_edge_time_state, set_node_labels, set_node_text, update_node,
@@ -18,7 +24,10 @@ use world_engine::{
 type Seeded<T> = Result<T, String>;
 
 const USAGE: &str =
-    "usage: seed_world <out.world> <hierarchy|small|large> [--recent <recent-worlds.json>]";
+    "usage: seed_world <out.world> <hierarchy|small|large|frozen> [--recent <recent-worlds.json>]";
+
+/// The schema version the `frozen` scenario is built at. Below 7, so opening it leaves a `.pre-v7.bak` copy.
+const FROZEN_VERSION: u32 = 6;
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -48,20 +57,49 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         return Err(USAGE.to_string());
     };
     let out = PathBuf::from(out);
+    // A frozen World is not opened here: opening it would upgrade it, which is what the test is for.
     let info = match scenario.as_str() {
-        "hierarchy" => hierarchy(&out)?,
-        "small" => small(&out)?,
-        "large" => large(&out)?,
+        "hierarchy" => Some(hierarchy(&out)?),
+        "small" => Some(small(&out)?),
+        "large" => Some(large(&out)?),
+        "frozen" => {
+            frozen(&out)?;
+            None
+        }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small or large"
+                "unknown scenario `{other}`; use hierarchy, small, large or frozen"
             ))
         }
     };
     if let Some(list) = recent {
+        let info =
+            info.ok_or("a frozen World is not opened, so it cannot be added to the recent list")?;
         ok(record_recent_world(&list, &info))?;
     }
     Ok(out)
+}
+
+/// A World as schema 6 left it: the file a previous version wrote. Opening it upgrades it, takes a
+/// Checkpoint and leaves `<name>.pre-v7.bak` beside it.
+fn frozen(out: &Path) -> Seeded<()> {
+    let dir = out
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stem = out
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("the output needs a file name")?;
+    let built = support::frozen_world(dir, stem, FROZEN_VERSION);
+    if built != out {
+        return Err(format!(
+            "expected the frozen World at {}, built {}",
+            out.display(),
+            built.display()
+        ));
+    }
+    Ok(())
 }
 
 fn ok<T>(result: Result<T, EngineError>) -> Seeded<T> {
