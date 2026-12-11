@@ -156,3 +156,76 @@ fn label_id_of(path: &Path, name: &str) -> i64 {
         .unwrap()
         .id
 }
+
+#[test]
+fn tiers_serialise_to_the_golden_fixture() {
+    let (dir, path) = sample();
+    check("tiers", &dir, world_engine::list_tiers(&path).unwrap());
+}
+
+#[test]
+fn node_tiers_serialise_to_the_golden_fixture_with_an_inferred_tier_and_a_mismatch() {
+    let (dir, path) = sample();
+    check(
+        "node_tiers",
+        &dir,
+        world_engine::resolve_tiers(&path, world_engine::EdgeFilter::default()).unwrap(),
+    );
+}
+
+#[test]
+fn a_tree_view_serialises_to_the_golden_fixture_for_a_number_and_for_all_levels() {
+    let (dir, path) = sample();
+    let kessel = id_of(&path, "Kessel");
+    let two = world_engine::tree_view(
+        &path,
+        Some(kessel),
+        world_engine::HopLimit::Hops(2),
+        0,
+        false,
+        world_engine::EdgeFilter::default(),
+    )
+    .unwrap();
+    check("tree_view", &dir, two);
+    let all = world_engine::tree_view(
+        &path,
+        Some(kessel),
+        world_engine::HopLimit::All,
+        0,
+        false,
+        world_engine::EdgeFilter::default(),
+    )
+    .unwrap();
+    check("tree_view_all", &dir, all);
+}
+
+#[test]
+fn a_neighbourhood_serialises_to_the_golden_fixture_for_a_number_and_for_all_hops() {
+    let (dir, path) = sample();
+    let kessel = id_of(&path, "Kessel");
+    let two = world_engine::neighbourhood_page(
+        &path,
+        kessel,
+        world_engine::HopLimit::Hops(2),
+        0,
+        world_engine::EdgeFilter::default(),
+    )
+    .unwrap();
+    check("neighbourhood", &dir, two);
+    let all = world_engine::neighbourhood_page(
+        &path,
+        kessel,
+        world_engine::HopLimit::All,
+        0,
+        world_engine::EdgeFilter::default(),
+    )
+    .unwrap();
+    check("neighbourhood_all", &dir, all);
+}
+
+#[test]
+fn the_unplaced_page_serialises_to_the_golden_fixture() {
+    let (dir, path) = sample();
+    let page = world_engine::list_unplaced(&path, 0, world_engine::EdgeFilter::default()).unwrap();
+    check("node_page", &dir, page);
+}

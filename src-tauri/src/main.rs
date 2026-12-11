@@ -20,9 +20,8 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    ChildNode, Edge, HistoricalEvent, HopLimit, Label, NeighbourNode, Neighbourhood, Node,
-    NodeContent, NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TierRef,
-    TreeNode, TreeView, WorldInfo,
+    ChildNode, Edge, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodePage,
+    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -65,130 +64,6 @@ impl From<RecentWorld> for RecentWorldDto {
 struct HookLengthDto {
     length: usize,
     limit: usize,
-}
-
-#[derive(Serialize)]
-struct NeighbourNodeDto {
-    node: Node,
-    hops: u32,
-}
-
-impl From<NeighbourNode> for NeighbourNodeDto {
-    fn from(n: NeighbourNode) -> Self {
-        NeighbourNodeDto {
-            node: n.node,
-            hops: n.hops,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct NeighbourhoodDto {
-    focus_id: i64,
-    hops: HopLimit,
-    /// Nodes within range in all, the focus included.
-    total: usize,
-    /// Where this batch starts in the nearest-first order.
-    offset: usize,
-    /// Nodes in this batch (at most 500).
-    returned: usize,
-    /// True when more Nodes follow; ask again with offset + returned.
-    truncated: bool,
-    nodes: Vec<NeighbourNodeDto>,
-    edges: Vec<Edge>,
-}
-
-impl From<Neighbourhood> for NeighbourhoodDto {
-    fn from(h: Neighbourhood) -> Self {
-        NeighbourhoodDto {
-            focus_id: h.focus_id,
-            hops: h.hops,
-            total: h.total,
-            offset: h.offset,
-            returned: h.returned,
-            truncated: h.truncated,
-            nodes: h.nodes.into_iter().map(Into::into).collect(),
-            edges: h.edges,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TreeNodeDto {
-    node: Node,
-    depth: u32,
-    tier: Option<TierRefDto>,
-    inferred: bool,
-    parent_id: Option<i64>,
-    mismatch: bool,
-    /// Every containment child of this Node in the World, oldest Edge first.
-    child_ids: Vec<i64>,
-}
-
-impl From<TreeNode> for TreeNodeDto {
-    fn from(n: TreeNode) -> Self {
-        TreeNodeDto {
-            node: n.node,
-            depth: n.depth,
-            tier: n.tier.map(Into::into),
-            inferred: n.inferred,
-            parent_id: n.parent_id,
-            mismatch: n.mismatch,
-            child_ids: n.child_ids,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TreeViewDto {
-    focus_id: Option<i64>,
-    levels: HopLimit,
-    /// Nodes the levels reach in all, before the cap.
-    total: usize,
-    offset: usize,
-    returned: usize,
-    truncated: bool,
-    /// Nodes in no containment relationship, over the whole World.
-    unplaced_count: usize,
-    nodes: Vec<TreeNodeDto>,
-    edges: Vec<Edge>,
-}
-
-impl From<TreeView> for TreeViewDto {
-    fn from(v: TreeView) -> Self {
-        TreeViewDto {
-            focus_id: v.focus_id,
-            levels: v.levels,
-            total: v.total,
-            offset: v.offset,
-            returned: v.returned,
-            truncated: v.truncated,
-            unplaced_count: v.unplaced_count,
-            nodes: v.nodes.into_iter().map(Into::into).collect(),
-            edges: v.edges,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct NodePageDto {
-    total: usize,
-    offset: usize,
-    returned: usize,
-    truncated: bool,
-    nodes: Vec<Node>,
-}
-
-impl From<NodePage> for NodePageDto {
-    fn from(p: NodePage) -> Self {
-        NodePageDto {
-            total: p.total,
-            offset: p.offset,
-            returned: p.returned,
-            truncated: p.truncated,
-            nodes: p.nodes,
-        }
-    }
 }
 
 fn to_message<E: std::fmt::Display + 'static>(e: E) -> String {
@@ -523,7 +398,7 @@ fn neighbourhood(
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<NeighbourhoodDto, String> {
+) -> Result<Neighbourhood, String> {
     let hood = world_engine::neighbourhood_page(
         Path::new(&world_path),
         focus_id,
@@ -532,7 +407,7 @@ fn neighbourhood(
         edge_filter(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(hood.into())
+    Ok(hood)
 }
 
 /// The tree under a focus (or the forest's top levels when focus_id is absent), one batch at a time.
@@ -545,7 +420,7 @@ fn tree_view(
     include_other_links: Option<bool>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<TreeViewDto, String> {
+) -> Result<TreeView, String> {
     let view = world_engine::tree_view(
         Path::new(&world_path),
         focus_id,
@@ -555,7 +430,7 @@ fn tree_view(
         edge_filter(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(view.into())
+    Ok(view)
 }
 
 /// The Nodes in no containment relationship, one page at a time.
@@ -565,14 +440,14 @@ fn list_unplaced(
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<NodePageDto, String> {
+) -> Result<NodePage, String> {
     let page = world_engine::list_unplaced(
         Path::new(&world_path),
         offset.unwrap_or(0),
         edge_filter(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(page.into())
+    Ok(page)
 }
 
 /// The query filter from the optional UI flags. Absent flags take the engine default: past Edges
@@ -673,71 +548,10 @@ fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
     world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
 }
 
-#[derive(Serialize)]
-struct TierDto {
-    id: i64,
-    name: String,
-    position: u8,
-    colour_slot: u8,
-    labels: Vec<Label>,
-}
-
-impl From<Tier> for TierDto {
-    fn from(t: Tier) -> Self {
-        TierDto {
-            id: t.id,
-            name: t.name,
-            position: t.position,
-            colour_slot: t.colour_slot,
-            labels: t.labels,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TierRefDto {
-    id: i64,
-    name: String,
-    position: u8,
-    colour_slot: u8,
-}
-
-impl From<TierRef> for TierRefDto {
-    fn from(t: TierRef) -> Self {
-        TierRefDto {
-            id: t.id,
-            name: t.name,
-            position: t.position,
-            colour_slot: t.colour_slot,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct NodeTierDto {
-    node_id: i64,
-    tier: Option<TierRefDto>,
-    inferred: bool,
-    container_id: Option<i64>,
-    mismatch: bool,
-}
-
-impl From<NodeTier> for NodeTierDto {
-    fn from(n: NodeTier) -> Self {
-        NodeTierDto {
-            node_id: n.node_id,
-            tier: n.tier.map(Into::into),
-            inferred: n.inferred,
-            container_id: n.container_id,
-            mismatch: n.mismatch,
-        }
-    }
-}
-
 #[tauri::command]
-fn list_tiers(world_path: String) -> Result<Vec<TierDto>, String> {
+fn list_tiers(world_path: String) -> Result<Vec<Tier>, String> {
     let list = world_engine::list_tiers(Path::new(&world_path)).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
@@ -745,17 +559,17 @@ fn assign_label_to_tier(
     world_path: String,
     label_id: i64,
     tier_id: i64,
-) -> Result<Vec<TierDto>, String> {
+) -> Result<Vec<Tier>, String> {
     let list = world_engine::assign_label_to_tier(Path::new(&world_path), label_id, tier_id)
         .map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
-fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<TierDto>, String> {
+fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<Tier>, String> {
     let list = world_engine::unassign_label_from_tier(Path::new(&world_path), label_id)
         .map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
@@ -763,13 +577,13 @@ fn resolve_tiers(
     world_path: String,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<Vec<NodeTierDto>, String> {
+) -> Result<Vec<NodeTier>, String> {
     let list = world_engine::resolve_tiers(
         Path::new(&world_path),
         edge_filter(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
