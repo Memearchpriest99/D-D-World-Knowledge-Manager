@@ -1,0 +1,62 @@
+[
+  {
+    "certainty": "canon",
+    "containment": false,
+    "direction": "incoming",
+    "id": 1,
+    "other_id": 2,
+    "other_title": "Vell",
+    "predicate": "is mentioned",
+    "source": 2,
+    "target": 1,
+    "time_state": "current"
+  },
+  {
+    "certainty": "canon",
+    "containment": true,
+    "direction": "incoming",
+    "id": 3,
+    "other_id": 2,
+    "other_title": "Vell",
+    "predicate": "within",
+    "source": 2,
+    "target": 1,
+    "time_state": "current"
+  },
+  {
+    "certainty": "canon",
+    "containment": false,
+    "direction": "outgoing",
+    "id": 7,
+    "other_id": 2,
+    "other_title": "Vell",
+    "predicate": "trades with",
+    "source": 1,
+    "target": 2,
+    "time_state": "current"
+  },
+  {
+    "certainty": "canon",
+    "containment": false,
+    "direction": "incoming",
+    "id": 8,
+    "other_id": 5,
+    "other_title": "Ilse Varr",
+    "predicate": "serves",
+    "source": 5,
+    "target": 1,
+    "time_state": "past"
+  },
+  {
+    "certainty": "rumor",
+    "containment": false,
+    "direction": "incoming",
+    "id": 9,
+    "other_id": 5,
+    "other_title": "Ilse Varr",
+    "predicate": "is rumoured to be a spy",
+    "source": 5,
+    "target": 1,
+    "time_state": "current"
+  }
+]

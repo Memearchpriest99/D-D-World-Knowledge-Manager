@@ -1,0 +1,42 @@
+{
+  "nodes": [
+    {
+      "hook": "",
+      "id": 6,
+      "labels": [
+        {
+          "builtin": true,
+          "id": 15,
+          "name": "Session Log"
+        }
+      ],
+      "over_trait_nudge": false,
+      "secrets": "",
+      "stub": false,
+      "title": "Session 1",
+      "traits": [
+        "Ilse Varr met the king at @[Hollow Keep](node:3)."
+      ]
+    },
+    {
+      "hook": "",
+      "id": 7,
+      "labels": [
+        {
+          "builtin": true,
+          "id": 17,
+          "name": "Unsorted"
+        }
+      ],
+      "over_trait_nudge": false,
+      "secrets": "",
+      "stub": true,
+      "title": "Nowhere Stub",
+      "traits": []
+    }
+  ],
+  "offset": 0,
+  "returned": 2,
+  "total": 2,
+  "truncated": false
+}

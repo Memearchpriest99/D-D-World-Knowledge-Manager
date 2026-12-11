@@ -383,3 +383,28 @@ fn label_named(path: &Path, name: &str, tier: &str) -> i64 {
     assign_label_to_tier(path, label, tier_id).unwrap();
     label
 }
+
+#[test]
+fn with_no_flags_the_filter_hides_past_edges_and_shows_rumors() {
+    let f = EdgeFilter::from_flags(None, None);
+    assert!(!f.include_past, "past Edges are hidden by default");
+    assert!(f.include_rumors, "rumored Edges are shown by default");
+    assert_eq!(f, EdgeFilter::default());
+}
+
+#[test]
+fn each_present_flag_is_taken_as_given_independently_of_the_other() {
+    assert_eq!(EdgeFilter::from_flags(Some(true), None), filter(true, true));
+    assert_eq!(
+        EdgeFilter::from_flags(None, Some(false)),
+        filter(false, false)
+    );
+    assert_eq!(
+        EdgeFilter::from_flags(Some(true), Some(false)),
+        filter(true, false)
+    );
+    assert_eq!(
+        EdgeFilter::from_flags(Some(false), Some(true)),
+        filter(false, true)
+    );
+}

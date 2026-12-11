@@ -1,0 +1,131 @@
+[
+  {
+    "hook": "A river kingdom of salt and grain.",
+    "id": 1,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 3,
+        "name": "Country"
+      },
+      {
+        "builtin": false,
+        "id": 18,
+        "name": "Ruin"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "The king is ill.",
+    "stub": false,
+    "title": "Kessel",
+    "traits": [
+      "Old border",
+      "Salt trade"
+    ]
+  },
+  {
+    "hook": "A port city. Its king sits in @[Kessel](node:1).",
+    "id": 2,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 5,
+        "name": "City"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": false,
+    "title": "Vell",
+    "traits": []
+  },
+  {
+    "hook": "A ruined keep above the harbour.",
+    "id": 3,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 7,
+        "name": "Dungeon/POI"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": false,
+    "title": "Hollow Keep",
+    "traits": []
+  },
+  {
+    "hook": "The old gate of the port.",
+    "id": 4,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 5,
+        "name": "City"
+      }
+    ],
+    "over_trait_nudge": true,
+    "secrets": "",
+    "stub": false,
+    "title": "Vell Gate",
+    "traits": [
+      "Iron bars",
+      "Toll post",
+      "Night watch",
+      "Sea wall",
+      "Lantern",
+      "Bell tower"
+    ]
+  },
+  {
+    "hook": "A courier between the two courts.",
+    "id": 5,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 8,
+        "name": "Person"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": false,
+    "title": "Ilse Varr",
+    "traits": []
+  },
+  {
+    "hook": "",
+    "id": 6,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 15,
+        "name": "Session Log"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": false,
+    "title": "Session 1",
+    "traits": [
+      "Ilse Varr met the king at @[Hollow Keep](node:3)."
+    ]
+  },
+  {
+    "hook": "",
+    "id": 7,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 17,
+        "name": "Unsorted"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": true,
+    "title": "Nowhere Stub",
+    "traits": []
+  }
+]

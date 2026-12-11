@@ -116,8 +116,11 @@ const WORLD_EXTENSION: &str = "world";
 const WORLDS_FOLDER: &str = "worlds";
 const UNTITLED: &str = "Untitled World";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The World a call opened or created. Wire form: the path is text (as stored), then name, schema_version
+/// and upgrade_notes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorldInfo {
+    #[serde(serialize_with = "path_text")]
     pub path: PathBuf,
     pub name: String,
     pub schema_version: u32,
@@ -171,6 +174,10 @@ pub enum EngineError {
     NodeNeedsLabel,
     /// An Edge needs a Predicate.
     InvalidPredicate,
+    /// A Time State word that is neither `current` nor `past`.
+    UnknownTimeState(String),
+    /// A Certainty word that is neither `canon` nor `rumor`.
+    UnknownCertainty(String),
     /// An Edge must connect two different Nodes.
     SelfLoop,
     EdgeNotFound(i64),
@@ -257,6 +264,8 @@ impl EngineError {
             EngineError::LabelInUse { .. } => "LabelInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
+            EngineError::UnknownTimeState(_) => "UnknownTimeState",
+            EngineError::UnknownCertainty(_) => "UnknownCertainty",
             EngineError::SelfLoop => "SelfLoop",
             EngineError::EdgeNotFound(_) => "EdgeNotFound",
             EngineError::TraitNotFound(_) => "TraitNotFound",
@@ -340,6 +349,12 @@ impl fmt::Display for EngineError {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
             }
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
+            EngineError::UnknownTimeState(word) => {
+                write!(f, "Unknown Time State {word}: use current or past.")
+            }
+            EngineError::UnknownCertainty(word) => {
+                write!(f, "Unknown Certainty {word}: use canon or rumor.")
+            }
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
             EngineError::TraitNotFound(index) => write!(f, "No trait bullet at position {index} on this Node."),
@@ -1084,6 +1099,22 @@ pub fn visible_hook_length(text: &str) -> usize {
     mentions::visible_text(text.trim()).chars().count()
 }
 
+/// The visible length of a hook being typed, and the limit the engine enforces. Wire form: length,
+/// then limit (the UI's hook counter reads both).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct HookLength {
+    pub length: usize,
+    pub limit: usize,
+}
+
+/// The hook-length report for a hook being typed (see `visible_hook_length`).
+pub fn hook_length(text: &str) -> HookLength {
+    HookLength {
+        length: visible_hook_length(text),
+        limit: HOOK_LIMIT,
+    }
+}
+
 /// Trims the content and enforces the hard rules. Blank traits are dropped.
 fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
     let title = validate_title(&content.title)?;
@@ -1585,10 +1616,20 @@ pub fn default_world_path(data_dir: &Path, name: &str) -> Result<PathBuf, Engine
         .join(format!("{stem}.{WORLD_EXTENSION}")))
 }
 
+/// A World on the recent list. Wire form: the path is text (as stored), then name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentWorld {
+    #[serde(serialize_with = "path_text")]
     pub path: PathBuf,
     pub name: String,
+}
+
+/// Serialises a path as the text it is stored as (lossy only for a name that is not UTF-8).
+fn path_text<P: AsRef<Path>, S: serde::Serializer>(
+    path: &P,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.as_ref().to_string_lossy())
 }
 
 /// Recent Worlds, newest first, skipping files that no longer exist.
@@ -1635,12 +1676,36 @@ pub enum TimeState {
     Past,
 }
 
+impl TimeState {
+    /// Reads the word the UI sends for a state: `current` or `past`. Any other word is refused, and
+    /// nothing changes.
+    pub fn from_word(word: &str) -> Result<TimeState, EngineError> {
+        match word {
+            "current" => Ok(TimeState::Current),
+            "past" => Ok(TimeState::Past),
+            other => Err(EngineError::UnknownTimeState(other.to_string())),
+        }
+    }
+}
+
 /// Whether an Edge is established lore or unconfirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Certainty {
     Canon,
     Rumor,
+}
+
+impl Certainty {
+    /// Reads the word the UI sends for a certainty: `canon` or `rumor`. Any other word is refused, and
+    /// nothing changes.
+    pub fn from_word(word: &str) -> Result<Certainty, EngineError> {
+        match word {
+            "canon" => Ok(Certainty::Canon),
+            "rumor" => Ok(Certainty::Rumor),
+            other => Err(EngineError::UnknownCertainty(other.to_string())),
+        }
+    }
 }
 
 /// A directed, named link between two Nodes.
@@ -1674,8 +1739,11 @@ pub enum EdgeDirection {
 }
 
 /// An Edge as listed on one Node's card: its direction and the Node at the other end.
+/// Wire form: the Edge's fields at the top level, then direction, other_id and other_title (the UI's
+/// Edges list reads them flat).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeEdge {
+    #[serde(flatten)]
     pub edge: Edge,
     pub direction: EdgeDirection,
     pub other_id: i64,
