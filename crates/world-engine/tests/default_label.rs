@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 use world_engine::{
     create_child_node, create_node, create_world, get_node, list_labels, list_nodes,
-    list_nodes_with_label, list_tiers, set_node_labels, Node,
+    list_nodes_with_label, list_tiers, set_node_labels, EngineError, Node,
 };
 
 const DEFAULT_LABEL: &str = "Unsorted";
@@ -87,9 +87,12 @@ fn setting_no_labels_on_a_node_is_refused_and_its_labels_are_unchanged() {
     let person = label_id(&path, "Person");
     set_node_labels(&path, id, &[person]).unwrap();
 
-    let result = set_node_labels(&path, id, &[]);
+    let refused = set_node_labels(&path, id, &[]).unwrap_err();
 
-    assert!(result.is_err(), "an empty Label set must be refused");
+    assert!(
+        matches!(refused, EngineError::NodeNeedsLabel),
+        "got {refused:?}"
+    );
     assert_eq!(names_of(&get_node(&path, id).unwrap()), vec!["Person"]);
 }
 
