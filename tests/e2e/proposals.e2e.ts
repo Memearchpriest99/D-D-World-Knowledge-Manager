@@ -76,3 +76,46 @@ test.describe("Session Log proposals without AI", () => {
     await expect(page.getByText("AI-suggested")).toHaveCount(0);
   });
 });
+
+test.describe("Session Log proposals: Mark All Past and Convert", () => {
+  test("Mark All Past turns every current Edge of the focus past, and Undo restores them", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Session 12");
+    // Lord Mire's current Edges (funds, trades with, located in, is seat of) are offered; the past alliance is not.
+    const markAll = page.getByRole("button", { name: /^Mark All Past: \d+ Edges of Lord Mire$/ });
+    await expect(markAll).toBeVisible();
+    const count = Number((await markAll.getAttribute("aria-label"))!.match(/: (\d+) Edges/)![1]);
+    expect(count).toBeGreaterThan(1);
+    await markAll.click();
+    await expect(page.getByRole("status").filter({ hasText: `Marked ${count} Edges past` })).toBeVisible();
+    await expect(markAll).toHaveCount(0);
+
+    await selectNode(page, "King Aldric");
+    const funds = page.locator('section[aria-label="Edges"] li', { hasText: "funds" }).getByLabel(/^Time State for edge/);
+    await expect(funds).toHaveValue("past");
+
+    await page.getByRole("button", { name: /^Undo/ }).click();
+    await expect(funds).toHaveValue("current");
+    await selectNode(page, "Session 12");
+    await expect(page.getByRole("button", { name: `Mark All Past: ${count} Edges of Lord Mire` })).toBeVisible();
+  });
+
+  test("Convert turns a Session Log into a Historical Event, and the Convert proposal then disappears", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Session 12");
+    const card = page.getByRole("group", { name: "Convert This Session into a Historical Event" });
+    await expect(card).toBeVisible();
+    await card.getByLabel("Title", { exact: true }).fill("Voyage to the Far Isles");
+    await card.getByRole("button", { name: "Convert", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Historical Event created: Voyage to the Far Isles" })).toBeVisible();
+    await expect(card).toHaveCount(0);
+
+    // Reopening the log keeps the proposal hidden: the Historical Event's "recorded in" Edge is the proof.
+    await selectNode(page, "King Aldric");
+    await selectNode(page, "Session 12");
+    await expect(page.getByRole("group", { name: "Convert This Session into a Historical Event" })).toHaveCount(0);
+    await expect(page.locator("[data-node-item]").getByRole("button", { name: "Voyage to the Far Isles", exact: true })).toBeVisible();
+  });
+});

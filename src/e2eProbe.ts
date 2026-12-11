@@ -42,6 +42,8 @@ export interface CanvasProbe {
   height: number;
   zoom: number;
   pan: { x: number; y: number };
+  /** True while the viewport or a Node is mid-animation. Reduced motion must leave this false. */
+  animating: boolean;
   nodes: NodeProbe[];
   edges: EdgeProbe[];
 }
@@ -65,6 +67,7 @@ function measure(cy: Core, bandOf: Map<number, number> | null): CanvasProbe {
     height: cy.height(),
     zoom: cy.zoom(),
     pan: { x: cy.pan().x, y: cy.pan().y },
+    animating: cy.animated() || cy.nodes().filter((n) => n.animated()).length > 0,
     nodes: cy.nodes().map((n) => ({
       id: n.id(),
       title: String(n.data("title") ?? ""),

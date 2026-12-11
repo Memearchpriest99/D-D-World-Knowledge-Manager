@@ -46,3 +46,35 @@ test.describe("filters, Time State and the Edge action bar", () => {
     await expect(bar).toHaveCount(0);
   });
 });
+
+test.describe("Certainty on the Edge bar", () => {
+  test("the Certainty control switches canon and rumor, and the canvas Edge follows", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "King Aldric");
+    // Rumored Edges are hidden until "Show rumors" is ticked; the Edge must stay on the canvas to be checked.
+    await page.getByLabel("Show rumors").check();
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.edges.length ?? 0).toBeGreaterThan(0);
+    const canvas = await readCanvas(page, "graph");
+    const funds = canvas!.edges.find((e) => e.label.includes("funds"))!;
+    expect(funds.classes).not.toContain("rumor");
+    const surface = await page.locator(".graph-canvas").first().boundingBox();
+    await page.mouse.click(surface!.x + (funds.box.x1 + funds.box.x2) / 2, surface!.y + (funds.box.y1 + funds.box.y2) / 2);
+
+    const bar = page.getByRole("region", { name: "Selected Edge" });
+    await expect(bar).toBeVisible();
+    const certainty = bar.getByLabel(/^Certainty for edge/);
+    await expect(certainty).toHaveValue("canon");
+
+    const fundsEdge = async () => (await readCanvas(page, "graph"))!.edges.find((e) => e.label.includes("funds"))!;
+    await certainty.selectOption("rumor");
+    await expect(certainty).toHaveValue("rumor");
+    await expect.poll(async () => (await fundsEdge()).classes).toContain("rumor");
+    expect((await fundsEdge()).label).toContain("?");
+
+    await certainty.selectOption("canon");
+    await expect(certainty).toHaveValue("canon");
+    await expect.poll(async () => (await fundsEdge()).classes).not.toContain("rumor");
+    expect((await fundsEdge()).label).not.toContain("?");
+  });
+});
