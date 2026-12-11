@@ -6,6 +6,7 @@ import dagre from "cytoscape-dagre";
 import type { NodeData } from "./Nodes";
 import { treeStyle, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
+import { markBlocked, useLabelHighlight } from "./LabelHighlight";
 import { labelsAlwaysVisible, layoutPredicate, predicateNotice } from "./predicateLayout";
 import {
   BAND_HEIGHT_PX,
@@ -207,6 +208,9 @@ export function TreeMode({
   onSelectEdge: (edge: SelectedEdge | null) => void;
 }) {
   const { revision } = useWorldRevision();
+  const { blocked } = useLabelHighlight();
+  // The live tree canvas, so the blocked-by-label marks can follow the highlight without a rebuild.
+  const cyRef = useRef<Core | null>(null);
   const [includeOther, setIncludeOther] = useState(false);
   const [loaded, setLoaded] = useState<{ key: string; data: TreeView } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -329,6 +333,7 @@ export function TreeMode({
       maxZoom: 3,
     });
     if (E2E) setCanvasProbe("tree", cy, model.bandIndexOf);
+    cyRef.current = cy;
     const bandCount = model.bands.length;
     moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), false);
     cy.fit(cy.elements(), FIT_PADDING_PX);
@@ -388,9 +393,14 @@ export function TreeMode({
       clearTimeout(resetTimer);
       controlsRef.current = null;
       if (E2E) setCanvasProbe("tree", null);
+      cyRef.current = null;
       cy.destroy();
     };
   }, [loaded, themeVersion]);
+
+  useEffect(() => {
+    if (cyRef.current) markBlocked(cyRef.current, blocked);
+  }, [blocked, loaded, themeVersion]);
 
   function toggleCollapsed(id: number, collapse: boolean) {
     setCollapsed((prev) => {

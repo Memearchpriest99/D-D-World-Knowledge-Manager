@@ -13,6 +13,8 @@ import { useWorldRevision } from "./WorldRevision";
 import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
 import { isSessionLog } from "./proposals";
+import { useLabelHighlight } from "./LabelHighlight";
+import { LabelCatalogue } from "./LabelCatalogue";
 
 export interface LabelData {
   id: number;
@@ -65,6 +67,7 @@ export function Nodes({
   const [error, setError] = useState("");
   // Every view reloads when the World revision moves; writes go through mutate.
   const { revision, mutate } = useWorldRevision();
+  const { blocked } = useLabelHighlight();
 
   // The newest refresh wins, so an answer to an earlier revision cannot overwrite a later one.
   const latestRefresh = useRef(0);
@@ -214,15 +217,27 @@ export function Nodes({
             ))}
           </select>
         </label>
+        <LabelCatalogue
+          labels={labels}
+          onDeleted={(id) => {
+            // A deleted Label cannot stay the filter, or the list would ask for a Label that is gone.
+            if (filterLabelId === id) setFilterLabelId(null);
+          }}
+        />
         {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
         <ul className="node-list">
           {nodes.map((n) => (
-            <li key={n.id} data-node-item="true" className="node-row">
+            <li
+              key={n.id}
+              data-node-item="true"
+              className={blocked.has(n.id) ? "node-row blocked-by-label" : "node-row"}
+            >
               <div className="node-row-title">
                 <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
                   {n.title}
                 </button>
                 {n.stub && <span className="chip chip-stub">Stub</span>}
+                {blocked.has(n.id) && <span className="chip chip-blocked">Blocks delete</span>}
                 {n.labels.map((l) => (
                   <span key={l.id} className="chip">
                     {l.name}
