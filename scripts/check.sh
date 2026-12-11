@@ -10,7 +10,7 @@
 #   scripts/check.sh --e2e         also run the end-to-end suite (npm run e2e) after the other steps.
 #                                  Off by default: it builds the debug app and drives it for about a minute.
 #
-# Steps: cargo fmt --check, cargo clippy -D warnings, cargo test --workspace, npm run check:versions,
+# Steps: cargo fmt --check, cargo clippy -D warnings, cargo test --workspace, npm run check:versions, npm run check:network,
 # npm run test:ui, npm run test:e2e-lib, npm run build, and a check that the production bundle has no
 # end-to-end probe. --e2e adds npm run e2e. Each step's full output goes to target/check-logs/ and the last
 # lines of a failing step are printed. Exit code is 0 only when every run step passed.
@@ -81,6 +81,7 @@ step rust "cargo fmt --check" cargo fmt --all -- --check
 step rust "cargo clippy -D warnings" cargo clippy --workspace --all-targets -- -D warnings
 step rust "cargo test" cargo test --workspace
 step ui "npm run check:versions" npm run check:versions
+step ui "npm run check:network" npm run check:network
 step ui "npm run test:ui" npm run test:ui
 step ui "npm run test:e2e-lib" npm run test:e2e-lib
 step ui "npm run build" npm run build
