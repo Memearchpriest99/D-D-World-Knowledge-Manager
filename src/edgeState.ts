@@ -29,3 +29,13 @@ export function edgeLabel(predicate: string, edge: EdgeStateFields): string {
   const rumor = edge.certainty === "rumor" ? " ?" : "";
   return `${predicate}${past}${rumor}`;
 }
+
+// The two ends of an Edge in reading order, from its direction relative to the Node the bar was opened
+// on. The titles are the tapped source and target, so a reversed Edge (now incoming) reads the other way.
+export function edgeEnds(
+  direction: "outgoing" | "incoming",
+  sourceTitle: string,
+  targetTitle: string,
+): { from: string; to: string } {
+  return direction === "outgoing" ? { from: sourceTitle, to: targetTitle } : { from: targetTitle, to: sourceTitle };
+}

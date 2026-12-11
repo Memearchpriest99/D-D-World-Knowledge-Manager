@@ -84,6 +84,31 @@ test.describe("tree mode structure", () => {
     expect(byTitle("Wandering Shrine")?.band).toBe(0);
   });
 
+  test("reversing a flagged backwards containment Edge from the Edge bar clears its Tier warning", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    // "Sable Isle located in Ashford" points a Planet into a City: the child is the higher Tier, so it is flagged.
+    const canvas = await readCanvas(page, "tree");
+    const sable = canvas!.nodes.find((n) => n.title === "Sable Isle")!;
+    const ashford = canvas!.nodes.find((n) => n.title === "Ashford")!;
+    expect(sable.classes).toContain("mismatch");
+    const edge = canvas!.edges.find((e) => e.source === sable.id && e.target === ashford.id)!;
+    expect(edge.label).toContain("located in");
+    const stage = await page.getByTestId("tree-canvas").boundingBox();
+    await page.mouse.click(stage!.x + (edge.box.x1 + edge.box.x2) / 2, stage!.y + (edge.box.y1 + edge.box.y2) / 2);
+
+    const bar = page.getByRole("region", { name: "Selected Edge" });
+    await expect(bar).toContainText("located in");
+    await expect(bar).toContainText("Sable Isle");
+    // Keyboard operable: the control takes focus and Enter runs it.
+    const reverse = bar.getByRole("button", { name: "Reverse direction", exact: true });
+    await reverse.focus();
+    await page.keyboard.press("Enter");
+
+    await expect(bar).toContainText("Ashford —located in→ Sable Isle");
+    await expect.poll(async () => (await readCanvas(page, "tree"))?.nodes.find((n) => n.title === "Sable Isle")?.classes ?? []).not.toContain("mismatch");
+    await expect(page.locator(".outline-warning")).toHaveCount(0);
+  });
+
   test("a second container and a redundant shortcut are both drawn", { annotation: SOURCE }, async ({ app }) => {
     const canvas = await readCanvas(app.page, "tree");
     const id = (title: string) => canvas!.nodes.find((n) => n.title === title)!.id;
