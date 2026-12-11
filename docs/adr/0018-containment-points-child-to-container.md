@@ -6,5 +6,6 @@ A containment Edge reads "child, located in or part of, container": its source i
 
 ## Known gaps
 
-- The tier warning only flags a backwards containment Edge that crosses tiers. One between two Nodes in the same tier is not flagged, and Tree mode places it upside-down. A "reverse direction" action on the Edge is not specified.
-- "Located in" is the default Predicate and can be edited; it is not fixed.
+- The tier warning only flags a backwards containment Edge that crosses tiers. One between two Nodes in the same tier is not flagged, and Tree mode places it upside-down.
+
+_Closed in H07: the "reverse direction" action exists (hardening decision 6, ticket H04, `reverse_edge` in `crates/world-engine/src/lib.rs`). "Located in" is the default Predicate and is editable by design, so that bullet is removed as a statement of the text, not a gap._
