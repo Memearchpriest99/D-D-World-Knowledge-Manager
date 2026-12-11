@@ -24,9 +24,11 @@ Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, 
 | Time state | current, past | true now, or true once ("was married to") |
 | Certainty | canon, rumor | established lore, or unconfirmed |
 
-Typing `@Name` in any text field is the quickest way to create an edge: it links the two nodes with the default predicate **"is mentioned"**, which you can rename later to something meaningful. Mentions follow the node's internal ID, so renaming a node updates every mention.
+Typing `@Name` in any text field is the quickest way to create an edge: it links the two nodes with the default predicate **"is mentioned"**, which you can rename later to something meaningful. Mentions follow the node's internal ID, so renaming a node updates every mention. A mention makes its edge only when a save adds it; if you delete that edge by hand, it stays deleted until you add the mention again.
 
-Containment edges ("located in", "part of") define the hierarchy used when you zoom out.
+Containment edges ("located in", "part of") define the hierarchy used when you zoom out. Only a current, canon containment edge counts: a past or rumored one is drawn as a ghosted link and places nothing. A containment edge cannot close a loop, so a node can never be located inside something it contains.
+
+Any edge can be reversed with **Reverse direction** on its action bar. It swaps the source and target and keeps the predicate, time state and certainty. A reversed mention edge is no longer a mention edge. Existing edges are not changed automatically; a containment edge that now points the wrong way across height tiers is flagged.
 
 ## The experience
 

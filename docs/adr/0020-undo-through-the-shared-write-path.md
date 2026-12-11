@@ -10,5 +10,6 @@ Clarification (Phase 2): saved hop buttons are view preferences, not World conte
 
 ## Known gaps
 
-- The pause that groups repeated edits to one text field has no value yet.
-- The undo stack has no depth or memory cap, and a bulk delete stores before-values for every row it touches.
+- The undo stack has no memory cap (it is capped at 500 steps by count), and a bulk delete stores before-values for every row it touches.
+
+_Closed in H07: the grouping pause exists (1.5 seconds, `GROUP_WINDOW_MS` in `crates/world-engine/src/undo.rs`) and a depth cap exists (500 steps, `UNDO_LIMIT`). Only the memory part of the gap above is still open._

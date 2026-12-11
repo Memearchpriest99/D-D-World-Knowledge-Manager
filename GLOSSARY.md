@@ -17,7 +17,7 @@ A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; use
 _Avoid_: Class, type, category
 
 **Edge**:
-A directed, named relationship from a source Node to a target Node.
+A directed, named relationship from a source Node to a target Node. **Reverse direction** swaps its source and target and keeps its Predicate, Time State and Certainty; a reversed Edge stops being a Mention.
 _Avoid_: Link, relation, connection
 
 **Predicate**:
@@ -25,7 +25,7 @@ The text on an Edge describing the relationship, e.g. "secretly funds". The defa
 _Avoid_: Verb, relationship type
 
 **Mention**:
-An `@Name` reference typed in a Node's text. It is a quick way to create an Edge with the default Predicate, which the user can later rename.
+An `@Name` reference typed in a Node's text. It is a quick way to create an Edge with the default Predicate, which the user can later rename. The Edge is created only when a save newly adds the mention; a hand-deleted Edge stays deleted until the mention is added again (ADR 0005).
 _Avoid_: Tag, backlink
 
 **Time State**:
@@ -45,7 +45,7 @@ A Node recording what happened in one play session, whose bullets can propose ch
 _Avoid_: Recap, journal entry
 
 **Containment Edge**:
-An Edge flagged as hierarchy: its source Node is located in or part of its target, the container (ADR 0018). Used to group Nodes under a parent hub when zoomed out.
+An Edge flagged as hierarchy: its source Node is located in or part of its target, the container (ADR 0018). Used to group Nodes under a parent hub when zoomed out. Only a current, canon Containment Edge is structural: it places Nodes and takes part in the loop rule. A past or rumored one is drawn as a ghosted link and places nothing (ADRs 0015, 0016).
 _Avoid_: Parent link, hierarchy edge
 
 **Onboarding Mode**:
