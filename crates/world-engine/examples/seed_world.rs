@@ -11,7 +11,6 @@ use std::process::ExitCode;
 
 // The frozen-World builder the engine's upgrade tests use, so the `frozen` scenario is the file an old
 // version of the app left on disk.
-#[allow(dead_code)]
 #[path = "../tests/support/mod.rs"]
 mod support;
 
