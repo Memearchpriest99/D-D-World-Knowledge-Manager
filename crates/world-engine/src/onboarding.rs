@@ -14,9 +14,8 @@ use serde_json::{json, Value};
 
 use super::undo::write_world;
 use super::{
-    classify, connect, load_edge, load_node, load_nodes, normalize, require_no_containment_loop,
-    validate_label_name, validate_predicate, Certainty, Edge, EngineError, Node, NodeContent,
-    TimeState,
+    classify, connect, load_edge, load_node, load_nodes, normalize, validate_label_name,
+    validate_predicate, Certainty, Edge, EngineError, Node, NodeContent, TimeState,
 };
 
 /// One Node the model proposes, as the DM may also edit it before accepting.
@@ -173,9 +172,6 @@ pub fn accept_node_proposal(
                 skipped_links.push(target.to_string());
                 continue;
             };
-            if *containment {
-                require_no_containment_loop(tx, path, id, target_id)?;
-            }
             tx.execute(
                 "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
                 params![id, target_id, predicate, containment],

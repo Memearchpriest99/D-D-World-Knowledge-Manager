@@ -406,7 +406,7 @@ impl View {
             }
             incident.entry(edge.source).or_default().push(i);
             incident.entry(edge.target).or_default().push(i);
-            if edge.containment {
+            if edge.is_structural() {
                 children.entry(edge.target).or_default().push(edge.source);
                 containers.entry(edge.source).or_default().push(edge.target);
             }
@@ -585,7 +585,7 @@ fn tree_view_batch(
     // An Edge is shown in the batch where its later end (in the global order) first appears.
     let mut edges = Vec::new();
     for edge in &graph.edges {
-        if !filter.admits(edge) || !(edge.containment || include_other_links) {
+        if !filter.admits(edge) || !(edge.is_structural() || include_other_links) {
             continue;
         }
         let (Some(&a), Some(&b)) = (position.get(&edge.source), position.get(&edge.target)) else {

@@ -222,12 +222,39 @@ pub(crate) fn write_world<T>(
     let (value, label) = change(&tx)?;
     bump_revision(&tx, path)?;
     let changes = read_journal(&tx, path)?;
+    // The one loop check for every writing command (hardening decision 2): a failure drops `tx`,
+    // which rolls the write back.
+    super::structure::require_acyclic(&tx, path, &structure_touched(&changes))?;
     tx.commit().map_err(|e| classify(path, e))?;
     if !changes.is_empty() {
         let history = histories.entry(path.to_path_buf()).or_default();
         record(history, label, changes, group, now_ms());
     }
     Ok(value)
+}
+
+/// The Edges this write may have made structural or moved within the structure: inserted, or
+/// changed in containment flag, Time State, Certainty, source or target.
+fn structure_touched(changes: &[Change]) -> Vec<i64> {
+    const STRUCTURAL: [&str; 5] = ["containment", "time_state", "certainty", "source", "target"];
+    changes
+        .iter()
+        .filter(|c| c.table == "edges")
+        .filter(|c| match (c.op, &c.old, &c.new) {
+            (Op::Insert, _, _) => true,
+            (Op::Update, Some(old), Some(new)) => {
+                let (Ok(old), Ok(new)) = (
+                    serde_json::from_str::<serde_json::Value>(old),
+                    serde_json::from_str::<serde_json::Value>(new),
+                ) else {
+                    return true;
+                };
+                STRUCTURAL.iter().any(|k| old[k] != new[k])
+            }
+            _ => false,
+        })
+        .filter_map(|c| c.key.parse().ok())
+        .collect()
 }
 
 fn read_journal(tx: &Transaction, path: &Path) -> Result<Vec<Change>, EngineError> {
