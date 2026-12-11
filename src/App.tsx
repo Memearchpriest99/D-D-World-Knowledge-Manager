@@ -6,6 +6,7 @@ import { Search } from "./Search";
 import { TierSettings } from "./TierSettings";
 import { UndoRedo } from "./UndoRedo";
 import { WorldRevisionProvider } from "./WorldRevision";
+import { LabelHighlightProvider } from "./LabelHighlight";
 import { WorldMenu } from "./WorldMenu";
 import type { RestoredWorld } from "./RestoreDialog";
 import { reloadKey } from "./reloadKey";
@@ -127,9 +128,11 @@ export function App() {
     );
     return (
       <WorldRevisionProvider key={reloadKey(world.path, restores)} worldPath={world.path}>
-        <main className="world">
-          <Nodes worldPath={world.path} jump={jump} head={head} />
-        </main>
+        <LabelHighlightProvider>
+          <main className="world">
+            <Nodes worldPath={world.path} jump={jump} head={head} />
+          </main>
+        </LabelHighlightProvider>
       </WorldRevisionProvider>
     );
   }

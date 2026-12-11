@@ -1,4 +1,5 @@
 import cytoscape from "cytoscape";
+import { withBadge } from "./labelBlock";
 
 // Reads one design token from tokens.css as the browser resolved it for the current scheme.
 export function token(name: string): string {
@@ -14,6 +15,7 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
   const node = token("node");
   const accent = token("accent");
   const edge = token("graph-edge");
+  const danger = token("danger");
   return [
     {
       selector: "node",
@@ -86,6 +88,18 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     { selector: "edge.far", style: { opacity: 0.3 } },
     // Hovering a dimmed Node restores it, with its neighbours and their Edges.
     { selector: "node.far.lit, edge.far.lit", style: { opacity: 1 } },
+    // A Node that blocks a Label delete: a steady red ring and halo (no animation), plus a text badge (labelBlock.ts).
+    {
+      selector: "node.blocked",
+      style: {
+        "border-color": danger,
+        "border-width": 3,
+        "underlay-color": danger,
+        "underlay-opacity": 0.4,
+        "underlay-padding": 8,
+        label: (ele: cytoscape.NodeSingular) => withBadge(ele.data("title"), true),
+      } as cytoscape.Css.Node,
+    },
   ];
 }
 
@@ -97,6 +111,11 @@ export function treeStyle(): cytoscape.StylesheetStyle[] {
     ...graphStyle(),
     { selector: "node", style: { label: "data(label)", shape: "ellipse", grabbable: false } as cytoscape.Css.Node },
     { selector: "node.mismatch", style: { shape: "diamond", "border-width": 2 } as cytoscape.Css.Node },
+    // Tree labels keep their "(!)" and "(+N more)" markers, so the badge is added to the tree text.
+    {
+      selector: "node.blocked",
+      style: { label: (ele: cytoscape.NodeSingular) => withBadge(ele.data("label"), true) } as cytoscape.Css.Node,
+    },
   ];
 }
 
