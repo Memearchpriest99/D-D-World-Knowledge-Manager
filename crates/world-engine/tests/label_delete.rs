@@ -115,7 +115,9 @@ fn the_in_use_refusal_lists_every_node_even_when_there_are_many() {
     }
 
     match delete_label(&w.path, ruin).unwrap_err() {
-        EngineError::LabelInUse { count, node_ids, .. } => {
+        EngineError::LabelInUse {
+            count, node_ids, ..
+        } => {
             assert_eq!(count, 40);
             expected.sort();
             assert_eq!(node_ids, expected);
