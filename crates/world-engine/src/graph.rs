@@ -14,9 +14,10 @@ use std::time::SystemTime;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::tiers::{load_bands, own_bands, resolve_bands, NodeTier, TierRef};
 use crate::{
-    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node,
-    resolve_bands, revision_on, Certainty, Edge, EngineError, Node, NodeTier, TierRef, TimeState,
+    classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
+    EngineError, Node, TimeState,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.

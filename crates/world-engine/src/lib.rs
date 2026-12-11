@@ -18,7 +18,12 @@ pub use graph::{
     EdgeFilter, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
 mod hop_buttons;
+mod tiers;
 pub use hop_buttons::{add_hop_button, list_hop_buttons, remove_hop_button, HOP_BUTTON_RANGE};
+pub use tiers::{
+    assign_label_to_tier, list_tiers, resolve_tiers, unassign_label_from_tier, NodeTier, Tier,
+    TierRef,
+};
 mod search;
 pub use mentions::{set_node_text, visible_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
@@ -983,19 +988,6 @@ fn node_title(tx: &Transaction, path: &Path, id: i64) -> Result<String, EngineEr
     .map_err(|e| classify(path, e))
 }
 
-/// A height band in tree mode (ADR 0017). Each Label belongs to at most one Tier.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tier {
-    pub id: i64,
-    pub name: String,
-    /// 0 is the top band (World); higher numbers sit lower.
-    pub position: u8,
-    /// Which of the eight band colours this Tier uses (0 to 7).
-    pub colour_slot: u8,
-    /// The Labels in this Tier, by name.
-    pub labels: Vec<Label>,
-}
-
 const REVISION_KEY: &str = "revision";
 
 /// The World's revision: a counter that goes up by one in the same transaction as every command
@@ -1026,292 +1018,19 @@ pub(crate) fn bump_revision(tx: &Transaction, path: &Path) -> Result<(), EngineE
     Ok(())
 }
 
-/// Puts a Label into a Tier. A Label that is already in another Tier moves, so it is never in two.
-/// Returns every Tier after the change.
-pub fn assign_label_to_tier(
-    path: &Path,
-    label_id: i64,
-    tier_id: i64,
-) -> Result<Vec<Tier>, EngineError> {
-    write_world(path, None, |tx| {
-        require_label(tx, path, label_id)?;
-        require_tier(tx, path, tier_id)?;
-        let label = name_of(tx, path, "labels", label_id)?;
-        let tier = name_of(tx, path, "tiers", tier_id)?;
-        tx.execute(
-            "INSERT INTO tier_labels (label_id, tier_id) VALUES (?1, ?2)
-             ON CONFLICT (label_id) DO UPDATE SET tier_id = excluded.tier_id",
-            params![label_id, tier_id],
-        )
-        .map_err(|e| classify(path, e))?;
-        Ok((
-            list_tiers_on(tx, path)?,
-            format!("Move Label {label} to Tier {tier}"),
-        ))
-    })
-}
-
-/// Takes a Label out of whichever Tier holds it. The Label itself is kept.
-/// Returns every Tier after the change.
-pub fn unassign_label_from_tier(path: &Path, label_id: i64) -> Result<Vec<Tier>, EngineError> {
-    write_world(path, None, |tx| {
-        require_label(tx, path, label_id)?;
-        let label = name_of(tx, path, "labels", label_id)?;
-        tx.execute(
-            "DELETE FROM tier_labels WHERE label_id = ?1",
-            params![label_id],
-        )
-        .map_err(|e| classify(path, e))?;
-        Ok((
-            list_tiers_on(tx, path)?,
-            format!("Take Label {label} out of its Tier"),
-        ))
-    })
-}
-
 /// The name of a row in the labels or tiers table.
-fn name_of(conn: &Connection, path: &Path, table: &str, id: i64) -> Result<String, EngineError> {
+pub(crate) fn name_of(
+    conn: &Connection,
+    path: &Path,
+    table: &str,
+    id: i64,
+) -> Result<String, EngineError> {
     conn.query_row(
         &format!("SELECT name FROM {table} WHERE id = ?1"),
         params![id],
         |row| row.get(0),
     )
     .map_err(|e| classify(path, e))
-}
-
-fn require_tier(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
-    let found: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM tiers WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        )
-        .map_err(|e| classify(path, e))?;
-    if found == 0 {
-        Err(EngineError::TierNotFound(id))
-    } else {
-        Ok(())
-    }
-}
-
-/// A Tier as a Node sees it: enough to name its band and pick its colour.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TierRef {
-    pub id: i64,
-    pub name: String,
-    pub position: u8,
-    pub colour_slot: u8,
-}
-
-/// Where one Node sits in the height bands (ADR 0017).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NodeTier {
-    pub node_id: i64,
-    /// The Node's Tier, or None when it is unplaced.
-    pub tier: Option<TierRef>,
-    /// True when the Tier comes from the container because no Label of the Node is tiered.
-    pub inferred: bool,
-    /// The first container: the target of the earliest containment Edge that starts at this Node.
-    pub container_id: Option<i64>,
-    /// True when the container sits in a lower Tier than this Node (allowed, but flagged).
-    pub mismatch: bool,
-}
-
-/// The Tier of every Node, by Node id. A Node takes the highest-ranked Tier among its Labels;
-/// with none, it sits one band below its container (clamped to the bottom Tier), and with no
-/// tiered Label and no container it is unplaced.
-pub fn resolve_tiers(path: &Path, filter: EdgeFilter) -> Result<Vec<NodeTier>, EngineError> {
-    let (first_container, ids) = graph::containment_for_tiers(path, filter)?;
-    let conn = connect(path)?;
-    let bands = load_bands(&conn, path)?;
-    let own = own_bands(&conn, path, &bands)?;
-    Ok(resolve_bands(&bands, &own, &first_container, &ids))
-}
-
-/// Every Tier in height order (the top Tier first), as the resolver sees them.
-pub(crate) fn load_bands(conn: &Connection, path: &Path) -> Result<Vec<TierRef>, EngineError> {
-    let mut stmt = conn
-        .prepare("SELECT id, name, position, colour_slot FROM tiers ORDER BY position")
-        .map_err(|e| classify(path, e))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok(TierRef {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                position: row.get::<_, i64>(2)? as u8,
-                colour_slot: row.get::<_, i64>(3)? as u8,
-            })
-        })
-        .map_err(|e| classify(path, e))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| classify(path, e))?;
-    Ok(rows)
-}
-
-/// The band index (0 is the top Tier) of every Node with a tiered Label of its own: the
-/// highest-ranked of its Labels' Tiers.
-pub(crate) fn own_bands(
-    conn: &Connection,
-    path: &Path,
-    bands: &[TierRef],
-) -> Result<HashMap<i64, usize>, EngineError> {
-    let band_of_tier: HashMap<i64, usize> =
-        bands.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
-    let mut band_of_label: HashMap<i64, usize> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare("SELECT label_id, tier_id FROM tier_labels")
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-            .map_err(|e| classify(path, e))?;
-        for row in rows {
-            let (label_id, tier_id) = row.map_err(|e| classify(path, e))?;
-            if let Some(&band) = band_of_tier.get(&tier_id) {
-                band_of_label.insert(label_id, band);
-            }
-        }
-    }
-    let mut own: HashMap<i64, usize> = HashMap::new();
-    {
-        let mut stmt = conn
-            .prepare("SELECT node_id, label_id FROM node_labels")
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-            .map_err(|e| classify(path, e))?;
-        for row in rows {
-            let (node_id, label_id) = row.map_err(|e| classify(path, e))?;
-            if let Some(&band) = band_of_label.get(&label_id) {
-                own.entry(node_id)
-                    .and_modify(|current| *current = (*current).min(band))
-                    .or_insert(band);
-            }
-        }
-    }
-    Ok(own)
-}
-
-/// The Tier of each Node in `ids`, following containers upwards through `first_container`
-/// (each Node's earliest containment Edge). A container in a lower band than the Node is a mismatch.
-pub(crate) fn resolve_bands(
-    bands: &[TierRef],
-    own: &HashMap<i64, usize>,
-    first_container: &HashMap<i64, i64>,
-    ids: &[i64],
-) -> Vec<NodeTier> {
-    let mut resolver = BandResolver {
-        own,
-        container: first_container,
-        bottom: bands.len().checked_sub(1),
-        memo: HashMap::new(),
-    };
-    ids.iter()
-        .map(|&id| {
-            let band = resolver.band(id);
-            let container_id = first_container.get(&id).copied();
-            let container_band = container_id.and_then(|c| resolver.band(c));
-            let mismatch = matches!((band, container_band), (Some(b), Some(c)) if c > b);
-            NodeTier {
-                node_id: id,
-                tier: band.map(|b| bands[b].clone()),
-                inferred: band.is_some() && !own.contains_key(&id),
-                container_id,
-                mismatch,
-            }
-        })
-        .collect()
-}
-
-/// Works out each Node's band index (0 is the top Tier), following containers upwards. It walks
-/// the chain iteratively, so a long containment chain cannot overflow the stack, and a containment
-/// cycle in damaged data resolves to unplaced instead of looping.
-struct BandResolver<'a> {
-    own: &'a HashMap<i64, usize>,
-    container: &'a HashMap<i64, i64>,
-    bottom: Option<usize>,
-    memo: HashMap<i64, Option<usize>>,
-}
-
-impl BandResolver<'_> {
-    fn band(&mut self, id: i64) -> Option<usize> {
-        let mut chain: Vec<i64> = Vec::new();
-        let mut on_chain: HashSet<i64> = HashSet::new();
-        let mut cur = id;
-        // The band of the node just above the chain: the container of its last member.
-        let base: Option<usize> = loop {
-            if let Some(&band) = self.own.get(&cur) {
-                break Some(band);
-            }
-            if let Some(&known) = self.memo.get(&cur) {
-                break known;
-            }
-            if !on_chain.insert(cur) {
-                break None;
-            }
-            chain.push(cur);
-            match self.container.get(&cur) {
-                Some(&parent) => cur = parent,
-                None => break None,
-            }
-        };
-        let mut value = base;
-        for &node in chain.iter().rev() {
-            value = match (value, self.bottom) {
-                (Some(above), Some(bottom)) => Some((above + 1).min(bottom)),
-                _ => None,
-            };
-            self.memo.insert(node, value);
-        }
-        value
-    }
-}
-
-/// Every Tier in height order, each with its Labels.
-pub fn list_tiers(path: &Path) -> Result<Vec<Tier>, EngineError> {
-    let conn = connect(path)?;
-    list_tiers_on(&conn, path)
-}
-
-fn list_tiers_on(conn: &Connection, path: &Path) -> Result<Vec<Tier>, EngineError> {
-    let mut stmt = conn
-        .prepare("SELECT id, name, position, colour_slot FROM tiers ORDER BY position")
-        .map_err(|e| classify(path, e))?;
-    let heads = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })
-        .map_err(|e| classify(path, e))?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| classify(path, e))?;
-    let mut tiers = Vec::with_capacity(heads.len());
-    for (id, name, position, colour_slot) in heads {
-        let mut label_stmt = conn
-            .prepare(
-                "SELECT l.id, l.name, l.builtin FROM tier_labels tl
-                 JOIN labels l ON l.id = tl.label_id
-                 WHERE tl.tier_id = ?1 ORDER BY l.name",
-            )
-            .map_err(|e| classify(path, e))?;
-        let labels = label_stmt
-            .query_map(params![id], label_from_row)
-            .map_err(|e| classify(path, e))?
-            .collect::<rusqlite::Result<Vec<Label>>>()
-            .map_err(|e| classify(path, e))?;
-        tiers.push(Tier {
-            id,
-            name,
-            position: position as u8,
-            colour_slot: colour_slot as u8,
-            labels,
-        });
-    }
-    Ok(tiers)
 }
 
 fn validate_title(title: &str) -> Result<String, EngineError> {
@@ -1589,7 +1308,7 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
     })
 }
 
-fn label_from_row(row: &rusqlite::Row) -> rusqlite::Result<Label> {
+pub(crate) fn label_from_row(row: &rusqlite::Row) -> rusqlite::Result<Label> {
     Ok(Label {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -1808,7 +1527,7 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
     })
 }
 
-fn require_label(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
+pub(crate) fn require_label(conn: &Connection, path: &Path, id: i64) -> Result<(), EngineError> {
     let found: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM labels WHERE id = ?1",
