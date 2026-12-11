@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "test:ui": "node --test \"tests/ui/*.test.ts\"",
     "check:versions": "node scripts/check-tauri-versions.mjs",
+    "check:network": "node scripts/check-network.mjs",
     "test:e2e-lib": "node --test \"tests/e2e/lib/*.test.ts\"",
     "e2e:build": "node scripts/e2e-build.mjs",
     "e2e": "node scripts/e2e.mjs",
