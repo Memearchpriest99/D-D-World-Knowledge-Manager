@@ -44,7 +44,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 8;
+pub const CURRENT_SCHEMA_VERSION: u32 = 9;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -69,6 +69,10 @@ pub const CORE_LABELS: [&str; 15] = [
     "Historical Event/War",
     "Session Log",
 ];
+
+/// The built-in Label a Node gets when it is created without Labels, and the one a bare Node gets on
+/// upgrade. It is in no Tier. Every Node has at least one Label (ADR 0003).
+pub const DEFAULT_LABEL: &str = "Unsorted";
 
 /// How many entries the recent-Worlds list keeps.
 pub const RECENT_LIMIT: usize = 10;
@@ -128,6 +132,8 @@ pub enum EngineError {
         node_ids: Vec<i64>,
     },
     LabelNotFound(i64),
+    /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
+    NodeNeedsLabel,
     /// An Edge needs a Predicate.
     InvalidPredicate,
     /// An Edge must connect two different Nodes.
@@ -223,6 +229,9 @@ impl fmt::Display for EngineError {
                 if *count == 1 { "Node" } else { "Nodes" }
             ),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
+            EngineError::NodeNeedsLabel => {
+                write!(f, "A Node needs at least one Label. Nothing was changed.")
+            }
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::SelfLoop => write!(f, "An Edge cannot connect a Node to itself. Nothing was saved."),
             EngineError::EdgeNotFound(id) => write!(f, "No Edge with id {id} in this World."),
@@ -486,6 +495,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             5 => upgrade_5_to_6(&tx, path)?,
             6 => notes.extend(upgrade_6_to_7(&tx, path)?),
             7 => upgrade_7_to_8(&tx, path)?,
+            8 => upgrade_8_to_9(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -727,6 +737,43 @@ fn upgrade_7_to_8(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
          );",
     )
     .map_err(|e| classify(path, e))
+}
+
+/// Seeds the built-in default Label (ticket 03) and gives it to every Node that has no Label, so every
+/// Node has at least one. A custom Label of that name (ignoring case) is taken over with its id and
+/// assignments, as the World Label was in version 7. Nodes that already have a Label are untouched.
+fn upgrade_8_to_9(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute(
+        "UPDATE labels SET name = ?1, builtin = 1 WHERE name = ?1 COLLATE NOCASE",
+        params![DEFAULT_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "INSERT INTO labels (name, builtin)
+         SELECT ?1, 1 WHERE NOT EXISTS (SELECT 1 FROM labels WHERE name = ?1 COLLATE NOCASE)",
+        params![DEFAULT_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "INSERT INTO node_labels (node_id, label_id)
+         SELECT nodes.id, labels.id FROM nodes, labels
+         WHERE labels.name = ?1 COLLATE NOCASE
+           AND NOT EXISTS (SELECT 1 FROM node_labels WHERE node_labels.node_id = nodes.id)",
+        params![DEFAULT_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
+}
+
+/// Gives a Node the default Label. Used by each creation path that is not given Labels.
+fn give_default_label(tx: &Transaction, path: &Path, node_id: i64) -> Result<(), EngineError> {
+    tx.execute(
+        "INSERT INTO node_labels (node_id, label_id)
+         SELECT ?1, id FROM labels WHERE name = ?2 COLLATE NOCASE",
+        params![node_id, DEFAULT_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
 }
 
 /// True when `to` is reached from `from` by following containers upwards (child to container).
@@ -1255,13 +1302,15 @@ fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineErr
     }
 }
 
-/// Creates a Node with only a title, which makes it a Stub.
+/// Creates a Node with only a title, which makes it a Stub. It carries the default Label (ticket 03).
 pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
     let title = validate_title(title)?;
     write_world(path, None, |tx| {
         tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
             .map_err(|e| classify(path, e))?;
-        let node = load_node(tx, path, tx.last_insert_rowid())?;
+        let id = tx.last_insert_rowid();
+        give_default_label(tx, path, id)?;
+        let node = load_node(tx, path, id)?;
         Ok((node, format!("Create Node {title}")))
     })
 }
@@ -1589,6 +1638,9 @@ fn label_name_and_kind(
 pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<Node, EngineError> {
     write_world(path, None, |tx| {
         let title = title_of(tx, path, node_id)?;
+        if label_ids.is_empty() {
+            return Err(EngineError::NodeNeedsLabel);
+        }
         for id in label_ids {
             require_label(tx, path, *id)?;
         }
@@ -1864,6 +1916,7 @@ pub fn create_child_node(
         tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
             .map_err(|e| classify(path, e))?;
         let child_id = tx.last_insert_rowid();
+        give_default_label(tx, path, child_id)?;
         if containment {
             require_no_containment_loop(tx, path, child_id, parent_id)?;
         }

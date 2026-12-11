@@ -61,7 +61,7 @@ fn a_new_world_has_the_fifteen_built_in_core_labels_and_the_built_in_world_label
             .unwrap_or_else(|| panic!("missing {name}"));
         assert!(found.builtin, "{name} should be built in");
     }
-    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 16);
+    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 17);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_
             .iter()
             .filter(|l| l.builtin)
             .count(),
-        CORE_LABELS.len() + 1
+        CORE_LABELS.len() + 2
     );
     assert_eq!(get_node(&path, node_id).unwrap().title, "The Old Inn");
 }
@@ -149,11 +149,16 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
     set_node_labels(&path, id, &[town]).unwrap();
     let swapped = set_node_labels(&path, id, &[city]).expect("a Town can become a City");
     let grown = set_node_labels(&path, id, &[city, person]).unwrap();
-    let cleared = set_node_labels(&path, id, &[]).unwrap();
+    let refused = set_node_labels(&path, id, &[]).unwrap_err();
+    let cleared = get_node(&path, id).unwrap();
 
     assert_eq!(names_of(&swapped), vec!["City"]);
     assert_eq!(names_of(&grown), vec!["City", "Person"]);
-    assert!(cleared.labels.is_empty());
+    assert!(
+        matches!(refused, EngineError::NodeNeedsLabel),
+        "got {refused:?}"
+    );
+    assert_eq!(names_of(&cleared), vec!["City", "Person"]);
     assert_eq!(cleared.hook, content.hook);
     assert_eq!(cleared.traits, content.traits);
     assert_eq!(cleared.secrets, content.secrets);
@@ -220,7 +225,7 @@ fn list_nodes_includes_each_node_labels() {
     let nodes = list_nodes(&path).unwrap();
 
     assert_eq!(names_of(&nodes[0]), vec!["Faction"]);
-    assert!(nodes[1].labels.is_empty());
+    assert_eq!(names_of(&nodes[1]), vec!["Unsorted"]);
 }
 
 #[test]
