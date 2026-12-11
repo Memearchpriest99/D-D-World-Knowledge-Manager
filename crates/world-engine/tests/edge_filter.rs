@@ -332,7 +332,6 @@ struct Kingdom {
     realm: i64,
     city: i64,
     shrine: i64,
-    hamlet: i64,
 }
 
 /// Vael (realm) contains Brindle (city). Brindle contains Old Shrine through a past Edge and Hamlet
@@ -361,7 +360,6 @@ fn kingdom() -> Kingdom {
         realm,
         city,
         shrine,
-        hamlet,
     }
 }
 

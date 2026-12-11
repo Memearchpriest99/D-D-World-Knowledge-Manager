@@ -357,7 +357,7 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
     let index = fx
         .edges
         .iter()
-        .position(|e| structural(e))
+        .position(structural)
         .expect("a current containment Edge");
     let flipped = fx.edge_ids[index];
     set_edge_time_state(&path, flipped, TimeState::Past).unwrap();
