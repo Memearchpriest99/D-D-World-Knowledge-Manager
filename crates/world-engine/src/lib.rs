@@ -49,7 +49,7 @@ mod proposals;
 pub use proposals::{
     create_historical_event, dismiss_proposal, dismiss_proposals, session_proposals,
     BulletProposals, ConvertProposal, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
-    SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
+    ProposalEvidence, SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
 mod onboarding;
 pub use onboarding::{

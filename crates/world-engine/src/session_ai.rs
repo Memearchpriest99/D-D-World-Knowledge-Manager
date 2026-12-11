@@ -354,6 +354,7 @@ mod tests {
             target_id,
             target_title: format!("Node {target_id}"),
             suggested_predicates: predicates.iter().map(|p| p.to_string()).collect(),
+            evidence: Vec::new(),
         }
     }
 

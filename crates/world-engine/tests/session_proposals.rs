@@ -363,7 +363,7 @@ fn a_node_that_is_not_a_session_log_has_no_proposals() {
 }
 
 #[test]
-fn editing_a_bullet_produces_new_proposals_and_leaves_other_bullets_dismissals_alone() {
+fn editing_a_bullet_leaves_pair_fingerprints_and_other_dismissals_alone() {
     let w = world();
     bullet(
         &w,
@@ -399,10 +399,10 @@ fn editing_a_bullet_produces_new_proposals_and_leaves_other_bullets_dismissals_a
     );
 
     let p = proposals(&w);
-    assert_ne!(
+    assert_eq!(
         pair_fingerprint(&p, w.a, w.b),
         old,
-        "an edited bullet has new fingerprints"
+        "a pair's fingerprint does not depend on the bullet text"
     );
     assert!(
         !new_edge_pairs(&p).contains(&(w.b, w.c)),
@@ -506,4 +506,151 @@ fn dismissing_an_edge_proposal_raised_by_several_bullets_is_one_undo_step() {
     // One undo brings back both proposals, so the dismissal was a single step.
     undo(&w.path).unwrap();
     assert_eq!(end_fingerprints(&proposals(&w)).len(), 2);
+}
+
+// --- H03: one proposal per unordered Node pair ---
+
+fn all_new_edges(p: &SessionProposals) -> Vec<&world_engine::NewEdgeProposal> {
+    p.bullets.iter().flat_map(|g| g.new_edges.iter()).collect()
+}
+
+fn two_bullets_for_a_and_b(w: &World) {
+    bullet(
+        w,
+        0,
+        &format!(
+            "{} met {}",
+            mention(w.a, "Harasia"),
+            mention(w.b, "The Sapphire Empire")
+        ),
+    );
+    // The same pair in the other order.
+    bullet(
+        w,
+        1,
+        &format!(
+            "{} fought {}",
+            mention(w.b, "The Sapphire Empire"),
+            mention(w.a, "Harasia")
+        ),
+    );
+}
+
+#[test]
+fn two_bullets_mentioning_the_same_pair_give_one_proposal_listing_both_bullets() {
+    let w = world();
+    two_bullets_for_a_and_b(&w);
+
+    let p = proposals(&w);
+    let edges = all_new_edges(&p);
+
+    assert_eq!(edges.len(), 1, "one proposal for the pair");
+    let indexes: Vec<usize> = edges[0].evidence.iter().map(|e| e.bullet_index).collect();
+    assert_eq!(indexes, vec![0, 1]);
+    assert!(edges[0].evidence[1].bullet_text.contains("fought"));
+    assert_eq!(
+        (edges[0].source_id, edges[0].target_id),
+        (w.a, w.b),
+        "direction follows the first bullet's order; the DM can swap it"
+    );
+}
+
+#[test]
+fn the_fingerprint_is_the_unordered_pair_and_one_dismissal_covers_every_bullet() {
+    let w = world();
+    two_bullets_for_a_and_b(&w);
+    let fingerprint = pair_fingerprint(&proposals(&w), w.a, w.b);
+    let (lo, hi) = (w.a.min(w.b), w.a.max(w.b));
+    assert_eq!(fingerprint, format!("new:{lo}:{hi}"));
+
+    dismiss_proposal(&w.path, w.session, &fingerprint).unwrap();
+
+    assert!(all_new_edges(&proposals(&w)).is_empty());
+}
+
+#[test]
+fn the_same_pair_in_the_other_order_has_the_same_fingerprint() {
+    let w = world();
+    bullet(
+        &w,
+        0,
+        &format!(
+            "{} {}",
+            mention(w.a, "Harasia"),
+            mention(w.b, "The Sapphire Empire")
+        ),
+    );
+    let first = pair_fingerprint(&proposals(&w), w.a, w.b);
+    bullet(
+        &w,
+        0,
+        &format!(
+            "{} {}",
+            mention(w.b, "The Sapphire Empire"),
+            mention(w.a, "Harasia")
+        ),
+    );
+    assert_eq!(pair_fingerprint(&proposals(&w), w.b, w.a), first);
+}
+
+#[test]
+fn editing_a_bullet_keeps_a_pair_dismissal_in_place() {
+    let w = world();
+    bullet(
+        &w,
+        0,
+        &format!(
+            "{} {}",
+            mention(w.a, "Harasia"),
+            mention(w.b, "The Sapphire Empire")
+        ),
+    );
+    let fingerprint = pair_fingerprint(&proposals(&w), w.a, w.b);
+    dismiss_proposal(&w.path, w.session, &fingerprint).unwrap();
+
+    bullet(
+        &w,
+        0,
+        &format!(
+            "{} {}, edited",
+            mention(w.a, "Harasia"),
+            mention(w.b, "The Sapphire Empire")
+        ),
+    );
+
+    assert!(all_new_edges(&proposals(&w)).is_empty());
+}
+
+#[test]
+fn a_dismissal_under_the_old_per_bullet_fingerprint_is_not_migrated() {
+    let w = world();
+    bullet(
+        &w,
+        0,
+        &format!(
+            "{} {}",
+            mention(w.a, "Harasia"),
+            mention(w.b, "The Sapphire Empire")
+        ),
+    );
+    // What an older World holds: new:<bullet hash>:<source>:<target>.
+    let old = format!("new:0123456789abcdef:{}:{}", w.a, w.b);
+    dismiss_proposal(&w.path, w.session, &old).unwrap();
+
+    let p = proposals(&w);
+    assert_eq!(all_new_edges(&p).len(), 1, "the pair is proposed once more");
+
+    let fingerprint = pair_fingerprint(&p, w.a, w.b);
+    assert_ne!(fingerprint, old);
+    dismiss_proposal(&w.path, w.session, &fingerprint).unwrap();
+    assert!(all_new_edges(&proposals(&w)).is_empty());
+}
+
+#[test]
+fn a_pair_linked_by_any_edge_gets_no_proposal_even_when_two_bullets_mention_it() {
+    let w = world();
+    two_bullets_for_a_and_b(&w);
+    create_edge(&w.path, w.b, w.a, "rivals", false).unwrap();
+
+    assert!(all_new_edges(&proposals(&w)).is_empty());
 }
