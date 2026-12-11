@@ -14,9 +14,10 @@ use std::time::SystemTime;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
-    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node,
-    resolve_bands, revision_on, Certainty, Edge, EngineError, Node, NodeTier, TierRef, TimeState,
+    classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
+    EngineError, Node, TimeState,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
@@ -551,10 +552,8 @@ fn tree_view_batch(
             .map(|n| (n.id, n))
             .collect()
     };
-    let bands = load_bands(&conn, path)?;
-    let own = own_bands(&conn, path, &bands)?;
     let first_container: HashMap<i64, i64> = graph.first_containers(filter);
-    let tiers: Vec<NodeTier> = resolve_bands(&bands, &own, &first_container, &batch_ids);
+    let tiers: Vec<NodeTier> = place_nodes(&conn, path, &first_container, &batch_ids)?;
 
     let mut nodes = Vec::with_capacity(batch.len());
     for (i, &(_, depth, id)) in batch.iter().enumerate() {

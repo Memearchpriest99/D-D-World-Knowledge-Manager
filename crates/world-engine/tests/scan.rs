@@ -37,12 +37,12 @@ const ALLOWED_WRITES: [(&str, &str, &str); 9] = [
         "gives a restored copy the identity row of the World it replaces",
     ),
     (
-        "lib.rs",
+        "hop_buttons.rs",
         "add_hop_button",
         "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
     ),
     (
-        "lib.rs",
+        "hop_buttons.rs",
         "remove_hop_button",
         "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
     ),
@@ -449,6 +449,146 @@ fn the_scan_for_sql_writes_accepts_writes_inside_the_write_path_and_helpers_that
         write_violations("planted.rs", fine).is_empty(),
         "{:?}",
         write_violations("planted.rs", fine)
+    );
+}
+
+/// Each ALLOWED_WRITES entry that no longer matches the code: its file is not among `files`, or its
+/// function is missing from that file or has no write statement in its body.
+fn stale_allow_list_entries(
+    allowed: &[(&str, &str, &str)],
+    files: &[(String, String)],
+) -> Vec<String> {
+    allowed
+        .iter()
+        .filter(|(file, function, _)| !entry_names_a_write(file, function, files))
+        .map(|(file, function, _)| {
+            format!(
+                "ALLOWED_WRITES names {function}() in {file}, but {file} is not an engine source file \
+                 or {function}() has no write statement. Re-key the entry to the file that holds the \
+                 write, or remove it from ALLOWED_WRITES in tests/scan.rs."
+            )
+        })
+        .collect()
+}
+
+/// True when `function` exists in the engine source file `file` and its body holds a write statement.
+fn entry_names_a_write(file: &str, function: &str, files: &[(String, String)]) -> bool {
+    files
+        .iter()
+        .filter(|(name, _)| name == file)
+        .any(|(_, text)| function_has_write(text, function))
+}
+
+/// True when the body of `function` in `text` holds a write statement.
+fn function_has_write(text: &str, function: &str) -> bool {
+    let lines = lines_of(text);
+    let Some(start) = lines
+        .iter()
+        .position(|l| defined_fn(l).as_deref() == Some(function))
+    else {
+        return false;
+    };
+    let mut depth = 0i32;
+    let mut opened = false;
+    for line in &lines[start..] {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//") && is_write_statement(trimmed) {
+            return true;
+        }
+        for c in code_without_strings(line).chars() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    opened = true;
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        if opened && depth == 0 {
+            break;
+        }
+    }
+    false
+}
+
+/// A line with the text of its string literals removed, so braces inside them do not count.
+fn code_without_strings(line: &str) -> String {
+    let mut out = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in line.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[test]
+fn the_allow_list_check_flags_an_entry_whose_file_is_missing() {
+    let files = vec![(
+        "planted.rs".to_string(),
+        "fn add(conn: &Connection) {\n    conn.execute(\"INSERT INTO hop_buttons (number) VALUES (1)\", []).unwrap();\n}\n".to_string(),
+    )];
+    let stale = stale_allow_list_entries(&[("gone.rs", "add", "reason")], &files);
+    assert_eq!(
+        stale.len(),
+        1,
+        "one stale entry is one report, got {stale:?}"
+    );
+    assert!(
+        stale[0].contains("gone.rs"),
+        "the report names the file: {}",
+        stale[0]
+    );
+}
+
+#[test]
+fn the_allow_list_check_flags_an_entry_whose_function_has_no_write() {
+    let files = vec![(
+        "planted.rs".to_string(),
+        "fn reads(conn: &Connection) {\n    conn.query_row(\"SELECT 1\", [], |_| Ok(())).unwrap();\n}\n".to_string(),
+    )];
+    let stale = stale_allow_list_entries(&[("planted.rs", "reads", "reason")], &files);
+    assert_eq!(
+        stale.len(),
+        1,
+        "one stale entry is one report, got {stale:?}"
+    );
+    assert!(
+        stale[0].contains("reads()"),
+        "the report names the function: {}",
+        stale[0]
+    );
+}
+
+#[test]
+fn the_allow_list_check_accepts_an_entry_whose_function_writes() {
+    let files = vec![(
+        "planted.rs".to_string(),
+        "fn drop_it(conn: &Connection) {\n    conn.execute(\"DELETE FROM hop_buttons WHERE number = 1\", []).unwrap();\n}\n".to_string(),
+    )];
+    assert!(stale_allow_list_entries(&[("planted.rs", "drop_it", "reason")], &files).is_empty());
+}
+
+#[test]
+fn every_allow_list_entry_still_names_a_real_write() {
+    let stale = stale_allow_list_entries(&ALLOWED_WRITES, &engine_source_files());
+    assert!(
+        stale.is_empty(),
+        "stale ALLOWED_WRITES entries in tests/scan.rs: fix or remove each.\n{}",
+        stale.join("\n")
     );
 }
 
