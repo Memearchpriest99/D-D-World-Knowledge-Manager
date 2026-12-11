@@ -20,9 +20,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, HopLimit, Label, NeighbourNode, Neighbourhood, Node,
-    NodeContent, NodeEdge, NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier,
-    TierRef, TimeState, TreeNode, TreeView, WorldInfo,
+    Certainty, Edge, HopLimit, Label, NeighbourNode, Neighbourhood, Node, NodeContent, NodePage,
+    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TierRef, TimeState, TreeNode,
+    TreeView, WorldInfo,
 };
 
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
@@ -191,37 +191,6 @@ impl From<Edge> for EdgeDto {
 struct HookLengthDto {
     length: usize,
     limit: usize,
-}
-
-#[derive(Serialize)]
-struct NodeEdgeDto {
-    id: i64,
-    source: i64,
-    target: i64,
-    predicate: String,
-    time_state: TimeState,
-    certainty: Certainty,
-    containment: bool,
-    direction: EdgeDirection,
-    other_id: i64,
-    other_title: String,
-}
-
-impl From<NodeEdge> for NodeEdgeDto {
-    fn from(n: NodeEdge) -> Self {
-        NodeEdgeDto {
-            id: n.edge.id,
-            source: n.edge.source,
-            target: n.edge.target,
-            predicate: n.edge.predicate,
-            time_state: n.edge.time_state,
-            certainty: n.edge.certainty,
-            containment: n.edge.containment,
-            direction: n.direction,
-            other_id: n.other_id,
-            other_title: n.other_title,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -678,9 +647,8 @@ fn delete_edge(world_path: String, id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, String> {
-    let list = world_engine::edges_of_node(Path::new(&world_path), node_id).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+fn node_edges(world_path: String, node_id: i64) -> Result<Vec<world_engine::NodeEdge>, String> {
+    world_engine::edges_of_node(Path::new(&world_path), node_id).map_err(to_message)
 }
 
 #[tauri::command]

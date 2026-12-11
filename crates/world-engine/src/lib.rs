@@ -1992,8 +1992,11 @@ pub enum EdgeDirection {
 }
 
 /// An Edge as listed on one Node's card: its direction and the Node at the other end.
+/// Wire form: the Edge's fields at the top level, then direction, other_id and other_title (the UI's
+/// Edges list reads them flat).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeEdge {
+    #[serde(flatten)]
     pub edge: Edge,
     pub direction: EdgeDirection,
     pub other_id: i64,
