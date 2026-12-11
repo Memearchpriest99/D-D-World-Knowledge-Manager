@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { EdgeData } from "./Edges";
 import { EdgeStateControls } from "./EdgeControls";
-import { edgeStateWords } from "./edgeState";
+import { edgeEnds, edgeStateWords } from "./edgeState";
 import { useWorldRevision } from "./WorldRevision";
+import { useFlushRegistry } from "./FlushContext";
+import { flushThen } from "./flush";
 
 // The Edge the DM tapped on the canvas. Titles come from the canvas answer that was tapped.
 export interface SelectedEdge {
@@ -14,12 +16,24 @@ export interface SelectedEdge {
 }
 
 // A small bar beside the canvas toolbar for the selected Edge: its Predicate and endpoints in text,
-// its Time State and Certainty in words, and the same two controls as the Edges list. The Edge is read
-// from its source Node's Edges, so it shows even when the canvas filter hides it. Reloads on every write.
+// its Time State and Certainty in words, the same two controls as the Edges list, and Reverse direction.
+// The Edge is read from its source Node's Edges, so it shows even when the canvas filter hides it. Reloads on every write.
 export function EdgeActionBar({ worldPath, edge, onClose }: { worldPath: string; edge: SelectedEdge; onClose: () => void }) {
-  const { revision } = useWorldRevision();
+  const { revision, mutate } = useWorldRevision();
+  // Pending card typing is saved before the write, as the state controls do (ticket 30).
+  const flushes = useFlushRegistry();
   const [found, setFound] = useState<EdgeData | null | undefined>(undefined);
   const [error, setError] = useState("");
+
+  // Swaps source and target. The bar reloads from the revision, so its wording follows the new direction.
+  async function reverse(id: number) {
+    try {
+      await flushThen(flushes, () => mutate("reverse_edge", { id }));
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
 
   useEffect(() => {
     let live = true;
@@ -35,15 +49,22 @@ export function EdgeActionBar({ worldPath, edge, onClose }: { worldPath: string;
     };
   }, [worldPath, edge.id, edge.source, revision]);
 
+  const ends = found ? edgeEnds(found.direction, edge.sourceTitle, edge.targetTitle) : null;
+
   return (
     <section aria-label="Selected Edge" className="edge-action-bar">
       {found ? (
         <>
           <p>
-            {edge.sourceTitle} —{found.predicate}→ {edge.targetTitle}
+            {ends?.from} —{found.predicate}→ {ends?.to}
           </p>
           <p>{edgeStateWords(found)}</p>
           <EdgeStateControls edge={found} />
+          <p>
+            <button type="button" onClick={() => void reverse(found.id)}>
+              Reverse direction
+            </button>
+          </p>
         </>
       ) : (
         found === null && <p className="muted">This Edge is no longer in the World.</p>
