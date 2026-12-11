@@ -602,7 +602,10 @@ fn wire_mirror_violations(
     for (name, decl) in serde_types(text) {
         let base = name.strip_suffix("Dto").unwrap_or(&name);
         if engine.contains(base) || mentions(&decl) {
-            out.push((name, "a serde type that mirrors or holds an engine type".to_string()));
+            out.push((
+                name,
+                "a serde type that mirrors or holds an engine type".to_string(),
+            ));
         }
     }
     let lines = lines_of(text);
@@ -660,7 +663,10 @@ fn all_wire_names(sources: &[(String, String)]) -> BTreeSet<String> {
 #[test]
 fn the_tauri_layer_declares_no_wire_mirror_of_an_engine_type() {
     let engine = engine_type_names();
-    assert!(engine.contains("Node") && engine.contains("Edge"), "the engine's public types should be found");
+    assert!(
+        engine.contains("Node") && engine.contains("Edge"),
+        "the engine's public types should be found"
+    );
     let sources = tauri_sources();
     let wire = all_wire_names(&sources);
     for (name, _) in WIRE_MIRROR_ALLOW {
@@ -687,26 +693,47 @@ fn the_tauri_layer_declares_no_wire_mirror_of_an_engine_type() {
 
 #[test]
 fn the_wire_mirror_scan_flags_a_planted_mirror_a_planted_field_and_a_planted_conversion() {
-    let engine: BTreeSet<String> = ["Node", "EngineError"].iter().map(|s| s.to_string()).collect();
+    let engine: BTreeSet<String> = ["Node", "EngineError"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     let mirror = "#[derive(Serialize)]\nstruct NodeDto {\n    id: i64,\n}\n\nimpl From<Node> for NodeDto {\n    fn from(n: Node) -> Self {\n        NodeDto { id: n.id }\n    }\n}\n";
     let wire = all_wire_names(&[("planted.rs".to_string(), mirror.to_string())]);
     let found = wire_mirror_violations(mirror, &engine, &wire);
-    assert!(found.iter().any(|(name, _)| name == "NodeDto"), "a planted mirror: {found:?}");
-    assert!(found.iter().any(|(name, _)| name == "impl From<Node> for NodeDto {"), "a planted conversion: {found:?}");
+    assert!(
+        found.iter().any(|(name, _)| name == "NodeDto"),
+        "a planted mirror: {found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(name, _)| name == "impl From<Node> for NodeDto {"),
+        "a planted conversion: {found:?}"
+    );
 
     let holder = "#[derive(Serialize)]\nstruct Holder {\n    node: Node,\n}\n";
     let found = wire_mirror_violations(holder, &engine, &BTreeSet::new());
-    assert!(found.iter().any(|(name, _)| name == "Holder"), "a planted field: {found:?}");
+    assert!(
+        found.iter().any(|(name, _)| name == "Holder"),
+        "a planted field: {found:?}"
+    );
 
     let refusal = "#[derive(Serialize)]\nenum Refusal {\n    Message { message: String },\n}\n\nfn refuse(e: world_engine::EngineError) -> Refusal {\n    Refusal::Message { message: e.to_string() }\n}\n";
     let wire = all_wire_names(&[("planted.rs".to_string(), refusal.to_string())]);
     let found = wire_mirror_violations(refusal, &engine, &wire);
-    assert!(found.iter().any(|(name, _)| name == "Refusal"), "a planted refusal: {found:?}");
+    assert!(
+        found.iter().any(|(name, _)| name == "Refusal"),
+        "a planted refusal: {found:?}"
+    );
 }
 
 #[test]
 fn the_wire_mirror_allow_list_is_short_and_each_entry_has_a_reason() {
-    assert_eq!(WIRE_MIRROR_ALLOW.len(), 1, "only the delete-Label payload is allowed");
+    assert_eq!(
+        WIRE_MIRROR_ALLOW.len(),
+        1,
+        "only the delete-Label payload is allowed"
+    );
     assert_eq!(WIRE_MIRROR_ALLOW[0].0, "DeleteLabelError");
     for (name, reason) in WIRE_MIRROR_ALLOW {
         assert!(!reason.trim().is_empty(), "{name} needs a reason");

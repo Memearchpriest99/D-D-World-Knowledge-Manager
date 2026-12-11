@@ -24,7 +24,8 @@ use world_engine::{
     NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
-/// Tauri layer: converts types and errors. Rules live in the World Engine.
+// Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
+// Rules live in the World Engine.
 
 fn to_message<E: std::fmt::Display + 'static>(e: E) -> String {
     diag::record_failure(&e);
