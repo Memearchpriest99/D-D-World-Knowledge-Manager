@@ -109,8 +109,11 @@ const WORLD_EXTENSION: &str = "world";
 const WORLDS_FOLDER: &str = "worlds";
 const UNTITLED: &str = "Untitled World";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The World a call opened or created. Wire form: the path is text (as stored), then name, schema_version
+/// and upgrade_notes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorldInfo {
+    #[serde(serialize_with = "path_text")]
     pub path: PathBuf,
     pub name: String,
     pub schema_version: u32,
@@ -1903,10 +1906,20 @@ pub fn default_world_path(data_dir: &Path, name: &str) -> Result<PathBuf, Engine
         .join(format!("{stem}.{WORLD_EXTENSION}")))
 }
 
+/// A World on the recent list. Wire form: the path is text (as stored), then name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentWorld {
+    #[serde(serialize_with = "path_text")]
     pub path: PathBuf,
     pub name: String,
+}
+
+/// Serialises a path as the text it is stored as (lossy only for a name that is not UTF-8).
+fn path_text<P: AsRef<Path>, S: serde::Serializer>(
+    path: &P,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.as_ref().to_string_lossy())
 }
 
 /// Recent Worlds, newest first, skipping files that no longer exist.

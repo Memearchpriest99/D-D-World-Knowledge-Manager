@@ -27,40 +27,6 @@ use world_engine::{
 /// Tauri layer: converts types and errors. Rules live in the World Engine.
 
 #[derive(Serialize)]
-struct WorldInfoDto {
-    path: String,
-    name: String,
-    schema_version: u32,
-    upgrade_notes: Vec<String>,
-}
-
-impl From<WorldInfo> for WorldInfoDto {
-    fn from(info: WorldInfo) -> Self {
-        WorldInfoDto {
-            path: info.path.to_string_lossy().into_owned(),
-            name: info.name,
-            schema_version: info.schema_version,
-            upgrade_notes: info.upgrade_notes,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct RecentWorldDto {
-    path: String,
-    name: String,
-}
-
-impl From<RecentWorld> for RecentWorldDto {
-    fn from(w: RecentWorld) -> Self {
-        RecentWorldDto {
-            path: w.path.to_string_lossy().into_owned(),
-            name: w.name,
-        }
-    }
-}
-
-#[derive(Serialize)]
 struct HookLengthDto {
     length: usize,
     limit: usize,
@@ -179,33 +145,33 @@ fn close_flush_done(app: AppHandle) {
 }
 
 #[tauri::command]
-fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
+fn create_world(app: AppHandle, name: String) -> Result<WorldInfo, String> {
     let path = world_engine::default_world_path(&data_dir(&app)?, &name).map_err(to_message)?;
     let info = world_engine::create_world(&path, &name).map_err(to_message)?;
     world_engine::checkpoint_on_open(&path);
     remember(&app, &info)?;
-    let dto: WorldInfoDto = info.into();
-    set_open_world(&app, &dto.path);
-    lore::world_opened(&app, &dto.path);
-    Ok(dto)
+    let path_text = info.path.to_string_lossy().into_owned();
+    set_open_world(&app, &path_text);
+    lore::world_opened(&app, &path_text);
+    Ok(info)
 }
 
 #[tauri::command]
-fn open_world(app: AppHandle, path: String) -> Result<WorldInfoDto, String> {
+fn open_world(app: AppHandle, path: String) -> Result<WorldInfo, String> {
     let info = world_engine::open_world(Path::new(&path)).map_err(to_message)?;
     // Checkpoints are invisible: a changed World is protected on open; a failure never blocks opening.
     world_engine::checkpoint_on_open(Path::new(&path));
     remember(&app, &info)?;
-    let dto: WorldInfoDto = info.into();
-    set_open_world(&app, &dto.path);
-    lore::world_opened(&app, &dto.path);
-    Ok(dto)
+    let path_text = info.path.to_string_lossy().into_owned();
+    set_open_world(&app, &path_text);
+    lore::world_opened(&app, &path_text);
+    Ok(info)
 }
 
 #[tauri::command]
-fn recent_worlds(app: AppHandle) -> Result<Vec<RecentWorldDto>, String> {
+fn recent_worlds(app: AppHandle) -> Result<Vec<RecentWorld>, String> {
     let list = world_engine::recent_worlds(&recent_list_file(&app)?).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
@@ -639,11 +605,11 @@ fn restore_checkpoint(
     world_path: String,
     id: String,
     chats: world_engine::RestoreChats,
-) -> Result<WorldInfoDto, String> {
+) -> Result<WorldInfo, String> {
     let info =
         world_engine::restore_checkpoint(Path::new(&world_path), &id, chats).map_err(to_message)?;
     lore::world_opened(&app, &world_path);
-    Ok(info.into())
+    Ok(info)
 }
 
 /// The session proposals are returned as the engine's camelCase shape (see SessionProposals).

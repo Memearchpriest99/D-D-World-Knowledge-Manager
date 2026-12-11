@@ -264,7 +264,7 @@ fn node_tiers_match_the_golden_fixture_with_an_inferred_tier_and_a_mismatch() {
 fn world_info_matches_the_golden_fixture() {
     let s = sample();
     let info = world_engine::open_world(&s.root.join("golden.world")).unwrap();
-    check("world_info", &s, crate::WorldInfoDto::from(info));
+    check("world_info", &s, info);
 }
 
 #[test]
@@ -273,12 +273,11 @@ fn recent_worlds_match_the_golden_fixture() {
     let list_file = s.root.join("recent-worlds.json");
     let info = world_engine::open_world(&s.root.join("golden.world")).unwrap();
     world_engine::record_recent_world(&list_file, &info).unwrap();
-    let recent: Vec<crate::RecentWorldDto> = world_engine::recent_worlds(&list_file)
-        .unwrap()
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    check("recent_worlds", &s, recent);
+    check(
+        "recent_worlds",
+        &s,
+        world_engine::recent_worlds(&list_file).unwrap(),
+    );
 }
 
 #[test]
