@@ -81,6 +81,7 @@ export function LabelCatalogue({
                 <span className="chip">{label.name}</span>
                 <button
                   type="button"
+                  aria-label={`Rename ${label.name}`}
                   disabled={label.builtin}
                   title={label.builtin ? BUILTIN_REASON : undefined}
                   onClick={() => {
@@ -92,6 +93,7 @@ export function LabelCatalogue({
                 </button>
                 <button
                   type="button"
+                  aria-label={`Delete ${label.name}`}
                   disabled={label.builtin}
                   title={label.builtin ? BUILTIN_REASON : undefined}
                   onClick={() => void remove(label)}

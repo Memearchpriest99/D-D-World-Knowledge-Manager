@@ -134,6 +134,7 @@ fn label_id_named(path: &Path, name: &str) -> i64 {
 fn node_labelled(path: &Path, title: &str, labels: &[&str]) -> i64 {
     let id = create_node(path, title).unwrap().id;
     if labels.is_empty() {
+        // Unsorted is in no Tier, so this Node stays untiered.
         return id;
     }
     let ids: Vec<i64> = labels.iter().map(|n| label_id_named(path, n)).collect();

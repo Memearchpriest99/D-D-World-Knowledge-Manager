@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 use world_engine::{
-    create_child_node, create_node, create_world, get_node, list_labels, list_nodes,
-    list_nodes_with_label, list_tiers, set_node_labels, EngineError, Node,
+    create_child_node, create_historical_event, create_node, create_world, get_node, list_labels,
+    list_nodes, list_nodes_with_label, list_tiers, set_node_labels, set_node_text, EngineError,
+    Node, TextField, HISTORICAL_EVENT_LABEL,
 };
 
 const DEFAULT_LABEL: &str = "Unsorted";
@@ -56,6 +57,46 @@ fn a_child_node_gets_the_default_label_when_none_is_given() {
         names_of(&get_node(&path, child.node.id).unwrap()),
         vec![DEFAULT_LABEL]
     );
+}
+
+#[test]
+fn a_node_made_from_an_accepted_session_proposal_keeps_a_non_empty_label_set() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let session = create_node(&path, "Session 1").unwrap().id;
+    let session_log = label_id(&path, "Session Log");
+    set_node_labels(&path, session, &[session_log]).unwrap();
+
+    let made = create_historical_event(&path, session, None).unwrap();
+
+    let event = get_node(&path, made.node.id).unwrap();
+    assert!(!event.labels.is_empty(), "a Node must never have no Label");
+    assert!(
+        names_of(&event).contains(&HISTORICAL_EVENT_LABEL.to_string()),
+        "got {:?}",
+        names_of(&event)
+    );
+}
+
+#[test]
+fn a_stub_created_for_an_at_mention_gets_the_default_label_and_stays_a_stub() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let king = create_node(&path, "King Aldric").unwrap().id;
+    let mill = create_node(&path, "The Old Mill").unwrap().id;
+    set_node_text(
+        &path,
+        king,
+        TextField::Hook,
+        &format!("Owns @[The Old Mill](node:{mill})"),
+        None,
+    )
+    .unwrap();
+
+    let stub = get_node(&path, mill).unwrap();
+
+    assert_eq!(names_of(&stub), vec![DEFAULT_LABEL]);
+    assert!(stub.stub, "a mention-created Node is still a Stub");
 }
 
 #[test]
