@@ -21,6 +21,7 @@ mod search;
 pub use mentions::{set_node_text, visible_text, TextChange, TextField, MENTION_PREDICATE};
 pub use search::{search_nodes, SearchHit, SEARCH_LIMIT};
 mod edge_states;
+mod structure;
 mod undo;
 pub use edge_states::{
     set_edge_certainty, set_edge_time_state, set_edges_certainty, set_edges_time_state,
@@ -170,10 +171,12 @@ pub enum EngineError {
     TraitNotFound(usize),
     /// A neighbourhood reaches at least 1 hop; 0 is refused.
     InvalidHopCount(u32),
-    /// A containment Edge would close a loop: the container is already inside the child (or is the child itself).
+    /// A structural (current, canon containment) Edge would close a loop: the container is already
+    /// inside the child, or is the child itself. `chain` runs from the container up to the child.
     ContainmentLoop {
         child: String,
         container: String,
+        chain: Vec<String>,
     },
     /// The copy made before an upgrade failed, so the World was not upgraded.
     BackupFailed {
@@ -383,10 +386,30 @@ impl fmt::Display for EngineError {
                 "The conversation was deleted from the World, but the automatic copy {} still holds it and could not be cleaned ({reason}). Try deleting again.",
                 checkpoint.display()
             ),
-            EngineError::ContainmentLoop { child, container } => write!(
-                f,
-                "\"{child}\" cannot be located in \"{container}\": \"{container}\" is already inside \"{child}\" through containment, so this would close a loop. Nothing was saved."
-            ),
+            EngineError::ContainmentLoop {
+                child,
+                container,
+                chain,
+            } => {
+                if chain.len() < 2 {
+                    write!(
+                        f,
+                        "\"{child}\" cannot be located in itself, so this would close a loop. Nothing was saved."
+                    )
+                } else {
+                    let mut names = chain.iter();
+                    let first = names.next().expect("a chain has a first Node");
+                    let second = names.next().expect("a chain has a second Node");
+                    let mut sentence = format!("\"{first}\" is already inside \"{second}\"");
+                    for name in names {
+                        sentence.push_str(&format!(", which is inside \"{name}\""));
+                    }
+                    write!(
+                        f,
+                        "\"{child}\" cannot be located in \"{container}\": {sentence}, so this would close a loop. Nothing was saved."
+                    )
+                }
+            }
         }
     }
 }
@@ -1949,6 +1972,16 @@ pub struct Edge {
     pub containment: bool,
 }
 
+impl Edge {
+    /// Only a current, canon containment Edge is structural: it places Nodes in the hierarchy and
+    /// takes part in the loop rule. Past and rumored ones are history or hearsay (ADRs 0015, 0016).
+    pub fn is_structural(&self) -> bool {
+        self.containment
+            && self.time_state == TimeState::Current
+            && self.certainty == Certainty::Canon
+    }
+}
+
 /// Which way an Edge points relative to the Node whose card lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1999,8 +2032,15 @@ pub fn create_edge(
     write_world(path, None, |tx| {
         require_node(tx, path, source)?;
         require_node(tx, path, target)?;
-        if containment {
-            require_no_containment_loop(tx, path, source, target)?;
+        if source == target {
+            // The table forbids a self-Edge, so the shared loop check would never see it: refuse
+            // it here with the same error (a plain self-link was refused above as `SelfLoop`).
+            let title = title_of(tx, path, source)?;
+            return Err(EngineError::ContainmentLoop {
+                child: title.clone(),
+                container: title.clone(),
+                chain: vec![title],
+            });
         }
         tx.execute(
             "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
@@ -2009,56 +2049,6 @@ pub fn create_edge(
         .map_err(|e| classify(path, e))?;
         let edge = load_edge(tx, path, tx.last_insert_rowid())?;
         Ok((edge, format!("Create Edge {predicate}")))
-    })
-}
-
-/// True when making `child` contained by `container` would close a loop: the container is the
-/// child itself, or the container is already inside the child through containment Edges.
-fn containment_would_loop(
-    conn: &Connection,
-    path: &Path,
-    child: i64,
-    container: i64,
-) -> Result<bool, EngineError> {
-    if child == container {
-        return Ok(true);
-    }
-    let mut stmt = conn
-        .prepare("SELECT target FROM edges WHERE source = ?1 AND containment = 1")
-        .map_err(|e| classify(path, e))?;
-    let mut seen = HashSet::from([container]);
-    let mut stack = vec![container];
-    while let Some(node) = stack.pop() {
-        let containers = stmt
-            .query_map(params![node], |row| row.get::<_, i64>(0))
-            .map_err(|e| classify(path, e))?
-            .collect::<rusqlite::Result<Vec<i64>>>()
-            .map_err(|e| classify(path, e))?;
-        for up in containers {
-            if up == child {
-                return Ok(true);
-            }
-            if seen.insert(up) {
-                stack.push(up);
-            }
-        }
-    }
-    Ok(false)
-}
-
-/// Refuses a containment Edge that would close a loop, naming both Nodes.
-fn require_no_containment_loop(
-    conn: &Connection,
-    path: &Path,
-    child: i64,
-    container: i64,
-) -> Result<(), EngineError> {
-    if !containment_would_loop(conn, path, child, container)? {
-        return Ok(());
-    }
-    Err(EngineError::ContainmentLoop {
-        child: title_of(conn, path, child)?,
-        container: title_of(conn, path, container)?,
     })
 }
 
@@ -2089,9 +2079,6 @@ pub fn create_child_node(
             .map_err(|e| classify(path, e))?;
         let child_id = tx.last_insert_rowid();
         give_default_label(tx, path, child_id)?;
-        if containment {
-            require_no_containment_loop(tx, path, child_id, parent_id)?;
-        }
         tx.execute(
             "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
             params![child_id, parent_id, predicate, containment],
@@ -2125,7 +2112,8 @@ pub fn rename_edge(path: &Path, id: i64, predicate: &str) -> Result<Edge, Engine
 }
 
 /// Sets or clears an Edge's containment flag. The Edge keeps its direction (source to target).
-/// Turning containment on is refused, and nothing changes, if it would close a loop.
+/// Turning containment on is refused, and nothing changes, if it would close a loop (checked in
+/// the shared write path, see `structure`).
 pub fn set_edge_containment(path: &Path, id: i64, containment: bool) -> Result<Edge, EngineError> {
     let current = {
         let conn = connect(path)?;
@@ -2136,9 +2124,6 @@ pub fn set_edge_containment(path: &Path, id: i64, containment: bool) -> Result<E
     }
     write_world(path, None, |tx| {
         let edge = load_edge(tx, path, id)?;
-        if containment {
-            require_no_containment_loop(tx, path, edge.source, edge.target)?;
-        }
         tx.execute(
             "UPDATE edges SET containment = ?1 WHERE id = ?2",
             params![containment, id],

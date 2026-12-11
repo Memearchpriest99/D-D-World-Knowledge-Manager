@@ -253,19 +253,11 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
             "Khazan"
         ])
     );
-    // The containment tree from Eldermarch: past containment hides everything below Northmarch.
-    assert_eq!(
-        tree(&path, eldermarch, EdgeFilter::default()),
-        s(&["Eldermarch", "Northmarch"])
-    );
-    assert_eq!(
-        tree(&path, eldermarch, SHOW_PAST),
-        s(&["Eldermarch", "Northmarch", "Khazan", "Ashford"])
-    );
-    assert_eq!(
-        tree(&path, eldermarch, SHOW_BOTH),
-        s(&["Eldermarch", "Northmarch", "Khazan", "Ashford"])
-    );
+    // The containment tree from Eldermarch: only current, canon containment is structural, so the
+    // past Edge below Northmarch places nothing under any toggle.
+    for f in [EdgeFilter::default(), SHOW_PAST, SHOW_BOTH] {
+        assert_eq!(tree(&path, eldermarch, f), s(&["Eldermarch", "Northmarch"]));
+    }
 
     // A Session Log with bullets that mention Nodes (each bullet is one step).
     let session_log = label_id(&path, "Session Log");
