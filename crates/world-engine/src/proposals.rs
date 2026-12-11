@@ -121,22 +121,20 @@ pub struct ConvertProposal {
     pub mentioned_count: usize,
 }
 
-/// The candidates of a Session Log as the bullets raised them. Internal: `session_proposals` and the AI
-/// module both read it, through `derive`, so they see the same candidates.
+/// The candidates of a Session Log, accumulated by key as the bullets are read. Internal: `session_proposals`
+/// projects them and the AI module reads them, so both see the same candidates.
 #[derive(Debug, Clone)]
 pub(crate) struct Candidates {
     pub(crate) session_node_id: i64,
-    /// Only the bullets that raised something, in bullet order.
-    pub(crate) bullets: Vec<BulletCandidates>,
+    /// The bullets that raised a candidate of their own, in bullet order, as stored.
+    pub(crate) notes: Vec<String>,
+    /// One per unordered Node pair, in order of first mention.
+    pub(crate) pairs: Vec<PairCandidate>,
+    /// One per Edge, in order of first emission.
+    pub(crate) edges: Vec<EdgeCandidate>,
+    /// One per mentioned Node that emitted an Edge, in order of first emission.
+    pub(crate) groups: Vec<GroupCandidate>,
     pub(crate) convert: Option<ConvertProposal>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct BulletCandidates {
-    /// The bullet as stored, with its mention tokens.
-    pub(crate) text: String,
-    pub(crate) new_edges: Vec<PairCandidate>,
-    pub(crate) end_edges: Vec<EndCandidate>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,15 +150,23 @@ pub(crate) struct PairCandidate {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct EndCandidate {
-    pub(crate) fingerprint: String,
-    pub(crate) node_id: i64,
-    pub(crate) node_title: String,
+pub(crate) struct EdgeCandidate {
     pub(crate) edge_id: i64,
+    pub(crate) source_id: i64,
+    pub(crate) source_title: String,
+    pub(crate) target_title: String,
     pub(crate) predicate: String,
     pub(crate) certainty: Certainty,
-    pub(crate) direction: EdgeDirection,
-    pub(crate) other_title: String,
+    /// Every fingerprint that raised this Edge, across bullets and mentioned Nodes, in the order raised.
+    pub(crate) fingerprints: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct GroupCandidate {
+    pub(crate) node_id: i64,
+    pub(crate) node_title: String,
+    /// The Edges this Node's group lists, each once, in order of first emission.
+    pub(crate) edge_ids: Vec<i64>,
 }
 
 /// The Historical Event made by `create_historical_event` and the Edges that were created with it.
@@ -179,46 +185,47 @@ pub fn session_proposals(
     Ok(project(derive(path, session_node_id)?))
 }
 
-/// The candidates of a Session Log, as the bullets raised them. A Node that is not a Session Log has none.
+/// The candidates of a Session Log, accumulated by key. A Node that is not a Session Log has none.
 pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, EngineError> {
     let conn = connect(path)?;
     require_node(&conn, path, session_node_id)?;
     if !is_session_log(&conn, path, session_node_id)? {
         return Ok(Candidates {
             session_node_id,
-            bullets: Vec::new(),
+            notes: Vec::new(),
+            pairs: Vec::new(),
+            edges: Vec::new(),
+            groups: Vec::new(),
             convert: None,
         });
     }
     let dismissed = dismissed_fingerprints(&conn, path, session_node_id)?;
-    let mut seen: HashSet<String> = HashSet::new();
     let mut suggestions: Option<Vec<String>> = None;
-    let mut bullets: Vec<BulletCandidates> = Vec::new();
-    // Where each pair's candidate lives: (position in `bullets`, position in that bullet's `new_edges`).
-    let mut pair_slots: HashMap<(i64, i64), (usize, usize)> = HashMap::new();
+    // Pairs and Edges are keyed; the order lists keep first-mention order.
+    let mut pair_order: Vec<(i64, i64)> = Vec::new();
+    let mut pairs: HashMap<(i64, i64), PairCandidate> = HashMap::new();
+    let mut edge_order: Vec<i64> = Vec::new();
+    let mut edges: HashMap<i64, EdgeCandidate> = HashMap::new();
+    let mut group_order: Vec<i64> = Vec::new();
+    let mut groups: HashMap<i64, GroupCandidate> = HashMap::new();
+    // An end-Edge fingerprint is emitted at most once: the first Node of the first bullet that raises it.
+    let mut emitted: HashSet<String> = HashSet::new();
+    let mut notes: Vec<String> = Vec::new();
     for (bullet_index, text) in bullets_of(&conn, path, session_node_id)?.iter().enumerate() {
         let targets = mention_targets(&conn, path, session_node_id, text)?;
         if targets.is_empty() {
             continue;
         }
         let hash = fnv_hex(&mentions::id_only_text(text));
-        let slot = bullets.len();
-        let mut new_edges: Vec<PairCandidate> = Vec::new();
+        let mut raised_here = false;
         for (i, (a, a_title)) in targets.iter().enumerate() {
             for (b, b_title) in &targets[i + 1..] {
-                if linked(&conn, path, *a, *b)? {
+                let key = (*a.min(b), *a.max(b));
+                if let Some(pair) = pairs.get_mut(&key) {
+                    pair.evidence.push((bullet_index, text.clone()));
                     continue;
                 }
-                let key = (*a.min(b), *a.max(b));
-                let evidence = (bullet_index, text.clone());
-                if let Some(&(bullet_pos, edge_pos)) = pair_slots.get(&key) {
-                    if bullet_pos == slot {
-                        new_edges[edge_pos].evidence.push(evidence);
-                    } else {
-                        bullets[bullet_pos].new_edges[edge_pos]
-                            .evidence
-                            .push(evidence);
-                    }
+                if linked(&conn, path, *a, *b)? {
                     continue;
                 }
                 let fingerprint = format!("new:{}:{}", key.0, key.1);
@@ -228,45 +235,72 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
                 if suggestions.is_none() {
                     suggestions = Some(predicate_suggestions(&conn, path)?);
                 }
-                pair_slots.insert(key, (slot, new_edges.len()));
-                new_edges.push(PairCandidate {
-                    fingerprint,
-                    source_id: *a,
-                    source_title: a_title.clone(),
-                    target_id: *b,
-                    target_title: b_title.clone(),
-                    suggested_predicates: suggestions.clone().unwrap_or_default(),
-                    evidence: vec![evidence],
-                });
+                pair_order.push(key);
+                pairs.insert(
+                    key,
+                    PairCandidate {
+                        fingerprint,
+                        source_id: *a,
+                        source_title: a_title.clone(),
+                        target_id: *b,
+                        target_title: b_title.clone(),
+                        suggested_predicates: suggestions.clone().unwrap_or_default(),
+                        evidence: vec![(bullet_index, text.clone())],
+                    },
+                );
+                raised_here = true;
             }
         }
-        let mut end_edges = Vec::new();
         for (node, node_title) in &targets {
             for edge in current_plain_edges(&conn, path, *node, session_node_id)? {
                 let fingerprint = format!("end:{hash}:{}", edge.edge_id);
-                if dismissed.contains(&fingerprint) || !seen.insert(fingerprint.clone()) {
+                if dismissed.contains(&fingerprint) || !emitted.insert(fingerprint.clone()) {
                     continue;
                 }
-                end_edges.push(EndCandidate {
-                    fingerprint,
-                    node_id: *node,
-                    node_title: node_title.clone(),
-                    edge_id: edge.edge_id,
-                    predicate: edge.predicate,
-                    certainty: edge.certainty,
-                    direction: edge.direction,
-                    other_title: edge.other_title,
-                });
+                raised_here = true;
+                match edges.get_mut(&edge.edge_id) {
+                    Some(known) => known.fingerprints.push(fingerprint),
+                    None => {
+                        edge_order.push(edge.edge_id);
+                        edges.insert(
+                            edge.edge_id,
+                            EdgeCandidate {
+                                edge_id: edge.edge_id,
+                                source_id: edge.source_id,
+                                source_title: edge.source_title,
+                                target_title: edge.target_title,
+                                predicate: edge.predicate,
+                                certainty: edge.certainty,
+                                fingerprints: vec![fingerprint],
+                            },
+                        );
+                    }
+                }
+                match groups.get_mut(node) {
+                    Some(group) => {
+                        if !group.edge_ids.contains(&edge.edge_id) {
+                            group.edge_ids.push(edge.edge_id);
+                        }
+                    }
+                    None => {
+                        group_order.push(*node);
+                        groups.insert(
+                            *node,
+                            GroupCandidate {
+                                node_id: *node,
+                                node_title: node_title.clone(),
+                                edge_ids: vec![edge.edge_id],
+                            },
+                        );
+                    }
+                }
             }
         }
-        bullets.push(BulletCandidates {
-            text: text.clone(),
-            new_edges,
-            end_edges,
-        });
+        // Bullets that only repeated a pair already proposed carry nothing of their own.
+        if raised_here {
+            notes.push(text.clone());
+        }
     }
-    // Bullets that only repeated a pair already proposed above carry nothing of their own.
-    bullets.retain(|b| !b.new_edges.is_empty() || !b.end_edges.is_empty());
     let convert = {
         let fingerprint = format!("convert:{session_node_id}");
         let mentioned = log_mentions(&conn, path, session_node_id)?;
@@ -285,86 +319,81 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
     };
     Ok(Candidates {
         session_node_id,
-        bullets,
+        notes,
+        pairs: pair_order
+            .iter()
+            .filter_map(|key| pairs.remove(key))
+            .collect(),
+        edges: edge_order
+            .iter()
+            .filter_map(|id| edges.remove(id))
+            .collect(),
+        groups: group_order
+            .iter()
+            .filter_map(|id| groups.remove(id))
+            .collect(),
         convert,
     })
 }
 
 /// The view of a Session Log's candidates: the rows, the groups, the count and the plain text.
 pub(crate) fn project(candidates: Candidates) -> SessionProposals {
-    let mut new_edges: Vec<NewEdgeProposal> = Vec::new();
-    let mut fingerprints_by_edge: HashMap<i64, Vec<String>> = HashMap::new();
-    let mut end_edge_groups: Vec<EndEdgeGroup> = Vec::new();
-    for bullet in &candidates.bullets {
-        for pair in &bullet.new_edges {
-            new_edges.push(NewEdgeProposal {
-                fingerprint: pair.fingerprint.clone(),
-                source_id: pair.source_id,
-                source_title: pair.source_title.clone(),
-                target_id: pair.target_id,
-                target_title: pair.target_title.clone(),
-                suggested_predicates: pair.suggested_predicates.clone(),
-                evidence: pair
-                    .evidence
-                    .iter()
-                    .map(|(bullet_index, text)| ProposalEvidence {
-                        bullet_index: *bullet_index,
-                        bullet_text: mentions::visible_text(text),
-                    })
-                    .collect(),
-            });
-        }
-        for edge in &bullet.end_edges {
-            fingerprints_by_edge
-                .entry(edge.edge_id)
-                .or_default()
-                .push(edge.fingerprint.clone());
-        }
-    }
-    for bullet in &candidates.bullets {
-        for edge in &bullet.end_edges {
-            let position = match end_edge_groups
+    let new_edges: Vec<NewEdgeProposal> = candidates
+        .pairs
+        .iter()
+        .map(|pair| NewEdgeProposal {
+            fingerprint: pair.fingerprint.clone(),
+            source_id: pair.source_id,
+            source_title: pair.source_title.clone(),
+            target_id: pair.target_id,
+            target_title: pair.target_title.clone(),
+            suggested_predicates: pair.suggested_predicates.clone(),
+            evidence: pair
+                .evidence
                 .iter()
-                .position(|g| g.node_id == edge.node_id)
-            {
-                Some(position) => position,
-                None => {
-                    end_edge_groups.push(EndEdgeGroup {
-                        node_id: edge.node_id,
-                        node_title: edge.node_title.clone(),
-                        edge_ids: Vec::new(),
-                        rows: Vec::new(),
-                    });
-                    end_edge_groups.len() - 1
-                }
-            };
-            let group = &mut end_edge_groups[position];
-            if group.edge_ids.contains(&edge.edge_id) {
-                continue;
-            }
-            group.edge_ids.push(edge.edge_id);
-            group.rows.push(EndEdgeProposal {
-                edge_id: edge.edge_id,
-                line: edge_line(
-                    edge.direction,
-                    &edge.node_title,
-                    &edge.other_title,
-                    &edge.predicate,
-                ),
-                certainty: edge.certainty,
-                fingerprints: fingerprints_by_edge
-                    .get(&edge.edge_id)
-                    .cloned()
-                    .unwrap_or_default(),
-            });
-        }
-    }
-    let distinct_edges: HashSet<i64> = fingerprints_by_edge.keys().copied().collect();
-    let count = new_edges.len() + distinct_edges.len() + usize::from(candidates.convert.is_some());
+                .map(|(bullet_index, text)| ProposalEvidence {
+                    bullet_index: *bullet_index,
+                    bullet_text: mentions::visible_text(text),
+                })
+                .collect(),
+        })
+        .collect();
+    let edges: HashMap<i64, &EdgeCandidate> =
+        candidates.edges.iter().map(|e| (e.edge_id, e)).collect();
+    let end_edge_groups: Vec<EndEdgeGroup> = candidates
+        .groups
+        .iter()
+        .map(|group| EndEdgeGroup {
+            node_id: group.node_id,
+            node_title: group.node_title.clone(),
+            edge_ids: group.edge_ids.clone(),
+            rows: group
+                .edge_ids
+                .iter()
+                .filter_map(|id| edges.get(id).copied())
+                .map(|edge| {
+                    let outgoing = edge.source_id == group.node_id;
+                    let (direction, other_title) = if outgoing {
+                        (EdgeDirection::Outgoing, &edge.target_title)
+                    } else {
+                        (EdgeDirection::Incoming, &edge.source_title)
+                    };
+                    EndEdgeProposal {
+                        edge_id: edge.edge_id,
+                        line: edge_line(direction, &group.node_title, other_title, &edge.predicate),
+                        certainty: edge.certainty,
+                        fingerprints: edge.fingerprints.clone(),
+                    }
+                })
+                .collect(),
+        })
+        .collect();
+    let count =
+        new_edges.len() + candidates.edges.len() + usize::from(candidates.convert.is_some());
     SessionProposals {
         session_node_id: candidates.session_node_id,
         count,
-        has_edge_candidates: !new_edges.is_empty() || !end_edge_groups.is_empty(),
+        has_edge_candidates: !new_edges.is_empty() || !candidates.edges.is_empty(),
         new_edges,
         end_edge_groups,
         convert: candidates.convert,
@@ -619,15 +648,17 @@ fn linked(conn: &Connection, path: &Path, a: i64, b: i64) -> Result<bool, Engine
     Ok(count > 0)
 }
 
-/// One current, non-mention Edge of a Node, seen from that Node.
+/// One current, non-mention Edge between a mentioned Node and another Node.
 struct PlainEdge {
     edge_id: i64,
+    source_id: i64,
+    source_title: String,
+    target_title: String,
     predicate: String,
     certainty: Certainty,
-    direction: EdgeDirection,
-    other_title: String,
 }
 
+/// The current, plain Edges of a Node that do not run to the Session Log, in Edge order.
 fn current_plain_edges(
     conn: &Connection,
     path: &Path,
@@ -636,32 +667,29 @@ fn current_plain_edges(
 ) -> Result<Vec<PlainEdge>, EngineError> {
     let mut stmt = conn
         .prepare(
-            "SELECT e.id, e.source, e.predicate, e.certainty, n.title
+            "SELECT e.id, e.source, e.predicate, e.certainty, s.title, t.title
              FROM edges e
-             JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
+             JOIN nodes s ON s.id = e.source
+             JOIN nodes t ON t.id = e.target
              WHERE (e.source = ?1 OR e.target = ?1) AND e.time_state = 'current'
-               AND e.from_mention = 0 AND n.id <> ?2
+               AND e.from_mention = 0 AND e.source <> ?2 AND e.target <> ?2
              ORDER BY e.id",
         )
         .map_err(|e| classify(path, e))?;
     let rows = stmt
         .query_map(params![node, session], |row| {
-            let source: i64 = row.get(1)?;
             let certainty: String = row.get(3)?;
             Ok(PlainEdge {
                 edge_id: row.get(0)?,
+                source_id: row.get(1)?,
                 predicate: row.get(2)?,
                 certainty: if certainty == "rumor" {
                     Certainty::Rumor
                 } else {
                     Certainty::Canon
                 },
-                direction: if source == node {
-                    EdgeDirection::Outgoing
-                } else {
-                    EdgeDirection::Incoming
-                },
-                other_title: row.get(4)?,
+                source_title: row.get(4)?,
+                target_title: row.get(5)?,
             })
         })
         .map_err(|e| classify(path, e))?;
