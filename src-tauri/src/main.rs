@@ -695,6 +695,12 @@ fn set_edge_containment(world_path: String, id: i64, containment: bool) -> Resul
 }
 
 #[tauri::command]
+fn reverse_edge(world_path: String, id: i64) -> Result<EdgeDto, String> {
+    let edge = world_engine::reverse_edge(Path::new(&world_path), id).map_err(to_message)?;
+    Ok(edge.into())
+}
+
+#[tauri::command]
 fn delete_edge(world_path: String, id: i64) -> Result<(), String> {
     world_engine::delete_edge(Path::new(&world_path), id).map_err(to_message)
 }
@@ -1165,6 +1171,7 @@ fn main() {
             create_child_node,
             rename_edge,
             set_edge_containment,
+            reverse_edge,
             set_edge_time_state,
             set_edge_certainty,
             set_edges_time_state,
