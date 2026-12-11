@@ -1,3 +1,5 @@
 # Checkpoints are automatic, invisible and restored by time
 
+status: pending
+
 The DM never takes or names a backup. The engine takes a consistent full-file copy of the World (SQLite online backup) automatically: when a World is opened and has changed since its last checkpoint; before the next write once about 30 minutes have passed since the last checkpoint (checked on writes, so no background timer is needed); when the World is closed, either with its Close World control or by closing the app window with the X button, if it has changed since its last checkpoint (the app holds the window open just long enough to finish the copy); and before any upgrade or restore. The newest 20 are kept. Checkpoints live in the app-data folder keyed by a World identity stored in the file, so they survive the World file being moved. Restoring is "Restore an earlier version" from a list described by time and number of changes, and always checkpoints the current state first. This replaces the README's "snapshot on session log save plus manual snapshot", which does not suit autosave.
