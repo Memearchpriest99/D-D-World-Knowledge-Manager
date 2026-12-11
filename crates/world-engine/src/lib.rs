@@ -121,6 +121,12 @@ pub enum EngineError {
     DuplicateLabel(String),
     /// A built-in Label (such as City or Session Log) is recognised by name and cannot be renamed.
     BuiltInLabel(String),
+    /// A custom Label that is still on Nodes cannot be deleted. Carries its name, how many Nodes use it, and every such Node id.
+    LabelInUse {
+        name: String,
+        count: usize,
+        node_ids: Vec<i64>,
+    },
     LabelNotFound(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
@@ -209,7 +215,12 @@ impl fmt::Display for EngineError {
             }
             EngineError::BuiltInLabel(name) => write!(
                 f,
-                "The built-in Label \"{name}\" cannot be renamed. Nothing was saved."
+                "The built-in Label \"{name}\" cannot be renamed or deleted. Nothing was saved."
+            ),
+            EngineError::LabelInUse { name, count, .. } => write!(
+                f,
+                "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
+                if *count == 1 { "Node" } else { "Nodes" }
             ),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
@@ -1532,6 +1543,13 @@ pub fn rename_label(path: &Path, id: i64, name: &str) -> Result<Label, EngineErr
         };
         Ok((label, format!("Rename Label {old_name} to {name}")))
     })
+}
+
+/// Deletes a custom Label and its Tier membership, as one undoable step. Built-in Labels are refused, and so is a
+/// Label still on any Node: the refusal lists every Node that uses it. Delete never detaches Labels from Nodes.
+pub fn delete_label(path: &Path, id: i64) -> Result<(), EngineError> {
+    let _ = (path, id);
+    unimplemented!("delete_label")
 }
 
 /// Replaces the Labels on a Node with exactly these Labels, so add, remove and swap are one call.
