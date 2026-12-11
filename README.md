@@ -12,7 +12,7 @@ Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, 
 
 **Nodes** are index cards, not documents. Each has:
 
-- a title and one or more **Labels** (Town, Faction, Person, Artifact, Session Log, or any label you create). Labels are free tags with no rules attached, so a Town can become a City at any time.
+- a title and one or more **Labels** (Town, Faction, Person, Artifact, Session Log, or any label you create). Labels are free tags with no rules attached, so a Town can become a City at any time. Every Node keeps at least one Label; a Node created without one gets the built-in `Unsorted` Label. Custom Labels can be renamed and deleted, but built-in Labels cannot, and a Label still on Nodes can only be deleted after those Nodes are relabelled.
 - a **one-line hook** (max 200 characters, a hard limit), used on hover-cards and as the search anchor
 - **3–5 trait bullets** (a soft guideline)
 - **DM secrets**, a separate section kept apart from the rest of the card
