@@ -428,6 +428,25 @@ dd {
   white-space: nowrap;
 }
 
+/* Blocked-by-label: a steady red edge and a text badge, never a blink (ticket 04). */
+.blocked-by-label {
+  box-shadow: 0 0 0 2px var(--danger);
+  border-radius: var(--radius-sm);
+}
+
+.chip-blocked {
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.label-catalogue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .chip-stub {
   border-style: dashed;
   color: var(--content);

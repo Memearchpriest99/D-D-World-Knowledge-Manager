@@ -140,8 +140,8 @@ const STEP_8_DISMISSALS: &str = "CREATE TABLE dismissed_proposals (
          PRIMARY KEY (session_node_id, fingerprint)
      );";
 
-/// Schema version 9 (Phase 3 ticket 04): the derived vector table, two vectors per Node (ADR 0012).
-const STEP_9_VECTORS: &str = "CREATE TABLE node_vectors (
+/// Schema version 10 (Phase 3 ticket 04): the derived vector table, two vectors per Node (ADR 0012).
+const STEP_10_VECTORS: &str = "CREATE TABLE node_vectors (
          node_id INTEGER NOT NULL REFERENCES nodes (id) ON DELETE CASCADE,
          kind TEXT NOT NULL CHECK (kind IN ('public', 'full')),
          model TEXT NOT NULL,
@@ -150,8 +150,8 @@ const STEP_9_VECTORS: &str = "CREATE TABLE node_vectors (
          PRIMARY KEY (node_id, kind)
      );";
 
-/// Schema version 10 (Phase 3 ticket 10, ADR 0023): the Lore Assistant's saved conversations.
-const STEP_10_CONVERSATIONS: &str = "CREATE TABLE conversations (
+/// Schema version 11 (Phase 3 ticket 10, ADR 0023): the Lore Assistant's saved conversations.
+const STEP_11_CONVERSATIONS: &str = "CREATE TABLE conversations (
          id TEXT PRIMARY KEY,
          created_ms INTEGER NOT NULL,
          updated_ms INTEGER NOT NULL,
@@ -161,15 +161,15 @@ const STEP_10_CONVERSATIONS: &str = "CREATE TABLE conversations (
          body TEXT NOT NULL
      );";
 
-/// Schema version 11 (onboarding summaries, ADR 0023): a conversation's kind, assistant chat or onboarding
+/// Schema version 12 (onboarding summaries, ADR 0023): a conversation's kind, assistant chat or onboarding
 /// summary.
-const STEP_11_CONVERSATION_KIND: &str = "ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL
+const STEP_12_CONVERSATION_KIND: &str = "ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL
          DEFAULT 'assistant' CHECK (kind IN ('assistant', 'onboarding_summary'));";
 
 /// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=11;
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=12;
 
-/// Builds a World file at `version` (1 to 11) in `dir`, named `<stem>.world`, and returns its path.
+/// Builds a World file at `version` (1 to 12) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -224,11 +224,30 @@ fn apply_step(conn: &Connection, to: u32) {
             seed_tiers_v7(conn);
         }
         8 => conn.execute_batch(STEP_8_DISMISSALS).unwrap(),
-        9 => conn.execute_batch(STEP_9_VECTORS).unwrap(),
-        10 => conn.execute_batch(STEP_10_CONVERSATIONS).unwrap(),
-        11 => conn.execute_batch(STEP_11_CONVERSATION_KIND).unwrap(),
+        9 => seed_default_label_v9(conn),
+        10 => conn.execute_batch(STEP_10_VECTORS).unwrap(),
+        11 => conn.execute_batch(STEP_11_CONVERSATIONS).unwrap(),
+        12 => conn.execute_batch(STEP_12_CONVERSATION_KIND).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
+}
+
+/// Schema version 9 (ticket 03): the built-in default Label, given to every Node that has no Label.
+/// No DDL; the rows only. A custom Label of that name is not seeded here (the upgrade test covers it).
+fn seed_default_label_v9(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES ('Unsorted', 1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO node_labels (node_id, label_id)
+         SELECT nodes.id, labels.id FROM nodes, labels
+         WHERE labels.name = 'Unsorted'
+           AND NOT EXISTS (SELECT 1 FROM node_labels WHERE node_labels.node_id = nodes.id)",
+        [],
+    )
+    .unwrap();
 }
 
 fn seed_tiers_v7(conn: &Connection) {

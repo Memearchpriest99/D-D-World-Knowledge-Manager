@@ -1,6 +1,8 @@
 # Models are delivered by our installer, not chosen or downloaded by the user
 
-Most DMs are not technical, so the app must work without the user finding or installing models from Hugging Face. A small installer detects the GPU and fetches only the matching tier's model from our own pinned, checksummed release assets, with a progress bar. Model files are split to stay under GitHub Releases' 2 GiB per-file limit. An all-in-one offline installer was rejected as unneeded.
+status: pending
+
+Most DMs are not technical, so the app must work without the user finding or installing models from Hugging Face. A small installer detects the GPU and fetches what the GPU needs (the inference backend, the shared embedding model and the matching tier's generation model) from our own pinned, checksummed release assets, with a progress bar. Model files are split to stay under GitHub Releases' 2 GiB per-file limit. An all-in-one offline installer was rejected as unneeded.
 
 **Amendment (Phase 3, ticket 08).** The download runs inside the app rather than in a separate installer program. The Windows installer installs the app; whenever the tier the app would load has missing or damaged files (on first launch, or after a damaged file is found), the AI panel and the AI banner offer the download. The tier is the one the supervisor would load (`Ai::tier_to_install`): the same GPU choice and 50% budget rule (ADR 0010), so only that tier's generation model and the shared embedding model are fetched.
 
@@ -11,3 +13,10 @@ Most DMs are not technical, so the app must work without the user finding or ins
 - **Logging.** The plan, every retry and resume, each installed file, and a failure with its reason are logged with origin `engine` (ADR 0021), so a diagnostic bundle explains a download that stopped.
 
 Hosting: the pinned assets are the `models-v1` release of this repository (`baseUrl` in `data/ai/model-assets.json`). A new model set means a new release tag, a re-run of `scripts/model-release/pack.mjs` and a new `baseUrl`. The opt-in test `crates/model-delivery/tests/real_release.rs` (DM_REAL_DOWNLOAD=1) installs the small tier from the hosted release.
+
+If the tier the app would load later changes (free VRAM dropped, or the GPU changed), the same check finds that tier's files missing and the panel offers that download; no reinstall is needed.
+
+## Known gaps
+
+- If the release assets are removed from GitHub, downloads fail with a plain message after one retry per part. Recovery is a new release tag and `baseUrl` (above); it is not automated.
+- The word "tier" here means a model size band (ADR 0010), not a Tier in the GLOSSARY sense (a level of the graph hierarchy); the clash is accepted.

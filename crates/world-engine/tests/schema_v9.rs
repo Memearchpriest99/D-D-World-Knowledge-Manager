@@ -1,57 +1,74 @@
-//! Schema version 9 (Phase 3 ticket 04): the derived vector table, the upgrade into version 9, and a frozen
-//! fixture matching a new World.
+//! Schema version 9 (ticket 03): the upgrade seeds the built-in default Label and gives it to every bare Node.
 mod support;
 
-use support::{add_node, frozen_world, has_table, meta, use_temp_checkpoints};
+use std::path::Path;
+
+use support::{add_label, add_node, frozen_world, label_node, use_temp_checkpoints};
 use tempfile::tempdir;
-use world_engine::{create_world, open_world, stale_embeddings, CURRENT_SCHEMA_VERSION};
+use world_engine::{create_world, get_node, list_labels, open_world, CURRENT_SCHEMA_VERSION};
+
+const DEFAULT_LABEL: &str = "Unsorted";
+
+fn names_of(path: &Path, id: i64) -> Vec<String> {
+    get_node(path, id)
+        .unwrap()
+        .labels
+        .into_iter()
+        .map(|l| l.name)
+        .collect()
+}
 
 #[test]
-fn a_new_world_is_written_at_the_current_schema_with_a_vector_table() {
+fn a_new_world_seeds_the_default_label() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("fresh.world");
 
     let info = create_world(&path, "Eldermarch").unwrap();
 
     assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
-    assert!(has_table(&path, "node_vectors"));
+    let default = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == DEFAULT_LABEL)
+        .expect("a new World has the default Label");
+    assert!(default.builtin);
 }
 
 #[test]
-fn a_version_eight_world_is_upgraded_and_every_node_needs_its_vectors() {
+fn a_version_eight_world_gives_the_default_label_to_bare_nodes_only() {
     use_temp_checkpoints();
     let dir = tempdir().unwrap();
     let path = frozen_world(dir.path(), "campaign", 8);
-    add_node(&path, "The Old Inn");
-    add_node(&path, "Harasia");
+    let bare = add_node(&path, "The Old Inn");
+    let person_node = add_node(&path, "Mara Vell");
+    let person = support::label_id(&path, "Person");
+    label_node(&path, person_node, person);
 
-    let info = open_world(&path).unwrap();
+    let info = open_world(&path).expect("a version 8 World should upgrade on open");
 
     assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(
-        meta(&path, "schema_version"),
-        CURRENT_SCHEMA_VERSION.to_string()
-    );
-    assert!(has_table(&path, "node_vectors"));
-    assert_eq!(
-        stale_embeddings(&path, "any-model").unwrap().len(),
-        4,
-        "an upgraded World has no vectors yet, so both of each Node's are stale"
-    );
+    assert_eq!(names_of(&path, bare), vec![DEFAULT_LABEL]);
+    assert_eq!(names_of(&path, person_node), vec!["Person"]);
 }
 
 #[test]
-fn a_version_nine_world_opens_at_the_current_schema_with_its_nodes_intact() {
+fn a_custom_label_named_like_the_default_is_taken_over_with_its_assignments() {
     use_temp_checkpoints();
     let dir = tempdir().unwrap();
-    let path = frozen_world(dir.path(), "campaign", 9);
-    let id = add_node(&path, "The Old Inn");
+    let path = frozen_world(dir.path(), "campaign", 8);
+    let custom = add_label(&path, "unsorted");
+    let tagged = add_node(&path, "The Gilded Hand");
+    label_node(&path, tagged, custom);
 
-    let info = open_world(&path).unwrap();
+    open_world(&path).expect("a version 8 World should upgrade on open");
 
-    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(
-        world_engine::get_node(&path, id).unwrap().title,
-        "The Old Inn"
-    );
+    let matching: Vec<_> = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .filter(|l| l.name.eq_ignore_ascii_case(DEFAULT_LABEL))
+        .collect();
+    assert_eq!(matching.len(), 1, "one Label keeps the default's name");
+    assert_eq!(matching[0].id, custom, "the custom Label keeps its id");
+    assert!(matching[0].builtin, "and becomes built in");
+    assert_eq!(names_of(&path, tagged), vec![DEFAULT_LABEL]);
 }

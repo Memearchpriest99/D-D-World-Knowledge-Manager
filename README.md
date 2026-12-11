@@ -2,7 +2,7 @@
 
 A free, local-first worldbuilding and session-logging tool for Dungeon Masters. Instead of a sprawling wiki, your world is a **knowledge graph**: small, structured cards connected by named relationships, shown as a clutter-free mind map. Everything runs on your own machine, including the optional AI assistant, which uses a small local model on your GPU. No accounts, no subscriptions, no API keys.
 
-> **Status:** design phase. The architecture is settled; implementation has not started.
+> **Status:** in implementation. The core graph and canvas, time and certainty states, session proposals, checkpoints and undo are built; local AI (phase 3) is built, with the model delivery, logging and onboarding it needs.
 
 ## Why
 
@@ -12,7 +12,7 @@ Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, 
 
 **Nodes** are index cards, not documents. Each has:
 
-- a title and one or more **Labels** (Town, Faction, Person, Artifact, Session Log, or any label you create). Labels are free tags with no rules attached, so a Town can become a City at any time.
+- a title and one or more **Labels** (Town, Faction, Person, Artifact, Session Log, or any label you create). Labels are free tags with no rules attached, so a Town can become a City at any time. Every Node keeps at least one Label; a Node created without one gets the built-in `Unsorted` Label. Custom Labels can be renamed and deleted, but built-in Labels cannot, and a Label still on Nodes can only be deleted after those Nodes are relabelled.
 - a **one-line hook** (max 200 characters, a hard limit), used on hover-cards and as the search anchor
 - **3–5 trait bullets** (a soft guideline)
 - **DM secrets**, a separate section kept apart from the rest of the card
@@ -42,23 +42,22 @@ Containment edges ("located in", "part of") define the hierarchy used when you z
 
 - **Local only.** All generation and embedding happens on your GPU. Nothing is sent to a remote service.
 - **GPU required for AI features.** The rest of the app (graph, cards, canvas, session logging) works on any machine.
-- **VRAM-tiered models.** At startup the app measures free VRAM and picks a model from a fixed list. The total GPU footprint (generation model, embedding model and context cache) never exceeds **4 GB**, so it can sit alongside other software. With roughly under 1.5 GB free, AI features are unavailable.
-- **Installed for you.** The installer detects your GPU and fetches the matching model from this project's own release assets, then everything works offline. You never have to find or install a model yourself.
+- **VRAM-tiered models.** When a model loads, the app measures the free VRAM of the GPU you chose and picks the largest tier that fits a budget of the smaller of 4 GB and half of that free VRAM, so it can sit alongside other software. If no tier fits, AI features are unavailable.
+- **Installed for you.** The installer detects your GPU and fetches the matching backend and models from this project's own release assets (and fetches another model later if your free VRAM calls for one), then everything works offline. You never have to find or install a model yourself.
 - **Apache-2.0 / MIT models only.** The project is Apache-2.0, and only equally permissive models are shipped.
 - **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that conversation (off by default, clearly marked when on).
 
-### Candidate models
+### Models
 
-The final list is chosen at implementation time from benchmarks, and lives in a data file so it can be updated without a new release. Current candidates, with sizes taken from community uploads and not yet verified by us:
+The list lives in `data/ai/model-tiers.json` and can be updated without a new release; the measurements are in `docs/ai/model-tier-spike.md`. Footprints were measured with llama.cpp (Vulkan) at a 4096-token context.
 
-| Tier | Free VRAM | Candidate | Weights (Q4, approx.) |
+| Tier | Needs free VRAM | Generation model | Footprint (measured) |
 |---|---|---|---|
-| Small | ~1.5 GB+ | Qwen3.5-0.8B or 2B | about 0.6–1.5 GB |
-| Medium | ~3 GB+ | Qwen3.5-2B | about 1.5 GB |
-| Large | 4 GB | Qwen3.5-4B, short context | about 2.8–3.0 GB |
-| Embeddings (all tiers) | | Qwen3-Embedding-0.6B | about 0.4 GB (Q5_K_M) |
+| Small | about 3.9 GB | Qwen3.5-2B (Q4_K_M) | about 1.9 GB |
+| Large | about 7.2 GB | Qwen3.5-4B (Q4_K_M) | about 3.6 GB |
+| Embeddings (all tiers) | | Qwen3-Embedding-0.6B (Q5_K_M) | included above |
 
-All of these are Apache-2.0. **Gemma 4** (also Apache-2.0) was considered, but its E4B model is about 5 GB at 4-bit and E2B is about 3.2 GB of weights alone, so neither fits the 4 GB total budget with an embedding model and context. This can be revisited as new releases arrive.
+All of these are Apache-2.0 (ADR 0013). **Gemma 4** (also Apache-2.0) was considered, but its models do not fit the budget with an embedding model and context. This can be revisited as new releases arrive.
 
 ## Architecture
 
@@ -68,7 +67,7 @@ All of these are Apache-2.0. **Gemma 4** (also Apache-2.0) was considered, but i
 | Storage | One SQLite file per world (`.world`) holding the graph, full-text index (FTS5) and vectors (`sqlite-vec`). Move, back up or share a world by copying one file |
 | Graph engine | One in-memory graph loaded from SQLite and kept in sync; used by both the canvas and retrieval |
 | Canvas | Cytoscape.js |
-| Local inference | Bundled llama.cpp with a Vulkan backend (NVIDIA, AMD, Intel) |
+| Local inference | Bundled llama.cpp (prebuilt binaries) in a separate process, with CUDA and Vulkan backends (Metal later) |
 | Retrieval | Vector search finds entry nodes, the in-memory graph expands 2 hops along current edges, and the result is formatted as compact `[subject] -> [predicate] -> [object]` triples plus hooks |
 
 Worlds live in the OS app-data directory by default, and any `.world` file can be opened from anywhere. Reference images are stored as paths or URLs, never inside the file.
@@ -77,13 +76,13 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 
 **Not in v1:** map drawing or battlemaps, monster stat blocks and combat trackers, random name generators.
 
-**Later (v1.5+):** custom calendars with in-universe dates; edge version history. For v1, use free-text era labels such as "Age of Ash".
+**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0026); per-audience knowledge, meaning who knows an Edge (ADR 0028); maps as an image with Node pins (ADR 0029); a built-in `Needs detail` Label with its own list (ADR 0030). For v1, use free-text era labels such as "Age of Ash".
 
 ## Roadmap
 
 1. **Core data and canvas.** SQLite schema, open/save, index cards, `Tab` creation, `@mentions`, the 2-hop ego-graph.
 2. **Time and sessions.** Time state and certainty filtering, rule-based session log proposals, checkpoints and restore, undo.
-3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, and the lore assistant.
+3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, the lore assistant, and pinned World Rules the model always sees (ADR 0027).
 
 ## License
 

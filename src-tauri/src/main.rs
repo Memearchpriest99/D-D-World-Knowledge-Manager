@@ -575,6 +575,49 @@ fn create_label(world_path: String, name: String) -> Result<LabelDto, String> {
     Ok(label.into())
 }
 
+/// What a refused delete_label call sends the UI: the in-use refusal with the blocking Nodes, or a message.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum DeleteLabelError {
+    LabelInUse {
+        name: String,
+        count: usize,
+        node_ids: Vec<i64>,
+    },
+    Message {
+        message: String,
+    },
+}
+
+fn delete_label_refusal(e: world_engine::EngineError) -> DeleteLabelError {
+    match e {
+        world_engine::EngineError::LabelInUse {
+            name,
+            count,
+            node_ids,
+        } => DeleteLabelError::LabelInUse {
+            name,
+            count,
+            node_ids,
+        },
+        other => DeleteLabelError::Message {
+            message: to_message(other),
+        },
+    }
+}
+
+#[tauri::command]
+fn delete_label(world_path: String, id: i64) -> Result<(), DeleteLabelError> {
+    world_engine::delete_label(Path::new(&world_path), id).map_err(delete_label_refusal)
+}
+
+#[tauri::command]
+fn rename_label(world_path: String, id: i64, name: String) -> Result<LabelDto, String> {
+    let label =
+        world_engine::rename_label(Path::new(&world_path), id, &name).map_err(to_message)?;
+    Ok(label.into())
+}
+
 #[tauri::command]
 fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<NodeDto, String> {
     let node = world_engine::set_node_labels(Path::new(&world_path), id, &label_ids)
@@ -1114,6 +1157,8 @@ fn main() {
             update_node,
             list_labels,
             create_label,
+            rename_label,
+            delete_label,
             set_node_labels,
             list_nodes_with_label,
             create_edge,
@@ -1167,6 +1212,33 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_in_use_refusal_reaches_the_ui_as_a_structured_payload_with_every_node_id() {
+        let refusal = delete_label_refusal(world_engine::EngineError::LabelInUse {
+            name: "Ruin".to_string(),
+            count: 2,
+            node_ids: vec![4, 9],
+        });
+        let json = serde_json::to_value(&refusal).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "kind": "label_in_use",
+                "name": "Ruin",
+                "count": 2,
+                "node_ids": [4, 9]
+            })
+        );
+    }
+
+    #[test]
+    fn other_delete_refusals_reach_the_ui_as_a_message() {
+        let refusal = delete_label_refusal(world_engine::EngineError::LabelNotFound(7));
+        let json = serde_json::to_value(&refusal).unwrap();
+        assert_eq!(json["kind"], "message");
+        assert_eq!(json["message"], "No Label with id 7 in this World.");
+    }
 
     #[test]
     fn data_dir_is_the_app_data_folder_without_an_override() {

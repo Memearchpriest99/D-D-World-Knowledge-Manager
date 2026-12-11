@@ -1,40 +1,30 @@
-//! Schema version 11 (onboarding summaries, ADR 0023): conversations gain a kind, so an onboarding summary
-//! is stored beside the assistant's chats; the upgrade into version 11 and a frozen fixture matching a new
-//! World.
+//! Schema version 11 (Phase 3 ticket 10, ADR 0023): the assistant conversation table, the upgrade into
+//! version 11, and a frozen fixture matching a new World.
 mod support;
 
-use support::{columns, frozen_world, meta, open, use_temp_checkpoints};
+use support::{add_node, frozen_world, has_table, meta, use_temp_checkpoints};
 use tempfile::tempdir;
 use world_engine::{
     create_world, list_conversations, open_world, ConversationKind, CURRENT_SCHEMA_VERSION,
 };
 
 #[test]
-fn a_new_world_is_written_at_schema_eleven_with_a_conversation_kind() {
+fn a_new_world_is_written_at_the_current_schema_with_a_conversation_table() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("fresh.world");
 
     let info = create_world(&path, "Eldermarch").unwrap();
 
-    assert_eq!(info.schema_version, 11);
-    assert_eq!(CURRENT_SCHEMA_VERSION, 11);
-    assert!(columns(&path)
-        .iter()
-        .any(|c| c.starts_with("conversations.kind TEXT")));
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
+    assert!(has_table(&path, "conversations"));
 }
 
 #[test]
-fn a_version_ten_world_is_upgraded_and_its_saved_chats_are_assistant_chats() {
+fn a_version_ten_world_is_upgraded_with_no_conversations() {
     use_temp_checkpoints();
     let dir = tempdir().unwrap();
     let path = frozen_world(dir.path(), "campaign", 10);
-    open(&path)
-        .execute(
-            "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body)
-             VALUES ('c1', 1, 1, 'Who rules?', 1, 0, '{}')",
-            [],
-        )
-        .unwrap();
+    add_node(&path, "The Old Inn");
 
     let info = open_world(&path).unwrap();
 
@@ -43,26 +33,23 @@ fn a_version_ten_world_is_upgraded_and_its_saved_chats_are_assistant_chats() {
         meta(&path, "schema_version"),
         CURRENT_SCHEMA_VERSION.to_string()
     );
-    let chats = list_conversations(&path, ConversationKind::Assistant).unwrap();
-    assert_eq!(chats.len(), 1);
-    assert_eq!(chats[0].kind, ConversationKind::Assistant);
-    assert!(
-        list_conversations(&path, ConversationKind::OnboardingSummary)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(list_conversations(&path, ConversationKind::Assistant)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
-fn a_frozen_version_eleven_world_has_the_same_tables_and_columns_as_a_new_world() {
+fn a_version_eleven_world_opens_at_the_current_schema_with_its_nodes_intact() {
+    use_temp_checkpoints();
     let dir = tempdir().unwrap();
-    let new_path = dir.path().join("new.world");
-    create_world(&new_path, "Eldermarch").unwrap();
-    let frozen = frozen_world(dir.path(), "frozen", 11);
+    let path = frozen_world(dir.path(), "campaign", 11);
+    let id = add_node(&path, "The Old Inn");
 
+    let info = open_world(&path).unwrap();
+
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(
-        columns(&frozen),
-        columns(&new_path),
-        "the frozen fixture drifted from what the engine creates"
+        world_engine::get_node(&path, id).unwrap().title,
+        "The Old Inn"
     );
 }

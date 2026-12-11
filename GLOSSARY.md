@@ -9,11 +9,11 @@ One self-contained campaign setting, stored as a single file.
 _Avoid_: Project, campaign file, vault
 
 **Node**:
-Any entity in a World, shown as an index card. Has a title, one or more Labels, a one-line hook, trait bullets and DM secrets.
+Any entity in a World, shown as an index card. Has a title, at least one Label (the default `Unsorted` when none is chosen), a one-line hook, trait bullets and DM secrets.
 _Avoid_: Entity, page, note, article
 
 **Label**:
-A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create their own. Built-in Labels such as `Session Log` are recognised by name (ADR 0003).
+A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create, rename and delete their own (a Label still on any Node cannot be deleted). Built-in Labels such as `Session Log`, `World` and `Unsorted` are recognised by name and cannot be renamed or deleted (ADR 0003).
 _Avoid_: Class, type, category
 
 **Edge**:
@@ -68,6 +68,10 @@ _Avoid_: Suggestion, draft
 A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.
 _Avoid_: Placeholder, draft node
 
+**Needs detail** (planned, ADR 0030):
+A built-in Label marking a Node as provisional, such as a decision the DM has not made yet. Unlike a Stub, the Node may already have full content.
+_Avoid_: TODO, draft
+
 **Tier**:
 A named height band (e.g. Planet, Continent, City) that groups Labels and orders Nodes from highest to lowest in tree mode.
 _Avoid_: Level, layer, rank
@@ -87,3 +91,19 @@ _Avoid_: Backup, snapshot, save point
 **Proposal (session)**:
 A reviewable suggestion derived from a Session Log's mentions (a new Edge, ending current Edges, or a Historical Event) that changes nothing until the DM accepts it.
 _Avoid_: Auto-update, suggestion
+
+**World Rules** (planned, ADR 0027):
+Nodes carrying the built-in Label `World Rules`, whose short text is always in the AI's context. Prose for the DM and the model; the engine does not enforce them.
+_Avoid_: Constraints, validation
+
+**Audience** (planned, ADR 0028):
+A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone.
+_Avoid_: Viewer, permission
+
+**Era** (planned, ADR 0026):
+A named, ordered span of a World's history that in-world dates sit in.
+_Avoid_: Age, period
+
+**Map** (planned, ADR 0029):
+A reference image belonging to a Node, with Nodes pinned at positions on it.
+_Avoid_: Battlemap, canvas

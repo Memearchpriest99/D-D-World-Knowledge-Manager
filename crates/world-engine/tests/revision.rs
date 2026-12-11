@@ -7,14 +7,14 @@ use tempfile::{tempdir, TempDir};
 use world_engine::{
     add_hop_button, assign_label_to_tier, checkpoint_on_open, clear_undo_history, close_world,
     create_child_node, create_edge, create_historical_event, create_label, create_node,
-    create_world, default_world_path, delete_edge, delete_node, dismiss_proposal,
+    create_world, default_world_path, delete_edge, delete_label, delete_node, dismiss_proposal,
     dismiss_proposals, edges_of_node, get_edge, get_node, history_labels, list_checkpoints,
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
     list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact,
     open_world, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
-    resolve_tiers, restore_checkpoint, search_nodes, session_ai_request, session_proposals,
-    set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
-    unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
+    rename_label, resolve_tiers, restore_checkpoint, search_nodes, session_ai_request,
+    session_proposals, set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text,
+    tree_view, unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
     NodeContent, RestoreChats, TextField,
 };
 use world_engine::{
@@ -602,6 +602,20 @@ fn commands() -> Vec<Command> {
             kind: Writes,
             run: |f| {
                 create_label(&f.path, "Shrine").unwrap();
+            },
+        },
+        Command {
+            name: "rename_label",
+            kind: Writes,
+            run: |f| {
+                rename_label(&f.path, f.label, "Ruined").unwrap();
+            },
+        },
+        Command {
+            name: "delete_label",
+            kind: Writes,
+            run: |f| {
+                delete_label(&f.path, f.label).unwrap();
             },
         },
         Command {

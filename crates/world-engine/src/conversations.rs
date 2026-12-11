@@ -268,7 +268,7 @@ pub fn delete_conversation(path: &Path, id: &str) -> Result<(), EngineError> {
     }
 }
 
-/// Deletes the conversation from one Checkpoint copy, if that copy has it. A copy older than schema 10
+/// Deletes the conversation from one Checkpoint copy, if that copy has it. A copy older than schema 11
 /// has no conversation table and is left alone.
 fn scrub_checkpoint(file: &Path, id: &str) -> Result<(), EngineError> {
     let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE)
