@@ -47,27 +47,25 @@ const FALLBACK_PREDICATES: [&str; 6] = [
     "knows",
 ];
 
-/// Everything the Session Log's proposals are, grouped for the panel. Bullets with no proposals are left out.
+/// The proposals of a Session Log, display-ready: the panel shows this and derives nothing from it. A Node
+/// that is not a Session Log has an empty view; an unknown id is an error.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionProposals {
     pub session_node_id: i64,
-    pub bullets: Vec<BulletProposals>,
+    /// What the Proposals heading shows: the new-Edge rows, the distinct end-Edges and the conversion.
+    pub count: usize,
+    /// True when there is a new-Edge or end-Edge row (the conversion alone does not count). The AI gating reads it.
+    pub has_edge_candidates: bool,
+    /// One row per Node pair, in order of first mention.
+    pub new_edges: Vec<NewEdgeProposal>,
+    /// One group per mentioned Node, in order of first mention.
+    pub end_edge_groups: Vec<EndEdgeGroup>,
     /// The conversion to a Historical Event, when it is offered.
     pub convert: Option<ConvertProposal>,
 }
 
-/// The proposals one trait bullet gives, in bullet order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BulletProposals {
-    pub bullet_index: usize,
-    pub bullet_text: String,
-    pub new_edges: Vec<NewEdgeProposal>,
-    pub end_edges: Vec<EndEdgeProposal>,
-}
-
-/// A suggested Edge between two Nodes mentioned in one bullet. The first mentioned is the source.
+/// A suggested Edge between two Nodes mentioned together in a bullet. The first mentioned is the source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewEdgeProposal {
@@ -78,11 +76,11 @@ pub struct NewEdgeProposal {
     pub target_title: String,
     /// The World's most used non-default Predicates, most used first (up to 8), or a built-in list.
     pub suggested_predicates: Vec<String>,
-    /// Every bullet that mentions the pair, in bullet order.
+    /// Every bullet that mentions the pair, in bullet order, as plain text.
     pub evidence: Vec<ProposalEvidence>,
 }
 
-/// A bullet that raised a proposal.
+/// A bullet that raised a proposal, shown as plain text (no mention markup).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposalEvidence {
@@ -90,20 +88,27 @@ pub struct ProposalEvidence {
     pub bullet_text: String,
 }
 
-/// A current, non-mention Edge of a Node mentioned in a bullet, offered to be marked past.
+/// The current, plain Edges of one mentioned Node that the log's bullets offer to end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndEdgeGroup {
+    pub node_id: i64,
+    pub node_title: String,
+    /// The Edge ids of `rows`, each once: what Mark All Past ends.
+    pub edge_ids: Vec<i64>,
+    pub rows: Vec<EndEdgeProposal>,
+}
+
+/// One Edge to end, read in its own direction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EndEdgeProposal {
-    pub fingerprint: String,
-    pub node_id: i64,
-    pub node_title: String,
     pub edge_id: i64,
-    pub predicate: String,
+    /// For example "Lord Mire · rules The Far Isles" or "King Aldric · rules Lord Mire".
+    pub line: String,
     pub certainty: Certainty,
-    /// Which way the Edge points relative to the mentioned Node.
-    pub direction: EdgeDirection,
-    pub other_id: i64,
-    pub other_title: String,
+    /// Every fingerprint that raised this Edge, across bullets. Dismissing the row hides all of them.
+    pub fingerprints: Vec<String>,
 }
 
 /// Turning the Session Log into a Historical Event.
@@ -114,6 +119,48 @@ pub struct ConvertProposal {
     pub title: String,
     /// How many other Nodes the log's bullets mention.
     pub mentioned_count: usize,
+}
+
+/// The candidates of a Session Log as the bullets raised them. Internal: `session_proposals` and the AI
+/// module both read it, through `derive`, so they see the same candidates.
+#[derive(Debug, Clone)]
+pub(crate) struct Candidates {
+    pub(crate) session_node_id: i64,
+    /// Only the bullets that raised something, in bullet order.
+    pub(crate) bullets: Vec<BulletCandidates>,
+    pub(crate) convert: Option<ConvertProposal>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct BulletCandidates {
+    /// The bullet as stored, with its mention tokens.
+    pub(crate) text: String,
+    pub(crate) new_edges: Vec<PairCandidate>,
+    pub(crate) end_edges: Vec<EndCandidate>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PairCandidate {
+    pub(crate) fingerprint: String,
+    pub(crate) source_id: i64,
+    pub(crate) source_title: String,
+    pub(crate) target_id: i64,
+    pub(crate) target_title: String,
+    pub(crate) suggested_predicates: Vec<String>,
+    /// Every bullet that mentions the pair, in bullet order, as stored.
+    pub(crate) evidence: Vec<(usize, String)>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct EndCandidate {
+    pub(crate) fingerprint: String,
+    pub(crate) node_id: i64,
+    pub(crate) node_title: String,
+    pub(crate) edge_id: i64,
+    pub(crate) predicate: String,
+    pub(crate) certainty: Certainty,
+    pub(crate) direction: EdgeDirection,
+    pub(crate) other_title: String,
 }
 
 /// The Historical Event made by `create_historical_event` and the Edges that were created with it.
@@ -129,10 +176,15 @@ pub fn session_proposals(
     path: &Path,
     session_node_id: i64,
 ) -> Result<SessionProposals, EngineError> {
+    Ok(project(derive(path, session_node_id)?))
+}
+
+/// The candidates of a Session Log, as the bullets raised them. A Node that is not a Session Log has none.
+pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, EngineError> {
     let conn = connect(path)?;
     require_node(&conn, path, session_node_id)?;
     if !is_session_log(&conn, path, session_node_id)? {
-        return Ok(SessionProposals {
+        return Ok(Candidates {
             session_node_id,
             bullets: Vec::new(),
             convert: None,
@@ -141,8 +193,8 @@ pub fn session_proposals(
     let dismissed = dismissed_fingerprints(&conn, path, session_node_id)?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut suggestions: Option<Vec<String>> = None;
-    let mut bullets: Vec<BulletProposals> = Vec::new();
-    // Where each pair's proposal lives: (position in `bullets`, position in that bullet's `new_edges`).
+    let mut bullets: Vec<BulletCandidates> = Vec::new();
+    // Where each pair's candidate lives: (position in `bullets`, position in that bullet's `new_edges`).
     let mut pair_slots: HashMap<(i64, i64), (usize, usize)> = HashMap::new();
     for (bullet_index, text) in bullets_of(&conn, path, session_node_id)?.iter().enumerate() {
         let targets = mention_targets(&conn, path, session_node_id, text)?;
@@ -151,17 +203,14 @@ pub fn session_proposals(
         }
         let hash = fnv_hex(&mentions::id_only_text(text));
         let slot = bullets.len();
-        let mut new_edges: Vec<NewEdgeProposal> = Vec::new();
+        let mut new_edges: Vec<PairCandidate> = Vec::new();
         for (i, (a, a_title)) in targets.iter().enumerate() {
             for (b, b_title) in &targets[i + 1..] {
                 if linked(&conn, path, *a, *b)? {
                     continue;
                 }
                 let key = (*a.min(b), *a.max(b));
-                let evidence = ProposalEvidence {
-                    bullet_index,
-                    bullet_text: text.clone(),
-                };
+                let evidence = (bullet_index, text.clone());
                 if let Some(&(bullet_pos, edge_pos)) = pair_slots.get(&key) {
                     if bullet_pos == slot {
                         new_edges[edge_pos].evidence.push(evidence);
@@ -180,7 +229,7 @@ pub fn session_proposals(
                     suggestions = Some(predicate_suggestions(&conn, path)?);
                 }
                 pair_slots.insert(key, (slot, new_edges.len()));
-                new_edges.push(NewEdgeProposal {
+                new_edges.push(PairCandidate {
                     fingerprint,
                     source_id: *a,
                     source_title: a_title.clone(),
@@ -198,7 +247,7 @@ pub fn session_proposals(
                 if dismissed.contains(&fingerprint) || !seen.insert(fingerprint.clone()) {
                     continue;
                 }
-                end_edges.push(EndEdgeProposal {
+                end_edges.push(EndCandidate {
                     fingerprint,
                     node_id: *node,
                     node_title: node_title.clone(),
@@ -206,14 +255,12 @@ pub fn session_proposals(
                     predicate: edge.predicate,
                     certainty: edge.certainty,
                     direction: edge.direction,
-                    other_id: edge.other_id,
                     other_title: edge.other_title,
                 });
             }
         }
-        bullets.push(BulletProposals {
-            bullet_index,
-            bullet_text: text.clone(),
+        bullets.push(BulletCandidates {
+            text: text.clone(),
             new_edges,
             end_edges,
         });
@@ -236,11 +283,106 @@ pub fn session_proposals(
             })
         }
     };
-    Ok(SessionProposals {
+    Ok(Candidates {
         session_node_id,
         bullets,
         convert,
     })
+}
+
+/// The view of a Session Log's candidates: the rows, the groups, the count and the plain text.
+pub(crate) fn project(candidates: Candidates) -> SessionProposals {
+    let mut new_edges: Vec<NewEdgeProposal> = Vec::new();
+    let mut fingerprints_by_edge: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut end_edge_groups: Vec<EndEdgeGroup> = Vec::new();
+    for bullet in &candidates.bullets {
+        for pair in &bullet.new_edges {
+            new_edges.push(NewEdgeProposal {
+                fingerprint: pair.fingerprint.clone(),
+                source_id: pair.source_id,
+                source_title: pair.source_title.clone(),
+                target_id: pair.target_id,
+                target_title: pair.target_title.clone(),
+                suggested_predicates: pair.suggested_predicates.clone(),
+                evidence: pair
+                    .evidence
+                    .iter()
+                    .map(|(bullet_index, text)| ProposalEvidence {
+                        bullet_index: *bullet_index,
+                        bullet_text: mentions::visible_text(text),
+                    })
+                    .collect(),
+            });
+        }
+        for edge in &bullet.end_edges {
+            fingerprints_by_edge
+                .entry(edge.edge_id)
+                .or_default()
+                .push(edge.fingerprint.clone());
+        }
+    }
+    for bullet in &candidates.bullets {
+        for edge in &bullet.end_edges {
+            let position = match end_edge_groups
+                .iter()
+                .position(|g| g.node_id == edge.node_id)
+            {
+                Some(position) => position,
+                None => {
+                    end_edge_groups.push(EndEdgeGroup {
+                        node_id: edge.node_id,
+                        node_title: edge.node_title.clone(),
+                        edge_ids: Vec::new(),
+                        rows: Vec::new(),
+                    });
+                    end_edge_groups.len() - 1
+                }
+            };
+            let group = &mut end_edge_groups[position];
+            if group.edge_ids.contains(&edge.edge_id) {
+                continue;
+            }
+            group.edge_ids.push(edge.edge_id);
+            group.rows.push(EndEdgeProposal {
+                edge_id: edge.edge_id,
+                line: edge_line(
+                    edge.direction,
+                    &edge.node_title,
+                    &edge.other_title,
+                    &edge.predicate,
+                ),
+                certainty: edge.certainty,
+                fingerprints: fingerprints_by_edge
+                    .get(&edge.edge_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            });
+        }
+    }
+    let distinct_edges: HashSet<i64> = fingerprints_by_edge.keys().copied().collect();
+    let count = new_edges.len() + distinct_edges.len() + usize::from(candidates.convert.is_some());
+    SessionProposals {
+        session_node_id: candidates.session_node_id,
+        count,
+        has_edge_candidates: !new_edges.is_empty() || !end_edge_groups.is_empty(),
+        new_edges,
+        end_edge_groups,
+        convert: candidates.convert,
+    }
+}
+
+/// An Edge's line in its own direction: "Node · Predicate Other" when it leaves the Node, and
+/// "Other · Predicate Node" when it comes in. The one place that wording lives.
+pub(crate) fn edge_line(
+    direction: EdgeDirection,
+    node_title: &str,
+    other_title: &str,
+    predicate: &str,
+) -> String {
+    match direction {
+        EdgeDirection::Outgoing => format!("{node_title} · {predicate} {other_title}"),
+        EdgeDirection::Incoming => format!("{other_title} · {predicate} {node_title}"),
+    }
 }
 
 /// Hides one proposal of a Session Log for good, until undone. Dismissing an already dismissed
@@ -483,7 +625,6 @@ struct PlainEdge {
     predicate: String,
     certainty: Certainty,
     direction: EdgeDirection,
-    other_id: i64,
     other_title: String,
 }
 
@@ -495,7 +636,7 @@ fn current_plain_edges(
 ) -> Result<Vec<PlainEdge>, EngineError> {
     let mut stmt = conn
         .prepare(
-            "SELECT e.id, e.source, e.predicate, e.certainty, n.id, n.title
+            "SELECT e.id, e.source, e.predicate, e.certainty, n.title
              FROM edges e
              JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
              WHERE (e.source = ?1 OR e.target = ?1) AND e.time_state = 'current'
@@ -520,8 +661,7 @@ fn current_plain_edges(
                 } else {
                     EdgeDirection::Incoming
                 },
-                other_id: row.get(4)?,
-                other_title: row.get(5)?,
+                other_title: row.get(4)?,
             })
         })
         .map_err(|e| classify(path, e))?;

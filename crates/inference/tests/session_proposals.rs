@@ -86,7 +86,7 @@ fn with_ai_the_model_suggests_a_predicate_and_a_flip_and_accepting_them_is_undoa
     );
     assert_eq!(
         p.fingerprints,
-        vec![candidates.bullets[0].new_edges[0].fingerprint.clone()]
+        vec![candidates.new_edges[0].fingerprint.clone()]
     );
     assert_eq!(s.flips.len(), 1);
     assert_eq!(s.flips[0].edge_id, w.rules);

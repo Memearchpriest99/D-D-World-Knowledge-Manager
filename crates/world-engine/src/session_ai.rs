@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::mentions::visible_text;
-use super::proposals::{session_proposals, SessionProposals};
+use super::proposals::{derive, project, Candidates, SessionProposals};
 use super::{get_node, EdgeDirection, EngineError};
 
 /// The longest Predicate the model may suggest, in characters.
@@ -30,8 +30,10 @@ leave everything else out.";
 /// One model call about a Session Log: the candidates it may annotate, the prompt and the answer's schema.
 #[derive(Debug, Clone)]
 pub struct SessionAiRequest {
-    /// The mention-based candidates, exactly as `session_proposals` returns them.
+    /// The view `session_proposals` returns for this Session Log (the same candidates as `candidates`).
     pub proposals: SessionProposals,
+    /// The candidates the prompt, the schema and the answer check are built from.
+    candidates: Candidates,
     /// The user message: the bullets, the candidates and what to answer.
     pub prompt: String,
     /// Constrains the reply (constrained decoding); see `session_ai_schema`.
@@ -112,7 +114,7 @@ fn same_pair(pair: &Pair, x: i64, y: i64) -> bool {
     (pair.a.0 == x && pair.b.0 == y) || (pair.a.0 == y && pair.b.0 == x)
 }
 
-fn pairs(proposals: &SessionProposals) -> Vec<Pair> {
+fn pairs(proposals: &Candidates) -> Vec<Pair> {
     let mut out: Vec<Pair> = Vec::new();
     for edge in proposals.bullets.iter().flat_map(|b| &b.new_edges) {
         match out
@@ -131,7 +133,7 @@ fn pairs(proposals: &SessionProposals) -> Vec<Pair> {
 }
 
 /// The distinct end-Edge candidates: (edge id, line for the prompt, fingerprints), in first-seen order.
-fn end_edges(proposals: &SessionProposals) -> Vec<(i64, String, Vec<String>)> {
+fn end_edges(proposals: &Candidates) -> Vec<(i64, String, Vec<String>)> {
     let mut out: Vec<(i64, String, Vec<String>)> = Vec::new();
     for edge in proposals.bullets.iter().flat_map(|b| &b.end_edges) {
         if let Some(found) = out.iter_mut().find(|e| e.0 == edge.edge_id) {
@@ -151,7 +153,7 @@ fn end_edges(proposals: &SessionProposals) -> Vec<(i64, String, Vec<String>)> {
 /// The JSON schema of the model's answer, built from the candidates: each new Edge must be a candidate pair
 /// (either direction) with a short Predicate, and each flip must name a candidate Edge. An empty list of
 /// candidates allows only an empty list.
-pub fn session_ai_schema(proposals: &SessionProposals) -> Value {
+fn session_ai_schema(proposals: &Candidates) -> Value {
     let pairs = pairs(proposals);
     let edges = end_edges(proposals);
     let predicate =
@@ -201,7 +203,7 @@ pub fn session_ai_schema(proposals: &SessionProposals) -> Value {
 }
 
 /// The Predicates the new-Edge candidates suggest, gathered across every candidate in order, each once.
-fn predicates_in_use(proposals: &SessionProposals) -> Vec<String> {
+fn predicates_in_use(proposals: &Candidates) -> Vec<String> {
     let mut seen = HashSet::new();
     proposals
         .bullets
@@ -218,16 +220,16 @@ pub fn session_ai_request(
     path: &Path,
     session_node_id: i64,
 ) -> Result<Option<SessionAiRequest>, EngineError> {
-    let proposals = session_proposals(path, session_node_id)?;
-    let pairs = pairs(&proposals);
-    let edges = end_edges(&proposals);
+    let candidates = derive(path, session_node_id)?;
+    let pairs = pairs(&candidates);
+    let edges = end_edges(&candidates);
     if pairs.is_empty() && edges.is_empty() {
         return Ok(None);
     }
     let title = get_node(path, session_node_id)?.title;
     let mut prompt = format!("Session Log: {title}\nNotes:\n");
-    for bullet in &proposals.bullets {
-        prompt.push_str(&format!("- {}\n", visible_text(&bullet.bullet_text)));
+    for bullet in &candidates.bullets {
+        prompt.push_str(&format!("- {}\n", visible_text(&bullet.text)));
     }
     if !pairs.is_empty() {
         prompt.push_str("\nPairs mentioned together that are not linked yet:\n");
@@ -237,7 +239,7 @@ pub fn session_ai_request(
                 p.a.1, p.a.0, p.b.1, p.b.0
             ));
         }
-        let used = predicates_in_use(&proposals).join(", ");
+        let used = predicates_in_use(&candidates).join(", ");
         prompt.push_str(&format!("Predicates this world already uses: {used}\n"));
     }
     if !edges.is_empty() {
@@ -252,9 +254,10 @@ pub fn session_ai_request(
          already uses. Under \"flips\", give each edge the notes show has ended. Leave out anything the notes do \
          not support; empty lists are fine.\n",
     );
-    let schema = session_ai_schema(&proposals);
+    let schema = session_ai_schema(&candidates);
     Ok(Some(SessionAiRequest {
-        proposals,
+        proposals: project(candidates.clone()),
+        candidates,
         prompt,
         schema,
     }))
@@ -264,8 +267,8 @@ impl SessionAiRequest {
     /// Rejects an answer that names a Node or Edge that is not one of the candidates (including ids that do
     /// not exist), or gives a blank or over-long Predicate. `Ai::propose` retries once on a rejection.
     pub fn check(&self, reply: &AiSessionReply) -> Result<(), String> {
-        let pairs = pairs(&self.proposals);
-        let edges = end_edges(&self.proposals);
+        let pairs = pairs(&self.candidates);
+        let edges = end_edges(&self.candidates);
         for choice in &reply.edges {
             if !pairs
                 .iter()
@@ -291,8 +294,8 @@ impl SessionAiRequest {
 
     /// The suggestions of a checked answer: one per candidate pair and one per Edge (the first wins).
     pub fn suggestions(&self, reply: &AiSessionReply) -> AiSessionSuggestions {
-        let pairs = pairs(&self.proposals);
-        let edges = end_edges(&self.proposals);
+        let pairs = pairs(&self.candidates);
+        let edges = end_edges(&self.candidates);
         let mut predicates: Vec<AiPredicateSuggestion> = Vec::new();
         for choice in &reply.edges {
             let Some(pair) = pairs
@@ -334,7 +337,7 @@ impl SessionAiRequest {
             })
             .collect();
         AiSessionSuggestions {
-            session_node_id: self.proposals.session_node_id,
+            session_node_id: self.candidates.session_node_id,
             predicates,
             flips,
         }
@@ -344,10 +347,10 @@ impl SessionAiRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proposals::{BulletProposals, NewEdgeProposal};
+    use crate::proposals::{BulletCandidates, PairCandidate};
 
-    fn candidate(source_id: i64, target_id: i64, predicates: &[&str]) -> NewEdgeProposal {
-        NewEdgeProposal {
+    fn candidate(source_id: i64, target_id: i64, predicates: &[&str]) -> PairCandidate {
+        PairCandidate {
             fingerprint: format!("new:test:{source_id}:{target_id}"),
             source_id,
             source_title: format!("Node {source_id}"),
@@ -358,10 +361,9 @@ mod tests {
         }
     }
 
-    fn bullet(index: usize, new_edges: Vec<NewEdgeProposal>) -> BulletProposals {
-        BulletProposals {
-            bullet_index: index,
-            bullet_text: format!("bullet {index}"),
+    fn bullet(index: usize, new_edges: Vec<PairCandidate>) -> BulletCandidates {
+        BulletCandidates {
+            text: format!("bullet {index}"),
             new_edges,
             end_edges: Vec::new(),
         }
@@ -369,8 +371,9 @@ mod tests {
 
     #[test]
     fn predicates_in_use_are_gathered_from_every_candidate_each_once() {
-        let proposals = SessionProposals {
+        let proposals = Candidates {
             session_node_id: 1,
+            convert: None,
             bullets: vec![
                 bullet(0, vec![candidate(2, 3, &["rules", "allied with"])]),
                 bullet(
@@ -381,7 +384,6 @@ mod tests {
                     ],
                 ),
             ],
-            convert: None,
         };
         assert_eq!(
             predicates_in_use(&proposals),
@@ -391,10 +393,10 @@ mod tests {
 
     #[test]
     fn without_new_edge_candidates_no_predicates_are_listed() {
-        let proposals = SessionProposals {
+        let proposals = Candidates {
             session_node_id: 1,
-            bullets: vec![bullet(0, Vec::new())],
             convert: None,
+            bullets: vec![bullet(0, Vec::new())],
         };
         assert!(predicates_in_use(&proposals).is_empty());
     }

@@ -49,7 +49,7 @@ pub use model_tiers::{
 mod proposals;
 pub use proposals::{
     create_historical_event, dismiss_proposal, dismiss_proposals, session_proposals,
-    BulletProposals, ConvertProposal, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
+    ConvertProposal, EndEdgeGroup, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
     ProposalEvidence, SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
 mod onboarding;
@@ -64,9 +64,9 @@ pub use conversations::{
 };
 mod session_ai;
 pub use session_ai::{
-    session_ai_request, session_ai_schema, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion,
-    AiPredicateSuggestion, AiSessionReply, AiSessionSuggestions, SessionAiRequest,
-    AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
+    session_ai_request, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion, AiPredicateSuggestion,
+    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_PREDICATE_MAX_CHARS,
+    SESSION_AI_SYSTEM,
 };
 use undo::write_world;
 
