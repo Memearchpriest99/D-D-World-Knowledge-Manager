@@ -581,8 +581,20 @@ enum DeleteLabelError {
 }
 
 fn delete_label_refusal(e: world_engine::EngineError) -> DeleteLabelError {
-    let _ = e;
-    todo!("delete_label_refusal")
+    match e {
+        world_engine::EngineError::LabelInUse {
+            name,
+            count,
+            node_ids,
+        } => DeleteLabelError::LabelInUse {
+            name,
+            count,
+            node_ids,
+        },
+        other => DeleteLabelError::Message {
+            message: to_message(other),
+        },
+    }
 }
 
 #[tauri::command]
