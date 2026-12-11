@@ -295,7 +295,7 @@ pub fn create_historical_event(
         )
         .map_err(|e| classify(path, e))?;
         // The event's hook may hold mentions, which create Edges the same way they do on any Node.
-        let (created, _removed) = mentions::reconcile(tx, path, event_id)?;
+        let (created, _removed) = mentions::reconcile(tx, path, event_id, &Default::default())?;
         let mut edges = created;
         for (node, _) in log_mentions(tx, path, session_node_id)? {
             edges.push(insert_edge(tx, path, node, event_id, INVOLVED_IN)?);

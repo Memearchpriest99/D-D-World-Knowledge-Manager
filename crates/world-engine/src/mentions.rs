@@ -97,12 +97,13 @@ pub fn set_node_text(
             }
         }
         let traits_json = serde_json::to_string(&traits).map_err(io::Error::other)?;
+        let previous = mentioned_nodes(tx, path, node_id)?;
         tx.execute(
             "UPDATE nodes SET hook = ?1, traits = ?2, secrets = ?3 WHERE id = ?4",
             params![hook, traits_json, secrets, node_id],
         )
         .map_err(|e| classify(path, e))?;
-        let (created, removed) = reconcile(tx, path, node_id)?;
+        let (created, removed) = reconcile(tx, path, node_id, &previous)?;
         let mention_edges = mention_edges_of(tx, path, node_id)?;
         let node = load_node(tx, path, node_id)?;
         let step = format!("Edit Node {}", node.title);
@@ -118,21 +119,34 @@ pub fn set_node_text(
     })
 }
 
+/// The existing Nodes, other than `source`, that its saved text mentions.
+pub(super) fn mentioned_nodes(
+    tx: &Transaction,
+    path: &Path,
+    source: i64,
+) -> Result<BTreeSet<i64>, EngineError> {
+    let mut found = BTreeSet::new();
+    for text in texts_of(tx, path, source)? {
+        for mention in scan(&text) {
+            if mention.id != source && node_exists(tx, path, mention.id)? {
+                found.insert(mention.id);
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Brings the mention Edges from `source` in line with the mentions in its current text.
+/// `previous` is what the text mentioned before this save: an Edge is created only for a mention
+/// not in it, so a mention Edge the DM deleted by hand stays deleted while its mention is unchanged.
 /// Returns the Edges created and the ids of the Edges removed.
 pub(super) fn reconcile(
     tx: &Transaction,
     path: &Path,
     source: i64,
+    previous: &BTreeSet<i64>,
 ) -> Result<(Vec<Edge>, Vec<i64>), EngineError> {
-    let mut wanted = BTreeSet::new();
-    for text in texts_of(tx, path, source)? {
-        for mention in scan(&text) {
-            if mention.id != source && node_exists(tx, path, mention.id)? {
-                wanted.insert(mention.id);
-            }
-        }
-    }
+    let wanted = mentioned_nodes(tx, path, source)?;
 
     let mut mention_edges: Vec<(i64, i64, String)> = Vec::new();
     {
@@ -161,6 +175,9 @@ pub(super) fn reconcile(
 
     let mut created = Vec::new();
     for target in wanted {
+        if previous.contains(&target) {
+            continue;
+        }
         let existing: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM edges WHERE source = ?1 AND target = ?2",

@@ -1426,6 +1426,7 @@ pub fn update_node(
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
     write_world(path, group, |tx| {
         let old_title = title_of(tx, path, id)?;
+        let previous = mentions::mentioned_nodes(tx, path, id)?;
         tx.execute(
             "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
             params![
@@ -1440,7 +1441,7 @@ pub fn update_node(
         if old_title != content.title {
             mentions::show_new_title(tx, path, id, &content.title)?;
         }
-        mentions::reconcile(tx, path, id)?;
+        mentions::reconcile(tx, path, id, &previous)?;
         let node = load_node(tx, path, id)?;
         Ok((node, format!("Edit Node {}", content.title)))
     })
