@@ -56,7 +56,7 @@ pub use model_tiers::{
 mod proposals;
 pub use proposals::{
     create_historical_event, dismiss_proposal, dismiss_proposals, session_proposals,
-    BulletProposals, ConvertProposal, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
+    ConvertProposal, EndEdgeGroup, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
     ProposalEvidence, SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
 mod onboarding;
@@ -71,9 +71,9 @@ pub use conversations::{
 };
 mod session_ai;
 pub use session_ai::{
-    session_ai_request, session_ai_schema, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion,
-    AiPredicateSuggestion, AiSessionReply, AiSessionSuggestions, SessionAiRequest,
-    AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
+    session_ai_request, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion, AiPredicateSuggestion,
+    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_PREDICATE_MAX_CHARS,
+    SESSION_AI_SYSTEM,
 };
 use undo::write_world;
 
@@ -1066,6 +1066,8 @@ pub struct Node {
     pub stub: bool,
     /// True when the Node has more traits than TRAIT_NUDGE_THRESHOLD. Saved anyway.
     pub over_trait_nudge: bool,
+    /// True when the Node carries the Session Log Label (ignoring case). The panel reads this flag.
+    pub is_session_log: bool,
 }
 
 /// The editable fields of a Node. Title is required; the rest may be empty.
@@ -1260,7 +1262,15 @@ pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node,
         Err(e) => return Err(classify(path, e)),
     };
     node.labels = labels_of(conn, path, id)?;
+    node.is_session_log = is_session_log_labelled(&node.labels);
     Ok(node)
+}
+
+/// Whether a Node's Labels include the Session Log Label. The match ignores case, as the write path does.
+fn is_session_log_labelled(labels: &[Label]) -> bool {
+    labels
+        .iter()
+        .any(|l| l.name.eq_ignore_ascii_case(proposals::SESSION_LOG_LABEL))
 }
 
 /// Loads many Nodes, Labels included, with one query per chunk of ids plus one Label query.
@@ -1305,6 +1315,7 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         secrets,
         stub,
         over_trait_nudge,
+        is_session_log: false,
     })
 }
 
@@ -1358,6 +1369,7 @@ fn attach_labels(conn: &Connection, path: &Path, nodes: &mut [Node]) -> Result<(
     }
     for node in nodes.iter_mut() {
         node.labels = by_node.remove(&node.id).unwrap_or_default();
+        node.is_session_log = is_session_log_labelled(&node.labels);
     }
     Ok(())
 }

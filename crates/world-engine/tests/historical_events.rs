@@ -76,7 +76,7 @@ fn convert_offered(w: &World) -> bool {
 }
 
 fn dismissed_pair(w: &World) -> String {
-    session_proposals(&w.path, w.session).unwrap().bullets[0].new_edges[0]
+    session_proposals(&w.path, w.session).unwrap().new_edges[0]
         .fingerprint
         .clone()
 }
@@ -211,10 +211,7 @@ fn a_dismissed_proposal_stays_dismissed_after_the_world_is_reopened() {
     open_world(&w.path).unwrap();
 
     let p = session_proposals(&w.path, w.session).unwrap();
-    assert!(p
-        .bullets
-        .iter()
-        .all(|g| g.new_edges.iter().all(|e| e.fingerprint != fingerprint)));
+    assert!(p.new_edges.iter().all(|e| e.fingerprint != fingerprint));
 }
 
 #[test]
@@ -244,9 +241,8 @@ fn dismissing_is_undoable_and_dismissing_twice_changes_nothing() {
     redo(&w.path).unwrap();
     assert!(session_proposals(&w.path, w.session)
         .unwrap()
-        .bullets
-        .iter()
-        .all(|g| g.new_edges.is_empty()));
+        .new_edges
+        .is_empty());
 }
 
 #[test]

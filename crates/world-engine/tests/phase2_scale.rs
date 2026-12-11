@@ -553,7 +553,7 @@ fn a_fifty_bullet_session_log_on_the_large_world_is_complete_and_converts_within
     let start = Instant::now();
     let proposals = session_proposals(&path, session).unwrap();
     let warm = start.elapsed();
-    let new_total: usize = proposals.bullets.iter().map(|b| b.new_edges.len()).sum();
+    let new_total: usize = proposals.new_edges.len();
     assert_eq!(
         new_total, expected_new,
         "every unlinked pair of every bullet is proposed"
