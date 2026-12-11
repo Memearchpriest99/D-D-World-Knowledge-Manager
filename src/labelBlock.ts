@@ -26,6 +26,11 @@ export function blockedFromRefusal(error: unknown): BlockedByLabel | null {
   return { labelName: e.name, count: e.count, nodeIds };
 }
 
+// The Node list filter a refused delete sets: the Label being deleted when Nodes block it, or null to leave the filter alone.
+export function filterForRefusal(error: unknown, labelId: number): number | null {
+  return blockedFromRefusal(error) === null ? null : labelId;
+}
+
 // The next highlight after an event. A refusal sets it only when Nodes block the delete; every other event clears it.
 export function nextHighlight(current: BlockedByLabel | null, event: HighlightEvent): BlockedByLabel | null {
   if (event.type === "refused") return blockedFromRefusal(event.error);

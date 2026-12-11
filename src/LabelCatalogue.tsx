@@ -1,36 +1,45 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
-import { refusalText } from "./labelBlock";
+import { blockedFromRefusal, filterForRefusal, refusalText } from "./labelBlock";
 import type { LabelData } from "./Nodes";
 
 const BUILTIN_REASON = "Built-in Labels cannot be renamed or deleted.";
 
 // The Label catalogue: Rename and Delete for each Label. Built-in Labels show both disabled, with the reason.
 // A refused delete shows the engine's message here and marks the blocking Nodes (see LabelHighlight).
+// A refusal that blocks Nodes also points the Node list's Label filter at the Label, so the blocking Nodes are listed.
 export function LabelCatalogue({
   labels,
   onDeleted,
+  onRefused,
 }: {
   labels: LabelData[];
   onDeleted: (labelId: number) => void;
+  onRefused: (labelId: number) => void;
 }) {
-  const { mutate } = useWorldRevision();
+  const { mutate, revision } = useWorldRevision();
   const { report } = useLabelHighlight();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
+  // The red alert. glow is true when the refusal marked Nodes, so a World revision change that clears the glow clears it too.
+  const [alert, setAlert] = useState<{ text: string; glow: boolean } | null>(null);
+
+  // A World revision change clears the glow, so the alert that came with it goes too. Other messages stay.
+  useEffect(() => {
+    setAlert((current) => (current?.glow ? null : current));
+  }, [revision]);
 
   async function save(label: LabelData) {
     try {
       const renamed = await mutate<LabelData>("rename_label", { id: label.id, name: draft });
       setEditingId(null);
-      setError("");
+      setAlert(null);
       setStatus(`Renamed to ${renamed.name}.`);
     } catch (e) {
       setStatus("");
-      setError(refusalText(e));
+      setAlert({ text: refusalText(e), glow: blockedFromRefusal(e) !== null });
     }
   }
 
@@ -38,19 +47,21 @@ export function LabelCatalogue({
     try {
       await mutate("delete_label", { id: label.id });
       report({ type: "deleted" });
-      setError("");
+      setAlert(null);
       setStatus(`Deleted ${label.name}.`);
       onDeleted(label.id);
     } catch (e) {
       report({ type: "refused", error: e });
       setStatus("");
-      setError(refusalText(e));
+      setAlert({ text: refusalText(e), glow: blockedFromRefusal(e) !== null });
+      const filter = filterForRefusal(e, label.id);
+      if (filter !== null) onRefused(filter);
     }
   }
 
   function dismiss() {
     report({ type: "dismissed" });
-    setError("");
+    setAlert(null);
   }
 
   return (
@@ -107,9 +118,9 @@ export function LabelCatalogue({
         ))}
       </ul>
       {status && <p role="status">{status}</p>}
-      {error && (
+      {alert && (
         <p role="alert">
-          {error} <button type="button" onClick={dismiss}>Dismiss</button>
+          {alert.text} <button type="button" onClick={dismiss}>Dismiss</button>
         </p>
       )}
     </details>

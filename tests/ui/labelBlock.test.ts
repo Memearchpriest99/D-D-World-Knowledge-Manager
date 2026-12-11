@@ -5,6 +5,7 @@ import {
   blockedFromRefusal,
   blockedMessage,
   blockedNodeIds,
+  filterForRefusal,
   nextHighlight,
   refusalText,
   withBadge,
@@ -65,4 +66,13 @@ test("refusalText shows the engine's message, the blocked-Node message, or the r
 test("a blocked Node carries a text badge, so colour is not the only cue", () => {
   assert.equal(withBadge("Town", false), "Town");
   assert.equal(withBadge("Town", true), "Town\n[Blocks delete]");
+});
+
+test("a blocked delete points the Node list filter at the Label being deleted", () => {
+  assert.equal(filterForRefusal(refusal, 7), 7);
+});
+
+test("a refusal that blocks no Node leaves the Node list filter alone", () => {
+  assert.equal(filterForRefusal({ kind: "message", message: "Built-in Labels cannot be deleted." }, 7), null);
+  assert.equal(filterForRefusal("Label 7 was not found.", 7), null);
 });

@@ -223,6 +223,7 @@ export function Nodes({
             // A deleted Label cannot stay the filter, or the list would ask for a Label that is gone.
             if (filterLabelId === id) setFilterLabelId(null);
           }}
+          onRefused={(id) => setFilterLabelId(id)}
         />
         {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
         <ul className="node-list">

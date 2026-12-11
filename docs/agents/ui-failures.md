@@ -24,3 +24,8 @@ Read this when `npm run e2e` fails (locally or in the e2e CI job), or when a UI 
 - Seeded Worlds: `crates/world-engine/examples/seed_world.rs`; scenario names in `tests/e2e/scenarios.ts`.
 - Canvas probe (read-only, present only in VITE_E2E builds): `src/e2eProbe.ts`.
 - Build and run scripts: `scripts/e2e-build.mjs`, `scripts/e2e.mjs`, `scripts/e2e-bundle.mjs`.
+
+## Window placement
+
+- e2e windows open unfocused on the leftmost screen. The position is read at `npm run e2e:build`, so rerun it after a monitor change.
+- `E2E_NO_PARK=1` disables the harness's post-launch nudge.
