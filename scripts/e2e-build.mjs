@@ -10,6 +10,15 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const started = Date.now();
 
+/** Top-left corner of the leftmost screen, or null when it cannot be read (the window then opens where Windows puts it). */
+function leftmostScreenOrigin() {
+  const script =
+    "Add-Type -AssemblyName System.Windows.Forms; $s = [System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X } | Select-Object -First 1; \"$($s.Bounds.X),$($s.Bounds.Y)\"";
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true });
+  const match = /^(-?\d+),(-?\d+)/.exec((result.stdout ?? "").trim());
+  return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
+}
+
 function run(label, command, args, env = {}) {
   console.log(`e2e:build: ${label}`);
   const result = spawnSync(command, args, { cwd: root, stdio: "inherit", shell: true, env: { ...process.env, ...env } });
@@ -27,7 +36,15 @@ const main = path.join(root, "src-tauri", "src", "main.rs");
 const now = new Date();
 utimesSync(main, now, now);
 // TAURI_CONFIG is merged into tauri.conf.json at compile time: it gives the e2e window its debugging port.
-const e2eConfig = JSON.stringify(JSON.parse(readFileSync(path.join(root, "scripts", "e2e-tauri-config.json"), "utf8")));
+const e2eConfigObject = JSON.parse(readFileSync(path.join(root, "scripts", "e2e-tauri-config.json"), "utf8"));
+// The e2e window opens on the leftmost screen and without taking focus, so a test run never covers or interrupts
+// the user's work. The position is read from the screens attached when the app is built.
+const leftmost = leftmostScreenOrigin();
+for (const window of e2eConfigObject.app.windows) {
+  window.focus = false;
+  if (leftmost) Object.assign(window, { x: leftmost.x + 40, y: leftmost.y + 40 });
+}
+const e2eConfig = JSON.stringify(e2eConfigObject);
 run("debug app (custom-protocol, e2e frontend, debugging port)", "cargo", ["build", "-p", "dm-world-app", "--features", "tauri/custom-protocol"], { TAURI_CONFIG: e2eConfig });
 // 3. The seed tool the suite runs before its tests.
 run("seed tool", "cargo", ["build", "-p", "world-engine", "--example", "seed_world"]);

@@ -269,7 +269,7 @@ fn checkpoints_do_not_change_the_schema_or_the_revision() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
     assert_eq!(world_revision(&w.path).unwrap(), 1);
 }
 

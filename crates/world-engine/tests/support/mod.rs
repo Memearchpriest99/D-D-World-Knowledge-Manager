@@ -141,9 +141,9 @@ const STEP_8_DISMISSALS: &str = "CREATE TABLE dismissed_proposals (
      );";
 
 /// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=8;
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=9;
 
-/// Builds a World file at `version` (1 to 8) in `dir`, named `<stem>.world`, and returns its path.
+/// Builds a World file at `version` (1 to 9) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -198,8 +198,27 @@ fn apply_step(conn: &Connection, to: u32) {
             seed_tiers_v7(conn);
         }
         8 => conn.execute_batch(STEP_8_DISMISSALS).unwrap(),
+        9 => seed_default_label_v9(conn),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
+}
+
+/// Schema version 9 (ticket 03): the built-in default Label, given to every Node that has no Label.
+/// No DDL; the rows only. A custom Label of that name is not seeded here (the upgrade test covers it).
+fn seed_default_label_v9(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES ('Unsorted', 1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO node_labels (node_id, label_id)
+         SELECT nodes.id, labels.id FROM nodes, labels
+         WHERE labels.name = 'Unsorted'
+           AND NOT EXISTS (SELECT 1 FROM node_labels WHERE node_labels.node_id = nodes.id)",
+        [],
+    )
+    .unwrap();
 }
 
 fn seed_tiers_v7(conn: &Connection) {

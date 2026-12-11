@@ -94,6 +94,27 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+/**
+ * Moves the app's window to the leftmost screen without activating it or changing its stacking, so a
+ * test run never takes focus. Best effort: a failure here never fails a test.
+ */
+function parkWindow(pid: number | undefined): void {
+  if (!pid || process.env.E2E_NO_PARK) return;
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Park { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags); }
+'@
+$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
+if ($p -and $p.MainWindowHandle -ne 0) {
+  $s = [System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X } | Select-Object -First 1
+  # SWP_NOSIZE 0x1 | SWP_NOZORDER 0x4 | SWP_NOACTIVATE 0x10. Sending the window to the bottom made WebView2 treat it as occluded and run tests about 10x slower.
+  [void][Park]::SetWindowPos($p.MainWindowHandle, [IntPtr]0, $s.Bounds.X + 40, $s.Bounds.Y + 40, 0, 0, 0x15)
+}`;
+  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 20_000 });
+}
+
 async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
   const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
   rmSync(runDir, { recursive: true, force: true });
@@ -111,6 +132,8 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
   // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
   // program on this port, would answer instead of this run's app.
   const port = DEBUG_PORT;
+  // The previous test's app can still be releasing the port for a moment, so wait before calling it taken.
+  for (let waited = 0; waited < 15_000 && (await freePort(port)) !== port; waited += 250) await sleep(250);
   if ((await freePort(port)) !== port) {
     throw new Error(`Port ${port} is in use; the e2e app needs it for its debugging port. Close the program using it.`);
   }
@@ -134,6 +157,7 @@ async function launch(scenario: Scenario, testInfo: TestInfo): Promise<Run> {
   let tracing = false;
   try {
     await waitForDebugPort(port, child, logPath);
+    parkWindow(child.pid);
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 30_000 });
     page = await firstAppPage(browser);
     context = page.context();

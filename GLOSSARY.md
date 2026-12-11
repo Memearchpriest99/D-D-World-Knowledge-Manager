@@ -9,11 +9,11 @@ One self-contained campaign setting, stored as a single file.
 _Avoid_: Project, campaign file, vault
 
 **Node**:
-Any entity in a World, shown as an index card. Has a title, one or more Labels, a one-line hook, trait bullets and DM secrets.
+Any entity in a World, shown as an index card. Has a title, at least one Label (the default `Unsorted` when none is chosen), a one-line hook, trait bullets and DM secrets.
 _Avoid_: Entity, page, note, article
 
 **Label**:
-A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create their own. Built-in Labels such as `Session Log` are recognised by name (ADR 0003).
+A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create, rename and delete their own (a Label still on any Node cannot be deleted). Built-in Labels such as `Session Log`, `World` and `Unsorted` are recognised by name and cannot be renamed or deleted (ADR 0003).
 _Avoid_: Class, type, category
 
 **Edge**:
