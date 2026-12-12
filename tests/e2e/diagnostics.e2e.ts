@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { openSettings } from "./helpers";
 
 /** The JSON lines the app has logged so far. */
 function logLines(app: AppSession): Record<string, unknown>[] {
@@ -44,6 +45,7 @@ test("opening a World leaves a ui line and an engine command line in the log", a
 
 test("Export diagnostic bundle names the saved zip, which holds no World file", async ({ app }) => {
   await openSeededWorld(app);
+  await openSettings(app.page);
   await app.page.locator("summary", { hasText: "Diagnostics" }).click();
   await app.page.getByRole("button", { name: "Export diagnostic bundle" }).click();
   const status = app.page.getByRole("status").filter({ hasText: "Saved the diagnostic bundle to" });

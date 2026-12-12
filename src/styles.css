@@ -706,12 +706,8 @@ dd {
   }
 }
 
-/* Tier settings panel (ticket 21). Colours come from tokens only. */
-.tier-entry {
-  margin: var(--space-2) 0;
-}
-
-dialog.tier-settings {
+/* The settings dialog (ticket 02; the Tiers content is ticket 21). Colours come from tokens only. */
+dialog.settings-dialog {
   width: min(560px, calc(100vw - 32px));
   max-height: 80vh;
   overflow: auto;
@@ -722,16 +718,16 @@ dialog.tier-settings {
   color: var(--content);
 }
 
-dialog.tier-settings::backdrop {
+dialog.settings-dialog::backdrop {
   background: var(--surface-hover);
   opacity: 0.7;
 }
 
-dialog.tier-settings section {
+dialog.settings-dialog section {
   margin-bottom: var(--space-3);
 }
 
-dialog.tier-settings h3 {
+dialog.settings-dialog h4 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -994,6 +990,22 @@ dialog.tier-settings h3 {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.world-head-actions,
+.start-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.shortcut-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
 }
 
 dialog.restore-dialog {
