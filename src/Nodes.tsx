@@ -494,7 +494,7 @@ function NodeCard({
         Title
         <input className="card-title" value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
-      <MentionEditor label={<VocabHint term="Hook">Hook</VocabHint>} value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
+      <MentionEditor label="Hook" hint="Hook" value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
       {hookLength && (
         <p aria-live="polite">
           {hookLength.length}/{hookLength.limit} characters

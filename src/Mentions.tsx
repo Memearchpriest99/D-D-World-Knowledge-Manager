@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
+import { VocabHint } from "./VocabHint";
+import type { VocabTerm } from "./vocabulary";
 
 export interface SearchHitData {
   id: number;
@@ -42,8 +44,11 @@ export function MentionEditor({
   worldPath,
   multiline = false,
   excludeId,
+  hint,
 }: {
-  label: ReactNode;
+  label: string;
+  // A vocabulary hint for the field, shown as a trigger beside the label (kept out of the label so its name stays the plain text).
+  hint?: VocabTerm;
   value: string;
   onChange: (value: string) => void;
   worldPath: string;
@@ -108,6 +113,7 @@ export function MentionEditor({
           <input value={value} onChange={handleChange} />
         )}
       </label>
+      {hint && <VocabHint term={hint} className="field-hint">?</VocabHint>}
       {query && (
         // Keep focus in the field so the click lands before the list closes.
         <ul className="suggestions" role="listbox" aria-label="Mention suggestions" onMouseDown={(e) => e.preventDefault()}>
