@@ -119,6 +119,14 @@ export function treeStyle(): cytoscape.StylesheetStyle[] {
   ];
 }
 
+// Cytoscape reads a font-family when a style is set, and the bundled faces may still be loading then. Once the page's
+// fonts have loaded, the stylesheet is set again so the canvas labels use the real face (ticket 09).
+export function restyleWhenFontsLoad(cy: cytoscape.Core, style: () => cytoscape.StylesheetStyle[]): void {
+  void document.fonts.ready.then(() => {
+    if (!cy.destroyed()) cy.style(style());
+  });
+}
+
 // Calls onChange when the contrast preference changes. The app has one dark scheme (ticket 09), so the colour
 // scheme is not watched.
 export function watchTheme(onChange: () => void): () => void {
