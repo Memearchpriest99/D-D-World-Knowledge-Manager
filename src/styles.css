@@ -1,6 +1,6 @@
 /* Base styles and layout. Every colour comes from tokens.css. */
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
 }
 
 *,
@@ -34,18 +34,23 @@ h4 {
   line-height: 1.25;
 }
 
+/* Titles use the display face (ticket 09): uppercase, letter-spaced, as in Elementium. Labels and body text use Alegreya. */
 h1 {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-weight: 400;
-  font-size: 24px;
+  font-size: 28px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 h2 {
   margin: var(--space-4) 0 var(--space-2);
-  font-size: var(--text-xs);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 400;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--content-muted);
+  letter-spacing: 0.08em;
+  color: var(--accent-ink);
 }
 
 h3 {
@@ -354,7 +359,7 @@ dd {
 
 .world-head h1 {
   overflow-wrap: anywhere;
-  font-size: 20px;
+  font-size: 24px;
 }
 
 /* The upgrade notes banner (App.tsx): dismissible, sits under the header. */
@@ -501,7 +506,7 @@ dd {
 }
 
 .card-title {
-  font-family: var(--font-serif);
+  font-family: var(--font-body);
   font-size: var(--text-md);
 }
 
@@ -510,8 +515,11 @@ dd {
 }
 
 .card-heading {
-  font-family: var(--font-serif);
-  font-size: var(--text-md);
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
   overflow-wrap: anywhere;
 }
 
@@ -569,15 +577,12 @@ dd {
   margin-top: var(--space-2);
 }
 
+/* The Add label popover wears the small scroll frame (scrollFrame.css), so its border and paper come from there. */
 .label-popover {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   margin-top: var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
 }
 
 .label-popover ul {

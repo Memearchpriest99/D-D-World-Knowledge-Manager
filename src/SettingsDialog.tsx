@@ -110,12 +110,12 @@ export function SettingsDialog({
             </Titled>
           )}
           {has("ai") && (
-            <section aria-label="AI and GPU">
+            <section aria-label="AI and GPU" className="scroll-frame scroll-frame--wide">
               <AiSettings />
             </section>
           )}
           {has("diagnostics") && (
-            <section aria-label="Diagnostics">
+            <section aria-label="Diagnostics" className="scroll-frame scroll-frame--wide">
               <Diagnostics />
             </section>
           )}
@@ -146,7 +146,7 @@ export function SettingsDialog({
 // A settings section with its heading. The heading names the region.
 function Titled({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={`settings-${id}`}>
+    <section aria-labelledby={`settings-${id}`} className="scroll-frame scroll-frame--wide">
       <h3 id={`settings-${id}`}>{title}</h3>
       {children}
     </section>
