@@ -29,6 +29,7 @@ import type { HopRange } from "./hopRange";
 import { filterParams, type EdgeFilter } from "./edgeFilter";
 import { edgeClasses, edgeLabel } from "./edgeState";
 import type { SelectedEdge } from "./EdgeActionBar";
+import { FirstStepPrompt } from "./FirstStepPrompt";
 import { CanvasControls } from "./CanvasControls";
 
 cytoscape.use(dagre);
@@ -197,6 +198,8 @@ export function TreeMode({
   focusId,
   range,
   filter,
+  blank,
+  onCreateFirst,
   onSelect,
   onSelectEdge,
 }: {
@@ -204,6 +207,9 @@ export function TreeMode({
   focusId: number | null;
   range: HopRange;
   filter: EdgeFilter;
+  // True in a blank World: the tree shows the first-step prompt instead of its containment message.
+  blank: boolean;
+  onCreateFirst: () => void;
   onSelect: (id: number) => void;
   onSelectEdge: (edge: SelectedEdge | null) => void;
 }) {
@@ -510,7 +516,8 @@ export function TreeMode({
             );
           })}
         </div>
-        {empty && (
+        {blank && <FirstStepPrompt overlay onCreate={onCreateFirst} />}
+        {empty && !blank && (
           <p className="graph-empty">
             {focusId === null
               ? "No containment links yet. Create a child under a Node to build the tree."

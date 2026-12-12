@@ -20,6 +20,8 @@ import { logUi } from "./diagnostics";
 import { CardLabels } from "./CardLabels";
 import { CardSection } from "./CardSection";
 import { DEFAULT_COLLAPSE, toggleCollapse, type CollapseState } from "./cardSections";
+import { cardPrompt, listShowsFirstStep } from "./emptyStates";
+import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 
 export interface LabelData {
   id: number;
@@ -267,7 +269,7 @@ export function Nodes({
             placeholder="New Node title"
             onChange={(e) => setNewTitle(e.target.value)}
           />
-          <button type="submit" disabled={newTitle.trim() === ""}>
+          <button type="submit" className="primary" disabled={newTitle.trim() === ""}>
             Create Node
           </button>
         </form>
@@ -284,7 +286,11 @@ export function Nodes({
           labelId={filterLabelId}
           onLabel={setFilterLabelId}
         />
-        {view.emptyMessage && <p>{view.emptyMessage}</p>}
+        {listShowsFirstStep({ nodeCount: allNodes.length, showingResults: view.showingResults }) ? (
+          <FirstStepPrompt onCreate={focusNewNode} />
+        ) : (
+          view.emptyMessage && <p>{view.emptyMessage}</p>
+        )}
         {view.notices.map((notice) => (
           <p key={notice.kind} role="status" className={notice.kind === "fallback" ? "lore-fallback" : "secrets-on"}>
             {notice.text}
@@ -320,6 +326,8 @@ export function Nodes({
         <EgoGraph
           worldPath={worldPath}
           focusId={selectedId}
+          nodeCount={allNodes.length}
+          onCreateFirst={focusNewNode}
           onRecentre={(id) => setSelectedId(id)}
           onOpenCard={openCard}
         />
@@ -348,7 +356,11 @@ export function Nodes({
             }}
           />
         ) : (
-          <p className="empty">Select a Node to open its index card.</p>
+          <p className="empty">
+            {cardPrompt({ nodeCount: allNodes.length, selected: false }) === "createFirst"
+              ? "Create your first Node in the sidebar to open its index card."
+              : "Select a Node in the list or on the canvas to open its index card."}
+          </p>
         )}
       </section>
     </>

@@ -18,6 +18,8 @@ import { HopSwitcher } from "./HopSwitcher";
 import { CanvasControls } from "./CanvasControls";
 import { ModeToggle } from "./ModeToggle";
 import { TreeMode } from "./TreeMode";
+import { canvasPrompt } from "./emptyStates";
+import { FirstStepPrompt } from "./FirstStepPrompt";
 import type { ViewMode } from "./viewMode";
 import { mergeBatches, type HopRange } from "./hopRange";
 import { filterForWorld, filterParams, rememberFilter, setToggle, type EdgeFilter, type FilterMemory } from "./edgeFilter";
@@ -78,14 +80,20 @@ function prefersReducedMotion(): boolean {
 export function EgoGraph({
   worldPath,
   focusId,
+  nodeCount,
+  onCreateFirst,
   onRecentre,
   onOpenCard,
 }: {
   worldPath: string;
   focusId: number | null;
+  // Every Node in the World, so a blank World can offer its first step on the canvas.
+  nodeCount: number;
+  onCreateFirst: () => void;
   onRecentre: (id: number) => void;
   onOpenCard: (id: number) => void;
 }) {
+  const prompt = canvasPrompt({ nodeCount, focusId });
   // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
   const { revision } = useWorldRevision();
   const { blocked } = useLabelHighlight();
@@ -370,6 +378,8 @@ export function EgoGraph({
           focusId={focusId}
           range={range}
           filter={filter}
+          blank={prompt === "createFirst"}
+          onCreateFirst={onCreateFirst}
           onSelect={onRecentre}
           onSelectEdge={setSelectedEdge}
         />
@@ -417,9 +427,8 @@ export function EgoGraph({
       </ul>
       <div className="graph-stage">
         <div ref={containerRef} className="graph-canvas" data-testid="ego-graph" />
-        {focusId === null && (
-          <p className="graph-empty">Select a Node to explore its connections</p>
-        )}
+        {prompt === "createFirst" && <FirstStepPrompt overlay onCreate={onCreateFirst} />}
+        {prompt === "pickNode" && <p className="graph-empty">Select a Node to explore its connections</p>}
         {notice && (
           <p role="status" className="graph-notice">
             {notice}
