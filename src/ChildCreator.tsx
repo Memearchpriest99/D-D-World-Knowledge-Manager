@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { NodeData } from "./Nodes";
 import { DEFAULT_CHILD_PREDICATE, predicateSuggestions } from "./containment";
 import { useWorldRevision } from "./WorldRevision";
+import { VocabHint } from "./VocabHint";
 
 // Inline Tab child creation: a title and a Predicate typed on the spot, no form page.
 // The engine creates the child Node and its Edge together; this component only sends them.
@@ -78,7 +79,7 @@ export function ChildCreator({
       </datalist>{" "}
       <label>
         <input type="checkbox" checked={containment} onChange={(e) => setContainment(e.target.checked)} />{" "}
-        Containment (hierarchy)
+        <VocabHint term="Containment">Containment</VocabHint> (hierarchy)
       </label>{" "}
       <button type="submit" disabled={busy || title.trim() === "" || predicate.trim() === ""}>
         Create Child

@@ -5,6 +5,7 @@ import { EgoGraph } from "./EgoGraph";
 import { DeleteNode } from "./DeleteNode";
 import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
+import { VocabHint } from "./VocabHint";
 import { ChildCreator } from "./ChildCreator";
 import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
@@ -307,7 +308,7 @@ export function Nodes({
                 <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
                   {n.title}
                 </button>
-                {n.stub && <span className="chip chip-stub">Stub</span>}
+                {n.stub && <VocabHint term="Stub" className="chip chip-stub">Stub</VocabHint>}
                 {n.labels.map((l) => (
                   <span key={l.id} className="chip">
                     {l.name}
@@ -493,7 +494,7 @@ function NodeCard({
         Title
         <input className="card-title" value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
-      <MentionEditor label="Hook" value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
+      <MentionEditor label="Hook" hint="Hook" value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
       {hookLength && (
         <p aria-live="polite">
           {hookLength.length}/{hookLength.limit} characters

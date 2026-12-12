@@ -6,6 +6,7 @@ import { useWorldRevision } from "./WorldRevision";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeStateWords } from "./edgeState";
 import { CardSection } from "./CardSection";
+import { VocabHint } from "./VocabHint";
 
 export interface EdgeData {
   id: number;
@@ -121,7 +122,7 @@ export function Edges({
         </label>
         <label>
           <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} />
-          Containment
+          <VocabHint term="Containment">Containment</VocabHint>
         </label>
         {containment && (
           <p className="containment-hint">
@@ -169,7 +170,7 @@ function EdgeRow({
           checked={edge.containment}
           onChange={(ev) => void onContainmentChange(ev.target.checked)}
         />{" "}
-        Containment
+        <VocabHint term="Containment">Containment</VocabHint>
       </label>{" "}
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}

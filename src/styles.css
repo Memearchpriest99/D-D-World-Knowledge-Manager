@@ -814,6 +814,32 @@ dd {
   display: block;
 }
 
+/* Vocabulary hints (ticket 08): a focusable term with a one-line bubble on hover or focus. */
+.vocab-hint {
+  position: relative;
+  display: inline-block;
+  border-radius: var(--radius-sm);
+}
+
+.vocab-hint-bubble {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  width: max-content;
+  max-width: 260px;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--content);
+  font-size: var(--text-sm);
+  font-weight: normal;
+  text-align: left;
+  pointer-events: none;
+}
+
 /* Narrow windows: the index card stacks under the canvas, and the whole window scrolls. */
 @media (max-width: 900px) {
   .world {
