@@ -37,6 +37,25 @@ export function friendlyPath(path: string): string {
   return parts.length <= 3 ? parts.join(sep) : `…${sep}${parts.slice(-2).join(sep)}`;
 }
 
+// What opening the World upgraded (backup copy, demoted loops). A dismissible banner, not a status message,
+// so screen readers do not announce it. It returns on the next open only if that open upgrades again.
+function UpgradeNotes({ notes }: { notes: string[] }) {
+  const [dismissed, setDismissed] = useState(false);
+  if (notes.length === 0 || dismissed) return null;
+  return (
+    <section className="upgrade-banner" aria-label="Upgrade notes">
+      <ul>
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <button type="button" aria-label="Dismiss upgrade notes" onClick={() => setDismissed(true)}>
+        Dismiss
+      </button>
+    </section>
+  );
+}
+
 // The only place the UI talks to the World Engine: through named Tauri commands.
 export function App() {
   const [world, setWorld] = useState<WorldInfo | null>(null);
@@ -138,23 +157,13 @@ export function App() {
   }
 
   if (world) {
-    // The sidebar head: World header, banners, undo and the Lore Assistant. Nodes renders the rest of the panes.
+    // The sidebar head: World header, banners, and the Lore Assistant. Nodes renders the rest of the panes.
     const head = (
       <>
         <header className="world-head">
-          <div>
-            <h1>{world.name}</h1>
-            <p role="status" title={world.path}>
-              {world.name} · {friendlyPath(world.path)}
-              {world.upgrade_notes.map((note) => (
-                <span key={note} className="upgrade-note">
-                  {" "}
-                  {note}
-                </span>
-              ))}
-            </p>
-          </div>
+          <h1 title={world.path}>{world.name}</h1>
           <div className="world-head-actions">
+            <UndoRedo worldPath={world.path} />
             <button type="button" onClick={() => openSettings("shortcuts")}>
               Shortcuts
             </button>
@@ -164,6 +173,7 @@ export function App() {
             <WorldMenu worldPath={world.path} onClose={closeWorld} onRestored={restored} />
           </div>
         </header>
+        <UpgradeNotes key={reloadKey(world.path, restores)} notes={world.upgrade_notes} />
         <AiBanner />
         {onboarding && (
           <Onboarding
@@ -171,7 +181,6 @@ export function App() {
             onDone={() => setOnboarding(false)}
           />
         )}
-        <UndoRedo worldPath={world.path} />
         <LoreAssistant worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <SettingsDialog worldPath={world.path} request={settings} onFilterLabel={setLabelFilter} />
         {notice && <p role="status">{notice}</p>}
