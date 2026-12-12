@@ -242,7 +242,7 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
       () => (tracing = true),
       () => undefined,
     );
-    await page.waitForSelector("main.start, main.world", { timeout: 30_000 });
+    await page.waitForSelector("main.start, .world", { timeout: 30_000 });
   } catch (error) {
     if (!exited(child)) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
     throw error;
@@ -348,8 +348,8 @@ export { expect };
 /** Opens the seeded World from the start screen's recent list. */
 export async function openSeededWorld(app: AppSession): Promise<void> {
   const { page, worldName } = app;
-  await page.waitForSelector("main.start, main.world", { timeout: 30_000 });
-  if ((await page.locator("main.world").count()) > 0) return;
+  await page.waitForSelector("main.start, .world", { timeout: 30_000 });
+  if ((await page.locator(".world").count()) > 0) return;
   await page.getByRole("button", { name: worldName, exact: true }).click();
-  await page.waitForSelector("main.world", { timeout: 30_000 });
+  await page.waitForSelector(".world", { timeout: 30_000 });
 }

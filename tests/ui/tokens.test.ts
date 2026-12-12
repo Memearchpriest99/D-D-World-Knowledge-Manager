@@ -125,10 +125,32 @@ test("the stylesheet has a global focus-visible ring and reduced-motion handling
   assert.match(stylesCss, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
-test("the stylesheet has no font size below 11px", () => {
+test("the stylesheet has no literal font size below 12px", () => {
   const sizes = [...stylesCss.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
   assert.ok(sizes.length > 0);
-  for (const s of sizes) assert.ok(s >= 11, `font-size ${s}px is below 11px`);
+  for (const s of sizes) assert.ok(s >= 12, `font-size ${s}px is below 12px`);
+});
+
+// Type scale (ticket 01): body text is 14px and the smallest text token is 12px. Sizes are px tokens.
+function typeTokens(css: string): Record<string, number> {
+  const sizes: Record<string, number> = {};
+  for (const [, name, value] of css.matchAll(/--(text-[a-z0-9-]+)\s*:\s*(\d+(?:\.\d+)?)px\s*;/g)) {
+    sizes[name] = Number(value);
+  }
+  return sizes;
+}
+
+test("body text token is 14px and every type token is at least 12px", () => {
+  const sizes = typeTokens(tokensCss);
+  assert.equal(sizes["text-base"], 14, "--text-base must be 14px");
+  assert.ok(Object.keys(sizes).length >= 4, "the type scale must define its size tokens");
+  for (const [name, px] of Object.entries(sizes)) {
+    assert.ok(px >= 12, `--${name} is ${px}px, below 12px`);
+  }
+});
+
+test("the body uses the base text token", () => {
+  assert.match(stylesCss, /body\s*\{[^}]*font-size:\s*var\(--text-base\)/);
 });
 
 // Tier band colours (ticket 20): eight hues, band-0 to band-6 for Tier colour slots 0 to 6 and

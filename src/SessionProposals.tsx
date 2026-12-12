@@ -146,7 +146,7 @@ export function SessionProposalsSection({
         {count === 0 && <p>{NOTHING_TO_REVIEW}</p>}
         {newEdges.length > 0 && (
           <section role="group" aria-labelledby={newEdgesHeadingId} className="proposal-group">
-            <h5 id={newEdgesHeadingId}>New Edges</h5>
+            <h3 id={newEdgesHeadingId}>New Edges</h3>
             <ul className="proposal-list">
               {newEdges.map((p) => (
                 <NewEdgeRow
@@ -348,7 +348,7 @@ function EndEdgeGroupView({
   return (
     <section role="group" aria-labelledby={headingId} className="proposal-group">
       <div className="proposal-group-head">
-        <h5 id={headingId}>Edges of {group.nodeTitle} to end</h5>
+        <h3 id={headingId}>Edges of {group.nodeTitle} to end</h3>
         <button
           type="button"
           disabled={busy}
@@ -439,7 +439,7 @@ function ConvertRow({
   const n = convert.mentionedCount;
   return (
     <section role="group" aria-labelledby={headingId} className="proposal-group">
-      <h5 id={headingId}>Convert This Session into a Historical Event</h5>
+      <h3 id={headingId}>Convert This Session into a Historical Event</h3>
       <p className="proposal-note">Links the {n} mentioned {n === 1 ? "Node" : "Nodes"}.</p>
       <label htmlFor={titleId}>Title</label>
       <input id={titleId} value={title} onChange={(e) => setTitle(e.target.value)} />

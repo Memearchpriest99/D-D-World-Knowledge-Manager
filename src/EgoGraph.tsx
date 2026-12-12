@@ -338,7 +338,7 @@ export function EgoGraph({
 
   return (
     <section aria-label="Ego-graph" className="graph-section">
-      <h3>Neighbourhood</h3>
+      <h2>Neighbourhood</h2>
       <div className="graph-toolbar graph-range-row">
         <ModeToggle mode={mode} onModeChange={setMode} />
         <HopSwitcher worldPath={worldPath} range={range} onRangeChange={setRange} />

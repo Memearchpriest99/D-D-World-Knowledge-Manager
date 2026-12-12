@@ -80,7 +80,7 @@ export function Edges({
 
   return (
     <section aria-label="Edges">
-      <h4>Edges</h4>
+      <h3>Edges</h3>
       {edges.length === 0 && <p>No Edges yet.</p>}
       <ul>
         {edges.map((e) => (
