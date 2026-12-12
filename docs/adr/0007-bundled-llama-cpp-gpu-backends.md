@@ -4,7 +4,7 @@ status: pending
 
 The app ships llama.cpp rather than requiring Ollama or LM Studio, so DMs install one app. We use prebuilt llama.cpp binaries (not bindings compiled from source), so building the app needs no Vulkan SDK, CUDA toolkit or C++ toolchain. The spike confirmed it in Phase 3 (ticket 03). The user never downloads a model: the installer fetches the model and backend that match the user's GPU (ADR 0011).
 
-**Backends.** Phase 3 ships Vulkan, which runs on NVIDIA, AMD and Intel GPUs (the GPU picker is in ADR 0022). CUDA for NVIDIA remains planned; Metal later. The installer fetches the backend with the models (ADR 0011).
+**Backends.** Phase 3 ships Vulkan, which runs on NVIDIA, AMD and Intel GPUs (the GPU picker is in ADR 0022). CUDA for NVIDIA remains planned; Metal later. The CUDA runtime libraries may be redistributed under NVIDIA's own licence, on the conditions in ADR 0013, and `nvcuda.dll` always comes from the user's driver. The installer fetches the backend with the models (ADR 0011).
 
 **Self-test.** The first time a model loads on a GPU, a short self-test loads the embedding model, embeds a string and generates a few tokens, so a broken driver is caught and logged early (ADR 0021). Parameters come from the tier data file and the 50% budget rule (ADR 0010), not a per-machine benchmark. If there is no usable GPU AI is unavailable (ADR 0010).
 
