@@ -480,7 +480,7 @@ function NodeCard({
   return (
     <article
       id="index-card"
-      className="card"
+      className="card scroll-frame scroll-frame--wide"
       onBlur={(e) => {
         // Leaving the card (focus moves outside it) saves pending typing.
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void persist();

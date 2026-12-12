@@ -1,0 +1,35 @@
+/* Fonts: the open set only (ticket 09). Files are bundled in src/assets/fonts/open, so the app makes no font request
+   off the machine (CSP font-src 'self'). Nodesto Caps Condensed (CC BY-SA 4.0) sets titles; Alegreya (SIL OFL 1.1) sets
+   body text, controls, hints and inputs. Licence notices: docs/third-party-fonts.md. */
+@font-face {
+  font-family: "Nodesto Caps Condensed";
+  src: url("./assets/fonts/open/NodestoCapsCondensed-Bold.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Alegreya";
+  src: url("./assets/fonts/open/Alegreya-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Alegreya";
+  src: url("./assets/fonts/open/Alegreya-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-display: "Nodesto Caps Condensed", "Alegreya", Georgia, serif; /* titles: World name, panel headings, card title */
+  --font-body: "Alegreya", Georgia, serif; /* running text, buttons, labels, inputs */
+  --font-hint: "Alegreya", Georgia, serif; /* hints and explanations */
+  --font-ui: var(--font-body);
+  --font-serif: var(--font-body);
+  --font-mono: ui-monospace, Consolas, "Cascadia Mono", monospace; /* keyboard keys and diagnostics */
+}

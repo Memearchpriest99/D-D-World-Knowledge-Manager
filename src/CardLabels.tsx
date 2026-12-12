@@ -77,7 +77,7 @@ export function CardLabels({
         {adding && (
           <div
             id="add-label-popover"
-            className="label-popover"
+            className="label-popover scroll-frame"
             onKeyDown={(e) => {
               if (e.key === "Escape") setAdding(false);
             }}
