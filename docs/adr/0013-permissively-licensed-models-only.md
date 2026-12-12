@@ -1,4 +1,4 @@
-# Only Apache-2.0 or MIT models may be redistributed
+# Only Apache-2.0 or MIT models may be redistributed; NVIDIA's CUDA runtime is the one licensed exception
 
 status: pending
 
@@ -8,8 +8,44 @@ We host the model files as release assets of a public Apache-2.0 project and our
 
 **Notices ship with the model.** Apache-2.0 and MIT require the licence text and notices to travel with redistributed copies. The installer places them beside each installed model, and the app lists them in its licence screen.
 
-**Scope.** This rule covers model weights. The inference backend binaries are ADR 0007's concern; the CUDA runtime libraries are under NVIDIA's own licence, not Apache-2.0 or MIT, so ADR 0007 must decide how they are obtained (for example from the user's installed driver or NVIDIA's own download) rather than redistributed by us.
+**Scope.** The Apache-2.0 or MIT rule covers model weights. The inference backend binaries are ADR 0007's concern, with one exception to the rule's spirit, set out next: the CUDA runtime libraries.
+
+## Exception: NVIDIA's CUDA runtime, under NVIDIA's own licence
+
+The CUDA runtime libraries are not Apache-2.0 or MIT. They are under the NVIDIA Software License Agreement and CUDA Toolkit Supplement (the "CUDA EULA"). We allow redistributing them, and only them, under that licence, provided we meet every condition below. This exception covers the listed libraries only. It does not relax the model rule, and it adds no other non-permissive component.
+
+Section numbers refer to the CUDA EULA as published at <https://docs.nvidia.com/cuda/eula/index.html> (read for this ADR on 2026-12-12, page headed v13.5). The pinned CUDA version is recorded with the pinned files, and this section is re-read whenever it changes (see Known gaps).
+
+**What the licence allows.**
+
+- **Commercial and free distribution alike.** The EULA does not separate commercial from non-commercial distribution. §1.1.1 grants a non-exclusive, non-transferable licence to distribute the portions of the SDK that the EULA marks distributable, in object-code form, as part of a software application. §1.1.2 sets the conditions, and charging or not charging for the application is not one of them. Our app is free; the same terms would apply if it were sold.
+- **Which files.** Only those in Attachment A, "Redistributable Software" (§2.6), including their versioned names. The ones we would use on Windows are `cudart` (CUDA Runtime), `cublas` and `cublasLt` (cuBLAS), as `cudart64_<ver>.dll`, `cublas64_<ver>.dll` and `cublasLt64_<ver>.dll` style files. Attachment A lists further libraries (cuFFT, cuSPARSE, cuSOLVER, cuRAND, NVRTC, NPP and others); we ship one only if the pinned llama.cpp CUDA build needs it and it is in Attachment A.
+- **The driver is not ours to ship.** `nvcuda.dll`, the CUDA driver library on Windows, is not in Attachment A. It comes with the user's NVIDIA display driver, so we never bundle it. A machine without a working NVIDIA driver falls back to Vulkan (ADR 0007).
+- **NVIDIA GPUs only (§2.1).** The SDK may be used only in systems with NVIDIA GPUs, so the CUDA files are installed only on a machine where the GPU picker (ADR 0022) found an NVIDIA GPU.
+
+**What the licence requires of us (the conditions we accept).**
+
+1. **Material additional functionality (§1.1.2(1)).** The libraries ship inside this app, which does far more than they do. We never publish them as a standalone package, and we do not distribute the SDK "as a stand-alone product" (§1.2(2)).
+2. **Only our app touches them (§1.1.2(2)).** They are installed in the app's private engine folder (ADR 0011), not on the system path or any shared location, and nothing else is documented as using them.
+3. **No tampering (§1.2(1)).** We do not reverse engineer the libraries, modify them, or remove copyright or proprietary notices.
+4. **Terms for our users (§1.1.2(5)).** Our end-user terms must be consistent with the CUDA EULA and protect NVIDIA's intellectual property and our users' privacy and legal rights. The licence screen says the app includes NVIDIA CUDA runtime libraries under NVIDIA's licence and links to it.
+5. **Enforce and report (§1.1.2(6)).** We tell NVIDIA of any distribution we learn of that does not comply, and we enforce our terms against anyone who receives the files from us.
+6. **Notices travel with the files.** Attachment B (§2.7) lists third-party notices, including BSD-type and MIT notices for code inside cuBLAS, that must be reproduced in binary redistributions. The installer places NVIDIA's licence text and the Attachment B notices that apply to the shipped libraries beside them, and the app lists them in its licence screen, as for models.
+7. **No copyleft contamination (§1.2(5)).** We must not use the SDK in a way that makes it subject to an open-source licence that requires source disclosure, licensing of derivatives, or redistribution at no charge. We do not link the libraries into our own code: they are loaded by the prebuilt llama.cpp sidecar (ADR 0022), a separate process. Our own Apache-2.0 licence stays on our own code only, and our licence text says it does not extend to the NVIDIA files.
+8. **We carry the indemnity (§1.2(7)).** We agree to defend and hold NVIDIA harmless for claims arising from use outside the scope of the EULA or in breach of it. NVIDIA gives no warranty, and its liability is capped at US$10.00 (§1.4, §1.5). That is why the conditions above are treated as binding, not advisory.
+
+**Not clear from the EULA, so we take the cautious reading.**
+
+- **An Apache-2.0 project shipping the files.** §1.1.6 allows using the SDK to develop and test applications under OSI-approved licences, and §1.2(5) bars only licences with the effects in item 7. The EULA does not say outright that an Apache-2.0 installer may carry the Attachment A files. We read it as allowed, because the files stay separate, unmodified and under NVIDIA's own licence. Before the first CUDA release, someone with legal competence confirms that reading. If it fails, we fall back to the options under "Fallback".
+- **A runtime-only zip.** llama.cpp publishes its CUDA runtime DLLs as separate `cudart-llama-bin-win-cuda-*` archives. A DLL-only archive is the pattern §1.1.2(1) and §1.2(2) are most likely to restrict. We do not republish that archive as a release asset on its own: we repackage the files inside our installer's engine asset, with the notices above.
+- **Dates.** The page shows two dates (agreement last updated 2026-01-26, page footer 2026-12-03). We record the version and the date we read it.
+
+**Fallback.** If the conditions cannot be met, the installer does not bundle the libraries. It sends the user to NVIDIA's own download or uses the user's installed CUDA runtime, and CUDA is used only when those are present. Vulkan stays the default (ADR 0007).
+
+This reading is the project's working interpretation of NVIDIA's text, not legal advice.
 
 ## Known gaps
 
 - Nothing re-checks a pinned model's upstream licence after it is pinned; a later upstream licence change is noticed only by review.
+- Nothing re-checks the CUDA EULA after it is pinned. NVIDIA may revise it, and the Attachment A file list changes between CUDA versions. Each CUDA bump needs the file list and Attachment B notices re-read.
+- Conditions 4 and 5 (user terms and reporting to NVIDIA) need wording in the app's licence screen and a named owner for reports; neither exists yet.
