@@ -245,7 +245,10 @@ export function EgoGraph({
     };
     const fit = (animate: boolean) => {
       cy.stop();
-      cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: animate ? MOTION_MS : 0 });
+      // Without motion the fit is applied at once: a zero-length animation would still be queued, and the canvas
+      // would report an animation in flight until the next frame.
+      if (animate) cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: MOTION_MS });
+      else cy.fit(cy.elements(), FIT_PADDING_PX);
     };
 
     // Lay out and fit instantly, then widen while a label touches a Node, a Node title or another label.

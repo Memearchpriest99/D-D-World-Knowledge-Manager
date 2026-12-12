@@ -355,17 +355,21 @@ export function TreeMode({
     cy.on("zoom", applyZoomClass);
     syncViewport();
 
+    // Without motion the fit is applied at once: a zero-length animation would still be queued, and the canvas
+    // would report an animation in flight until the next frame.
+    const fitCanvas = () => {
+      if (reduced) cy.fit(cy.elements(), FIT_PADDING_PX);
+      else cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: MOTION_MS });
+    };
+
     controlsRef.current = {
       // Fit moves the bands back to their places and then fits, so it also does what the old Reset button did.
       fit: () => {
         cy.stop();
         moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), !reduced);
-        const fitAfter = () => {
-          cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: reduced ? 0 : MOTION_MS });
-        };
         clearTimeout(resetTimer);
-        if (reduced) fitAfter();
-        else resetTimer = setTimeout(fitAfter, MOTION_MS);
+        if (reduced) fitCanvas();
+        else resetTimer = setTimeout(fitCanvas, MOTION_MS);
       },
       zoomBy: (factor) => {
         cy.stop();
