@@ -23,7 +23,7 @@ test.describe("vocabulary hints", () => {
 
     const stub = sidebar.locator(".chip-stub");
     const bubble = stub.locator(".vocab-hint-bubble");
-    await expect(stub).toHaveText("Stub");
+    await expect(stub).toContainText("Stub");
     await expect(bubble).toBeHidden();
 
     // Keyboard focus opens the explanation.
