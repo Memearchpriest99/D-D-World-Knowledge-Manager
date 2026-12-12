@@ -16,6 +16,7 @@ import { logUi } from "./diagnostics";
 import { AiBanner } from "./AiPanel";
 import { LoreAssistant } from "./LoreAssistant";
 import { Onboarding } from "./OnboardingPanel";
+import { WorldPanes } from "./WorldPanes";
 
 interface WorldInfo {
   path: string;
@@ -190,9 +191,9 @@ export function App() {
     return (
       <WorldRevisionProvider key={reloadKey(world.path, restores)} worldPath={world.path}>
         <LabelHighlightProvider>
-          <div className="world">
+          <WorldPanes>
             <Nodes worldPath={world.path} jump={jump} head={head} labelFilter={labelFilter} />
-          </div>
+          </WorldPanes>
         </LabelHighlightProvider>
       </WorldRevisionProvider>
     );
