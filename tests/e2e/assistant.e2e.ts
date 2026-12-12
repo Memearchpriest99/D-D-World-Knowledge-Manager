@@ -19,6 +19,14 @@ async function openAssistant(app: AppSession) {
   await app.page.getByRole("button", { name: "Lore Assistant" }).click();
 }
 
+// The index line shows in meaning mode of the one search field (ticket 03); wait there until search by meaning is ready.
+async function indexReady(app: AppSession) {
+  await app.page.getByRole("radio", { name: "By meaning" }).check();
+  await expect(app.page.getByRole("status", { name: "Search index" })).toHaveText(/Search by meaning is ready/, {
+    timeout: 30_000,
+  });
+}
+
 async function ask(app: AppSession, question: string) {
   const panel = app.page.locator(".lore-assistant");
   await panel.getByRole("textbox", { name: "Ask about your World" }).fill(question);
@@ -31,9 +39,7 @@ test.describe("with AI on", () => {
   test.beforeEach(async ({ app }) => {
     await openAssistant(app);
     // Answers need the search index; the seeded World has none until the backfill finishes.
-    await expect(app.page.getByRole("status", { name: "Search index" })).toHaveText(/Search by meaning is ready/, {
-      timeout: 30_000,
-    });
+    await indexReady(app);
   });
 
   test("a question gets an answer whose citation chip opens the cited Node", async ({ app }) => {
@@ -80,9 +86,7 @@ test.describe("saved conversations", () => {
 
   test.beforeEach(async ({ app }) => {
     await openAssistant(app);
-    await expect(app.page.getByRole("status", { name: "Search index" })).toHaveText(/Search by meaning is ready/, {
-      timeout: 30_000,
-    });
+    await indexReady(app);
   });
 
   const saved = (app: AppSession) => app.page.getByRole("list", { name: "Chat history" });
@@ -135,7 +139,7 @@ test.describe("saved conversations", () => {
     await page.locator('section[aria-label="Edges"] li', { hasText: "funds" }).getByLabel(/^Time State for edge/).selectOption("past");
     await expect(page.getByRole("button", { name: /^Undo/ })).toBeEnabled();
     await reopenAfterReload(app);
-    await expect(page.getByRole("status", { name: "Search index" })).toHaveText(/Search by meaning is ready/, { timeout: 30_000 });
+    await indexReady(app);
     await saved(app).getByRole("button", { name: "Who rules Eldermarch?", exact: true }).click();
     await ask(app, "What about Quillwick?");
     await expect(saved(app).getByRole("listitem")).toContainText("2 questions");
