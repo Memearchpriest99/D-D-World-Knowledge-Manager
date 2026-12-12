@@ -59,7 +59,7 @@ test("the World screen has one level-1 heading and no skipped levels", async ({ 
   }
 });
 
-test("the World screen text is at least 12px and body text is 14px", async ({ app }) => {
+test("the World screen text is at least 12px and body text is 15px", async ({ app }) => {
   await openSeededWorld(app);
   const sizes = await app.page.evaluate(() => {
     const out: { text: string; px: number }[] = [];
@@ -73,7 +73,7 @@ test("the World screen text is at least 12px and body text is 14px", async ({ ap
   expect(sizes.length).toBeGreaterThan(0);
   const small = sizes.filter((s) => s.px < 12);
   expect(small, "text below 12px").toEqual([]);
-  expect(await app.page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize))).toBe(14);
+  expect(await app.page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize))).toBe(15);
 });
 
 test("Node rows are two lines at the default sidebar width", async ({ app }) => {
