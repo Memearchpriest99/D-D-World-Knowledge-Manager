@@ -25,7 +25,7 @@ test("the World name is shown once in the header, and the path is a tooltip", as
   await expect(heading).toBeVisible();
   await expect(heading).toHaveAttribute("title", /\.world$/);
   // The header text holds the name once and no path; the status line does not repeat it.
-  const headerText = await page.locator(".world-head").innerText();
+  const headerText = (await page.locator(".world-head").textContent()) ?? "";
   expect(headerText.split("Eldermarch").length - 1).toBe(1);
   expect(headerText).not.toContain("\\");
   await expect(page.getByRole("status").filter({ hasText: "Eldermarch" })).toHaveCount(0);
