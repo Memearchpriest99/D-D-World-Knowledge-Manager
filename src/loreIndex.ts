@@ -53,18 +53,6 @@ export function indexText(progress: IndexProgress | null): string {
   return `Search by meaning covers ${progress.embedded} of ${nodes(progress.nodes)}. Edits are indexed a few seconds after you stop typing.`;
 }
 
-/** The notice above results that came from the keyword fallback, or null for a search by meaning. */
-export function fallbackNotice(result: LoreSearchResult): string | null {
-  switch (result.fallback) {
-    case "aiUnavailable":
-      return "AI is off, so these are keyword matches in titles and hooks, not a search by meaning.";
-    case "notIndexed":
-      return "The lore is not indexed yet, so these are keyword matches in titles and hooks.";
-    default:
-      return null;
-  }
-}
-
 /** How closely a result matched, as a percentage, for a search by meaning. */
 export function matchText(hit: LoreHit): string | null {
   return hit.score === null ? null : `${Math.round(Math.max(0, Math.min(1, hit.score)) * 100)}% match`;
