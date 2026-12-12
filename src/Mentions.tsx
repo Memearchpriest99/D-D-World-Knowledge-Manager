@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
@@ -43,7 +43,7 @@ export function MentionEditor({
   multiline = false,
   excludeId,
 }: {
-  label: string;
+  label: ReactNode;
   value: string;
   onChange: (value: string) => void;
   worldPath: string;

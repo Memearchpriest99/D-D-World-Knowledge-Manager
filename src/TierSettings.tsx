@@ -9,6 +9,7 @@ import {
   type TierGrouping,
   type TierInput,
 } from "./tiers";
+import { VocabHint } from "./VocabHint";
 
 // The Tiers section of the settings dialog (ticket 21 content): the Tier order and the Label each Tier holds, with a
 // select per Label. The dialog mounts it only while open, so it reads the Tiers and Labels then. Every change goes
@@ -84,7 +85,7 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
 
   return (
     <>
-      <p className="muted">Tiers run from the top band down. A Label sits in at most one Tier.</p>
+      <p className="muted"><VocabHint term="Tier">Tiers</VocabHint> run from the top band down. A Label sits in at most one Tier.</p>
       {grouping?.tiers.map((tier) => (
         <section key={tier.id} aria-labelledby={`tier-${tier.id}`}>
           <h4 id={`tier-${tier.id}`}>

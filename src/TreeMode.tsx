@@ -7,6 +7,7 @@ import type { NodeData } from "./Nodes";
 import { treeStyle, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
 import { markBlocked, useLabelHighlight } from "./LabelHighlight";
+import { VocabHint } from "./VocabHint";
 import { labelsAlwaysVisible, layoutPredicate, predicateNotice } from "./predicateLayout";
 import {
   BAND_HEIGHT_PX,
@@ -471,7 +472,7 @@ export function TreeMode({
         onZoomOut={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}
       />
       <ul className="graph-legend" aria-label="Legend">
-        <li>Tier bands run from the highest Tier at the top; the Tier name is on each band</li>
+        <li><VocabHint term="Tier">Tier bands</VocabHint> run from the highest Tier at the top; the Tier name is on each band</li>
         <li>No Tier: a root with no Tier, at the very top</li>
         <li>
           <span className="legend-arrow" aria-hidden="true">&uarr;</span> Arrows point from the contained Node up to its container
