@@ -2,8 +2,9 @@
 // vocabulary.ts. The bubble is always in the DOM and linked with aria-describedby, so screen readers announce it
 // on focus; it is hidden (not removed) when closed. Escape dismisses it without closing an enclosing dialog.
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { vocabularyHint, type VocabTerm } from "./vocabulary";
+import { vocabHintName, vocabularyHint, type VocabTerm } from "./vocabulary";
 
+// The trigger is a button named by its question ("What is a Hook?"), so a bare "?" is not its only name.
 export function VocabHint({ term, className, children }: { term: VocabTerm; className?: string; children: ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -18,6 +19,8 @@ export function VocabHint({ term, className, children }: { term: VocabTerm; clas
   return (
     <span
       className={className ? `vocab-hint ${className}` : "vocab-hint"}
+      role="button"
+      aria-label={vocabHintName(term)}
       tabIndex={0}
       aria-describedby={id}
       onMouseEnter={() => setOpen(true)}

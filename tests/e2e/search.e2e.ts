@@ -1,6 +1,7 @@
 // The merged search and the Label chips (ticket 03): one search field for titles and for meaning, and one Label filter
 // that combines with the query.
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { selectNode } from "./helpers";
 
 const NO_GPU = [{ name: "Intel(R) UHD Graphics", totalMib: 4096, freeMib: 1800, integrated: true }];
 
@@ -127,4 +128,27 @@ test.describe("search by meaning with AI unavailable", () => {
     await chip(app, "Planet").click();
     await expect(page.getByText("Nothing in this World matches.")).toBeVisible();
   });
+});
+
+test("undoing the creation of the Label a chip filters by clears the filter, so the Node list is whole again", async ({ app }) => {
+  await openSeededWorld(app);
+  const page = app.page;
+  await expect(page.locator("[data-node-item]").first()).toBeVisible();
+  const everyNode = await page.locator("[data-node-item]").count();
+  await selectNode(page, "Eldermarch");
+  await page.getByRole("button", { name: "Add label" }).click();
+  await page.getByLabel("New Label name").fill("Scratch Guild");
+  await page.getByRole("button", { name: "Create Label" }).click();
+  await expect(chip(app, "Scratch Guild")).toBeVisible();
+  await chip(app, "Scratch Guild").click();
+  await expect(chip(app, "Scratch Guild")).toHaveAttribute("aria-pressed", "true");
+
+  // Undo the Label's addition to the Node, then its creation: the chip goes, and the filter with it.
+  const undo = page.getByRole("button", { name: /^Undo/ });
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(chip(app, "Scratch Guild")).toHaveCount(0);
+  await expect(page.locator("[data-node-item]")).toHaveCount(everyNode);
 });

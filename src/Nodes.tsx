@@ -14,13 +14,20 @@ import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
 import { useLabelHighlight } from "./LabelHighlight";
 import { labelFilterAfter, type LabelFilterRequest } from "./settingsSections";
-import { nodeListView, type ListNode, type MeaningSearch, type SearchMode, type TitleSearch } from "./nodeList";
+import {
+  keepLabelFilter,
+  nodeListView,
+  type ListNode,
+  type MeaningSearch,
+  type Notice,
+  type SearchMode,
+  type TitleSearch,
+} from "./nodeList";
 import { NodeSearch } from "./NodeSearch";
 import { matchPercent, type LoreSearchResult } from "./loreIndex";
 import { logUi } from "./diagnostics";
 import { CardLabels } from "./CardLabels";
-import { CardSection } from "./CardSection";
-import { DEFAULT_COLLAPSE, toggleCollapse, type CollapseState } from "./cardSections";
+import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
 import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 
@@ -80,7 +87,9 @@ export function Nodes({
   const [meaningSearch, setMeaningSearch] = useState<MeaningSearch | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   // The card's Edges and Labels open state. It lives here, not in the card, so it survives selecting other Nodes.
-  const [collapsed, setCollapsed] = useState<CollapseState>(DEFAULT_COLLAPSE);
+  const [sectionsOpen, setSectionsOpen] = useState<OpenState>(DEFAULT_OPEN);
+  // The search error, kept apart from the refresh error so a successful search does not clear it.
+  const [searchError, setSearchError] = useState("");
   const [newTitle, setNewTitle] = useState("");
   // True while the inline child creator is open under the selected Node.
   const [childOpen, setChildOpen] = useState(false);
@@ -100,6 +109,8 @@ export function Nodes({
     const everyNode = await invoke<NodeData[]>("list_nodes", { worldPath });
     if (mine !== latestRefresh.current) return;
     setLabels(labelList);
+    // A Label filter whose Label was undone away would hide every Node with no chip to show why, so it is cleared.
+    setFilterLabelId((current) => keepLabelFilter(current, labelList));
     setAllNodes(everyNode);
     // An undone creation or a deletion (including by undo of a deletion's inverse) can leave the selection on a gone Node.
     setSelectedId((previous) => selectionAfterReload(previous, everyNode.map((n) => n.id)));
@@ -109,14 +120,16 @@ export function Nodes({
     refresh().catch((e) => setError(String(e)));
   }, [worldPath, revision]);
 
-  // Title mode asks the engine as the DM types; the answer is tagged with the query it was asked for.
+  // Title mode asks the engine as the DM types, with the Label chip, so the engine's limit applies to the narrowed matches.
+  // The answer is tagged with the query and chip it was asked for.
   useEffect(() => {
     if (mode !== "title" || query.trim() === "") return;
     let current = true;
     const asked = query;
-    invoke<ListNode[]>("search_nodes", { worldPath, query: asked, labelId: null })
+    const askedLabel = filterLabelId;
+    invoke<ListNode[]>("search_nodes", { worldPath, query: asked, labelId: askedLabel })
       .then((hits) => {
-        if (current) setTitleSearch({ query: asked, hits });
+        if (current) setTitleSearch({ query: asked, labelId: askedLabel, hits });
       })
       .catch((e) => {
         if (current) setError(String(e));
@@ -124,7 +137,7 @@ export function Nodes({
     return () => {
       current = false;
     };
-  }, [worldPath, query, mode, revision]);
+  }, [worldPath, query, mode, revision, filterLabelId]);
 
   // Meaning mode searches only on Enter; the keyword fallback and the index progress come from the shell.
   async function searchByMeaning() {
@@ -135,9 +148,9 @@ export function Nodes({
       const result = await invoke<LoreSearchResult>("search_lore", { worldPath, query: asked, includeSecrets });
       if (mine !== latestMeaning.current) return;
       setMeaningSearch({ query: asked, result });
-      setError("");
+      setSearchError("");
     } catch (e) {
-      if (mine === latestMeaning.current) setError(String(e));
+      if (mine === latestMeaning.current) setSearchError(String(e));
     }
   }
 
@@ -287,13 +300,14 @@ export function Nodes({
           labelId={filterLabelId}
           onLabel={setFilterLabelId}
         />
+        {searchError && <p role="alert">{searchError}</p>}
         {listShowsFirstStep({ nodeCount: allNodes.length, showingResults: view.showingResults }) ? (
           <FirstStepPrompt onCreate={focusNewNode} />
         ) : (
           view.emptyMessage && <p>{view.emptyMessage}</p>
         )}
         {view.notices.map((notice) => (
-          <p key={notice.kind} role="status" className={notice.kind === "fallback" ? "lore-fallback" : "secrets-on"}>
+          <p key={notice.kind} role="status" className={noticeClass(notice.kind)}>
             {notice.text}
           </p>
         ))}
@@ -350,8 +364,8 @@ export function Nodes({
             others={allNodes.filter((n) => n.id !== selected.id)}
             worldPath={worldPath}
             onOpenNode={openCard}
-            collapsed={collapsed}
-            onToggleSection={(section) => setCollapsed((c) => toggleCollapse(c, section))}
+            sectionsOpen={sectionsOpen}
+            onToggleSection={(section) => setSectionsOpen((o) => toggleOpen(o, section))}
             onDeleted={async () => {
               setSelectedId(null);
             }}
@@ -373,7 +387,7 @@ function NodeCard({
   others,
   worldPath,
   onOpenNode,
-  collapsed,
+  sectionsOpen,
   onToggleSection,
   onDeleted,
 }: {
@@ -382,8 +396,8 @@ function NodeCard({
   others: NodeData[];
   worldPath: string;
   onOpenNode: (id: number) => void;
-  collapsed: CollapseState;
-  onToggleSection: (section: keyof CollapseState) => void;
+  sectionsOpen: OpenState;
+  onToggleSection: (section: keyof OpenState) => void;
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
@@ -516,10 +530,10 @@ function NodeCard({
         node={node}
         worldPath={worldPath}
         others={others}
-        open={collapsed.edges}
+        open={sectionsOpen.edges}
         onToggle={() => onToggleSection("edges")}
       />
-      <CardLabels node={node} labels={labels} open={collapsed.labels} onToggle={() => onToggleSection("labels")} />
+      <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
       <details className="card-secrets">
         <summary>
           DM Secrets <span className="chip chip-secret">Hidden at the table</span>
@@ -544,6 +558,13 @@ function NodeCard({
       />
     </article>
   );
+}
+
+// The class of a notice above the list: a fallback is a warning, a secrets note is marked, a truncation is quiet text.
+function noticeClass(kind: Notice["kind"]): string {
+  if (kind === "fallback") return "lore-fallback";
+  if (kind === "secrets") return "secrets-on";
+  return "muted";
 }
 
 // The card's text as the engine stores it, with traits one per line.

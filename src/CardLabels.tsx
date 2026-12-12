@@ -1,8 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LabelData, NodeData } from "./Nodes";
 import { CardSection } from "./CardSection";
 import { useWorldRevision } from "./WorldRevision";
-import { addableLabels, labelIdsAfterAdd, labelIdsAfterRemove, unsortedLabelId } from "./cardSections";
+import {
+  addableLabels,
+  focusAfterRemove,
+  labelIdsAfterAdd,
+  labelIdsAfterRemove,
+  unsortedLabelId,
+  type RemoveFocus,
+} from "./cardSections";
 
 // The Labels section of an index card: the Node's Labels as removable chips, and an Add label popover that
 // lists the other Labels and creates a new one. Each change is one write through the shared write path,
@@ -24,26 +31,54 @@ export function CardLabels({
   const [error, setError] = useState("");
   const onNode = node.labels.map((l) => l.id);
   const addable = addableLabels(labels, onNode);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const chipList = useRef<HTMLUListElement>(null);
+  // Where focus goes once a removal has shown on the card (the chip list re-renders after the write).
+  const pendingFocus = useRef<RemoveFocus | null>(null);
 
-  async function setLabelIds(ids: number[]) {
+  // A removal takes focus off the chip it removed, so focus moves to the chip that takes its place (or Add label).
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null) return;
+    pendingFocus.current = null;
+    if (target.kind === "add") {
+      addButton.current?.focus();
+    } else {
+      chipList.current?.querySelectorAll<HTMLButtonElement>(".chip-remove")[target.index]?.focus();
+    }
+  }, [node.labels]);
+
+  // Returns whether the write was saved.
+  async function setLabelIds(ids: number[]): Promise<boolean> {
     try {
       await mutate("set_node_labels", { id: node.id, labelIds: ids });
       setError("");
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     }
   }
 
-  async function addLabel(id: number) {
+  // Closes the popover and puts focus on its opener, so Escape, a pick and a create all leave the keyboard where it was.
+  function closeAdding() {
     setAdding(false);
+    addButton.current?.focus();
+  }
+
+  async function addLabel(id: number) {
+    closeAdding();
     await setLabelIds(labelIdsAfterAdd(onNode, id));
   }
 
   async function removeLabel(id: number) {
+    const index = onNode.indexOf(id);
     const next = labelIdsAfterRemove(onNode, id, unsortedLabelId(labels));
     // Removing Unsorted from a Node that has only Unsorted changes nothing, so it writes nothing (no empty undo step).
     const unchanged = next.length === onNode.length && next.every((x) => onNode.includes(x));
-    if (!unchanged) await setLabelIds(next);
+    if (unchanged) return;
+    pendingFocus.current = focusAfterRemove(index, next.length);
+    if (!(await setLabelIds(next))) pendingFocus.current = null;
   }
 
   // Creates the Label, then adds it: two writes, so two undo steps, as before.
@@ -51,7 +86,7 @@ export function CardLabels({
     try {
       const created = await mutate<LabelData>("create_label", { name: newLabel });
       setNewLabel("");
-      setAdding(false);
+      closeAdding();
       await setLabelIds(labelIdsAfterAdd(onNode, created.id));
     } catch (e) {
       setError(String(e));
@@ -60,7 +95,7 @@ export function CardLabels({
 
   return (
     <CardSection id="labels" title="Labels" open={open} onToggle={onToggle}>
-      <ul className="label-chips" aria-label="Labels on this Node">
+      <ul className="label-chips" aria-label="Labels on this Node" ref={chipList}>
         {node.labels.map((l) => (
           <li key={l.id} className="chip label-chip">
             <span>{l.name}</span>
@@ -71,7 +106,13 @@ export function CardLabels({
         ))}
       </ul>
       <div className="label-add">
-        <button type="button" aria-expanded={adding} aria-controls="add-label-popover" onClick={() => setAdding((a) => !a)}>
+        <button
+          type="button"
+          ref={addButton}
+          aria-expanded={adding}
+          aria-controls="add-label-popover"
+          onClick={() => setAdding((a) => !a)}
+        >
           Add label
         </button>
         {adding && (
@@ -79,7 +120,7 @@ export function CardLabels({
             id="add-label-popover"
             className="label-popover scroll-frame"
             onKeyDown={(e) => {
-              if (e.key === "Escape") setAdding(false);
+              if (e.key === "Escape") closeAdding();
             }}
           >
             {addable.length > 0 ? (

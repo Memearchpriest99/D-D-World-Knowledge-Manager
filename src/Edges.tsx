@@ -121,9 +121,9 @@ export function Edges({
           <input value={predicate} placeholder="e.g. secretly funds" onChange={(ev) => setPredicate(ev.target.value)} />
         </label>
         <label>
-          <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} />
-          <VocabHint term="Containment">Containment</VocabHint>
-        </label>
+          <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} /> Containment
+        </label>{" "}
+        <VocabHint term="Containment">?</VocabHint>
         {containment && (
           <p className="containment-hint">
             {containmentHint(node.title, others.find((o) => o.id === targetId)?.title ?? "")}
@@ -170,8 +170,9 @@ function EdgeRow({
           checked={edge.containment}
           onChange={(ev) => void onContainmentChange(ev.target.checked)}
         />{" "}
-        <VocabHint term="Containment">Containment</VocabHint>
+        Containment
       </label>{" "}
+      <VocabHint term="Containment">?</VocabHint>{" "}
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
       <input

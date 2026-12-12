@@ -101,3 +101,25 @@ test("the delete confirmation names the Label that blocks deleting a Label, and 
   await page.getByRole("button", { name: "Delete Node" }).click();
   await expect(page.getByRole("alertdialog", { name: "Confirm Node deletion" })).toContainText("It is on Harbour Guild");
 });
+
+test("focus stays in the Labels section: a removed chip hands focus to the chip that takes its place, and Escape in the popover returns it to Add label", async ({ app }) => {
+  await openSeededWorld(app);
+  const page = app.page;
+  await selectNode(page, "Eldermarch");
+  const addLabel = page.getByRole("button", { name: "Add label", exact: true });
+  await addLabel.click();
+  await page.getByRole("list", { name: "Labels you can add" }).getByRole("button").first().click();
+  await expect(labelChips(app).getByRole("listitem")).toHaveCount(2);
+  // Picking from the popover closes it and puts focus back on Add label.
+  await expect(addLabel).toBeFocused();
+
+  await labelChips(app).getByRole("button", { name: /^Remove / }).first().click();
+  await expect(labelChips(app).getByRole("listitem")).toHaveCount(1);
+  await expect(labelChips(app).getByRole("button", { name: /^Remove / })).toBeFocused();
+
+  await addLabel.click();
+  await page.getByLabel("New Label name").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#add-label-popover")).toHaveCount(0);
+  await expect(addLabel).toBeFocused();
+});
