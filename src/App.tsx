@@ -185,9 +185,9 @@ export function App() {
     return (
       <WorldRevisionProvider key={reloadKey(world.path, restores)} worldPath={world.path}>
         <LabelHighlightProvider>
-          <main className="world">
+          <div className="world">
             <Nodes worldPath={world.path} jump={jump} head={head} labelFilter={labelFilter} />
-          </main>
+          </div>
         </LabelHighlightProvider>
       </WorldRevisionProvider>
     );

@@ -191,7 +191,7 @@ export function Nodes({
 
   return (
     <>
-      <section className="pane pane-side">
+      <aside className="pane pane-side" aria-label="Sidebar">
         {head}
         <h2>Nodes</h2>
         <form
@@ -250,16 +250,16 @@ export function Nodes({
         </ul>
         <Stubs worldPath={worldPath} onOpen={(id) => setSelectedId(id)} />
         {error && <p role="alert">{error}</p>}
-      </section>
-      <div className="pane pane-canvas">
+      </aside>
+      <main className="pane pane-canvas" aria-label="Canvas">
         <EgoGraph
           worldPath={worldPath}
           focusId={selectedId}
           onRecentre={(id) => setSelectedId(id)}
           onOpenCard={openCard}
         />
-      </div>
-      <div className="pane pane-card">
+      </main>
+      <section className="pane pane-card" aria-label="Index card">
         {selected && childOpen && (
           <ChildCreator
             parent={selected}
@@ -283,7 +283,7 @@ export function Nodes({
         ) : (
           <p className="empty">Select a Node to open its index card.</p>
         )}
-      </div>
+      </section>
     </>
   );
 }
@@ -402,7 +402,7 @@ function NodeCard({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void persist();
       }}
     >
-      <h3>Index card</h3>
+      <h2>Index card</h2>
       <label>
         Title
         <input className="card-title" value={title} onChange={(e) => setTitle(e.target.value)} />

@@ -30,6 +30,6 @@ test.describe("opening an older World", () => {
     await expect(notice).toContainText("frozen.world.pre-v7.bak");
     expect(existsSync(backup)).toBe(true);
     expect(schemaVersion(app.worldPath)).toBe("12");
-    await expect(page.locator("main.world")).toBeVisible();
+    await expect(page.locator(".world")).toBeVisible();
   });
 });

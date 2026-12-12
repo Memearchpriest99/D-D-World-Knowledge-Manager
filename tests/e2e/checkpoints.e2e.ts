@@ -32,7 +32,7 @@ test.describe("Checkpoints", () => {
     await dialog.getByRole("button", { name: "Restore", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: /^Restored the version from / })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Undo/ })).toBeDisabled();
-    await expect(page.locator("main.world")).toBeVisible();
+    await expect(page.locator(".world")).toBeVisible();
   });
 
   test("closing the window with a change leaves a new Checkpoint in the isolated data folder", { annotation: SOURCE }, async ({ app }) => {

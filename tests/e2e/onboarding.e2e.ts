@@ -47,7 +47,7 @@ async function createWorld(app: AppSession, name: string) {
   await page.waitForSelector("main.start", { timeout: 30_000 });
   await page.getByRole("textbox", { name: "World name" }).fill(name);
   await page.getByRole("button", { name: "Create World" }).click();
-  await page.waitForSelector("main.world", { timeout: 30_000 });
+  await page.waitForSelector(".world", { timeout: 30_000 });
 }
 
 /** Every file under a folder whose bytes contain the text. */
