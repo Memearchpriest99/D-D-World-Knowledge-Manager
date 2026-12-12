@@ -4,7 +4,7 @@ import { useWorldRevision } from "./WorldRevision";
 import { BUILT_IN_HOPS, checkCustomHop, hopLabel, moveRadioIndex, rangeOptions, type HopRange } from "./hopRange";
 
 // The hop range switcher, shared by graph mode and (later) tree mode: a radio group 1 · 2 · 3 · All,
-// then the DM's saved custom hop buttons, then +N, which opens a small form for a new one.
+// then the DM's saved custom hop buttons, then More depths, which opens a small form for a new one.
 // Custom buttons are stored in the World file; saving or removing one does not bump the revision,
 // so the list is reloaded here after each change.
 export function HopSwitcher({
@@ -152,8 +152,8 @@ export function HopSwitcher({
           </button>
         </form>
       ) : (
-        <button type="button" aria-label="+N, add a custom hop button" onClick={() => setAdding(true)}>
-          +N
+        <button type="button" title="Add a button for another number of hops" onClick={() => setAdding(true)}>
+          More depths
         </button>
       )}
       {message !== "" && (
