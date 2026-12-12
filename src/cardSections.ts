@@ -1,25 +1,26 @@
-// The index card's section order, the Edges and Labels collapse state, and the Label chip rules (ticket 05).
+// The Edges and Labels open state, the Label chip rules and the focus after a removal (ticket 05).
 // Pure logic: no React, so node --test can pin it.
 
-export type CardSection = "title" | "hook" | "traits" | "nudge" | "sessionLog" | "edges" | "labels" | "secrets" | "delete";
-
-// The card from top to bottom. The Session Log section appears only on Session Log Nodes.
-export function cardSectionOrder(sessionLog: boolean): CardSection[] {
-  const order: CardSection[] = ["title", "hook", "traits", "nudge", "sessionLog", "edges", "labels", "secrets", "delete"];
-  return sessionLog ? order : order.filter((s) => s !== "sessionLog");
-}
-
-// The sections the DM can fold. They keep their state while the DM moves between Nodes in a session.
-export interface CollapseState {
+// The sections the DM can fold. They keep their open state while the DM moves between Nodes in a session.
+export interface OpenState {
   edges: boolean;
   labels: boolean;
 }
 
-export const DEFAULT_COLLAPSE: CollapseState = { edges: true, labels: true };
+export const DEFAULT_OPEN: OpenState = { edges: true, labels: true };
 
 // Flips one section between open and closed.
-export function toggleCollapse(state: CollapseState, section: keyof CollapseState): CollapseState {
+export function toggleOpen(state: OpenState, section: keyof OpenState): OpenState {
   return { ...state, [section]: !state[section] };
+}
+
+// Where focus goes after a Label chip is removed: the chip that takes its place, else the one before it, else
+// the Add label button when no chip is left.
+export type RemoveFocus = { kind: "chip"; index: number } | { kind: "add" };
+
+export function focusAfterRemove(removedIndex: number, remaining: number): RemoveFocus {
+  if (remaining === 0) return { kind: "add" };
+  return { kind: "chip", index: Math.min(removedIndex, remaining - 1) };
 }
 
 export interface LabelRef {
