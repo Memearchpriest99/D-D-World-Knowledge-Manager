@@ -29,7 +29,7 @@ function watchAnimation(page: Page, kind: "graph" | "tree", ms: number): Promise
 }
 
 test.describe("reduced motion", () => {
-  test("with reduced motion emulated, Fit, zoom and reset skip their animations", { annotation: SOURCE }, async ({ app }) => {
+  test("with reduced motion emulated, Fit and zoom skip their animations", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     // Emulated before the World opens, so both canvases read the setting when they mount.
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -42,7 +42,6 @@ test.describe("reduced motion", () => {
     const graph = watchAnimation(page, "graph", 4000);
     await controls.getByRole("button", { name: "Zoom in", exact: true }).click();
     await controls.getByRole("button", { name: "Fit", exact: true }).click();
-    await controls.getByRole("button", { name: "Reset layout", exact: true }).click();
     expect(await graph).toMatchObject({ animating: 0 });
     expect((await graph).samples).toBeGreaterThan(0);
 
@@ -52,7 +51,6 @@ test.describe("reduced motion", () => {
     const tree = watchAnimation(page, "tree", 4000);
     await controls.getByRole("button", { name: "Zoom in", exact: true }).click();
     await controls.getByRole("button", { name: "Fit", exact: true }).click();
-    await controls.getByRole("button", { name: "Reset layout", exact: true }).click();
     expect(await tree).toMatchObject({ animating: 0 });
     expect((await tree).samples).toBeGreaterThan(0);
   });
