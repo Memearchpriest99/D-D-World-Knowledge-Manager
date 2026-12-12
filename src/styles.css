@@ -760,12 +760,38 @@ dialog.tier-settings h3 {
   background: var(--surface-active);
 }
 
-/* Hop range switcher: a radio group 1 · 2 · 3 · All, custom chips, and +N with an inline form. */
+/* Hop range switcher: a radio group 1 · 2 · 3 · All, custom chips, and More depths with an inline form. */
 .hop-switcher {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* Canvas controls: Fit, zoom in and zoom out as square icon buttons, the same in Graph and Tree. */
+.canvas-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.canvas-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.canvas-control svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .hop-segments {

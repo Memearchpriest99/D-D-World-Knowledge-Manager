@@ -15,6 +15,7 @@ import {
 } from "./predicateLayout";
 import { labelsClear, type Box } from "./labelClearance";
 import { HopSwitcher } from "./HopSwitcher";
+import { CanvasControls } from "./CanvasControls";
 import { ModeToggle } from "./ModeToggle";
 import { TreeMode } from "./TreeMode";
 import type { ViewMode } from "./viewMode";
@@ -115,7 +116,7 @@ export function EgoGraph({
   const [themeVersion, setThemeVersion] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   // The live graph and its layout controls, so the toolbar buttons can act on it.
-  const controlsRef = useRef<CanvasControls | null>(null);
+  const controlsRef = useRef<CanvasHandle | null>(null);
   // Cytoscape handlers are bound once per graph, so they read the latest callbacks here.
   const callbacks = useRef({ onRecentre, onOpenCard });
   callbacks.current = { onRecentre, onOpenCard };
@@ -259,17 +260,17 @@ export function EgoGraph({
     };
 
     controlsRef.current = {
-      fit: () => fit(!reduced),
+      // Fit re-lays out the Nodes and then fits them, so it also does what the old Reset button did.
+      fit: () => {
+        cy.stop();
+        runLayout(!reduced, () => fit(!reduced));
+      },
       zoomBy: (factor) => {
         cy.stop();
         const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
         const renderedPosition = { x: cy.width() / 2, y: cy.height() / 2 };
         if (reduced) cy.zoom({ level, renderedPosition });
         else cy.animate({ zoom: { level, renderedPosition }, duration: MOTION_MS });
-      },
-      reset: () => {
-        cy.stop();
-        runLayout(!reduced, () => fit(!reduced));
       },
     };
 
@@ -382,19 +383,13 @@ export function EgoGraph({
           </button>
         </p>
       )}
-      <div role="group" aria-label="Canvas controls" className="graph-toolbar">
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.fit()}>
-          Fit
-        </button>
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.zoomBy(ZOOM_STEP)}>
-          Zoom in
-        </button>
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}>
-          Zoom out
-        </button>
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.reset()}>
-          Reset layout
-        </button>
+      <div className="graph-toolbar">
+        <CanvasControls
+          disabled={!hood}
+          onFit={() => controlsRef.current?.fit()}
+          onZoomIn={() => controlsRef.current?.zoomBy(ZOOM_STEP)}
+          onZoomOut={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}
+        />
         <button
           type="button"
           className="graph-open-card"
@@ -445,10 +440,9 @@ export function EgoGraph({
   );
 }
 
-interface CanvasControls {
+interface CanvasHandle {
   fit: () => void;
   zoomBy: (factor: number) => void;
-  reset: () => void;
 }
 
 function maxHop(hood: Neighbourhood): number {
