@@ -6,14 +6,13 @@ import { DeleteNode } from "./DeleteNode";
 import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
 import { ChildCreator } from "./ChildCreator";
-import { ShortcutHint } from "./ShortcutHint";
 import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
 import { useWorldRevision } from "./WorldRevision";
 import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
 import { useLabelHighlight } from "./LabelHighlight";
-import { LabelCatalogue } from "./LabelCatalogue";
+import { labelFilterAfter, type LabelFilterRequest } from "./settingsSections";
 
 export interface LabelData {
   id: number;
@@ -49,11 +48,14 @@ export function Nodes({
   worldPath,
   jump,
   head,
+  labelFilter,
 }: {
   worldPath: string;
   jump?: { nodeId: number } | null;
   // Rendered at the top of the sidebar (World title, close, search).
   head?: ReactNode;
+  // A request from the settings dialog (a refused or deleted Label) that moves the Label filter.
+  labelFilter?: LabelFilterRequest | null;
 }) {
   // The list, narrowed by the Label filter.
   const [nodes, setNodes] = useState<NodeData[]>([]);
@@ -100,6 +102,11 @@ export function Nodes({
       setSelectedId(jump.nodeId);
     }
   }, [jump]);
+
+  // A settings request moves the Label filter the same way the old dropdown does.
+  useEffect(() => {
+    if (labelFilter) setFilterLabelId((current) => labelFilterAfter(current, labelFilter));
+  }, [labelFilter]);
 
   async function createNode() {
     try {
@@ -187,7 +194,6 @@ export function Nodes({
       <section className="pane pane-side">
         {head}
         <h2>Nodes</h2>
-        <ShortcutHint />
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -218,14 +224,6 @@ export function Nodes({
             ))}
           </select>
         </label>
-        <LabelCatalogue
-          labels={labels}
-          onDeleted={(id) => {
-            // A deleted Label cannot stay the filter, or the list would ask for a Label that is gone.
-            if (filterLabelId === id) setFilterLabelId(null);
-          }}
-          onRefused={(id) => setFilterLabelId(id)}
-        />
         {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
         <ul className="node-list">
           {nodes.map((n) => (

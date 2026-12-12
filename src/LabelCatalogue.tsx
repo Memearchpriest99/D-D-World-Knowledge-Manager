@@ -1,25 +1,27 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
 import { blockedFromRefusal, filterForRefusal, refusalText } from "./labelBlock";
 import type { LabelData } from "./Nodes";
+import type { LabelFilterRequest } from "./settingsSections";
 
 const BUILTIN_REASON = "Built-in Labels cannot be renamed or deleted.";
 
-// The Label catalogue: Rename and Delete for each Label. Built-in Labels show both disabled, with the reason.
-// A refused delete shows the engine's message here and marks the blocking Nodes (see LabelHighlight).
-// A refusal that blocks Nodes also points the Node list's Label filter at the Label, so the blocking Nodes are listed.
+// The Label catalogue (the Labels section of the settings dialog): Rename and Delete for each Label. Built-in Labels show
+// both disabled, with the reason. A refused delete shows the engine's message here and marks the blocking Nodes (see
+// LabelHighlight). A refusal that blocks Nodes also points the Node list's Label filter at the Label, so the blocking Nodes
+// are listed. A deleted Label clears the filter only when the filter was on it.
 export function LabelCatalogue({
-  labels,
-  onDeleted,
-  onRefused,
+  worldPath,
+  onFilterTo,
 }: {
-  labels: LabelData[];
-  onDeleted: (labelId: number) => void;
-  onRefused: (labelId: number) => void;
+  worldPath: string;
+  onFilterTo: (request: LabelFilterRequest) => void;
 }) {
   const { mutate, revision } = useWorldRevision();
   const { report } = useLabelHighlight();
+  const [labels, setLabels] = useState<LabelData[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
@@ -49,15 +51,30 @@ export function LabelCatalogue({
       report({ type: "deleted" });
       setAlert(null);
       setStatus(`Deleted ${label.name}.`);
-      onDeleted(label.id);
+      onFilterTo({ labelId: null, ifLabelId: label.id });
     } catch (e) {
       report({ type: "refused", error: e });
       setStatus("");
       setAlert({ text: refusalText(e), glow: blockedFromRefusal(e) !== null });
       const filter = filterForRefusal(e, label.id);
-      if (filter !== null) onRefused(filter);
+      if (filter !== null) onFilterTo({ labelId: filter });
     }
   }
+
+  // Reads the Labels when the section mounts, and again after any World change.
+  useEffect(() => {
+    let live = true;
+    invoke<LabelData[]>("list_labels", { worldPath })
+      .then((list) => {
+        if (live) setLabels(list);
+      })
+      .catch((e) => {
+        if (live) setAlert({ text: String(e), glow: false });
+      });
+    return () => {
+      live = false;
+    };
+  }, [worldPath, revision]);
 
   function dismiss() {
     report({ type: "dismissed" });
@@ -65,8 +82,7 @@ export function LabelCatalogue({
   }
 
   return (
-    <details className="label-catalogue">
-      <summary>Labels</summary>
+    <div className="label-catalogue">
       <ul className="label-catalogue-list">
         {labels.map((label) => (
           <li key={label.id} className="label-catalogue-row">
@@ -123,6 +139,6 @@ export function LabelCatalogue({
           {alert.text} <button type="button" onClick={dismiss}>Dismiss</button>
         </p>
       )}
-    </details>
+    </div>
   );
 }

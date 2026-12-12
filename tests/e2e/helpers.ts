@@ -1,10 +1,22 @@
 // Shared helpers for the end-to-end specs: reading the canvas probe and the Nodes list.
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { ProbeCanvas } from "./lib/geometry";
 
 /** The live canvas as the probe reports it, or null when that view is not on screen. */
 export async function readCanvas(page: Page, kind: "graph" | "tree"): Promise<ProbeCanvas | null> {
   return page.evaluate((k) => window.__e2e?.canvas(k as "graph" | "tree") ?? null, kind);
+}
+
+/** Opens the settings dialog from its gear and waits for it. */
+export async function openSettings(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+}
+
+/** Closes the settings dialog with Escape and waits for it to go. */
+export async function closeSettings(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
 }
 
 /** Selects a Node from the Nodes list by its exact title. */

@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { closeSettings, openSettings } from "./helpers";
 import { REPO } from "./paths";
 
 // The stage lists are drafts the DM corrects in the data file, so these tests read it rather than name stages.
@@ -126,7 +127,8 @@ test.describe("onboarding with AI", () => {
     await panel.getByRole("button", { name: "Save summary" }).click();
     await expect(panel).toHaveCount(0);
 
-    // The summary is kept in the World; the chat is not.
+    // The summary is kept in the World; the chat is not. The list lives in the settings dialog.
+    await openSettings(page);
     const saved = page.getByRole("region", { name: "Onboarding summaries" });
     await saved.getByRole("button", { name: "Conversational onboarding", exact: true }).click();
     await expect(saved.getByLabel("Onboarding summary")).toContainText(`${SUMMARY} Edited by the DM.`);
@@ -137,7 +139,8 @@ test.describe("onboarding with AI", () => {
     // Deleting is final, after a confirm, and scrubs the summary from the World file.
     await saved.getByRole("button", { name: "Delete Conversational onboarding" }).click();
     await saved.getByRole("button", { name: "Delete for good" }).click();
-    await expect(saved).toHaveCount(0);
+    await expect(saved).toContainText("No onboarding summaries saved.");
+    await closeSettings(page);
     expect(filesHolding(app.dataDir, "Edited by the DM.")).toEqual([]);
   });
 });
@@ -187,7 +190,9 @@ test.describe("staged onboarding modes", () => {
       await expect(panel.getByRole("textbox", { name: "Summary" })).not.toHaveValue("");
       await panel.getByRole("button", { name: "Discard" }).click();
       await expect(panel).toHaveCount(0);
-      await expect(page.getByRole("region", { name: "Onboarding summaries" })).toHaveCount(0);
+      await openSettings(page);
+      await expect(page.getByRole("region", { name: "Onboarding summaries" })).toContainText("No onboarding summaries saved.");
+      await closeSettings(page);
       await expect(nodeItem(app, "Harasia")).toBeVisible();
     });
   }
@@ -219,9 +224,11 @@ test.describe("onboarding without a usable GPU", () => {
     await panel.getByRole("textbox", { name: "Summary" }).fill("A quiet valley; nothing settled yet.");
     await panel.getByRole("button", { name: "Save summary" }).click();
     await expect(panel).toHaveCount(0);
+    await openSettings(page);
     const saved = page.getByRole("region", { name: "Onboarding summaries" });
     await saved.getByRole("button", { name: "Onboarding", exact: true }).click();
     await expect(saved.getByLabel("Onboarding summary")).toContainText("A quiet valley; nothing settled yet.");
+    await closeSettings(page);
 
     // Onboarding is offered only at creation.
     await page.getByRole("button", { name: "Close World" }).click();

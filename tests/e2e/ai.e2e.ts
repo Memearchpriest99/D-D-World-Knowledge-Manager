@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { openSettings } from "./helpers";
 
 const INTEL = { name: "Intel(R) Arc(TM) 140T GPU", totalMib: 8988, freeMib: 8283, integrated: true };
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
 
 async function openAiPanel(app: AppSession) {
+  // The AI section lives in the settings dialog, opened from its gear.
+  if (!(await app.page.getByRole("dialog", { name: "Settings" }).isVisible())) await openSettings(app.page);
   const summary = app.page.locator("summary", { hasText: "AI and GPU" });
   const details = app.page.locator("details#ai-settings");
   if ((await details.getAttribute("open")) === null) await summary.click();
