@@ -467,12 +467,6 @@ dd {
   border-radius: var(--radius-sm);
 }
 
-.chip-blocked {
-  border-color: var(--danger);
-  color: var(--danger);
-  font-weight: 600;
-}
-
 .label-catalogue-row {
   display: flex;
   flex-wrap: wrap;
@@ -501,10 +495,99 @@ dd {
   padding-top: var(--space-1);
 }
 
-.card section[aria-label="Edges"] {
+.card-heading {
+  font-family: var(--font-serif);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+/* Collapsible card sections (Edges, Labels): the heading is the toggle. Folded bodies stay mounted but hidden. */
+.card section.card-section {
   margin-top: var(--space-2);
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
+}
+
+.card section.card-section h3 {
+  margin: 0 0 var(--space-2);
+}
+
+.card-section-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.card [hidden] {
+  display: none !important;
+}
+
+.label-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.label-chip {
+  gap: var(--space-1);
+}
+
+.chip-remove {
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.label-add {
+  position: relative;
+  margin-top: var(--space-2);
+}
+
+.label-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.label-popover ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.label-popover form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.chip-secret {
+  border-style: dashed;
+  color: var(--content);
+}
+
+.card-secrets summary {
+  cursor: pointer;
 }
 
 .edge-row {
