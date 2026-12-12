@@ -20,7 +20,7 @@ import {
   type ConversationSummary,
   type SavedConversation,
 } from "./assistant";
-import { fallbackNotice } from "./loreIndex";
+import { fallbackNotice } from "./nodeList";
 import { logUi } from "./diagnostics";
 
 let nextRequest = 1;

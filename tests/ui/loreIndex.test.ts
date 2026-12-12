@@ -2,14 +2,8 @@
 // the keyword-fallback notice.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  fallbackNotice,
-  indexText,
-  matchText,
-  progressFor,
-  type IndexProgress,
-  type LoreSearchResult,
-} from "../../src/loreIndex.ts";
+import { indexText, matchText, progressFor, type IndexProgress, type LoreSearchResult } from "../../src/loreIndex.ts";
+import { fallbackNotice } from "../../src/nodeList.ts";
 
 function progress(partial: Partial<IndexProgress>): IndexProgress {
   return { world: "C:/worlds/Khazan.world", nodes: 8, embedded: 0, backfilling: false, aiReady: true, ...partial };

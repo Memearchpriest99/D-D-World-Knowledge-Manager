@@ -5,7 +5,7 @@ Judgement calls for review. A rule that a test or script enforces names it on it
 - Accessible names and roles survive a restyle. A visual change must not rename a control or change its role.
 - Button labels use title case. Other UI copy uses the same wording for the same action on every screen.
 - Colours, spacing and type come from `src/tokens.css`. Enforced by "no colour literals in src outside src/tokens.css, and styles use var(--token)" (`tests/ui/scan.test.ts`). Contrast: "band tag text and Node labels meet 4.5:1 on every band" (`tests/ui/tokens.test.ts`).
-- The Tauri layer (`src-tauri/`) converts types and errors only. Enforced by "the_tauri_layer_holds_no_sql_and_does_not_import_rusqlite" (`crates/world-engine/tests/scan.rs`).
+- The Tauri layer (`src-tauri/`) passes engine types through, converts errors, and holds window and desktop concerns (close handling, logging, data folders, the delete-Label refusal). It declares no wire mirror of an engine type. Enforced by "the_tauri_layer_holds_no_sql_and_does_not_import_rusqlite" and "the_tauri_layer_declares_no_wire_mirror_of_an_engine_type" (`crates/world-engine/tests/scan.rs`).
 - Every World write goes through the shared write path in `crates/world-engine/src/undo.rs`. Enforced by "sql_writes_stay_on_the_shared_write_path_migrations_or_the_allow_list" (`scan.rs`).
 - Every new writing engine command is registered in the undo harness table (`tests/revision.rs`). Enforced by "every_public_engine_function_that_takes_a_path_is_registered_in_the_command_table" and, for undo, "every_writing_command_undoes_and_redoes_the_world_exactly".
 - Every Tauri command is in that table or on TAURI_ONLY. Enforced by "every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list" (`scan.rs`).

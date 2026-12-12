@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
+import { showStubsSection } from "./emptyStates";
 
 // Nodes that have a title and nothing else, so the DM can fill them in later.
 // Reloads whenever the World revision moves.
@@ -24,10 +25,12 @@ export function Stubs({ worldPath, onOpen }: { worldPath: string; onOpen: (nodeI
     };
   }, [worldPath, revision]);
 
+  // No Stubs means no heading at all; only a failed load shows, as a bare alert.
+  if (!showStubsSection(stubs.length)) return error ? <p role="alert">{error}</p> : null;
+
   return (
     <section>
       <h3>Stubs</h3>
-      {stubs.length === 0 && <p>No Stubs.</p>}
       <ul>
         {stubs.map((s) => (
           <li key={s.id}>

@@ -12,11 +12,12 @@ use rusqlite::{types::Value, Connection};
 use tempfile::tempdir;
 use world_engine::{
     checkpoint_on_open, clear_checkpoint_dir, create_edge, create_historical_event, create_node,
-    create_world, dismiss_proposal, history_labels, list_checkpoints, list_labels, list_nodes,
+    create_world, dismiss_proposals, history_labels, list_checkpoints, list_labels, list_nodes,
     neighbourhood_page, open_world, redo, restore_checkpoint, session_proposals,
     set_checkpoint_clock, set_checkpoint_dir, set_edge_certainty, set_edge_time_state,
     set_edges_time_state, set_node_labels, set_node_text, tree_view, undo, Certainty,
-    CheckpointOutcome, EdgeFilter, HopLimit, RestoreChats, TextField, TimeState,
+    CheckpointOutcome, EdgeFilter, HopLimit, NewEdgeProposal, RestoreChats, SessionProposals,
+    TextField, TimeState,
 };
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -294,17 +295,9 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
     states.push(snapshot(&path));
 
     let proposals = session_proposals(&path, session).unwrap();
-    let bullet = |i: usize| {
-        proposals
-            .bullets
-            .iter()
-            .find(|b| b.bullet_index == i)
-            .expect("a bullet with proposals")
-    };
     // Bullet 0 pairs Ashford and Northmarch, which no Edge links yet; bullet 2 pairs two linked Nodes.
     let pair: Vec<i64> = {
-        let mut ids: Vec<i64> = bullet(0)
-            .new_edges
+        let mut ids: Vec<i64> = pairs_in(&proposals, 0)
             .iter()
             .flat_map(|e| [e.source_id, e.target_id])
             .collect();
@@ -313,7 +306,7 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
     };
     assert_eq!(pair, sorted_ids(&[ashford, northmarch]));
     assert!(
-        bullet(2).new_edges.is_empty(),
+        pairs_in(&proposals, 2).is_empty(),
         "King Aldric and The Far Isles are already linked"
     );
     assert_eq!(
@@ -332,18 +325,18 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
     // End an Edge through set_edges_time_state: King Aldric's funding of Lord Mire is over.
     set_edges_time_state(&path, &[funds], TimeState::Past).unwrap();
     states.push(snapshot(&path));
-    let end_ids = end_edge_ids(&path, session, 1);
+    let end_ids = end_edge_ids(&path, session);
     assert!(
         !end_ids.contains(&funds),
         "an Edge that is past is not proposed to end again"
     );
 
     // Dismiss one end proposal: King Aldric's rumored spies, in the bullet about the meeting.
-    let spies_fingerprint = end_fingerprint(&path, session, 2, spies);
-    dismiss_proposal(&path, session, &spies_fingerprint).unwrap();
+    let spies_fingerprints = end_fingerprints(&path, session, spies);
+    dismiss_proposals(&path, session, &spies_fingerprints).unwrap();
     states.push(snapshot(&path));
     assert!(
-        !end_edge_ids(&path, session, 2).contains(&spies),
+        !end_edge_ids(&path, session).contains(&spies),
         "the dismissed proposal is hidden"
     );
 
@@ -359,7 +352,7 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
     // Re-open: the dismissal persisted and the conversion is still there.
     open_world(&path).unwrap();
     assert!(
-        !end_edge_ids(&path, session, 2).contains(&spies),
+        !end_edge_ids(&path, session).contains(&spies),
         "the dismissal survives a re-open"
     );
     assert!(
@@ -417,37 +410,34 @@ fn sorted_ids(ids: &[i64]) -> Vec<i64> {
     v
 }
 
+fn pairs_in(p: &SessionProposals, index: usize) -> Vec<&NewEdgeProposal> {
+    p.new_edges
+        .iter()
+        .filter(|e| e.evidence.iter().any(|ev| ev.bullet_index == index))
+        .collect()
+}
+
 fn bullet_new_edges(path: &Path, session: i64, index: usize) -> Vec<i64> {
     let p = session_proposals(path, session).unwrap();
-    p.bullets
-        .iter()
-        .find(|b| b.bullet_index == index)
-        .map(|b| b.new_edges.iter().map(|e| e.source_id).collect())
-        .unwrap_or_default()
+    pairs_in(&p, index).iter().map(|e| e.source_id).collect()
 }
 
-fn end_edge_ids(path: &Path, session: i64, index: usize) -> Vec<i64> {
+fn end_edge_ids(path: &Path, session: i64) -> Vec<i64> {
     let p = session_proposals(path, session).unwrap();
-    p.bullets
+    p.end_edge_groups
         .iter()
-        .find(|b| b.bullet_index == index)
-        .map(|b| b.end_edges.iter().map(|e| e.edge_id).collect())
-        .unwrap_or_default()
+        .flat_map(|g| g.rows.iter().map(|r| r.edge_id))
+        .collect()
 }
 
-fn end_fingerprint(path: &Path, session: i64, index: usize, edge: i64) -> String {
+fn end_fingerprints(path: &Path, session: i64, edge: i64) -> Vec<String> {
     let p = session_proposals(path, session).unwrap();
-    let bullet = p
-        .bullets
+    p.end_edge_groups
         .iter()
-        .find(|b| b.bullet_index == index)
-        .expect("the bullet has proposals");
-    bullet
-        .end_edges
-        .iter()
-        .find(|e| e.edge_id == edge)
+        .flat_map(|g| g.rows.iter())
+        .find(|r| r.edge_id == edge)
         .expect("the Edge is proposed to end")
-        .fingerprint
+        .fingerprints
         .clone()
 }
 

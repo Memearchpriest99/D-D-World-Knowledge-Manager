@@ -1,0 +1,39 @@
+{
+  "edges": [
+    {
+      "certainty": "canon",
+      "containment": false,
+      "id": 11,
+      "predicate": "involved in",
+      "source": 3,
+      "target": 8,
+      "time_state": "current"
+    },
+    {
+      "certainty": "canon",
+      "containment": false,
+      "id": 12,
+      "predicate": "recorded in",
+      "source": 8,
+      "target": 6,
+      "time_state": "current"
+    }
+  ],
+  "node": {
+    "hook": "",
+    "id": 8,
+    "is_session_log": false,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 14,
+        "name": "Historical Event/War"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": true,
+    "title": "The Salt Accord",
+    "traits": []
+  }
+}

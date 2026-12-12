@@ -1,0 +1,116 @@
+// The settings dialog (ticket 02): one modal behind a gear, with labelled sections, on the World screen and the start screen.
+import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { selectNode } from "./helpers";
+
+const WORLD_SECTIONS = ["Tiers", "AI and GPU", "Diagnostics", "Labels", "Onboarding summaries", "Keyboard shortcuts"];
+
+function gear(app: AppSession) {
+  return app.page.getByRole("button", { name: "Settings", exact: true });
+}
+
+function dialog(app: AppSession) {
+  return app.page.getByRole("dialog", { name: "Settings" });
+}
+
+test.describe("on the World screen", () => {
+  test("the gear opens a modal with every section; Escape closes it and returns focus to the gear", async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await gear(app).click();
+    await expect(dialog(app)).toBeVisible();
+    for (const name of WORLD_SECTIONS) {
+      await expect(dialog(app).getByRole("region", { name, exact: true }), name).toBeVisible();
+    }
+    // Focus is trapped: Tab never leaves the dialog.
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement?.closest("dialog") !== null)).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog(app)).toBeHidden();
+    await expect(gear(app)).toBeFocused();
+  });
+
+  test("the Shortcuts entry and Ctrl+/ open the dialog on the keyboard list", async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await page.getByRole("button", { name: "Shortcuts", exact: true }).click();
+    await expect(dialog(app)).toBeVisible();
+    await expect(dialog(app).getByRole("region", { name: "Keyboard shortcuts", exact: true })).toContainText("Ctrl+N");
+    await page.keyboard.press("Escape");
+    await expect(dialog(app)).toBeHidden();
+    await page.keyboard.press("Control+/");
+    await expect(dialog(app)).toBeVisible();
+    await expect(dialog(app).getByRole("region", { name: "Keyboard shortcuts", exact: true })).toContainText("Ctrl+Z");
+    await page.keyboard.press("Escape");
+    await expect(dialog(app)).toBeHidden();
+  });
+
+  test("the Tiers section lists the Tiers from the top down", async ({ app }) => {
+    await openSeededWorld(app);
+    await gear(app).click();
+    const tiers = dialog(app).getByRole("region", { name: "Tiers", exact: true });
+    // The Tiers load when the dialog opens: wait for the bottom Tier before reading the order.
+    await expect(tiers).toContainText("Dungeon/POI");
+    const text = await tiers.innerText();
+    const order = ["World", "Planet", "Continent", "Country/Kingdom", "City", "Town/Village", "Dungeon/POI"].map((n) => text.indexOf(n));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(text).toContain("Labels in no Tier");
+  });
+
+  test("the Labels section refuses to rename or delete a built-in Label, and a custom Label in use", async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await page.getByRole("button", { name: "Create Node" }).waitFor();
+
+    // A custom Label, put on the selected Node.
+    await selectNode(page, "Eldermarch");
+    await page.getByRole("button", { name: "Add label" }).click();
+    await page.getByLabel("New Label name").fill("Harbour Guild");
+    await page.getByRole("button", { name: "Create Label" }).click();
+    await expect(page.getByRole("list", { name: "Labels on this Node" }).getByText("Harbour Guild", { exact: true })).toBeVisible();
+
+    await gear(app).click();
+    const labels = dialog(app).getByRole("region", { name: "Labels", exact: true });
+    await expect(labels.getByRole("button", { name: "Rename Planet" })).toBeDisabled();
+    await expect(labels.getByRole("button", { name: "Delete Planet" })).toBeDisabled();
+    await expect(labels.getByText("Built-in Labels cannot be renamed or deleted.").first()).toBeVisible();
+
+    await labels.getByRole("button", { name: "Rename Harbour Guild" }).click();
+    await labels.getByRole("textbox", { name: "New name for Harbour Guild" }).fill("Guild");
+    await labels.getByRole("button", { name: "Save Name" }).click();
+    await expect(labels.getByRole("status")).toHaveText("Renamed to Guild.");
+
+    await labels.getByRole("button", { name: "Delete Guild" }).click();
+    await expect(labels.getByRole("alert")).toContainText("Guild is still on 1 Node.");
+    await page.keyboard.press("Escape");
+    await expect(dialog(app)).toBeHidden();
+    // The refusal filters the Node list to the Nodes that still carry the Label.
+    await expect(page.locator("[data-node-item]")).toHaveCount(1);
+  });
+
+  test("the summaries section says when none are saved", async ({ app }) => {
+    await openSeededWorld(app);
+    await gear(app).click();
+    await expect(dialog(app).getByRole("region", { name: "Onboarding summaries", exact: true })).toContainText(
+      "No onboarding summaries saved.",
+    );
+  });
+});
+
+test.describe("on the start screen", () => {
+  test("the gear offers AI and GPU and Diagnostics only", async ({ app }) => {
+    await app.page.waitForSelector("main.start", { timeout: 30_000 });
+    await gear(app).click();
+    await expect(dialog(app)).toBeVisible();
+    await expect(dialog(app).getByRole("region", { name: "AI and GPU", exact: true })).toBeVisible();
+    await expect(dialog(app).getByRole("region", { name: "Diagnostics", exact: true })).toBeVisible();
+    for (const name of ["Tiers", "Labels", "Onboarding summaries", "Keyboard shortcuts"]) {
+      await expect(dialog(app).getByRole("region", { name, exact: true })).toHaveCount(0);
+    }
+    await app.page.keyboard.press("Escape");
+    await expect(dialog(app)).toBeHidden();
+    await expect(gear(app)).toBeFocused();
+  });
+});

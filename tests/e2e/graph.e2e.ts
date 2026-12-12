@@ -22,6 +22,38 @@ test.describe("graph mode", () => {
     expect(labelProblems(canvas!)).toEqual([]);
   });
 
+  test("the canvas controls are the same icon buttons in Graph and Tree, with no Reset", { annotation: SOURCE }, async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await selectNode(page, "King Aldric");
+    const controls = page.getByRole("group", { name: "Canvas controls" });
+    const expectControls = async () => {
+      await expect(controls.getByRole("button")).toHaveCount(3);
+      for (const name of ["Fit", "Zoom in", "Zoom out"]) {
+        const button = controls.getByRole("button", { name, exact: true });
+        await expect(button).toBeVisible();
+        await expect(button).toHaveAttribute("title", /.+/);
+      }
+      await expect(page.getByRole("button", { name: /reset/i })).toHaveCount(0);
+    };
+    await expectControls();
+
+    // Keyboard focus shows the same 2px ring as every other control.
+    await controls.getByRole("button", { name: "Zoom in", exact: true }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    const outline = await controls.getByRole("button", { name: "Zoom in", exact: true }).evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { style: style.outlineStyle, width: style.outlineWidth };
+    });
+    expect(outline).toEqual({ style: "solid", width: "2px" });
+
+    await page.getByRole("radio", { name: "Tree", exact: true }).click();
+    await expectControls();
+    await page.getByRole("radio", { name: "Graph", exact: true }).click();
+    await expectControls();
+  });
+
   test("the hop switcher moves with the arrow keys and validates a custom hop count", { annotation: SOURCE }, async ({ app }) => {
     await openSeededWorld(app);
     const page = app.page;
@@ -35,7 +67,8 @@ test.describe("graph mode", () => {
     await page.keyboard.press("Home");
     await expect(radio("1")).toHaveAttribute("aria-checked", "true");
 
-    await page.getByRole("button", { name: "+N, add a custom hop button" }).click();
+    await expect(page.getByRole("button", { name: "+N", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "More depths", exact: true }).click();
     const input = page.getByLabel("Hops (1 to 20)");
     await expect(input).toBeFocused();
     await input.fill("0");

@@ -1,0 +1,44 @@
+{
+  "created": [
+    {
+      "certainty": "canon",
+      "containment": false,
+      "id": 11,
+      "predicate": "is mentioned",
+      "source": 2,
+      "target": 3,
+      "time_state": "current"
+    }
+  ],
+  "mention_edges": [
+    {
+      "certainty": "canon",
+      "containment": false,
+      "id": 11,
+      "predicate": "is mentioned",
+      "source": 2,
+      "target": 3,
+      "time_state": "current"
+    }
+  ],
+  "node": {
+    "hook": "Trade with @[Hollow Keep](node:3).",
+    "id": 2,
+    "is_session_log": false,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 5,
+        "name": "City"
+      }
+    ],
+    "over_trait_nudge": false,
+    "secrets": "",
+    "stub": false,
+    "title": "Vell",
+    "traits": []
+  },
+  "removed": [
+    1
+  ]
+}

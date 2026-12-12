@@ -4,9 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import dagre from "cytoscape-dagre";
 import type { NodeData } from "./Nodes";
-import { treeStyle, watchTheme } from "./theme";
+import { restyleWhenFontsLoad, treeStyle, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
 import { markBlocked, useLabelHighlight } from "./LabelHighlight";
+import { VocabHint } from "./VocabHint";
 import { labelsAlwaysVisible, layoutPredicate, predicateNotice } from "./predicateLayout";
 import {
   BAND_HEIGHT_PX,
@@ -29,6 +30,8 @@ import type { HopRange } from "./hopRange";
 import { filterParams, type EdgeFilter } from "./edgeFilter";
 import { edgeClasses, edgeLabel } from "./edgeState";
 import type { SelectedEdge } from "./EdgeActionBar";
+import { FirstStepPrompt } from "./FirstStepPrompt";
+import { CanvasControls } from "./CanvasControls";
 
 cytoscape.use(dagre);
 
@@ -78,7 +81,6 @@ interface UnplacedPage {
 interface TreeControls {
   fit: () => void;
   zoomBy: (factor: number) => void;
-  reset: () => void;
 }
 
 function prefersReducedMotion(): boolean {
@@ -197,6 +199,8 @@ export function TreeMode({
   focusId,
   range,
   filter,
+  blank,
+  onCreateFirst,
   onSelect,
   onSelectEdge,
 }: {
@@ -204,6 +208,9 @@ export function TreeMode({
   focusId: number | null;
   range: HopRange;
   filter: EdgeFilter;
+  // True in a blank World: the tree shows the first-step prompt instead of its containment message.
+  blank: boolean;
+  onCreateFirst: () => void;
   onSelect: (id: number) => void;
   onSelectEdge: (edge: SelectedEdge | null) => void;
 }) {
@@ -334,6 +341,7 @@ export function TreeMode({
     });
     if (E2E) setCanvasProbe("tree", cy, model.bandIndexOf);
     cyRef.current = cy;
+    restyleWhenFontsLoad(cy, treeStyle);
     const bandCount = model.bands.length;
     moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), false);
     cy.fit(cy.elements(), FIT_PADDING_PX);
@@ -348,18 +356,8 @@ export function TreeMode({
     syncViewport();
 
     controlsRef.current = {
+      // Fit moves the bands back to their places and then fits, so it also does what the old Reset button did.
       fit: () => {
-        cy.stop();
-        cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: reduced ? 0 : MOTION_MS });
-      },
-      zoomBy: (factor) => {
-        cy.stop();
-        const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
-        const renderedPosition = { x: cy.width() / 2, y: cy.height() / 2 };
-        if (reduced) cy.zoom({ level, renderedPosition });
-        else cy.animate({ zoom: { level, renderedPosition }, duration: MOTION_MS });
-      },
-      reset: () => {
         cy.stop();
         moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), !reduced);
         const fitAfter = () => {
@@ -368,6 +366,13 @@ export function TreeMode({
         clearTimeout(resetTimer);
         if (reduced) fitAfter();
         else resetTimer = setTimeout(fitAfter, MOTION_MS);
+      },
+      zoomBy: (factor) => {
+        cy.stop();
+        const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
+        const renderedPosition = { x: cy.width() / 2, y: cy.height() / 2 };
+        if (reduced) cy.zoom({ level, renderedPosition });
+        else cy.animate({ zoom: { level, renderedPosition }, duration: MOTION_MS });
       },
     };
 
@@ -461,22 +466,14 @@ export function TreeMode({
           </button>
         </p>
       )}
-      <div role="group" aria-label="Canvas controls" className="graph-toolbar">
-        <button type="button" disabled={!data} onClick={() => controlsRef.current?.fit()}>
-          Fit
-        </button>
-        <button type="button" disabled={!data} onClick={() => controlsRef.current?.zoomBy(ZOOM_STEP)}>
-          Zoom in
-        </button>
-        <button type="button" disabled={!data} onClick={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}>
-          Zoom out
-        </button>
-        <button type="button" disabled={!data} onClick={() => controlsRef.current?.reset()}>
-          Reset layout
-        </button>
-      </div>
+      <CanvasControls
+        disabled={!data}
+        onFit={() => controlsRef.current?.fit()}
+        onZoomIn={() => controlsRef.current?.zoomBy(ZOOM_STEP)}
+        onZoomOut={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}
+      />
       <ul className="graph-legend" aria-label="Legend">
-        <li>Tier bands run from the highest Tier at the top; the Tier name is on each band</li>
+        <li><VocabHint term="Tier">Tier bands</VocabHint> run from the highest Tier at the top; the Tier name is on each band</li>
         <li>No Tier: a root with no Tier, at the very top</li>
         <li>
           <span className="legend-arrow" aria-hidden="true">&uarr;</span> Arrows point from the contained Node up to its container
@@ -521,7 +518,8 @@ export function TreeMode({
             );
           })}
         </div>
-        {empty && (
+        {blank && <FirstStepPrompt overlay onCreate={onCreateFirst} />}
+        {empty && !blank && (
           <p className="graph-empty">
             {focusId === null
               ? "No containment links yet. Create a child under a Node to build the tree."

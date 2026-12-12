@@ -89,3 +89,5 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+Bundled fonts (Nodesto Caps Condensed, CC BY-SA 4.0; Alegreya, SIL OFL 1.1) and their licence texts are in [docs/third-party-fonts.md](docs/third-party-fonts.md).

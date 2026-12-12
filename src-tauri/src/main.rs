@@ -6,375 +6,26 @@ mod diag;
 mod lore;
 mod onboarding;
 
+#[cfg(test)]
+mod golden_tests;
+#[cfg(test)]
+#[path = "../../crates/world-engine/tests/golden/world.rs"]
+mod golden_world;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Certainty, Edge, EdgeDirection, Label, NeighbourNode, Neighbourhood, Node, NodeContent,
-    NodeEdge, NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TierRef,
-    TimeState, TreeNode, TreeView, WorldInfo,
+    ChildNode, Edge, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodePage,
+    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
-/// Tauri layer: converts types and errors. Rules live in the World Engine.
-
-#[derive(Serialize)]
-struct WorldInfoDto {
-    path: String,
-    name: String,
-    schema_version: u32,
-    upgrade_notes: Vec<String>,
-}
-
-impl From<WorldInfo> for WorldInfoDto {
-    fn from(info: WorldInfo) -> Self {
-        WorldInfoDto {
-            path: info.path.to_string_lossy().into_owned(),
-            name: info.name,
-            schema_version: info.schema_version,
-            upgrade_notes: info.upgrade_notes,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct RecentWorldDto {
-    path: String,
-    name: String,
-}
-
-impl From<RecentWorld> for RecentWorldDto {
-    fn from(w: RecentWorld) -> Self {
-        RecentWorldDto {
-            path: w.path.to_string_lossy().into_owned(),
-            name: w.name,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct LabelDto {
-    id: i64,
-    name: String,
-    builtin: bool,
-}
-
-impl From<Label> for LabelDto {
-    fn from(l: Label) -> Self {
-        LabelDto {
-            id: l.id,
-            name: l.name,
-            builtin: l.builtin,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct NodeDto {
-    id: i64,
-    title: String,
-    hook: String,
-    labels: Vec<LabelDto>,
-    traits: Vec<String>,
-    secrets: String,
-    stub: bool,
-    over_trait_nudge: bool,
-}
-
-impl From<Node> for NodeDto {
-    fn from(n: Node) -> Self {
-        NodeDto {
-            id: n.id,
-            title: n.title,
-            hook: n.hook,
-            labels: n.labels.into_iter().map(Into::into).collect(),
-            traits: n.traits,
-            secrets: n.secrets,
-            stub: n.stub,
-            over_trait_nudge: n.over_trait_nudge,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct NodeContentDto {
-    title: String,
-    hook: String,
-    traits: Vec<String>,
-    secrets: String,
-}
-
-impl From<NodeContentDto> for NodeContent {
-    fn from(c: NodeContentDto) -> Self {
-        NodeContent {
-            title: c.title,
-            hook: c.hook,
-            traits: c.traits,
-            secrets: c.secrets,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct SearchHitDto {
-    id: i64,
-    title: String,
-    hook: String,
-    labels: Vec<LabelDto>,
-}
-
-impl From<SearchHit> for SearchHitDto {
-    fn from(h: SearchHit) -> Self {
-        SearchHitDto {
-            id: h.id,
-            title: h.title,
-            hook: h.hook,
-            labels: h.labels.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TextChangeDto {
-    node: NodeDto,
-    mention_edges: Vec<EdgeDto>,
-    created: Vec<EdgeDto>,
-    removed: Vec<i64>,
-}
-
-impl From<TextChange> for TextChangeDto {
-    fn from(c: TextChange) -> Self {
-        TextChangeDto {
-            node: c.node.into(),
-            mention_edges: c.mention_edges.into_iter().map(Into::into).collect(),
-            created: c.created.into_iter().map(Into::into).collect(),
-            removed: c.removed,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct EdgeDto {
-    id: i64,
-    source: i64,
-    target: i64,
-    predicate: String,
-    time_state: TimeState,
-    certainty: Certainty,
-    containment: bool,
-}
-
-impl From<Edge> for EdgeDto {
-    fn from(e: Edge) -> Self {
-        EdgeDto {
-            id: e.id,
-            source: e.source,
-            target: e.target,
-            predicate: e.predicate,
-            time_state: e.time_state,
-            certainty: e.certainty,
-            containment: e.containment,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct HookLengthDto {
-    length: usize,
-    limit: usize,
-}
-
-#[derive(Serialize)]
-struct NodeEdgeDto {
-    id: i64,
-    source: i64,
-    target: i64,
-    predicate: String,
-    time_state: TimeState,
-    certainty: Certainty,
-    containment: bool,
-    direction: EdgeDirection,
-    other_id: i64,
-    other_title: String,
-}
-
-impl From<NodeEdge> for NodeEdgeDto {
-    fn from(n: NodeEdge) -> Self {
-        NodeEdgeDto {
-            id: n.edge.id,
-            source: n.edge.source,
-            target: n.edge.target,
-            predicate: n.edge.predicate,
-            time_state: n.edge.time_state,
-            certainty: n.edge.certainty,
-            containment: n.edge.containment,
-            direction: n.direction,
-            other_id: n.other_id,
-            other_title: n.other_title,
-        }
-    }
-}
-
-/// The hop range as the UI sends it: a number of hops, or the word "all".
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum HopsArg {
-    Count(u32),
-    Word(String),
-}
-
-impl HopsArg {
-    fn into_limit(self) -> Result<world_engine::HopLimit, String> {
-        match self {
-            HopsArg::Count(n) => Ok(world_engine::HopLimit::Hops(n)),
-            HopsArg::Word(w) if w.eq_ignore_ascii_case("all") => Ok(world_engine::HopLimit::All),
-            HopsArg::Word(w) => Err(format!("Hops must be a number or \"all\", not \"{w}\".")),
-        }
-    }
-}
-
-/// How the range is echoed back: a number, or "all".
-#[derive(Serialize)]
-#[serde(untagged)]
-enum HopsDto {
-    Count(u32),
-    Word(&'static str),
-}
-
-#[derive(Serialize)]
-struct NeighbourNodeDto {
-    node: NodeDto,
-    hops: u32,
-}
-
-impl From<NeighbourNode> for NeighbourNodeDto {
-    fn from(n: NeighbourNode) -> Self {
-        NeighbourNodeDto {
-            node: n.node.into(),
-            hops: n.hops,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct NeighbourhoodDto {
-    focus_id: i64,
-    hops: HopsDto,
-    /// Nodes within range in all, the focus included.
-    total: usize,
-    /// Where this batch starts in the nearest-first order.
-    offset: usize,
-    /// Nodes in this batch (at most 500).
-    returned: usize,
-    /// True when more Nodes follow; ask again with offset + returned.
-    truncated: bool,
-    nodes: Vec<NeighbourNodeDto>,
-    edges: Vec<EdgeDto>,
-}
-
-impl From<Neighbourhood> for NeighbourhoodDto {
-    fn from(h: Neighbourhood) -> Self {
-        let hops = match h.hops {
-            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
-            world_engine::HopLimit::All => HopsDto::Word("all"),
-        };
-        NeighbourhoodDto {
-            focus_id: h.focus_id,
-            hops,
-            total: h.total,
-            offset: h.offset,
-            returned: h.returned,
-            truncated: h.truncated,
-            nodes: h.nodes.into_iter().map(Into::into).collect(),
-            edges: h.edges.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TreeNodeDto {
-    node: NodeDto,
-    depth: u32,
-    tier: Option<TierRefDto>,
-    inferred: bool,
-    parent_id: Option<i64>,
-    mismatch: bool,
-    /// Every containment child of this Node in the World, oldest Edge first.
-    child_ids: Vec<i64>,
-}
-
-impl From<TreeNode> for TreeNodeDto {
-    fn from(n: TreeNode) -> Self {
-        TreeNodeDto {
-            node: n.node.into(),
-            depth: n.depth,
-            tier: n.tier.map(Into::into),
-            inferred: n.inferred,
-            parent_id: n.parent_id,
-            mismatch: n.mismatch,
-            child_ids: n.child_ids,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TreeViewDto {
-    focus_id: Option<i64>,
-    levels: HopsDto,
-    /// Nodes the levels reach in all, before the cap.
-    total: usize,
-    offset: usize,
-    returned: usize,
-    truncated: bool,
-    /// Nodes in no containment relationship, over the whole World.
-    unplaced_count: usize,
-    nodes: Vec<TreeNodeDto>,
-    edges: Vec<EdgeDto>,
-}
-
-impl From<TreeView> for TreeViewDto {
-    fn from(v: TreeView) -> Self {
-        let levels = match v.levels {
-            world_engine::HopLimit::Hops(n) => HopsDto::Count(n),
-            world_engine::HopLimit::All => HopsDto::Word("all"),
-        };
-        TreeViewDto {
-            focus_id: v.focus_id,
-            levels,
-            total: v.total,
-            offset: v.offset,
-            returned: v.returned,
-            truncated: v.truncated,
-            unplaced_count: v.unplaced_count,
-            nodes: v.nodes.into_iter().map(Into::into).collect(),
-            edges: v.edges.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct NodePageDto {
-    total: usize,
-    offset: usize,
-    returned: usize,
-    truncated: bool,
-    nodes: Vec<NodeDto>,
-}
-
-impl From<NodePage> for NodePageDto {
-    fn from(p: NodePage) -> Self {
-        NodePageDto {
-            total: p.total,
-            offset: p.offset,
-            returned: p.returned,
-            truncated: p.truncated,
-            nodes: p.nodes.into_iter().map(Into::into).collect(),
-        }
-    }
-}
+// Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
+// Rules live in the World Engine.
 
 fn to_message<E: std::fmt::Display + 'static>(e: E) -> String {
     diag::record_failure(&e);
@@ -489,58 +140,57 @@ fn close_flush_done(app: AppHandle) {
 }
 
 #[tauri::command]
-fn create_world(app: AppHandle, name: String) -> Result<WorldInfoDto, String> {
+fn create_world(app: AppHandle, name: String) -> Result<WorldInfo, String> {
     let path = world_engine::default_world_path(&data_dir(&app)?, &name).map_err(to_message)?;
     let info = world_engine::create_world(&path, &name).map_err(to_message)?;
     world_engine::checkpoint_on_open(&path);
     remember(&app, &info)?;
-    let dto: WorldInfoDto = info.into();
-    set_open_world(&app, &dto.path);
-    lore::world_opened(&app, &dto.path);
-    Ok(dto)
+    let path_text = info.path.to_string_lossy().into_owned();
+    set_open_world(&app, &path_text);
+    lore::world_opened(&app, &path_text);
+    Ok(info)
 }
 
 #[tauri::command]
-fn open_world(app: AppHandle, path: String) -> Result<WorldInfoDto, String> {
+fn open_world(app: AppHandle, path: String) -> Result<WorldInfo, String> {
     let info = world_engine::open_world(Path::new(&path)).map_err(to_message)?;
     // Checkpoints are invisible: a changed World is protected on open; a failure never blocks opening.
     world_engine::checkpoint_on_open(Path::new(&path));
     remember(&app, &info)?;
-    let dto: WorldInfoDto = info.into();
-    set_open_world(&app, &dto.path);
-    lore::world_opened(&app, &dto.path);
-    Ok(dto)
+    let path_text = info.path.to_string_lossy().into_owned();
+    set_open_world(&app, &path_text);
+    lore::world_opened(&app, &path_text);
+    Ok(info)
 }
 
 #[tauri::command]
-fn recent_worlds(app: AppHandle) -> Result<Vec<RecentWorldDto>, String> {
+fn recent_worlds(app: AppHandle) -> Result<Vec<RecentWorld>, String> {
     let list = world_engine::recent_worlds(&recent_list_file(&app)?).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
-fn list_nodes(world_path: String) -> Result<Vec<NodeDto>, String> {
+fn list_nodes(world_path: String) -> Result<Vec<Node>, String> {
     let list = world_engine::list_nodes(Path::new(&world_path)).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
-fn create_node(world_path: String, title: String) -> Result<NodeDto, String> {
+fn create_node(world_path: String, title: String) -> Result<Node, String> {
     let node = world_engine::create_node(Path::new(&world_path), &title).map_err(to_message)?;
-    Ok(node.into())
+    Ok(node)
 }
 
 #[tauri::command]
 fn update_node(
     world_path: String,
     id: i64,
-    content: NodeContentDto,
+    content: NodeContent,
     group: Option<String>,
-) -> Result<NodeDto, String> {
-    let node =
-        world_engine::update_node(Path::new(&world_path), id, content.into(), group.as_deref())
-            .map_err(to_message)?;
-    Ok(node.into())
+) -> Result<Node, String> {
+    let node = world_engine::update_node(Path::new(&world_path), id, content, group.as_deref())
+        .map_err(to_message)?;
+    Ok(node)
 }
 
 #[tauri::command]
@@ -550,29 +200,29 @@ fn set_node_text(
     field: TextField,
     text: String,
     group: Option<String>,
-) -> Result<TextChangeDto, String> {
+) -> Result<TextChange, String> {
     let change =
         world_engine::set_node_text(Path::new(&world_path), id, field, &text, group.as_deref())
             .map_err(to_message)?;
-    Ok(change.into())
+    Ok(change)
 }
 
 #[tauri::command]
-fn list_stubs(world_path: String) -> Result<Vec<NodeDto>, String> {
+fn list_stubs(world_path: String) -> Result<Vec<Node>, String> {
     let list = world_engine::list_stubs(Path::new(&world_path)).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
-fn list_labels(world_path: String) -> Result<Vec<LabelDto>, String> {
+fn list_labels(world_path: String) -> Result<Vec<Label>, String> {
     let list = world_engine::list_labels(Path::new(&world_path)).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
-fn create_label(world_path: String, name: String) -> Result<LabelDto, String> {
+fn create_label(world_path: String, name: String) -> Result<Label, String> {
     let label = world_engine::create_label(Path::new(&world_path), &name).map_err(to_message)?;
-    Ok(label.into())
+    Ok(label)
 }
 
 /// What a refused delete_label call sends the UI: the in-use refusal with the blocking Nodes, or a message.
@@ -612,30 +262,24 @@ fn delete_label(world_path: String, id: i64) -> Result<(), DeleteLabelError> {
 }
 
 #[tauri::command]
-fn rename_label(world_path: String, id: i64, name: String) -> Result<LabelDto, String> {
+fn rename_label(world_path: String, id: i64, name: String) -> Result<Label, String> {
     let label =
         world_engine::rename_label(Path::new(&world_path), id, &name).map_err(to_message)?;
-    Ok(label.into())
+    Ok(label)
 }
 
 #[tauri::command]
-fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<NodeDto, String> {
+fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<Node, String> {
     let node = world_engine::set_node_labels(Path::new(&world_path), id, &label_ids)
         .map_err(to_message)?;
-    Ok(node.into())
+    Ok(node)
 }
 
 #[tauri::command]
-fn list_nodes_with_label(world_path: String, label_id: i64) -> Result<Vec<NodeDto>, String> {
+fn list_nodes_with_label(world_path: String, label_id: i64) -> Result<Vec<Node>, String> {
     let list = world_engine::list_nodes_with_label(Path::new(&world_path), label_id)
         .map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
-}
-
-#[derive(Serialize)]
-struct ChildNodeDto {
-    node: NodeDto,
-    edge: EdgeDto,
+    Ok(list)
 }
 
 /// Tab child creation: the Node and its Edge are saved in one engine transaction.
@@ -646,7 +290,7 @@ fn create_child_node(
     title: String,
     predicate: String,
     containment: bool,
-) -> Result<ChildNodeDto, String> {
+) -> Result<ChildNode, String> {
     let child = world_engine::create_child_node(
         Path::new(&world_path),
         parent_id,
@@ -655,10 +299,7 @@ fn create_child_node(
         containment,
     )
     .map_err(to_message)?;
-    Ok(ChildNodeDto {
-        node: child.node.into(),
-        edge: child.edge.into(),
-    })
+    Ok(child)
 }
 
 #[tauri::command]
@@ -668,7 +309,7 @@ fn create_edge(
     target: i64,
     predicate: String,
     containment: bool,
-) -> Result<EdgeDto, String> {
+) -> Result<Edge, String> {
     let edge = world_engine::create_edge(
         Path::new(&world_path),
         source,
@@ -677,27 +318,27 @@ fn create_edge(
         containment,
     )
     .map_err(to_message)?;
-    Ok(edge.into())
+    Ok(edge)
 }
 
 #[tauri::command]
-fn rename_edge(world_path: String, id: i64, predicate: String) -> Result<EdgeDto, String> {
+fn rename_edge(world_path: String, id: i64, predicate: String) -> Result<Edge, String> {
     let edge =
         world_engine::rename_edge(Path::new(&world_path), id, &predicate).map_err(to_message)?;
-    Ok(edge.into())
+    Ok(edge)
 }
 
 #[tauri::command]
-fn set_edge_containment(world_path: String, id: i64, containment: bool) -> Result<EdgeDto, String> {
+fn set_edge_containment(world_path: String, id: i64, containment: bool) -> Result<Edge, String> {
     let edge = world_engine::set_edge_containment(Path::new(&world_path), id, containment)
         .map_err(to_message)?;
-    Ok(edge.into())
+    Ok(edge)
 }
 
 #[tauri::command]
-fn reverse_edge(world_path: String, id: i64) -> Result<EdgeDto, String> {
+fn reverse_edge(world_path: String, id: i64) -> Result<Edge, String> {
     let edge = world_engine::reverse_edge(Path::new(&world_path), id).map_err(to_message)?;
-    Ok(edge.into())
+    Ok(edge)
 }
 
 #[tauri::command]
@@ -706,30 +347,28 @@ fn delete_edge(world_path: String, id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn node_edges(world_path: String, node_id: i64) -> Result<Vec<NodeEdgeDto>, String> {
-    let list = world_engine::edges_of_node(Path::new(&world_path), node_id).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+fn node_edges(world_path: String, node_id: i64) -> Result<Vec<world_engine::NodeEdge>, String> {
+    world_engine::edges_of_node(Path::new(&world_path), node_id).map_err(to_message)
 }
 
 #[tauri::command]
 fn neighbourhood(
     world_path: String,
     focus_id: i64,
-    hops: HopsArg,
+    hops: HopLimit,
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<NeighbourhoodDto, String> {
-    let range = hops.into_limit()?;
+) -> Result<Neighbourhood, String> {
     let hood = world_engine::neighbourhood_page(
         Path::new(&world_path),
         focus_id,
-        range,
+        hops,
         offset.unwrap_or(0),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(hood.into())
+    Ok(hood)
 }
 
 /// The tree under a focus (or the forest's top levels when focus_id is absent), one batch at a time.
@@ -737,23 +376,22 @@ fn neighbourhood(
 fn tree_view(
     world_path: String,
     focus_id: Option<i64>,
-    levels: HopsArg,
+    levels: HopLimit,
     offset: Option<usize>,
     include_other_links: Option<bool>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<TreeViewDto, String> {
-    let range = levels.into_limit()?;
+) -> Result<TreeView, String> {
     let view = world_engine::tree_view(
         Path::new(&world_path),
         focus_id,
-        range,
+        levels,
         offset.unwrap_or(0),
         include_other_links.unwrap_or(false),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(view.into())
+    Ok(view)
 }
 
 /// The Nodes in no containment relationship, one page at a time.
@@ -763,58 +401,36 @@ fn list_unplaced(
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<NodePageDto, String> {
+) -> Result<NodePage, String> {
     let page = world_engine::list_unplaced(
         Path::new(&world_path),
         offset.unwrap_or(0),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(page.into())
-}
-
-/// The query filter from the optional UI flags. Absent flags take the engine default: past Edges
-/// hidden, rumored Edges shown.
-fn edge_filter(
-    include_past: Option<bool>,
-    include_rumors: Option<bool>,
-) -> world_engine::EdgeFilter {
-    let default = world_engine::EdgeFilter::default();
-    world_engine::EdgeFilter {
-        include_past: include_past.unwrap_or(default.include_past),
-        include_rumors: include_rumors.unwrap_or(default.include_rumors),
-    }
-}
-
-fn time_state_arg(state: &str) -> Result<world_engine::TimeState, String> {
-    match state {
-        "current" => Ok(world_engine::TimeState::Current),
-        "past" => Ok(world_engine::TimeState::Past),
-        other => Err(format!("Unknown Time State {other}: use current or past.")),
-    }
-}
-
-fn certainty_arg(state: &str) -> Result<world_engine::Certainty, String> {
-    match state {
-        "canon" => Ok(world_engine::Certainty::Canon),
-        "rumor" => Ok(world_engine::Certainty::Rumor),
-        other => Err(format!("Unknown Certainty {other}: use canon or rumor.")),
-    }
+    Ok(page)
 }
 
 #[tauri::command]
-fn set_edge_time_state(world_path: String, id: i64, state: String) -> Result<EdgeDto, String> {
-    let edge =
-        world_engine::set_edge_time_state(Path::new(&world_path), id, time_state_arg(&state)?)
-            .map_err(to_message)?;
-    Ok(edge.into())
+fn set_edge_time_state(world_path: String, id: i64, state: String) -> Result<Edge, String> {
+    let edge = world_engine::set_edge_time_state(
+        Path::new(&world_path),
+        id,
+        world_engine::TimeState::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
+    Ok(edge)
 }
 
 #[tauri::command]
-fn set_edge_certainty(world_path: String, id: i64, state: String) -> Result<EdgeDto, String> {
-    let edge = world_engine::set_edge_certainty(Path::new(&world_path), id, certainty_arg(&state)?)
-        .map_err(to_message)?;
-    Ok(edge.into())
+fn set_edge_certainty(world_path: String, id: i64, state: String) -> Result<Edge, String> {
+    let edge = world_engine::set_edge_certainty(
+        Path::new(&world_path),
+        id,
+        world_engine::Certainty::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
+    Ok(edge)
 }
 
 #[tauri::command]
@@ -822,11 +438,14 @@ fn set_edges_time_state(
     world_path: String,
     ids: Vec<i64>,
     state: String,
-) -> Result<Vec<EdgeDto>, String> {
-    let edges =
-        world_engine::set_edges_time_state(Path::new(&world_path), &ids, time_state_arg(&state)?)
-            .map_err(to_message)?;
-    Ok(edges.into_iter().map(Into::into).collect())
+) -> Result<Vec<Edge>, String> {
+    let edges = world_engine::set_edges_time_state(
+        Path::new(&world_path),
+        &ids,
+        world_engine::TimeState::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
+    Ok(edges)
 }
 
 #[tauri::command]
@@ -834,11 +453,14 @@ fn set_edges_certainty(
     world_path: String,
     ids: Vec<i64>,
     state: String,
-) -> Result<Vec<EdgeDto>, String> {
-    let edges =
-        world_engine::set_edges_certainty(Path::new(&world_path), &ids, certainty_arg(&state)?)
-            .map_err(to_message)?;
-    Ok(edges.into_iter().map(Into::into).collect())
+) -> Result<Vec<Edge>, String> {
+    let edges = world_engine::set_edges_certainty(
+        Path::new(&world_path),
+        &ids,
+        world_engine::Certainty::from_word(&state).map_err(to_message)?,
+    )
+    .map_err(to_message)?;
+    Ok(edges)
 }
 
 #[tauri::command]
@@ -846,19 +468,16 @@ fn search_nodes(
     world_path: String,
     query: String,
     label_id: Option<i64>,
-) -> Result<Vec<SearchHitDto>, String> {
+) -> Result<Vec<SearchHit>, String> {
     let hits =
         world_engine::search_nodes(Path::new(&world_path), &query, label_id).map_err(to_message)?;
-    Ok(hits.into_iter().map(Into::into).collect())
+    Ok(hits)
 }
 
 /// The visible length of a hook being typed, and the limit the engine enforces.
 #[tauri::command]
-fn hook_length(text: String) -> HookLengthDto {
-    HookLengthDto {
-        length: world_engine::visible_hook_length(&text),
-        limit: world_engine::HOOK_LIMIT,
-    }
+fn hook_length(text: String) -> world_engine::HookLength {
+    world_engine::hook_length(&text)
 }
 
 #[tauri::command]
@@ -871,71 +490,10 @@ fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
     world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
 }
 
-#[derive(Serialize)]
-struct TierDto {
-    id: i64,
-    name: String,
-    position: u8,
-    colour_slot: u8,
-    labels: Vec<LabelDto>,
-}
-
-impl From<Tier> for TierDto {
-    fn from(t: Tier) -> Self {
-        TierDto {
-            id: t.id,
-            name: t.name,
-            position: t.position,
-            colour_slot: t.colour_slot,
-            labels: t.labels.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TierRefDto {
-    id: i64,
-    name: String,
-    position: u8,
-    colour_slot: u8,
-}
-
-impl From<TierRef> for TierRefDto {
-    fn from(t: TierRef) -> Self {
-        TierRefDto {
-            id: t.id,
-            name: t.name,
-            position: t.position,
-            colour_slot: t.colour_slot,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct NodeTierDto {
-    node_id: i64,
-    tier: Option<TierRefDto>,
-    inferred: bool,
-    container_id: Option<i64>,
-    mismatch: bool,
-}
-
-impl From<NodeTier> for NodeTierDto {
-    fn from(n: NodeTier) -> Self {
-        NodeTierDto {
-            node_id: n.node_id,
-            tier: n.tier.map(Into::into),
-            inferred: n.inferred,
-            container_id: n.container_id,
-            mismatch: n.mismatch,
-        }
-    }
-}
-
 #[tauri::command]
-fn list_tiers(world_path: String) -> Result<Vec<TierDto>, String> {
+fn list_tiers(world_path: String) -> Result<Vec<Tier>, String> {
     let list = world_engine::list_tiers(Path::new(&world_path)).map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
@@ -943,17 +501,17 @@ fn assign_label_to_tier(
     world_path: String,
     label_id: i64,
     tier_id: i64,
-) -> Result<Vec<TierDto>, String> {
+) -> Result<Vec<Tier>, String> {
     let list = world_engine::assign_label_to_tier(Path::new(&world_path), label_id, tier_id)
         .map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
-fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<TierDto>, String> {
+fn unassign_label_from_tier(world_path: String, label_id: i64) -> Result<Vec<Tier>, String> {
     let list = world_engine::unassign_label_from_tier(Path::new(&world_path), label_id)
         .map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
@@ -961,13 +519,13 @@ fn resolve_tiers(
     world_path: String,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
-) -> Result<Vec<NodeTierDto>, String> {
+) -> Result<Vec<NodeTier>, String> {
     let list = world_engine::resolve_tiers(
         Path::new(&world_path),
-        edge_filter(include_past, include_rumors),
+        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
     )
     .map_err(to_message)?;
-    Ok(list.into_iter().map(Into::into).collect())
+    Ok(list)
 }
 
 #[tauri::command]
@@ -1023,26 +581,11 @@ fn restore_checkpoint(
     world_path: String,
     id: String,
     chats: world_engine::RestoreChats,
-) -> Result<WorldInfoDto, String> {
+) -> Result<WorldInfo, String> {
     let info =
         world_engine::restore_checkpoint(Path::new(&world_path), &id, chats).map_err(to_message)?;
     lore::world_opened(&app, &world_path);
-    Ok(info.into())
-}
-
-#[derive(Serialize)]
-struct HistoricalEventDto {
-    node: NodeDto,
-    edges: Vec<EdgeDto>,
-}
-
-impl From<world_engine::HistoricalEvent> for HistoricalEventDto {
-    fn from(e: world_engine::HistoricalEvent) -> Self {
-        HistoricalEventDto {
-            node: e.node.into(),
-            edges: e.edges.into_iter().map(Into::into).collect(),
-        }
-    }
+    Ok(info)
 }
 
 /// The session proposals are returned as the engine's camelCase shape (see SessionProposals).
@@ -1080,14 +623,14 @@ fn create_historical_event(
     world_path: String,
     session_node_id: i64,
     title: Option<String>,
-) -> Result<HistoricalEventDto, String> {
+) -> Result<HistoricalEvent, String> {
     let event = world_engine::create_historical_event(
         Path::new(&world_path),
         session_node_id,
         title.as_deref(),
     )
     .map_err(to_message)?;
-    Ok(event.into())
+    Ok(event)
 }
 
 fn main() {

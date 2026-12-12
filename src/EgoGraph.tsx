@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import type { NodeData } from "./Nodes";
-import { graphStyle, watchTheme } from "./theme";
+import { graphStyle, restyleWhenFontsLoad, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
 import { markBlocked, useLabelHighlight } from "./LabelHighlight";
 import {
@@ -15,8 +15,11 @@ import {
 } from "./predicateLayout";
 import { labelsClear, type Box } from "./labelClearance";
 import { HopSwitcher } from "./HopSwitcher";
+import { CanvasControls } from "./CanvasControls";
 import { ModeToggle } from "./ModeToggle";
 import { TreeMode } from "./TreeMode";
+import { canvasPrompt } from "./emptyStates";
+import { FirstStepPrompt } from "./FirstStepPrompt";
 import type { ViewMode } from "./viewMode";
 import { mergeBatches, type HopRange } from "./hopRange";
 import { filterForWorld, filterParams, rememberFilter, setToggle, type EdgeFilter, type FilterMemory } from "./edgeFilter";
@@ -77,14 +80,20 @@ function prefersReducedMotion(): boolean {
 export function EgoGraph({
   worldPath,
   focusId,
+  nodeCount,
+  onCreateFirst,
   onRecentre,
   onOpenCard,
 }: {
   worldPath: string;
   focusId: number | null;
+  // Every Node in the World, so a blank World can offer its first step on the canvas.
+  nodeCount: number;
+  onCreateFirst: () => void;
   onRecentre: (id: number) => void;
   onOpenCard: (id: number) => void;
 }) {
+  const prompt = canvasPrompt({ nodeCount, focusId });
   // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
   const { revision } = useWorldRevision();
   const { blocked } = useLabelHighlight();
@@ -115,7 +124,7 @@ export function EgoGraph({
   const [themeVersion, setThemeVersion] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   // The live graph and its layout controls, so the toolbar buttons can act on it.
-  const controlsRef = useRef<CanvasControls | null>(null);
+  const controlsRef = useRef<CanvasHandle | null>(null);
   // Cytoscape handlers are bound once per graph, so they read the latest callbacks here.
   const callbacks = useRef({ onRecentre, onOpenCard });
   callbacks.current = { onRecentre, onOpenCard };
@@ -201,6 +210,7 @@ export function EgoGraph({
 
     if (E2E) setCanvasProbe("graph", cy);
     cyRef.current = cy;
+    restyleWhenFontsLoad(cy, graphStyle);
 
     // The room between rings comes from the longest label on any ring, so every label fits; the widening
     // loop below adds room while a label still touches a Node, a Node title or another label.
@@ -259,17 +269,17 @@ export function EgoGraph({
     };
 
     controlsRef.current = {
-      fit: () => fit(!reduced),
+      // Fit re-lays out the Nodes and then fits them, so it also does what the old Reset button did.
+      fit: () => {
+        cy.stop();
+        runLayout(!reduced, () => fit(!reduced));
+      },
       zoomBy: (factor) => {
         cy.stop();
         const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
         const renderedPosition = { x: cy.width() / 2, y: cy.height() / 2 };
         if (reduced) cy.zoom({ level, renderedPosition });
         else cy.animate({ zoom: { level, renderedPosition }, duration: MOTION_MS });
-      },
-      reset: () => {
-        cy.stop();
-        runLayout(!reduced, () => fit(!reduced));
       },
     };
 
@@ -337,7 +347,7 @@ export function EgoGraph({
 
   return (
     <section aria-label="Ego-graph" className="graph-section">
-      <h3>Neighbourhood</h3>
+      <h2>Neighbourhood</h2>
       <div className="graph-toolbar graph-range-row">
         <ModeToggle mode={mode} onModeChange={setMode} />
         <HopSwitcher worldPath={worldPath} range={range} onRangeChange={setRange} />
@@ -369,6 +379,8 @@ export function EgoGraph({
           focusId={focusId}
           range={range}
           filter={filter}
+          blank={prompt === "createFirst"}
+          onCreateFirst={onCreateFirst}
           onSelect={onRecentre}
           onSelectEdge={setSelectedEdge}
         />
@@ -382,19 +394,13 @@ export function EgoGraph({
           </button>
         </p>
       )}
-      <div role="group" aria-label="Canvas controls" className="graph-toolbar">
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.fit()}>
-          Fit
-        </button>
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.zoomBy(ZOOM_STEP)}>
-          Zoom in
-        </button>
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}>
-          Zoom out
-        </button>
-        <button type="button" disabled={!hood} onClick={() => controlsRef.current?.reset()}>
-          Reset layout
-        </button>
+      <div className="graph-toolbar">
+        <CanvasControls
+          disabled={!hood}
+          onFit={() => controlsRef.current?.fit()}
+          onZoomIn={() => controlsRef.current?.zoomBy(ZOOM_STEP)}
+          onZoomOut={() => controlsRef.current?.zoomBy(1 / ZOOM_STEP)}
+        />
         <button
           type="button"
           className="graph-open-card"
@@ -422,9 +428,8 @@ export function EgoGraph({
       </ul>
       <div className="graph-stage">
         <div ref={containerRef} className="graph-canvas" data-testid="ego-graph" />
-        {focusId === null && (
-          <p className="graph-empty">Select a Node to explore its connections</p>
-        )}
+        {prompt === "createFirst" && <FirstStepPrompt overlay onCreate={onCreateFirst} />}
+        {prompt === "pickNode" && <p className="graph-empty">Select a Node to explore its connections</p>}
         {notice && (
           <p role="status" className="graph-notice">
             {notice}
@@ -445,10 +450,9 @@ export function EgoGraph({
   );
 }
 
-interface CanvasControls {
+interface CanvasHandle {
   fit: () => void;
   zoomBy: (factor: number) => void;
-  reset: () => void;
 }
 
 function maxHop(hood: Neighbourhood): number {

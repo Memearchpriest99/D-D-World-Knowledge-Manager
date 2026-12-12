@@ -8,6 +8,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { installErrorLogging } from "./diagnostics";
 import { createFlushRegistry } from "./flush";
 import "./tokens.css";
+import "./fonts.css";
+import "./scrollFrame.css";
 import "./styles.css";
 
 const flushes = createFlushRegistry();

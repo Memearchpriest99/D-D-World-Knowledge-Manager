@@ -7,7 +7,7 @@ export function token(name: string): string {
 }
 
 // The Cytoscape stylesheet, drawn from the same tokens as the rest of the UI. Read when a graph
-// is built; the canvas is rebuilt when the colour scheme or contrast preference changes.
+// is built; the canvas is rebuilt when the contrast preference changes.
 export function graphStyle(): cytoscape.StylesheetStyle[] {
   const surface = token("surface");
   const content = token("content");
@@ -23,8 +23,8 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
         label: "data(title)",
         "text-wrap": "wrap",
         "text-max-width": "110px",
-        "font-family": "system-ui, sans-serif",
-        "font-size": 11,
+        "font-family": token("font-body"),
+        "font-size": 12,
         "text-valign": "bottom",
         "text-margin-y": 4,
         "text-outline-color": surface,
@@ -61,8 +61,8 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
         "target-arrow-color": edge,
         "curve-style": "bezier",
         label: "data(label)",
-        "font-family": "system-ui, sans-serif",
-        "font-size": 11,
+        "font-family": token("font-body"),
+        "font-size": 12,
         // Horizontal, wrapped, on a pill in the surface colour so the text stays readable over lines.
         "text-rotation": "none",
         "text-wrap": "wrap",
@@ -119,9 +119,18 @@ export function treeStyle(): cytoscape.StylesheetStyle[] {
   ];
 }
 
-// Calls onChange when the colour scheme or the contrast preference changes.
+// Cytoscape reads a font-family when a style is set, and the bundled faces may still be loading then. Once the page's
+// fonts have loaded, the stylesheet is set again so the canvas labels use the real face (ticket 09).
+export function restyleWhenFontsLoad(cy: cytoscape.Core, style: () => cytoscape.StylesheetStyle[]): void {
+  void document.fonts.ready.then(() => {
+    if (!cy.destroyed()) cy.style(style());
+  });
+}
+
+// Calls onChange when the contrast preference changes. The app has one dark scheme (ticket 09), so the colour
+// scheme is not watched.
 export function watchTheme(onChange: () => void): () => void {
-  const queries = ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"].map((q) => window.matchMedia(q));
+  const queries = ["(prefers-contrast: more)"].map((q) => window.matchMedia(q));
   queries.forEach((mq) => mq.addEventListener("change", onChange));
   return () => queries.forEach((mq) => mq.removeEventListener("change", onChange));
 }

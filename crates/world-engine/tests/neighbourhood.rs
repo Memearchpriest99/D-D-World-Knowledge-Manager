@@ -527,3 +527,32 @@ fn the_accumulated_pages_hold_exactly_the_edges_of_one_uncapped_query() {
         "the accumulated Edges equal the Edges of one uncapped query"
     );
 }
+
+#[test]
+fn a_hop_count_serialises_as_the_number_and_all_as_the_word_all() {
+    assert_eq!(
+        serde_json::to_value(HopLimit::Hops(2)).unwrap(),
+        serde_json::json!(2)
+    );
+    assert_eq!(
+        serde_json::to_value(HopLimit::All).unwrap(),
+        serde_json::json!("all")
+    );
+}
+
+#[test]
+fn a_hop_range_takes_a_number_or_all_in_any_case_and_refuses_any_other_word() {
+    let number: HopLimit = serde_json::from_value(serde_json::json!(3)).unwrap();
+    assert_eq!(number, HopLimit::Hops(3));
+    for word in ["all", "ALL", "All"] {
+        let range: HopLimit = serde_json::from_value(serde_json::json!(word)).unwrap();
+        assert_eq!(range, HopLimit::All, "{word} should mean every Node");
+    }
+    let refused = serde_json::from_value::<HopLimit>(serde_json::json!("sideways"))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refused,
+        "Hops must be a number or \"all\", not \"sideways\"."
+    );
+}

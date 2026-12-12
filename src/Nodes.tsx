@@ -5,16 +5,31 @@ import { EgoGraph } from "./EgoGraph";
 import { DeleteNode } from "./DeleteNode";
 import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
+import { VocabHint } from "./VocabHint";
 import { ChildCreator } from "./ChildCreator";
-import { ShortcutHint } from "./ShortcutHint";
 import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
 import { useWorldRevision } from "./WorldRevision";
 import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
-import { isSessionLog } from "./proposals";
 import { useLabelHighlight } from "./LabelHighlight";
-import { LabelCatalogue } from "./LabelCatalogue";
+import { labelFilterAfter, type LabelFilterRequest } from "./settingsSections";
+import {
+  keepLabelFilter,
+  nodeListView,
+  type ListNode,
+  type MeaningSearch,
+  type Notice,
+  type SearchMode,
+  type TitleSearch,
+} from "./nodeList";
+import { NodeSearch } from "./NodeSearch";
+import { matchPercent, type LoreSearchResult } from "./loreIndex";
+import { logUi } from "./diagnostics";
+import { CardLabels } from "./CardLabels";
+import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
+import { cardPrompt, listShowsFirstStep } from "./emptyStates";
+import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 
 export interface LabelData {
   id: number;
@@ -31,6 +46,8 @@ export interface NodeData {
   secrets: string;
   stub: boolean;
   over_trait_nudge: boolean;
+  // True when the World Engine sees the Session Log Label (ignoring case).
+  is_session_log: boolean;
 }
 
 // Edits save on their own this long after the DM stops typing.
@@ -48,19 +65,31 @@ export function Nodes({
   worldPath,
   jump,
   head,
+  labelFilter,
 }: {
   worldPath: string;
   jump?: { nodeId: number } | null;
   // Rendered at the top of the sidebar (World title, close, search).
   head?: ReactNode;
+  // A request from the settings dialog (a refused or deleted Label) that moves the Label filter.
+  labelFilter?: LabelFilterRequest | null;
 }) {
-  // The list, narrowed by the Label filter.
-  const [nodes, setNodes] = useState<NodeData[]>([]);
-  // Every Node, unfiltered: the card, the Target dropdown and the canvas use this.
+  // Every Node: the list, the card, the Target dropdown and the canvas use this.
   const [allNodes, setAllNodes] = useState<NodeData[]>([]);
   const [labels, setLabels] = useState<LabelData[]>([]);
+  // The Label chip that filters the list, or null for all Nodes.
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
+  // The one search field: its text, its mode, the Include DM Secrets switch (meaning mode only) and the last results.
+  const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<SearchMode>("title");
+  const [includeSecrets, setIncludeSecrets] = useState(false);
+  const [titleSearch, setTitleSearch] = useState<TitleSearch | null>(null);
+  const [meaningSearch, setMeaningSearch] = useState<MeaningSearch | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // The card's Edges and Labels open state. It lives here, not in the card, so it survives selecting other Nodes.
+  const [sectionsOpen, setSectionsOpen] = useState<OpenState>(DEFAULT_OPEN);
+  // The search error, kept apart from the refresh error so a successful search does not clear it.
+  const [searchError, setSearchError] = useState("");
   const [newTitle, setNewTitle] = useState("");
   // True while the inline child creator is open under the selected Node.
   const [childOpen, setChildOpen] = useState(false);
@@ -71,18 +100,17 @@ export function Nodes({
 
   // The newest refresh wins, so an answer to an earlier revision cannot overwrite a later one.
   const latestRefresh = useRef(0);
+  // The same for search by meaning: only the newest submitted search may show.
+  const latestMeaning = useRef(0);
   async function refresh() {
     const mine = ++latestRefresh.current;
     const labelList = await invoke<LabelData[]>("list_labels", { worldPath });
-    // The Label filter only narrows the list; the card and the canvas still see every Node.
+    // The Label chip narrows the list in nodeListView; the card and the canvas still see every Node.
     const everyNode = await invoke<NodeData[]>("list_nodes", { worldPath });
-    const narrowed =
-      filterLabelId === null
-        ? everyNode
-        : await invoke<NodeData[]>("list_nodes_with_label", { worldPath, labelId: filterLabelId });
     if (mine !== latestRefresh.current) return;
     setLabels(labelList);
-    setNodes(narrowed);
+    // A Label filter whose Label was undone away would hide every Node with no chip to show why, so it is cleared.
+    setFilterLabelId((current) => keepLabelFilter(current, labelList));
     setAllNodes(everyNode);
     // An undone creation or a deletion (including by undo of a deletion's inverse) can leave the selection on a gone Node.
     setSelectedId((previous) => selectionAfterReload(previous, everyNode.map((n) => n.id)));
@@ -90,7 +118,59 @@ export function Nodes({
 
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
-  }, [worldPath, filterLabelId, revision]);
+  }, [worldPath, revision]);
+
+  // Title mode asks the engine as the DM types, with the Label chip, so the engine's limit applies to the narrowed matches.
+  // The answer is tagged with the query and chip it was asked for.
+  useEffect(() => {
+    if (mode !== "title" || query.trim() === "") return;
+    let current = true;
+    const asked = query;
+    const askedLabel = filterLabelId;
+    invoke<ListNode[]>("search_nodes", { worldPath, query: asked, labelId: askedLabel })
+      .then((hits) => {
+        if (current) setTitleSearch({ query: asked, labelId: askedLabel, hits });
+      })
+      .catch((e) => {
+        if (current) setError(String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [worldPath, query, mode, revision, filterLabelId]);
+
+  // Meaning mode searches only on Enter; the keyword fallback and the index progress come from the shell.
+  async function searchByMeaning() {
+    const asked = query;
+    const mine = ++latestMeaning.current;
+    logUi("lore.search", { includeSecrets });
+    try {
+      const result = await invoke<LoreSearchResult>("search_lore", { worldPath, query: asked, includeSecrets });
+      if (mine !== latestMeaning.current) return;
+      setMeaningSearch({ query: asked, result });
+      setSearchError("");
+    } catch (e) {
+      if (mine === latestMeaning.current) setSearchError(String(e));
+    }
+  }
+
+  // Switching mode keeps the text and clears the results; Include DM Secrets goes back to off.
+  function changeMode(next: SearchMode) {
+    setMode(next);
+    setIncludeSecrets(false);
+    setTitleSearch(null);
+    setMeaningSearch(null);
+  }
+
+  // What the list shows: the Node list, or the results of the search, both narrowed by the Label chip.
+  const view = nodeListView({
+    nodes: allNodes,
+    labelId: filterLabelId,
+    query,
+    mode,
+    titleSearch,
+    meaningSearch,
+  });
 
   // A jump opens the Node's card, clearing the Label filter so the Node is listed.
   useEffect(() => {
@@ -99,6 +179,11 @@ export function Nodes({
       setSelectedId(jump.nodeId);
     }
   }, [jump]);
+
+  // A settings request moves the Label filter the same way the old dropdown does.
+  useEffect(() => {
+    if (labelFilter) setFilterLabelId((current) => labelFilterAfter(current, labelFilter));
+  }, [labelFilter]);
 
   async function createNode() {
     try {
@@ -183,10 +268,9 @@ export function Nodes({
 
   return (
     <>
-      <section className="pane pane-side">
+      <aside className="pane pane-side" aria-label="Sidebar">
         {head}
         <h2>Nodes</h2>
-        <ShortcutHint />
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -199,35 +283,36 @@ export function Nodes({
             placeholder="New Node title"
             onChange={(e) => setNewTitle(e.target.value)}
           />
-          <button type="submit" disabled={newTitle.trim() === ""}>
+          <button type="submit" className="primary" disabled={newTitle.trim() === ""}>
             Create Node
           </button>
         </form>
-        <label>
-          Show Nodes with Label{" "}
-          <select
-            value={filterLabelId ?? ""}
-            onChange={(e) => setFilterLabelId(e.target.value === "" ? null : Number(e.target.value))}
-          >
-            <option value="">All Nodes</option>
-            {labels.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <LabelCatalogue
+        <NodeSearch
+          worldPath={worldPath}
+          query={query}
+          onQueryChange={setQuery}
+          mode={mode}
+          onModeChange={changeMode}
+          onSubmitMeaning={() => void searchByMeaning()}
+          includeSecrets={includeSecrets}
+          onIncludeSecrets={setIncludeSecrets}
           labels={labels}
-          onDeleted={(id) => {
-            // A deleted Label cannot stay the filter, or the list would ask for a Label that is gone.
-            if (filterLabelId === id) setFilterLabelId(null);
-          }}
-          onRefused={(id) => setFilterLabelId(id)}
+          labelId={filterLabelId}
+          onLabel={setFilterLabelId}
         />
-        {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
-        <ul className="node-list">
-          {nodes.map((n) => (
+        {searchError && <p role="alert">{searchError}</p>}
+        {listShowsFirstStep({ nodeCount: allNodes.length, showingResults: view.showingResults }) ? (
+          <FirstStepPrompt onCreate={focusNewNode} />
+        ) : (
+          view.emptyMessage && <p>{view.emptyMessage}</p>
+        )}
+        {view.notices.map((notice) => (
+          <p key={notice.kind} role="status" className={noticeClass(notice.kind)}>
+            {notice.text}
+          </p>
+        ))}
+        <ul className="node-list" aria-label={view.showingResults ? "Search results" : "Node list"}>
+          {view.rows.map((n) => (
             <li
               key={n.id}
               data-node-item="true"
@@ -237,13 +322,13 @@ export function Nodes({
                 <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
                   {n.title}
                 </button>
-                {n.stub && <span className="chip chip-stub">Stub</span>}
-                {blocked.has(n.id) && <span className="chip chip-blocked">Blocks delete</span>}
+                {n.stub && <VocabHint term="Stub" className="chip chip-stub">Stub</VocabHint>}
                 {n.labels.map((l) => (
                   <span key={l.id} className="chip">
                     {l.name}
                   </span>
                 ))}
+                {n.score != null && <span className="muted">{matchPercent(n.score)}</span>}
               </div>
               {n.hook && <div className="node-row-hook">{n.hook}</div>}
             </li>
@@ -251,16 +336,18 @@ export function Nodes({
         </ul>
         <Stubs worldPath={worldPath} onOpen={(id) => setSelectedId(id)} />
         {error && <p role="alert">{error}</p>}
-      </section>
-      <div className="pane pane-canvas">
+      </aside>
+      <main className="pane pane-canvas" aria-label="Canvas">
         <EgoGraph
           worldPath={worldPath}
           focusId={selectedId}
+          nodeCount={allNodes.length}
+          onCreateFirst={focusNewNode}
           onRecentre={(id) => setSelectedId(id)}
           onOpenCard={openCard}
         />
-      </div>
-      <div className="pane pane-card">
+      </main>
+      <section className="pane pane-card" aria-label="Index card">
         {selected && childOpen && (
           <ChildCreator
             parent={selected}
@@ -277,14 +364,20 @@ export function Nodes({
             others={allNodes.filter((n) => n.id !== selected.id)}
             worldPath={worldPath}
             onOpenNode={openCard}
+            sectionsOpen={sectionsOpen}
+            onToggleSection={(section) => setSectionsOpen((o) => toggleOpen(o, section))}
             onDeleted={async () => {
               setSelectedId(null);
             }}
           />
         ) : (
-          <p className="empty">Select a Node to open its index card.</p>
+          <p className="empty">
+            {cardPrompt({ nodeCount: allNodes.length, selected: false }) === "createFirst"
+              ? "Create your first Node in the sidebar to open its index card."
+              : "Select a Node in the list or on the canvas to open its index card."}
+          </p>
         )}
-      </div>
+      </section>
     </>
   );
 }
@@ -294,6 +387,8 @@ function NodeCard({
   others,
   worldPath,
   onOpenNode,
+  sectionsOpen,
+  onToggleSection,
   onDeleted,
 }: {
   node: NodeData;
@@ -301,6 +396,8 @@ function NodeCard({
   others: NodeData[];
   worldPath: string;
   onOpenNode: (id: number) => void;
+  sectionsOpen: OpenState;
+  onToggleSection: (section: keyof OpenState) => void;
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
@@ -397,18 +494,21 @@ function NodeCard({
   return (
     <article
       id="index-card"
-      className="card"
+      className="card scroll-frame scroll-frame--wide"
       onBlur={(e) => {
         // Leaving the card (focus moves outside it) saves pending typing.
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void persist();
       }}
     >
-      <h3>Index card</h3>
+      {/* The card is headed by the Node's own title, live as the DM types. */}
+      <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
+      {status && <span role="status"> {status}</span>}
+      {error && <p role="alert">{error}</p>}
       <label>
         Title
         <input className="card-title" value={title} onChange={(e) => setTitle(e.target.value)} />
       </label>
-      <MentionEditor label="Hook" value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
+      <MentionEditor label="Hook" hint="Hook" value={hook} onChange={setHook} worldPath={worldPath} excludeId={node.id} />
       {hookLength && (
         <p aria-live="polite">
           {hookLength.length}/{hookLength.limit} characters
@@ -423,11 +523,21 @@ function NodeCard({
         excludeId={node.id}
       />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
-      {isSessionLog(node.labels) && (
+      {node.is_session_log && (
         <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
       )}
-      <details>
-        <summary>DM Secrets</summary>
+      <Edges
+        node={node}
+        worldPath={worldPath}
+        others={others}
+        open={sectionsOpen.edges}
+        onToggle={() => onToggleSection("edges")}
+      />
+      <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
+      <details className="card-secrets">
+        <summary>
+          DM Secrets <span className="chip chip-secret">Hidden at the table</span>
+        </summary>
         <MentionEditor
           label="Secrets"
           multiline
@@ -437,10 +547,6 @@ function NodeCard({
           excludeId={node.id}
         />
       </details>
-      <LabelPicker node={node} labels={labels} />
-      {status && <span role="status"> {status}</span>}
-      {error && <p role="alert">{error}</p>}
-      <Edges node={node} worldPath={worldPath} others={others} />
       <DeleteNode
         node={node}
         worldPath={worldPath}
@@ -454,6 +560,13 @@ function NodeCard({
   );
 }
 
+// The class of a notice above the list: a fallback is a warning, a secrets note is marked, a truncation is quiet text.
+function noticeClass(kind: Notice["kind"]): string {
+  if (kind === "fallback") return "lore-fallback";
+  if (kind === "secrets") return "secrets-on";
+  return "muted";
+}
+
 // The card's text as the engine stores it, with traits one per line.
 function cardText(node: NodeData): CardText {
   return { title: node.title, hook: node.hook, traits: node.traits.join("\n"), secrets: node.secrets };
@@ -464,60 +577,3 @@ function toContent(text: CardText) {
   return { title: text.title, hook: text.hook, traits: text.traits.split("\n"), secrets: text.secrets };
 }
 
-// Labels are plain tags: toggling one just saves the Node's new Label set.
-function LabelPicker({ node, labels }: { node: NodeData; labels: LabelData[] }) {
-  const { mutate } = useWorldRevision();
-  const [newLabel, setNewLabel] = useState("");
-  const [error, setError] = useState("");
-  const onNode = new Set(node.labels.map((l) => l.id));
-
-  async function setLabelIds(ids: number[]) {
-    try {
-      await mutate("set_node_labels", { id: node.id, labelIds: ids });
-      setError("");
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function createAndAdd() {
-    try {
-      const created = await mutate<LabelData>("create_label", { name: newLabel });
-      setNewLabel("");
-      await setLabelIds([...onNode, created.id]);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  return (
-    <fieldset>
-      <legend>Labels</legend>
-      {labels.map((l) => (
-        <label key={l.id}>
-          <input
-            type="checkbox"
-            checked={onNode.has(l.id)}
-            onChange={(e) => {
-              const ids = labels.filter((x) => (x.id === l.id ? e.target.checked : onNode.has(x.id))).map((x) => x.id);
-              void setLabelIds(ids);
-            }}
-          />{" "}
-          {l.name}
-        </label>
-      ))}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (newLabel.trim() !== "") void createAndAdd();
-        }}
-      >
-        <input value={newLabel} placeholder="New custom Label" onChange={(e) => setNewLabel(e.target.value)} />
-        <button type="submit" disabled={newLabel.trim() === ""}>
-          Create Label
-        </button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-    </fieldset>
-  );
-}

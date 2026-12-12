@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -118,4 +118,62 @@ test("only the allow-listed Markdown files are tracked by git", () => {
 test("the Markdown scan flags an unlisted file and accepts the allow-list", () => {
   assert.deepEqual(unlistedMarkdown(["docs/adr/0001-x.md", "README.md"]), []);
   assert.deepEqual(unlistedMarkdown(["notes/plan.md"]), ["notes/plan.md"]);
+});
+
+// Fonts (ticket 09): only the open set ships. A trial or personal-use face must never reach src/ or the font folder,
+// by file name or inside the font file (its name table, in either byte order).
+const FORBIDDEN_FONT = /modesto|pangea|fwtrial/i;
+const fontDir = join(srcDir, "assets", "fonts");
+
+function everyFileUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? everyFileUnder(path) : [path];
+  });
+}
+
+/** Forbidden font names in one file: its path, or its bytes read as Latin-1 or UTF-16LE. */
+function forbiddenFontViolations(file: string, bytes: Buffer): string[] {
+  const hits: string[] = [];
+  if (FORBIDDEN_FONT.test(file)) hits.push(`${file}: file name`);
+  if (FORBIDDEN_FONT.test(bytes.toString("latin1")) || FORBIDDEN_FONT.test(bytes.toString("utf16le"))) {
+    hits.push(`${file}: contents`);
+  }
+  return hits;
+}
+
+test("no trial or personal-use font name appears in src/ or in the font folder", () => {
+  const violations = everyFileUnder(srcDir).flatMap((file) =>
+    forbiddenFontViolations(rel(file), readFileSync(file)),
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    "rule: only the open font set (Nodesto Caps Condensed, Alegreya) ships; Modesto Condensed and Pangea Text are personal-use or trial licences. Violations:\n" +
+      violations.join("\n"),
+  );
+});
+
+test("the open font files are bundled in src/assets/fonts/open", () => {
+  const open = join(fontDir, "open");
+  assert.ok(existsSync(open), "src/assets/fonts/open must exist");
+  for (const name of ["NodestoCapsCondensed-Bold.ttf", "Alegreya-Regular.ttf", "Alegreya-Bold.ttf"]) {
+    assert.ok(existsSync(join(open, name)), `${name} must be bundled locally`);
+  }
+});
+
+test("the font scan flags a planted trial name in a file or a font and accepts the open set", () => {
+  assert.equal(forbiddenFontViolations("src/assets/fonts/Modesto.ttf", Buffer.from("")).length, 1);
+  assert.equal(forbiddenFontViolations("src/a.ts", Buffer.from("font: 'Pangea Text'")).length, 1);
+  assert.equal(forbiddenFontViolations("src/b.ttf", Buffer.from("M\0o\0d\0e\0s\0t\0o\0", "latin1")).length, 1);
+  assert.equal(forbiddenFontViolations("src/c.ttf", Buffer.from("Alegreya Regular")).length, 0);
+  assert.deepEqual(forbiddenFontViolations("src/fonts.css", Buffer.from("font-family: 'Alegreya';")), []);
+});
+
+// Licence notices (ticket 09): the notice for each bundled font ships in docs/ with the app's other notices.
+test("the font licence notices ship with the app", () => {
+  const notices = readFileSync(join(root, "docs/third-party-fonts.md"), "utf8");
+  assert.match(notices, /Nodesto Caps Condensed[\s\S]*CC BY-SA 4\.0/);
+  assert.match(notices, /Alegreya[\s\S]*SIL OPEN FONT LICENSE Version 1\.1/);
+  assert.match(readFileSync(join(root, "README.md"), "utf8"), /third-party-fonts\.md/);
 });

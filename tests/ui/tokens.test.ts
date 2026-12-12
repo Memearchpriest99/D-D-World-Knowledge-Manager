@@ -1,17 +1,19 @@
-// Pins the design tokens: required values, contrast on every band and both colour schemes, and focus styles.
+// Pins the design tokens: required values, contrast on every band in the dark scheme and its high-contrast variant, and focus styles.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 // Design tokens are plain CSS custom properties. This test reads the token file, resolves the
-// custom properties the browser would use for each colour scheme and contrast preference, and
+// custom properties the browser would use for each contrast preference, and
 // checks the WCAG contrast ratios the design requires. Expected thresholds come from WCAG 2.2:
 // 4.5:1 for text, 3:1 for non-text UI (input borders, graph lines, tooltip border, focus ring).
 
 const tokensCss = readFileSync(new URL("../../src/tokens.css", import.meta.url), "utf8");
 const stylesCss = readFileSync(new URL("../../src/styles.css", import.meta.url), "utf8");
+const scrollFrameCss = readFileSync(new URL("../../src/scrollFrame.css", import.meta.url), "utf8");
 
-type Env = { scheme: "light" | "dark"; contrast: "no-preference" | "more" };
+// The app has one colour scheme (dark). The only media query left in the tokens is the contrast preference.
+type Env = { contrast: "no-preference" | "more" };
 
 // Every :root block in document order, with the media query it sits under (if any).
 function rootBlocks(css: string): { query: string | null; body: string }[] {
@@ -29,7 +31,6 @@ function queryMatches(query: string | null, env: Env): boolean {
   const conditions = [...query.matchAll(/\(\s*([a-z-]+)\s*:\s*([a-z-]+)\s*\)/g)];
   if (conditions.length === 0) throw new Error("unsupported media query: " + query);
   return conditions.every(([, feature, value]) => {
-    if (feature === "prefers-color-scheme") return value === env.scheme;
     if (feature === "prefers-contrast") return value === env.contrast;
     throw new Error("unsupported media feature: " + feature);
   });
@@ -85,23 +86,37 @@ const PAIRS: [string, string, number, string][] = [
   ["graph-edge", "surface", 3, "graph lines"],
   ["node", "surface", 3, "graph node fill"],
   ["accent", "surface", 3, "focus node fill"],
+  // Scroll frame (scrollFrame.css): ink on the paper at 7:1, muted text 4.5:1, the pale edge 3:1 on the app surfaces.
+  ["scroll-ink", "scroll-paper", 7, "ink on the scroll paper"],
+  ["scroll-ink", "scroll-paper-deep", 7, "ink on the darker scroll paper"],
+  ["scroll-muted", "scroll-paper", 4.5, "muted ink on the scroll paper"],
+  ["scroll-edge", "surface", 3, "scroll frame edge on the surface"],
+  ["scroll-edge", "surface-raised", 3, "scroll frame edge on the raised surface"],
 ];
 
 const REQUIRED = [
   "surface", "surface-raised", "surface-hover", "surface-active", "surface-selected",
   "border", "border-control", "content", "content-muted", "accent", "accent-ink", "link",
   "node", "danger", "focus", "graph-edge",
+  "scroll-paper", "scroll-paper-deep", "scroll-edge", "scroll-edge-soft", "scroll-ink", "scroll-muted",
 ];
 
 const ENVIRONMENTS: Env[] = [
-  { scheme: "light", contrast: "no-preference" },
-  { scheme: "dark", contrast: "no-preference" },
-  { scheme: "light", contrast: "more" },
-  { scheme: "dark", contrast: "more" },
+  { contrast: "no-preference" },
+  { contrast: "more" },
 ];
 
+// Dark only (DM decision, ticket 09): one palette, no light scheme and no colour-scheme switching anywhere in the app.
+test("the app has no light scheme: no prefers-color-scheme rule and no light colour-scheme", () => {
+  for (const [name, css] of [["tokens.css", tokensCss], ["styles.css", stylesCss], ["scrollFrame.css", scrollFrameCss]]) {
+    assert.doesNotMatch(css, /prefers-color-scheme/, `${name} must not switch on prefers-color-scheme`);
+    assert.doesNotMatch(css, /color-scheme:\s*light/, `${name} must not declare a light colour-scheme`);
+  }
+  assert.match(stylesCss, /color-scheme:\s*dark/);
+});
+
 for (const env of ENVIRONMENTS) {
-  const label = `${env.scheme} scheme, contrast ${env.contrast}`;
+  const label = `dark scheme, contrast ${env.contrast}`;
 
   test(`every required token is defined for ${label}`, () => {
     const vars = resolveTokens(tokensCss, env);
@@ -125,10 +140,33 @@ test("the stylesheet has a global focus-visible ring and reduced-motion handling
   assert.match(stylesCss, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
-test("the stylesheet has no font size below 11px", () => {
-  const sizes = [...stylesCss.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
+test("the stylesheets have no literal font size below 12px", () => {
+  const sizes = [...`${stylesCss}\n${scrollFrameCss}`.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
   assert.ok(sizes.length > 0);
-  for (const s of sizes) assert.ok(s >= 11, `font-size ${s}px is below 11px`);
+  for (const s of sizes) assert.ok(s >= 12, `font-size ${s}px is below 12px`);
+});
+
+// Type scale (ticket 01): body text is 14px and the smallest text token is 12px. Sizes are px tokens.
+function typeTokens(css: string): Record<string, number> {
+  const sizes: Record<string, number> = {};
+  for (const [, name, value] of css.matchAll(/--(text-[a-z0-9-]+)\s*:\s*(\d+(?:\.\d+)?)px\s*;/g)) {
+    sizes[name] = Number(value);
+  }
+  return sizes;
+}
+
+// Ticket 09: Alegreya has a smaller x-height than the system UI font, so the body is 15px (was 14px).
+test("body text token is 15px and every type token is at least 12px", () => {
+  const sizes = typeTokens(tokensCss);
+  assert.equal(sizes["text-base"], 15, "--text-base must be 15px");
+  assert.ok(Object.keys(sizes).length >= 4, "the type scale must define its size tokens");
+  for (const [name, px] of Object.entries(sizes)) {
+    assert.ok(px >= 12, `--${name} is ${px}px, below 12px`);
+  }
+});
+
+test("the body uses the base text token", () => {
+  assert.match(stylesCss, /body\s*\{[^}]*font-size:\s*var\(--text-base\)/);
 });
 
 // Tier band colours (ticket 20): eight hues, band-0 to band-6 for Tier colour slots 0 to 6 and
@@ -159,7 +197,7 @@ function hueGap(a: number, b: number): number {
 }
 
 for (const env of ENVIRONMENTS) {
-  const label = `${env.scheme} scheme, contrast ${env.contrast}`;
+  const label = `${env.contrast === "more" ? "high contrast" : "default"}, dark`;
 
   test(`every band token is defined for ${label}`, () => {
     const vars = resolveTokens(tokensCss, env);
@@ -209,7 +247,7 @@ test("each Tier colour swatch takes its band colour from data-slot", () => {
 // Ghosted Edges (ticket 28): past Edges draw their line and label in content-muted, rumored Edges
 // keep graph-edge with a dotted line. Lines need 3:1 and labels 4.5:1 against the surface and every band.
 for (const env of ENVIRONMENTS) {
-  const label = `${env.scheme} scheme, contrast ${env.contrast}`;
+  const label = `${env.contrast === "more" ? "high contrast" : "default"}, dark`;
 
   test(`past Edge lines (content-muted) meet 3:1 on every band and the surface (${label})`, () => {
     const vars = resolveTokens(tokensCss, env);

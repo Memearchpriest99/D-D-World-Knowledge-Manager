@@ -14,9 +14,10 @@ use std::time::SystemTime;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
-    classify, connect, edge_from_row, load_bands, load_nodes, own_bands, require_node,
-    resolve_bands, revision_on, Certainty, Edge, EngineError, Node, NodeTier, TierRef, TimeState,
+    classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
+    EngineError, Node, TimeState,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
@@ -27,10 +28,40 @@ pub const NODE_CAP: usize = 500;
 
 /// How far a neighbourhood reaches from its focus: N hops (N of at least 1), or every Node in the
 /// focus's connected component.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Wire form (the UI's hop buttons and Tree levels): a number of hops, or the word `all`. Input takes
+/// a number, or `all` in any case, and refuses any other word with the same message the UI shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HopLimit {
     Hops(u32),
     All,
+}
+
+impl Serialize for HopLimit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            HopLimit::Hops(n) => serializer.serialize_u32(*n),
+            HopLimit::All => serializer.serialize_str("all"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for HopLimit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Count(u32),
+            Word(String),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Count(n) => Ok(HopLimit::Hops(n)),
+            Wire::Word(word) if word.eq_ignore_ascii_case("all") => Ok(HopLimit::All),
+            Wire::Word(word) => Err(serde::de::Error::custom(format!(
+                "Hops must be a number or \"all\", not \"{word}\"."
+            ))),
+        }
+    }
 }
 
 /// A Node in a neighbourhood and how many hops it is from the focus (0 for the focus itself).
@@ -285,6 +316,18 @@ impl Default for EdgeFilter {
         EdgeFilter {
             include_past: false,
             include_rumors: true,
+        }
+    }
+}
+
+impl EdgeFilter {
+    /// The filter from the optional flags the UI sends. An absent flag takes the default (past Edges
+    /// hidden, rumored Edges shown); a present flag is taken as given, whatever the other flag is.
+    pub fn from_flags(include_past: Option<bool>, include_rumors: Option<bool>) -> EdgeFilter {
+        let default = EdgeFilter::default();
+        EdgeFilter {
+            include_past: include_past.unwrap_or(default.include_past),
+            include_rumors: include_rumors.unwrap_or(default.include_rumors),
         }
     }
 }
@@ -551,10 +594,8 @@ fn tree_view_batch(
             .map(|n| (n.id, n))
             .collect()
     };
-    let bands = load_bands(&conn, path)?;
-    let own = own_bands(&conn, path, &bands)?;
     let first_container: HashMap<i64, i64> = graph.first_containers(filter);
-    let tiers: Vec<NodeTier> = resolve_bands(&bands, &own, &first_container, &batch_ids);
+    let tiers: Vec<NodeTier> = place_nodes(&conn, path, &first_container, &batch_ids)?;
 
     let mut nodes = Vec::with_capacity(batch.len());
     for (i, &(_, depth, id)) in batch.iter().enumerate() {

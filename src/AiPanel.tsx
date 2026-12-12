@@ -23,7 +23,7 @@ interface AiContextValue {
 
 const AiContext = createContext<AiContextValue | null>(null);
 
-function useAi(): AiContextValue {
+export function useAi(): AiContextValue {
   const value = useContext(AiContext);
   if (!value) throw new Error("AiProvider is missing");
   return value;

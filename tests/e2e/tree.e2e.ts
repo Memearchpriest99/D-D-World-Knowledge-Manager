@@ -118,16 +118,4 @@ test.describe("tree mode structure", () => {
     expect(linked("Port Vell", "Southreach"), "Port Vell in its second container").toBe(true);
     expect(linked("Ashford", "Eldermarch"), "the redundant shortcut").toBe(true);
   });
-
-  test("the Tiers dialog lists the Tiers from the top down", { annotation: SOURCE }, async ({ app }) => {
-    const page = app.page;
-    await page.getByRole("button", { name: "Tiers", exact: true }).click();
-    const dialog = page.locator('[aria-labelledby="tier-settings-title"]');
-    await expect(dialog).toBeVisible();
-    const text = await dialog.innerText();
-    const order = ["World", "Planet", "Continent", "Country/Kingdom", "City", "Town/Village", "Dungeon/POI"].map((n) => text.indexOf(n));
-    expect(order.every((i) => i >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(text).toContain("Labels in no Tier");
-  });
 });

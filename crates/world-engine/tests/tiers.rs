@@ -323,3 +323,28 @@ fn a_past_containment_edge_does_not_place_a_node() {
     assert_eq!(tier_name(&placed), None);
     assert_eq!(placed.container_id, None);
 }
+
+#[test]
+fn a_damaged_containment_loop_resolves_every_node_in_it_to_unplaced() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let a = node_labelled(&path, "Loop A", &[]);
+    let b = node_labelled(&path, "Loop B", &[]);
+    {
+        // Refused by the engine, so inserted directly to model a damaged file.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        for (source, target) in [(a, b), (b, a)] {
+            conn.execute(
+                "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, 'located in', 1)",
+                rusqlite::params![source, target],
+            )
+            .unwrap();
+        }
+    }
+
+    for id in [a, b] {
+        let placed = resolved(&path, id);
+        assert_eq!(tier_name(&placed), None, "a loop has no band to take");
+        assert!(!placed.inferred && !placed.mismatch);
+    }
+}

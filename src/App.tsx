@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Nodes } from "./Nodes";
-import { Search } from "./Search";
-import { TierSettings } from "./TierSettings";
+import { SettingsDialog, type SettingsRequest } from "./SettingsDialog";
+import type { LabelFilterRequest, SettingsSection } from "./settingsSections";
 import { UndoRedo } from "./UndoRedo";
 import { WorldRevisionProvider } from "./WorldRevision";
 import { LabelHighlightProvider } from "./LabelHighlight";
@@ -11,13 +11,11 @@ import { WorldMenu } from "./WorldMenu";
 import type { RestoredWorld } from "./RestoreDialog";
 import { reloadKey } from "./reloadKey";
 import { restoredNotice } from "./checkpointLabel";
-import { CrashPrompt, Diagnostics } from "./DiagnosticsPanel";
+import { CrashPrompt } from "./DiagnosticsPanel";
 import { logUi } from "./diagnostics";
-import { AiBanner, AiSettings } from "./AiPanel";
-import { LoreSearch } from "./LoreSearch";
+import { AiBanner } from "./AiPanel";
 import { LoreAssistant } from "./LoreAssistant";
 import { Onboarding } from "./OnboardingPanel";
-import { OnboardingSummaries } from "./OnboardingSummaries";
 
 interface WorldInfo {
   path: string;
@@ -39,6 +37,25 @@ export function friendlyPath(path: string): string {
   return parts.length <= 3 ? parts.join(sep) : `…${sep}${parts.slice(-2).join(sep)}`;
 }
 
+// What opening the World upgraded (backup copy, demoted loops). A dismissible banner, not a status message,
+// so screen readers do not announce it. It returns on the next open only if that open upgrades again.
+function UpgradeNotes({ notes }: { notes: string[] }) {
+  const [dismissed, setDismissed] = useState(false);
+  if (notes.length === 0 || dismissed) return null;
+  return (
+    <section className="upgrade-banner" aria-label="Upgrade notes">
+      <ul>
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+      <button type="button" aria-label="Dismiss upgrade notes" onClick={() => setDismissed(true)}>
+        Dismiss
+      </button>
+    </section>
+  );
+}
+
 // The only place the UI talks to the World Engine: through named Tauri commands.
 export function App() {
   const [world, setWorld] = useState<WorldInfo | null>(null);
@@ -53,8 +70,27 @@ export function App() {
   const [notice, setNotice] = useState("");
   // True from creating a World until onboarding is finished: onboarding is offered only at creation.
   const [onboarding, setOnboarding] = useState(false);
-  // Moves when onboarding ends, so the summaries list shows a summary just saved.
-  const [onboardingEnded, setOnboardingEnded] = useState(0);
+  // The settings dialog opens on each new request (the gear, the Shortcuts entry or Ctrl+/).
+  const [settings, setSettings] = useState<SettingsRequest | null>(null);
+  // A request that moves the Node list's Label filter (a refused or deleted Label in settings).
+  const [labelFilter, setLabelFilter] = useState<LabelFilterRequest | null>(null);
+
+  function openSettings(section: SettingsSection | null = null) {
+    setSettings((previous) => ({ section, seq: (previous?.seq ?? 0) + 1 }));
+  }
+
+  // Ctrl+/ opens the keyboard list from anywhere in a World.
+  useEffect(() => {
+    if (!world) return;
+    function onKey(ev: KeyboardEvent) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "/") {
+        ev.preventDefault();
+        openSettings("shortcuts");
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [world]);
 
   async function refreshRecent() {
     setRecent(await invoke<RecentWorld[]>("recent_worlds"));
@@ -121,42 +157,32 @@ export function App() {
   }
 
   if (world) {
-    // The sidebar head: World title and close, then search. Nodes renders the rest of the panes.
+    // The sidebar head: World header, banners, and the Lore Assistant. Nodes renders the rest of the panes.
     const head = (
       <>
         <header className="world-head">
-          <div>
-            <h1>{world.name}</h1>
-            <p role="status" title={world.path}>
-              {world.name} · {friendlyPath(world.path)}
-              {world.upgrade_notes.map((note) => (
-                <span key={note} className="upgrade-note">
-                  {" "}
-                  {note}
-                </span>
-              ))}
-            </p>
+          <h1 title={world.path}>{world.name}</h1>
+          <div className="world-head-actions">
+            <UndoRedo worldPath={world.path} />
+            <button type="button" onClick={() => openSettings("shortcuts")}>
+              Shortcuts
+            </button>
+            <button id="settings-gear" type="button" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
+              ⚙
+            </button>
+            <WorldMenu worldPath={world.path} onClose={closeWorld} onRestored={restored} />
           </div>
-          <WorldMenu worldPath={world.path} onClose={closeWorld} onRestored={restored} />
         </header>
+        <UpgradeNotes key={reloadKey(world.path, restores)} notes={world.upgrade_notes} />
         <AiBanner />
         {onboarding && (
           <Onboarding
             worldPath={world.path}
-            onDone={() => {
-              setOnboarding(false);
-              setOnboardingEnded((count) => count + 1);
-            }}
+            onDone={() => setOnboarding(false)}
           />
         )}
-        <UndoRedo worldPath={world.path} />
-        <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
-        <LoreSearch worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <LoreAssistant worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
-        <OnboardingSummaries worldPath={world.path} refresh={onboardingEnded} />
-        <TierSettings worldPath={world.path} />
-        <AiSettings />
-        <Diagnostics />
+        <SettingsDialog worldPath={world.path} request={settings} onFilterLabel={setLabelFilter} />
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
       </>
@@ -164,9 +190,9 @@ export function App() {
     return (
       <WorldRevisionProvider key={reloadKey(world.path, restores)} worldPath={world.path}>
         <LabelHighlightProvider>
-          <main className="world">
-            <Nodes worldPath={world.path} jump={jump} head={head} />
-          </main>
+          <div className="world">
+            <Nodes worldPath={world.path} jump={jump} head={head} labelFilter={labelFilter} />
+          </div>
         </LabelHighlightProvider>
       </WorldRevisionProvider>
     );
@@ -174,7 +200,13 @@ export function App() {
 
   return (
     <main className="start">
-      <h1>DM World Knowledge Graph</h1>
+      <div className="start-head">
+        <h1>DM World Knowledge Graph</h1>
+        <button id="settings-gear" type="button" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
+          ⚙
+        </button>
+      </div>
+      <SettingsDialog request={settings} />
       <CrashPrompt />
       <AiBanner />
       <section>
@@ -205,10 +237,6 @@ export function App() {
             </li>
           ))}
         </ul>
-      </section>
-      <section>
-        <AiSettings />
-        <Diagnostics />
       </section>
       {error && <p role="alert">{error}</p>}
     </main>
