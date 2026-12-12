@@ -47,9 +47,9 @@
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-serif: Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
-  --text-xs: 11px;
+  --text-xs: 12px;
   --text-sm: 12px;
-  --text-base: 13px;
+  --text-base: 14px;
   --text-md: 15px;
   --text-title: 24px;
 
