@@ -280,3 +280,31 @@ fn a_damaged_recent_list_is_treated_as_empty() {
 
     assert!(recent.is_empty());
 }
+
+#[test]
+fn world_information_serialises_its_path_as_text_with_the_four_keys_the_ui_reads() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("campaign.world");
+    let info = world_engine::create_world(&path, "Eldermarch").unwrap();
+    let json = serde_json::to_value(&info).unwrap();
+    assert_eq!(json["path"], serde_json::json!(path.to_string_lossy()));
+    assert_eq!(json["name"], "Eldermarch");
+    assert_eq!(json["schema_version"], world_engine::CURRENT_SCHEMA_VERSION);
+    assert_eq!(json["upgrade_notes"], serde_json::json!([]));
+    assert_eq!(json.as_object().unwrap().len(), 4);
+}
+
+#[test]
+fn a_recent_world_serialises_its_path_as_text_with_the_name() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("campaign.world");
+    let info = world_engine::create_world(&path, "Eldermarch").unwrap();
+    let list_file = dir.path().join("recent-worlds.json");
+    world_engine::record_recent_world(&list_file, &info).unwrap();
+    let recent = world_engine::recent_worlds(&list_file).unwrap();
+    let json = serde_json::to_value(&recent[0]).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "path": path.to_string_lossy(), "name": "Eldermarch" })
+    );
+}

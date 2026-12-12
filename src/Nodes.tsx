@@ -12,7 +12,6 @@ import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
 import { useWorldRevision } from "./WorldRevision";
 import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
-import { isSessionLog } from "./proposals";
 import { useLabelHighlight } from "./LabelHighlight";
 import { LabelCatalogue } from "./LabelCatalogue";
 
@@ -31,6 +30,8 @@ export interface NodeData {
   secrets: string;
   stub: boolean;
   over_trait_nudge: boolean;
+  // True when the World Engine sees the Session Log Label (ignoring case).
+  is_session_log: boolean;
 }
 
 // Edits save on their own this long after the DM stops typing.
@@ -423,7 +424,7 @@ function NodeCard({
         excludeId={node.id}
       />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
-      {isSessionLog(node.labels) && (
+      {node.is_session_log && (
         <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
       )}
       <details>

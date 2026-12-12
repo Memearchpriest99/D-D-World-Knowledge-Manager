@@ -15,16 +15,9 @@ import {
   canAccept,
   createEdgeArgs,
   edgeCreatedMessage,
-  endEdgeGroups,
-  endEdgeLine,
-  fingerprintsForEdge,
   historicalEventMessage,
   markedPastMessage,
-  newEdgeRows,
-  plainBulletText,
-  proposalCount,
   swapDirection,
-  uniqueEdgeIds,
   type AiFlipSuggestion,
   type AiPredicateSuggestion,
   type AiSessionSuggestions,
@@ -129,9 +122,9 @@ export function SessionProposalsSection({
     }
   }
 
-  const count = proposals ? proposalCount(proposals) : null;
-  const endGroups = proposals ? endEdgeGroups(proposals.bullets.flatMap((b) => b.endEdges)) : [];
-  const newEdges = proposals ? newEdgeRows(proposals) : [];
+  const count = proposals ? proposals.count : null;
+  const endGroups: EndEdgeGroup[] = proposals ? proposals.endEdgeGroups : [];
+  const newEdges: NewEdgeProposal[] = proposals ? proposals.newEdges : [];
   const newEdgesHeadingId = `${baseId}-new-edges`;
 
   return (
@@ -194,7 +187,6 @@ export function SessionProposalsSection({
               busy={busy}
               aiFlip={(edgeId) => aiFlipFor(ai, edgeId, rejected)}
               onRejectAi={(flip) => rejectAi(flip.fingerprints)}
-              fingerprintsFor={(edgeId) => fingerprintsForEdge(proposals, edgeId)}
               onMarkPast={(ids) =>
                 act(async () => {
                   await mutate("set_edges_time_state", { ids, state: "past" });
@@ -281,7 +273,7 @@ function NewEdgeRow({
       <p className="proposal-pair">{pair}</p>
       <ul className="proposal-evidence" aria-label={`Bullets mentioning ${pair}`}>
         {proposal.evidence.map((e) => (
-          <li key={e.bulletIndex}>{plainBulletText(e.bulletText)}</li>
+          <li key={e.bulletIndex}>{e.bulletText}</li>
         ))}
       </ul>
       {ai && (
@@ -341,7 +333,6 @@ function EndEdgeGroupView({
   busy,
   aiFlip,
   onRejectAi,
-  fingerprintsFor,
   onMarkPast,
   onDismiss,
 }: {
@@ -349,12 +340,11 @@ function EndEdgeGroupView({
   busy: boolean;
   aiFlip: (edgeId: number) => AiFlipSuggestion | null;
   onRejectAi: (flip: AiFlipSuggestion) => void;
-  fingerprintsFor: (edgeId: number) => string[];
   onMarkPast: (ids: number[]) => Promise<void>;
   onDismiss: (fingerprints: string[]) => Promise<void>;
 }) {
   const headingId = useId();
-  const ids = uniqueEdgeIds(group.edges);
+  const ids = group.edgeIds;
   return (
     <section role="group" aria-labelledby={headingId} className="proposal-group">
       <div className="proposal-group-head">
@@ -369,8 +359,8 @@ function EndEdgeGroupView({
         </button>
       </div>
       <ul className="proposal-list">
-        {group.edges.map((edge: EndEdgeProposal) => {
-          const line = endEdgeLine(edge);
+        {group.rows.map((edge: EndEdgeProposal) => {
+          const line = edge.line;
           const flip = aiFlip(edge.edgeId);
           return (
             <li key={edge.edgeId} className="proposal-row">
@@ -392,7 +382,7 @@ function EndEdgeGroupView({
                 type="button"
                 disabled={busy}
                 aria-label={`Dismiss proposal: ${line}`}
-                onClick={() => void onDismiss(fingerprintsFor(edge.edgeId))}
+                onClick={() => void onDismiss(edge.fingerprints)}
               >
                 Dismiss
               </button>

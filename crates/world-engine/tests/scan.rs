@@ -37,12 +37,12 @@ const ALLOWED_WRITES: [(&str, &str, &str); 9] = [
         "gives a restored copy the identity row of the World it replaces",
     ),
     (
-        "lib.rs",
+        "hop_buttons.rs",
         "add_hop_button",
         "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
     ),
     (
-        "lib.rs",
+        "hop_buttons.rs",
         "remove_hop_button",
         "saved hop buttons are view preferences, not World content (ADR 0020 clarification)",
     ),
@@ -452,6 +452,146 @@ fn the_scan_for_sql_writes_accepts_writes_inside_the_write_path_and_helpers_that
     );
 }
 
+/// Each ALLOWED_WRITES entry that no longer matches the code: its file is not among `files`, or its
+/// function is missing from that file or has no write statement in its body.
+fn stale_allow_list_entries(
+    allowed: &[(&str, &str, &str)],
+    files: &[(String, String)],
+) -> Vec<String> {
+    allowed
+        .iter()
+        .filter(|(file, function, _)| !entry_names_a_write(file, function, files))
+        .map(|(file, function, _)| {
+            format!(
+                "ALLOWED_WRITES names {function}() in {file}, but {file} is not an engine source file \
+                 or {function}() has no write statement. Re-key the entry to the file that holds the \
+                 write, or remove it from ALLOWED_WRITES in tests/scan.rs."
+            )
+        })
+        .collect()
+}
+
+/// True when `function` exists in the engine source file `file` and its body holds a write statement.
+fn entry_names_a_write(file: &str, function: &str, files: &[(String, String)]) -> bool {
+    files
+        .iter()
+        .filter(|(name, _)| name == file)
+        .any(|(_, text)| function_has_write(text, function))
+}
+
+/// True when the body of `function` in `text` holds a write statement.
+fn function_has_write(text: &str, function: &str) -> bool {
+    let lines = lines_of(text);
+    let Some(start) = lines
+        .iter()
+        .position(|l| defined_fn(l).as_deref() == Some(function))
+    else {
+        return false;
+    };
+    let mut depth = 0i32;
+    let mut opened = false;
+    for line in &lines[start..] {
+        let trimmed = line.trim();
+        if !trimmed.starts_with("//") && is_write_statement(trimmed) {
+            return true;
+        }
+        for c in code_without_strings(line).chars() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    opened = true;
+                }
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        if opened && depth == 0 {
+            break;
+        }
+    }
+    false
+}
+
+/// A line with the text of its string literals removed, so braces inside them do not count.
+fn code_without_strings(line: &str) -> String {
+    let mut out = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in line.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[test]
+fn the_allow_list_check_flags_an_entry_whose_file_is_missing() {
+    let files = vec![(
+        "planted.rs".to_string(),
+        "fn add(conn: &Connection) {\n    conn.execute(\"INSERT INTO hop_buttons (number) VALUES (1)\", []).unwrap();\n}\n".to_string(),
+    )];
+    let stale = stale_allow_list_entries(&[("gone.rs", "add", "reason")], &files);
+    assert_eq!(
+        stale.len(),
+        1,
+        "one stale entry is one report, got {stale:?}"
+    );
+    assert!(
+        stale[0].contains("gone.rs"),
+        "the report names the file: {}",
+        stale[0]
+    );
+}
+
+#[test]
+fn the_allow_list_check_flags_an_entry_whose_function_has_no_write() {
+    let files = vec![(
+        "planted.rs".to_string(),
+        "fn reads(conn: &Connection) {\n    conn.query_row(\"SELECT 1\", [], |_| Ok(())).unwrap();\n}\n".to_string(),
+    )];
+    let stale = stale_allow_list_entries(&[("planted.rs", "reads", "reason")], &files);
+    assert_eq!(
+        stale.len(),
+        1,
+        "one stale entry is one report, got {stale:?}"
+    );
+    assert!(
+        stale[0].contains("reads()"),
+        "the report names the function: {}",
+        stale[0]
+    );
+}
+
+#[test]
+fn the_allow_list_check_accepts_an_entry_whose_function_writes() {
+    let files = vec![(
+        "planted.rs".to_string(),
+        "fn drop_it(conn: &Connection) {\n    conn.execute(\"DELETE FROM hop_buttons WHERE number = 1\", []).unwrap();\n}\n".to_string(),
+    )];
+    assert!(stale_allow_list_entries(&[("planted.rs", "drop_it", "reason")], &files).is_empty());
+}
+
+#[test]
+fn every_allow_list_entry_still_names_a_real_write() {
+    let stale = stale_allow_list_entries(&ALLOWED_WRITES, &engine_source_files());
+    assert!(
+        stale.is_empty(),
+        "stale ALLOWED_WRITES entries in tests/scan.rs: fix or remove each.\n{}",
+        stale.join("\n")
+    );
+}
+
 #[test]
 fn the_tauri_layer_holds_no_sql_and_does_not_import_rusqlite() {
     let sources = tauri_sources();
@@ -511,5 +651,231 @@ fn every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list() 
             commands_found.contains(name),
             "{name} is listed as a Tauri-only write but is not a Tauri command"
         );
+    }
+}
+
+/// Wire types in the Tauri layer that mirror an engine type, each with why it stays. The layer passes
+/// engine types through, so this is short. Only the delete-Label refusal payload is listed.
+const WIRE_MIRROR_ALLOW: [(&str, &str); 1] = [(
+    "DeleteLabelError",
+    "the delete-Label refusal the UI reads as a tagged union: label_in_use with the blocking Node ids, or a message. It is built from the engine's EngineError in the shell; moving it into the engine is undecided.",
+)];
+
+/// The identifier words in a piece of Rust text.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+}
+
+/// The public type names the engine defines: `pub struct`, `pub enum` and `pub type`.
+fn engine_type_names() -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for (_, text) in engine_source_files() {
+        for line in lines_of(&text) {
+            let t = line.trim_start();
+            for keyword in ["pub struct ", "pub enum ", "pub type "] {
+                if let Some(rest) = t.strip_prefix(keyword) {
+                    let name: String = rest
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if !name.is_empty() {
+                        names.insert(name);
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The name a line declares, when it starts a struct or an enum.
+fn declared_type(line: &str) -> Option<String> {
+    let t = line.trim_start();
+    let rest = t.strip_prefix("pub ").unwrap_or(t);
+    let rest = rest
+        .strip_prefix("struct ")
+        .or_else(|| rest.strip_prefix("enum "))?;
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Every struct or enum in a file that derives Serialize or Deserialize: (name, declaration text).
+fn serde_types(text: &str) -> Vec<(String, String)> {
+    let lines = lines_of(text);
+    let mut found = Vec::new();
+    for i in 0..lines.len() {
+        let t = lines[i].trim();
+        if !(t.starts_with("#[derive(") && (t.contains("Serialize") || t.contains("Deserialize"))) {
+            continue;
+        }
+        let mut j = i + 1;
+        while j < lines.len() && lines[j].trim_start().starts_with("#[") {
+            j += 1;
+        }
+        if j >= lines.len() {
+            continue;
+        }
+        if let Some(name) = declared_type(lines[j]) {
+            let end = (j..lines.len())
+                .find(|&k| lines[k].trim_end() == "}" || lines[k].trim_end().ends_with(';'))
+                .unwrap_or(lines.len() - 1);
+            found.push((name, lines[j..=end].join("\n")));
+        }
+    }
+    found
+}
+
+/// The wire mirror rules, on one file. Each violation is (the wire type it is about, what breaks the rule):
+/// a serde type whose name (without a trailing Dto) or fields name an engine type; a From impl from an
+/// engine type; and a function that takes an engine type and returns a serde type.
+fn wire_mirror_violations(
+    text: &str,
+    engine: &BTreeSet<String>,
+    wire: &BTreeSet<String>,
+) -> Vec<(String, String)> {
+    let mentions = |s: &str| words(s).any(|w| engine.contains(w));
+    let mut out = Vec::new();
+    for (name, decl) in serde_types(text) {
+        let base = name.strip_suffix("Dto").unwrap_or(&name);
+        if engine.contains(base) || mentions(&decl) {
+            out.push((
+                name,
+                "a serde type that mirrors or holds an engine type".to_string(),
+            ));
+        }
+    }
+    let lines = lines_of(text);
+    for line in &lines {
+        let t = line.trim_start();
+        if t.starts_with("impl") {
+            if let Some(source) = t.split("From<").nth(1) {
+                let source = source.split('>').next().unwrap_or("");
+                if mentions(source) {
+                    out.push((
+                        t.to_string(),
+                        "a conversion from an engine type into the shell".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if defined_fn(line).is_none() {
+            continue;
+        }
+        let mut signature = String::new();
+        for l in &lines[i..] {
+            signature.push_str(l);
+            signature.push(' ');
+            if l.contains('{') || l.trim_end().ends_with(';') {
+                break;
+            }
+        }
+        let head = signature.split('{').next().unwrap_or("");
+        let (params, ret) = head.split_once("->").unwrap_or((head, ""));
+        if !mentions(params) {
+            continue;
+        }
+        for w in words(ret) {
+            if wire.contains(w) {
+                out.push((
+                    w.to_string(),
+                    "a function that takes an engine type and returns a serde type".to_string(),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Every serde type name in the Tauri layer's sources.
+fn all_wire_names(sources: &[(String, String)]) -> BTreeSet<String> {
+    sources
+        .iter()
+        .flat_map(|(_, text)| serde_types(text).into_iter().map(|(name, _)| name))
+        .collect()
+}
+
+#[test]
+fn the_tauri_layer_declares_no_wire_mirror_of_an_engine_type() {
+    let engine = engine_type_names();
+    assert!(
+        engine.contains("Node") && engine.contains("Edge"),
+        "the engine's public types should be found"
+    );
+    let sources = tauri_sources();
+    let wire = all_wire_names(&sources);
+    for (name, _) in WIRE_MIRROR_ALLOW {
+        assert!(
+            wire.contains(name),
+            "{name} is on the wire mirror allow-list but is no longer a serde type in the Tauri layer"
+        );
+    }
+    let violations: Vec<String> = sources
+        .iter()
+        .flat_map(|(file, text)| {
+            wire_mirror_violations(text, &engine, &wire)
+                .into_iter()
+                .filter(|(name, _)| !WIRE_MIRROR_ALLOW.iter().any(|(allowed, _)| allowed == name))
+                .map(move |(name, what)| format!("{file}: {name}: {what}"))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "rule: the Tauri layer passes engine types through and declares no wire mirror of one. Violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn the_wire_mirror_scan_flags_a_planted_mirror_a_planted_field_and_a_planted_conversion() {
+    let engine: BTreeSet<String> = ["Node", "EngineError"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mirror = "#[derive(Serialize)]\nstruct NodeDto {\n    id: i64,\n}\n\nimpl From<Node> for NodeDto {\n    fn from(n: Node) -> Self {\n        NodeDto { id: n.id }\n    }\n}\n";
+    let wire = all_wire_names(&[("planted.rs".to_string(), mirror.to_string())]);
+    let found = wire_mirror_violations(mirror, &engine, &wire);
+    assert!(
+        found.iter().any(|(name, _)| name == "NodeDto"),
+        "a planted mirror: {found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(name, _)| name == "impl From<Node> for NodeDto {"),
+        "a planted conversion: {found:?}"
+    );
+
+    let holder = "#[derive(Serialize)]\nstruct Holder {\n    node: Node,\n}\n";
+    let found = wire_mirror_violations(holder, &engine, &BTreeSet::new());
+    assert!(
+        found.iter().any(|(name, _)| name == "Holder"),
+        "a planted field: {found:?}"
+    );
+
+    let refusal = "#[derive(Serialize)]\nenum Refusal {\n    Message { message: String },\n}\n\nfn refuse(e: world_engine::EngineError) -> Refusal {\n    Refusal::Message { message: e.to_string() }\n}\n";
+    let wire = all_wire_names(&[("planted.rs".to_string(), refusal.to_string())]);
+    let found = wire_mirror_violations(refusal, &engine, &wire);
+    assert!(
+        found.iter().any(|(name, _)| name == "Refusal"),
+        "a planted refusal: {found:?}"
+    );
+}
+
+#[test]
+fn the_wire_mirror_allow_list_is_short_and_each_entry_has_a_reason() {
+    assert_eq!(
+        WIRE_MIRROR_ALLOW.len(),
+        1,
+        "only the delete-Label payload is allowed"
+    );
+    assert_eq!(WIRE_MIRROR_ALLOW[0].0, "DeleteLabelError");
+    for (name, reason) in WIRE_MIRROR_ALLOW {
+        assert!(!reason.trim().is_empty(), "{name} needs a reason");
     }
 }

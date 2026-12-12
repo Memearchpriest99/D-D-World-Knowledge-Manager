@@ -169,15 +169,15 @@ fn a_reply_naming_an_unknown_node_or_edge_or_a_pair_that_is_not_a_candidate_is_r
 fn suggestions_carry_the_model_direction_and_predicate_and_the_candidate_fingerprints() {
     let (w, rules) = world();
     let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
-    let new_fp = request.proposals.bullets[0].new_edges[0]
-        .fingerprint
-        .clone();
-    let end_fp = request.proposals.bullets[0]
-        .end_edges
+    let new_fp = request.proposals.new_edges[0].fingerprint.clone();
+    let end_fps = request
+        .proposals
+        .end_edge_groups
         .iter()
-        .find(|e| e.edge_id == rules)
+        .flat_map(|g| g.rows.iter())
+        .find(|r| r.edge_id == rules)
         .unwrap()
-        .fingerprint
+        .fingerprints
         .clone();
 
     let s = request.suggestions(&reply(json!({
@@ -198,5 +198,5 @@ fn suggestions_carry_the_model_direction_and_predicate_and_the_candidate_fingerp
     assert_eq!(p.fingerprints, vec![new_fp]);
     assert_eq!(s.flips.len(), 1);
     assert_eq!(s.flips[0].edge_id, rules);
-    assert_eq!(s.flips[0].fingerprints, vec![end_fp]);
+    assert_eq!(s.flips[0].fingerprints, end_fps);
 }

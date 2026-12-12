@@ -1,0 +1,76 @@
+[
+  {
+    "container_id": null,
+    "inferred": false,
+    "mismatch": false,
+    "node_id": 1,
+    "tier": {
+      "colour_slot": 3,
+      "id": 4,
+      "name": "Country/Kingdom",
+      "position": 3
+    }
+  },
+  {
+    "container_id": 1,
+    "inferred": false,
+    "mismatch": false,
+    "node_id": 2,
+    "tier": {
+      "colour_slot": 4,
+      "id": 5,
+      "name": "City",
+      "position": 4
+    }
+  },
+  {
+    "container_id": 2,
+    "inferred": false,
+    "mismatch": false,
+    "node_id": 3,
+    "tier": {
+      "colour_slot": 6,
+      "id": 7,
+      "name": "Dungeon/POI",
+      "position": 6
+    }
+  },
+  {
+    "container_id": 3,
+    "inferred": false,
+    "mismatch": true,
+    "node_id": 4,
+    "tier": {
+      "colour_slot": 4,
+      "id": 5,
+      "name": "City",
+      "position": 4
+    }
+  },
+  {
+    "container_id": 2,
+    "inferred": true,
+    "mismatch": false,
+    "node_id": 5,
+    "tier": {
+      "colour_slot": 5,
+      "id": 6,
+      "name": "Town/Village",
+      "position": 5
+    }
+  },
+  {
+    "container_id": null,
+    "inferred": false,
+    "mismatch": false,
+    "node_id": 6,
+    "tier": null
+  },
+  {
+    "container_id": null,
+    "inferred": false,
+    "mismatch": false,
+    "node_id": 7,
+    "tier": null
+  }
+]

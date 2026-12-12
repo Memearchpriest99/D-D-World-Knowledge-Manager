@@ -203,3 +203,31 @@ fn a_world_from_schema_version_three_gets_edges_after_it_is_opened() {
     );
     assert_eq!(get_edge(&path, edge.id).unwrap(), edge);
 }
+
+#[test]
+fn a_node_edge_serialises_with_the_edge_fields_at_the_top_level_then_direction_and_the_other_end() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("campaign.world");
+    create_world(&path, "Eldermarch").unwrap();
+    let king = create_node(&path, "King Aldric").unwrap().id;
+    let hand = create_node(&path, "The Red Hand").unwrap().id;
+    let edge = create_edge(&path, king, hand, "commands", false).unwrap();
+
+    let listed = edges_of_node(&path, hand).unwrap();
+    let json = serde_json::to_value(&listed[0]).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "id": edge.id,
+            "source": king,
+            "target": hand,
+            "predicate": "commands",
+            "time_state": "current",
+            "certainty": "canon",
+            "containment": false,
+            "direction": "incoming",
+            "other_id": king,
+            "other_title": "King Aldric"
+        })
+    );
+}

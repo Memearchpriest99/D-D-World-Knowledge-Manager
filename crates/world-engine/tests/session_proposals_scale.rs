@@ -93,14 +93,22 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
     let p = session_proposals(&path, session).unwrap();
     let elapsed = started.elapsed();
 
-    assert_eq!(p.bullets.len(), BULLETS, "every bullet has proposals");
-    let new_edges: usize = p.bullets.iter().map(|b| b.new_edges.len()).sum();
+    let bullets_with_proposals: std::collections::HashSet<usize> = p
+        .new_edges
+        .iter()
+        .flat_map(|e| e.evidence.iter().map(|ev| ev.bullet_index))
+        .collect();
     assert_eq!(
-        new_edges,
+        bullets_with_proposals.len(),
+        BULLETS,
+        "every bullet has proposals"
+    );
+    assert_eq!(
+        p.new_edges.len(),
         BULLETS * 3,
         "three pairs per bullet, none linked"
     );
-    assert!(p.bullets.iter().all(|b| b.end_edges.is_empty()));
+    assert!(p.end_edge_groups.is_empty());
     assert!(p.convert.is_some());
     assert!(
         elapsed <= budget(WARM_BUDGET),

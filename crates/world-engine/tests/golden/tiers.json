@@ -1,0 +1,98 @@
+[
+  {
+    "colour_slot": 0,
+    "id": 1,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 16,
+        "name": "World"
+      }
+    ],
+    "name": "World",
+    "position": 0
+  },
+  {
+    "colour_slot": 1,
+    "id": 2,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 1,
+        "name": "Planet"
+      }
+    ],
+    "name": "Planet",
+    "position": 1
+  },
+  {
+    "colour_slot": 2,
+    "id": 3,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 2,
+        "name": "Continent"
+      }
+    ],
+    "name": "Continent",
+    "position": 2
+  },
+  {
+    "colour_slot": 3,
+    "id": 4,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 3,
+        "name": "Country"
+      },
+      {
+        "builtin": true,
+        "id": 4,
+        "name": "Kingdom"
+      }
+    ],
+    "name": "Country/Kingdom",
+    "position": 3
+  },
+  {
+    "colour_slot": 4,
+    "id": 5,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 5,
+        "name": "City"
+      }
+    ],
+    "name": "City",
+    "position": 4
+  },
+  {
+    "colour_slot": 5,
+    "id": 6,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 6,
+        "name": "Town/Village"
+      }
+    ],
+    "name": "Town/Village",
+    "position": 5
+  },
+  {
+    "colour_slot": 6,
+    "id": 7,
+    "labels": [
+      {
+        "builtin": true,
+        "id": 7,
+        "name": "Dungeon/POI"
+      }
+    ],
+    "name": "Dungeon/POI",
+    "position": 6
+  }
+]

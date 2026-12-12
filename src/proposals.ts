@@ -1,7 +1,19 @@
 // Session Log proposals (ticket 29): the wire shapes the World Engine returns and the pure rules the
 // Proposals section uses. No DOM or Tauri imports, so these run under node --test.
 
-// The World Engine's session proposals, camelCase as the Tauri command returns them.
+// The World Engine's session proposals view, camelCase as the Tauri command returns it. The engine decides
+// every rule in it (the count, the rows, the groups, the plain text); the panel only shows it.
+export interface SessionProposals {
+  sessionNodeId: number;
+  // What the Proposals heading shows.
+  count: number;
+  // True when there is a new-Edge or end-Edge row (not counting the conversion). The AI gating reads it.
+  hasEdgeCandidates: boolean;
+  newEdges: NewEdgeProposal[];
+  endEdgeGroups: EndEdgeGroup[];
+  convert: ConvertProposal | null;
+}
+
 export interface NewEdgeProposal {
   fingerprint: string;
   sourceId: number;
@@ -9,7 +21,7 @@ export interface NewEdgeProposal {
   targetId: number;
   targetTitle: string;
   suggestedPredicates: string[];
-  // Every bullet that mentions the pair, in bullet order.
+  // Every bullet that mentions the pair, in bullet order, as plain text.
   evidence: ProposalEvidence[];
 }
 
@@ -18,44 +30,27 @@ export interface ProposalEvidence {
   bulletText: string;
 }
 
-export interface EndEdgeProposal {
-  fingerprint: string;
+export interface EndEdgeGroup {
   nodeId: number;
   nodeTitle: string;
-  edgeId: number;
-  predicate: string;
-  certainty: "canon" | "rumor";
-  // Which way the Edge points relative to the mentioned Node.
-  direction: "outgoing" | "incoming";
-  otherId: number;
-  otherTitle: string;
+  // The Edge ids of rows, each once: what Mark All Past ends.
+  edgeIds: number[];
+  rows: EndEdgeProposal[];
 }
 
-export interface BulletProposals {
-  bulletIndex: number;
-  bulletText: string;
-  newEdges: NewEdgeProposal[];
-  endEdges: EndEdgeProposal[];
+export interface EndEdgeProposal {
+  edgeId: number;
+  // The Edge's line in its own direction, built by the engine.
+  line: string;
+  certainty: "canon" | "rumor";
+  // Every fingerprint that raised this Edge. Dismissing the row hides all of them.
+  fingerprints: string[];
 }
 
 export interface ConvertProposal {
   fingerprint: string;
   title: string;
   mentionedCount: number;
-}
-
-export interface SessionProposals {
-  sessionNodeId: number;
-  bullets: BulletProposals[];
-  convert: ConvertProposal | null;
-}
-
-// The mention token the engine stores in a bullet: @[Title](node:ID).
-const MENTION = /@\[(.*?)\]\(node:\d+\)/g;
-
-// A bullet's text with each mention token replaced by the title it shows.
-export function plainBulletText(text: string): string {
-  return text.replace(MENTION, "$1");
 }
 
 // The two ends of a new-Edge proposal as the row shows them. The first is the source.
@@ -85,61 +80,6 @@ export function createEdgeArgs(draft: EdgeDraft, predicate: string) {
 // Accept is enabled only once the DM has typed or picked a Predicate.
 export function canAccept(predicate: string): boolean {
   return predicate.trim() !== "";
-}
-
-// The end-Edge line for a row: the mentioned Node's view of the Edge, in the Predicate's own direction.
-export function endEdgeLine(edge: EndEdgeProposal): string {
-  if (edge.direction === "outgoing") return `${edge.nodeTitle} · ${edge.predicate} ${edge.otherTitle}`;
-  return `${edge.otherTitle} · ${edge.predicate} ${edge.nodeTitle}`;
-}
-
-export interface EndEdgeGroup {
-  nodeId: number;
-  nodeTitle: string;
-  // One entry per Edge, even when several bullets raised it.
-  edges: EndEdgeProposal[];
-}
-
-// The end-Edge proposals grouped under the Node they were raised for, in first-seen order.
-export function endEdgeGroups(edges: EndEdgeProposal[]): EndEdgeGroup[] {
-  const groups = new Map<number, EndEdgeGroup>();
-  for (const edge of edges) {
-    let group = groups.get(edge.nodeId);
-    if (!group) {
-      group = { nodeId: edge.nodeId, nodeTitle: edge.nodeTitle, edges: [] };
-      groups.set(edge.nodeId, group);
-    }
-    if (!group.edges.some((e) => e.edgeId === edge.edgeId)) group.edges.push(edge);
-  }
-  return [...groups.values()];
-}
-
-// The new-Edge proposals as rows: one per Node pair, in bullet order. The engine already merges the bullets
-// that mention a pair into one proposal, so this only flattens the bullets that carry them.
-export function newEdgeRows(proposals: SessionProposals): NewEdgeProposal[] {
-  return proposals.bullets.flatMap((b) => b.newEdges);
-}
-
-// Every fingerprint that raised one Edge, across bullets: dismissing the row hides all of them.
-export function fingerprintsForEdge(proposals: SessionProposals, edgeId: number): string[] {
-  return proposals.bullets.flatMap((b) => b.endEdges.filter((e) => e.edgeId === edgeId).map((e) => e.fingerprint));
-}
-
-// Labels that mark a Node as a Session Log. Matching ignores case, as the engine does.
-export function isSessionLog(labels: { name: string }[]): boolean {
-  return labels.some((l) => l.name.toLowerCase() === "session log");
-}
-
-// The number the section heading shows: new Edges, distinct end-Edge rows and the conversion.
-export function proposalCount(proposals: SessionProposals): number {
-  const newEdges = proposals.bullets.reduce((n, b) => n + b.newEdges.length, 0);
-  const endEdges = uniqueEdgeIds(proposals.bullets.flatMap((b) => b.endEdges)).length;
-  return newEdges + endEdges + (proposals.convert ? 1 : 0);
-}
-
-// The distinct Edge ids of some end-Edge proposals, in first-seen order.
-export function uniqueEdgeIds(edges: EndEdgeProposal[]): number[] {
-  return [...new Set(edges.map((e) => e.edgeId))];
 }
 
 export function edgeCreatedMessage(sourceTitle: string, predicate: string, targetTitle: string): string {
@@ -209,7 +149,7 @@ export function aiEdgeLine(s: AiPredicateSuggestion): string {
 // Without AI the section is exactly the mention-based one.
 export function canAskAi(aiState: string | null, proposals: SessionProposals | null): boolean {
   if (aiState !== "ready" || !proposals) return false;
-  return proposals.bullets.some((b) => b.newEdges.length > 0 || b.endEdges.length > 0);
+  return proposals.hasEdgeCandidates;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

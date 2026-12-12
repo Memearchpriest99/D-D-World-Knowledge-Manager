@@ -1,0 +1,154 @@
+{
+  "edges": [
+    {
+      "certainty": "canon",
+      "containment": false,
+      "id": 1,
+      "predicate": "is mentioned",
+      "source": 2,
+      "target": 1,
+      "time_state": "current"
+    },
+    {
+      "certainty": "canon",
+      "containment": true,
+      "id": 3,
+      "predicate": "within",
+      "source": 2,
+      "target": 1,
+      "time_state": "current"
+    },
+    {
+      "certainty": "canon",
+      "containment": true,
+      "id": 4,
+      "predicate": "within",
+      "source": 3,
+      "target": 2,
+      "time_state": "current"
+    },
+    {
+      "certainty": "canon",
+      "containment": true,
+      "id": 6,
+      "predicate": "lives in",
+      "source": 5,
+      "target": 2,
+      "time_state": "current"
+    },
+    {
+      "certainty": "canon",
+      "containment": false,
+      "id": 7,
+      "predicate": "trades with",
+      "source": 1,
+      "target": 2,
+      "time_state": "current"
+    },
+    {
+      "certainty": "rumor",
+      "containment": false,
+      "id": 9,
+      "predicate": "is rumoured to be a spy",
+      "source": 5,
+      "target": 1,
+      "time_state": "current"
+    }
+  ],
+  "focus_id": 1,
+  "hops": 2,
+  "nodes": [
+    {
+      "hops": 0,
+      "node": {
+        "hook": "A river kingdom of salt and grain.",
+        "id": 1,
+        "is_session_log": false,
+        "labels": [
+          {
+            "builtin": true,
+            "id": 3,
+            "name": "Country"
+          },
+          {
+            "builtin": false,
+            "id": 18,
+            "name": "Ruin"
+          }
+        ],
+        "over_trait_nudge": false,
+        "secrets": "The king is ill.",
+        "stub": false,
+        "title": "Kessel",
+        "traits": [
+          "Old border",
+          "Salt trade"
+        ]
+      }
+    },
+    {
+      "hops": 1,
+      "node": {
+        "hook": "A port city. Its king sits in @[Kessel](node:1).",
+        "id": 2,
+        "is_session_log": false,
+        "labels": [
+          {
+            "builtin": true,
+            "id": 5,
+            "name": "City"
+          }
+        ],
+        "over_trait_nudge": false,
+        "secrets": "",
+        "stub": false,
+        "title": "Vell",
+        "traits": []
+      }
+    },
+    {
+      "hops": 1,
+      "node": {
+        "hook": "A courier between the two courts.",
+        "id": 5,
+        "is_session_log": false,
+        "labels": [
+          {
+            "builtin": true,
+            "id": 8,
+            "name": "Person"
+          }
+        ],
+        "over_trait_nudge": false,
+        "secrets": "",
+        "stub": false,
+        "title": "Ilse Varr",
+        "traits": []
+      }
+    },
+    {
+      "hops": 2,
+      "node": {
+        "hook": "A ruined keep above the harbour.",
+        "id": 3,
+        "is_session_log": false,
+        "labels": [
+          {
+            "builtin": true,
+            "id": 7,
+            "name": "Dungeon/POI"
+          }
+        ],
+        "over_trait_nudge": false,
+        "secrets": "",
+        "stub": false,
+        "title": "Hollow Keep",
+        "traits": []
+      }
+    }
+  ],
+  "offset": 0,
+  "returned": 4,
+  "total": 4,
+  "truncated": false
+}
