@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import dagre from "cytoscape-dagre";
 import type { NodeData } from "./Nodes";
-import { treeStyle, watchTheme } from "./theme";
+import { restyleWhenFontsLoad, treeStyle, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
 import { markBlocked, useLabelHighlight } from "./LabelHighlight";
 import { VocabHint } from "./VocabHint";
@@ -341,6 +341,7 @@ export function TreeMode({
     });
     if (E2E) setCanvasProbe("tree", cy, model.bandIndexOf);
     cyRef.current = cy;
+    restyleWhenFontsLoad(cy, treeStyle);
     const bandCount = model.bands.length;
     moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), false);
     cy.fit(cy.elements(), FIT_PADDING_PX);

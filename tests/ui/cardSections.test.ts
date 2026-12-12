@@ -1,42 +1,30 @@
-// Pins the index card's section order, the Edges and Labels collapse state, and the Label chip rules (ticket 05).
+// Pins the Edges and Labels open state, the Label chip rules and the focus target after a chip is removed (ticket 05).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_COLLAPSE,
+  DEFAULT_OPEN,
   addableLabels,
-  cardSectionOrder,
+  focusAfterRemove,
   labelIdsAfterAdd,
   labelIdsAfterRemove,
-  toggleCollapse,
+  toggleOpen,
   unsortedLabelId,
 } from "../../src/cardSections.ts";
 
-test("the card's sections run Title, Hook, Traits, nudge, Edges, Labels, DM Secrets, Delete", () => {
-  assert.deepEqual(cardSectionOrder(false), ["title", "hook", "traits", "nudge", "edges", "labels", "secrets", "delete"]);
-});
-
-test("a Session Log Node adds its Session Log section after the nudge and before Edges", () => {
-  assert.deepEqual(cardSectionOrder(true), [
-    "title",
-    "hook",
-    "traits",
-    "nudge",
-    "sessionLog",
-    "edges",
-    "labels",
-    "secrets",
-    "delete",
-  ]);
-});
-
-test("Edges and Labels start open, and DM Secrets is not part of the collapse state", () => {
-  assert.deepEqual(DEFAULT_COLLAPSE, { edges: true, labels: true });
+test("Edges and Labels start open, and DM Secrets is not part of the open state", () => {
+  assert.deepEqual(DEFAULT_OPEN, { edges: true, labels: true });
 });
 
 test("toggling a section flips only that section", () => {
-  assert.deepEqual(toggleCollapse(DEFAULT_COLLAPSE, "edges"), { edges: false, labels: true });
-  assert.deepEqual(toggleCollapse({ edges: false, labels: true }, "edges"), { edges: true, labels: true });
-  assert.deepEqual(toggleCollapse(DEFAULT_COLLAPSE, "labels"), { edges: true, labels: false });
+  assert.deepEqual(toggleOpen(DEFAULT_OPEN, "edges"), { edges: false, labels: true });
+  assert.deepEqual(toggleOpen({ edges: false, labels: true }, "edges"), { edges: true, labels: true });
+  assert.deepEqual(toggleOpen(DEFAULT_OPEN, "labels"), { edges: true, labels: false });
+});
+
+test("removing a chip moves focus to the chip that takes its place, else the one before, else Add label", () => {
+  assert.deepEqual(focusAfterRemove(0, 2), { kind: "chip", index: 0 });
+  assert.deepEqual(focusAfterRemove(2, 2), { kind: "chip", index: 1 });
+  assert.deepEqual(focusAfterRemove(0, 0), { kind: "add" });
 });
 
 test("the built-in Unsorted Label is found by name and built-in flag", () => {

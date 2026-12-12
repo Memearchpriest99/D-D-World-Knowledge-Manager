@@ -5,6 +5,9 @@ import type { LoreSearchResult } from "./loreIndex";
 
 export type SearchMode = "title" | "meaning";
 
+/** The most matches the engine returns for one search by meaning (crates/embeddings/src/search.rs SEARCH_LIMIT). */
+export const MEANING_LIMIT = 10;
+
 /** The Node fields the list shows. Stub is optional because a search by meaning does not say it. */
 export interface ListNode {
   id: number;
@@ -16,9 +19,10 @@ export interface ListNode {
   labels: { id: number; name: string }[];
 }
 
-/** The title matches for one query, as the engine returned them (before the Label chip). */
+/** The title matches for one query and one Label chip, as the engine returned them (the engine applies the chip). */
 export interface TitleSearch {
   query: string;
+  labelId: number | null;
   hits: ListNode[];
 }
 
@@ -41,7 +45,7 @@ export interface NodeListInput {
 }
 
 export interface Notice {
-  kind: "fallback" | "secrets";
+  kind: "fallback" | "secrets" | "truncated";
   text: string;
 }
 
@@ -67,9 +71,15 @@ export function fallbackNotice(result: LoreSearchResult): string | null {
 }
 
 const SECRETS_NOTICE = "These results searched DM Secrets too.";
+const TRUNCATED_NOTICE = `Search by meaning returns at most ${MEANING_LIMIT} matches, and the Label filter only applies to those. Other matches with this Label may be missing.`;
 
 function withLabel(rows: ListNode[], labelId: number | null): ListNode[] {
   return labelId === null ? rows : rows.filter((row) => row.labels.some((l) => l.id === labelId));
+}
+
+/** The Label filter after a refresh: a chip for a Label that no longer exists (an undone creation) is cleared. */
+export function keepLabelFilter(labelId: number | null, labels: { id: number }[]): number | null {
+  return labelId !== null && labels.some((l) => l.id === labelId) ? labelId : null;
 }
 
 /** The rows, empty message and notices for the Node list, given the chip, the query, the mode and the results. */
@@ -85,8 +95,8 @@ export function nodeListView(input: NodeListInput): NodeListView {
   }
 
   if (input.mode === "title") {
-    // Results for an older query are not shown: the list waits for the engine's answer to this one.
-    if (input.titleSearch === null || input.titleSearch.query.trim() !== query) {
+    // Results for an older query or another Label chip are not shown: the list waits for the engine's answer to this one.
+    if (input.titleSearch === null || input.titleSearch.query.trim() !== query || input.titleSearch.labelId !== labelId) {
       return { rows: [], showingResults: true, emptyMessage: null, notices: [] };
     }
     const rows = withLabel(input.titleSearch.hits, labelId);
@@ -113,6 +123,8 @@ export function nodeListView(input: NodeListInput): NodeListView {
   const fallback = fallbackNotice(result);
   if (fallback !== null) notices.push({ kind: "fallback", text: fallback });
   if (result.includeSecrets) notices.push({ kind: "secrets", text: SECRETS_NOTICE });
+  // The engine cannot filter by Label, so the chip applies to its top matches only: say so when it may have cut some.
+  if (labelId !== null && result.hits.length >= MEANING_LIMIT) notices.push({ kind: "truncated", text: TRUNCATED_NOTICE });
   return {
     rows,
     showingResults: true,

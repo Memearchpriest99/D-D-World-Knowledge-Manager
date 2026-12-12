@@ -110,12 +110,12 @@ export function SettingsDialog({
             </Titled>
           )}
           {has("ai") && (
-            <section aria-label="AI and GPU" className="scroll-frame scroll-frame--wide">
+            <section id="settings-ai" aria-label="AI and GPU" className="scroll-frame scroll-frame--wide">
               <AiSettings />
             </section>
           )}
           {has("diagnostics") && (
-            <section aria-label="Diagnostics" className="scroll-frame scroll-frame--wide">
+            <section id="settings-diagnostics" aria-label="Diagnostics" className="scroll-frame scroll-frame--wide">
               <Diagnostics />
             </section>
           )}

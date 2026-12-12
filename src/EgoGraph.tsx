@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import type { NodeData } from "./Nodes";
-import { graphStyle, watchTheme } from "./theme";
+import { graphStyle, restyleWhenFontsLoad, watchTheme } from "./theme";
 import { useWorldRevision } from "./WorldRevision";
 import { markBlocked, useLabelHighlight } from "./LabelHighlight";
 import {
@@ -210,6 +210,7 @@ export function EgoGraph({
 
     if (E2E) setCanvasProbe("graph", cy);
     cyRef.current = cy;
+    restyleWhenFontsLoad(cy, graphStyle);
 
     // The room between rings comes from the longest label on any ring, so every label fits; the widening
     // loop below adds room while a label still touches a Node, a Node title or another label.

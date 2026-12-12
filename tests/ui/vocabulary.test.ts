@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { VOCABULARY, vocabularyHint, type VocabTerm } from "../../src/vocabulary.ts";
+import { VOCABULARY, vocabHintName, vocabularyHint, type VocabTerm } from "../../src/vocabulary.ts";
 
 const glossary = readFileSync(new URL("../../GLOSSARY.md", import.meta.url), "utf8");
 
@@ -34,4 +34,11 @@ test("every term is one the glossary defines", () => {
   for (const term of Object.keys(VOCABULARY)) {
     assert.ok(namesTerm(glossary, term), `${term} appears in GLOSSARY.md`);
   }
+});
+
+test("each hint trigger is named by its question, so the bare ? is not the only name", () => {
+  assert.equal(vocabHintName("Hook"), "What is a Hook?");
+  assert.equal(vocabHintName("Stub"), "What is a Stub?");
+  assert.equal(vocabHintName("Tier"), "What is a Tier?");
+  assert.equal(vocabHintName("Containment"), "What is Containment?");
 });

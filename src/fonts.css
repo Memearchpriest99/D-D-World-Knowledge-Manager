@@ -4,7 +4,8 @@
 @font-face {
   font-family: "Nodesto Caps Condensed";
   src: url("./assets/fonts/open/NodestoCapsCondensed-Bold.ttf") format("truetype");
-  font-weight: 100 900;
+  /* Only the Bold file ships, so it is declared at its own weight; the display headings request 700. */
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }

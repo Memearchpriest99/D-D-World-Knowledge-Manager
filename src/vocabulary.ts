@@ -10,6 +10,18 @@ export const VOCABULARY: Record<VocabTerm, string> = {
   Containment: "Containment: an Edge that says its source Node is located in or part of its target, the container.",
 };
 
+/** The accessible name of a term's hint trigger: a question, so the bare "?" is not the only name. */
+export const VOCAB_QUESTION: Record<VocabTerm, string> = {
+  Stub: "What is a Stub?",
+  Hook: "What is a Hook?",
+  Tier: "What is a Tier?",
+  Containment: "What is Containment?",
+};
+
+export function vocabHintName(term: VocabTerm): string {
+  return VOCAB_QUESTION[term];
+}
+
 /** The one-line explanation for a term. */
 export function vocabularyHint(term: VocabTerm): string {
   return VOCABULARY[term];

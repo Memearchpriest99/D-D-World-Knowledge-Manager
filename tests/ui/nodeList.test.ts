@@ -2,7 +2,7 @@
 // results of each search, plus the empty message and the notices that apply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nodeListView, type ListNode, type NodeListInput } from "../../src/nodeList.ts";
+import { MEANING_LIMIT, keepLabelFilter, nodeListView, type ListNode, type NodeListInput } from "../../src/nodeList.ts";
 import type { LoreSearchResult } from "../../src/loreIndex.ts";
 
 const TOWN = { id: 1, name: "Town" };
@@ -57,31 +57,89 @@ test("an empty World says so, and a Label with no Nodes says that instead", () =
   assert.equal(nodeListView(input({ nodes: [], labelId: TOWN.id })).emptyMessage, "No Nodes with this Label.");
 });
 
-test("title mode shows the title matches, narrowed by the Label chip", () => {
-  const titleSearch = { query: "ld", hits: [eldermarch, quillwick] };
+test("title mode shows the title matches the engine returned for this query and Label chip", () => {
+  const titleSearch = { query: "ld", labelId: null, hits: [eldermarch, quillwick] };
   const view = nodeListView(input({ query: "ld", titleSearch }));
   assert.equal(view.showingResults, true);
   assert.deepEqual(ids(view.rows), [10, 12]);
-  const narrowed = nodeListView(input({ query: "ld", labelId: SECRET_LABEL.id, titleSearch }));
+  const narrowedSearch = { query: "ld", labelId: SECRET_LABEL.id, hits: [quillwick] };
+  const narrowed = nodeListView(input({ query: "ld", labelId: SECRET_LABEL.id, titleSearch: narrowedSearch }));
   assert.deepEqual(ids(narrowed.rows), [12]);
 });
 
+test("title results asked with another Label chip are not shown until the engine answers for this chip", () => {
+  const titleSearch = { query: "ld", labelId: null, hits: [eldermarch, quillwick] };
+  const view = nodeListView(input({ query: "ld", labelId: TOWN.id, titleSearch }));
+  assert.equal(view.showingResults, true);
+  assert.deepEqual(view.rows, []);
+  assert.equal(view.emptyMessage, null);
+});
+
+const TEN_HITS: ListNode[] = Array.from({ length: MEANING_LIMIT }, (_, i) => ({
+  id: 100 + i,
+  title: `Lantern ${i}`,
+  hook: "",
+  labels: [TOWN],
+}));
+
+test("a Label chip on meaning results says the list may be cut short when the engine hit its limit", () => {
+  const view = nodeListView(
+    input({
+      mode: "meaning",
+      query: "lantern",
+      labelId: TOWN.id,
+      meaningSearch: { query: "lantern", result: meaning({}, TEN_HITS) },
+    }),
+  );
+  assert.deepEqual(
+    view.notices.map((n) => n.kind),
+    ["truncated"],
+  );
+  assert.match(view.notices[0].text, /10 matches/);
+});
+
+test("no truncation note without a Label chip, or when the engine returned fewer than its limit", () => {
+  const noChip = nodeListView(
+    input({ mode: "meaning", query: "lantern", meaningSearch: { query: "lantern", result: meaning({}, TEN_HITS) } }),
+  );
+  assert.deepEqual(noChip.notices, []);
+  const fewer = nodeListView(
+    input({
+      mode: "meaning",
+      query: "lantern",
+      labelId: TOWN.id,
+      meaningSearch: { query: "lantern", result: meaning({}, TEN_HITS.slice(0, MEANING_LIMIT - 1)) },
+    }),
+  );
+  assert.deepEqual(fewer.notices, []);
+});
+
+test("a Label filter whose Label is gone (an undone creation) is cleared, and a live one is kept", () => {
+  const labels = [
+    { id: 1, name: "Town" },
+    { id: 2, name: "Planet" },
+  ];
+  assert.equal(keepLabelFilter(2, labels), 2);
+  assert.equal(keepLabelFilter(9, labels), null);
+  assert.equal(keepLabelFilter(null, labels), null);
+});
+
 test("title mode with no matches says so and shows no notice", () => {
-  const view = nodeListView(input({ query: "zzz", titleSearch: { query: "zzz", hits: [] } }));
+  const view = nodeListView(input({ query: "zzz", titleSearch: { query: "zzz", labelId: null, hits: [] } }));
   assert.deepEqual(view.rows, []);
   assert.equal(view.emptyMessage, "No Nodes match.");
   assert.deepEqual(view.notices, []);
 });
 
 test("title results that are still loading for an older query show nothing yet", () => {
-  const view = nodeListView(input({ query: "kha", titleSearch: { query: "k", hits: [khazan] } }));
+  const view = nodeListView(input({ query: "kha", titleSearch: { query: "k", labelId: null, hits: [khazan] } }));
   assert.deepEqual(view.rows, []);
   assert.equal(view.emptyMessage, null);
 });
 
 test("title mode ignores the search by meaning result", () => {
   const view = nodeListView(
-    input({ query: "ld", titleSearch: { query: "ld", hits: [eldermarch] }, meaningSearch: { query: "ld", result: meaning({}, [khazan]) } }),
+    input({ query: "ld", titleSearch: { query: "ld", labelId: null, hits: [eldermarch] }, meaningSearch: { query: "ld", result: meaning({}, [khazan]) } }),
   );
   assert.deepEqual(ids(view.rows), [10]);
 });
