@@ -54,6 +54,11 @@ export function indexText(progress: IndexProgress | null): string {
 }
 
 /** How closely a result matched, as a percentage, for a search by meaning. */
+export function matchPercent(score: number): string {
+  return `${Math.round(Math.max(0, Math.min(1, score)) * 100)}% match`;
+}
+
+/** How closely a result matched, as a percentage, for a search by meaning. */
 export function matchText(hit: LoreHit): string | null {
-  return hit.score === null ? null : `${Math.round(Math.max(0, Math.min(1, hit.score)) * 100)}% match`;
+  return hit.score === null ? null : matchPercent(hit.score);
 }

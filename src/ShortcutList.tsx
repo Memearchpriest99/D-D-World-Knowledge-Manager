@@ -2,7 +2,7 @@
 const SHORTCUTS: [string, string][] = [
   ["Tab", "Create a child Node of the selected Node (Containment on by default)"],
   ["Ctrl+N", "New Node: focus the title field"],
-  ["Ctrl+F", "Search Nodes by title"],
+  ["Ctrl+F", "Focus the Node search field (by title, or by meaning with the mode switch)"],
   ["Enter", "Open the selected Node's index card (when nothing is focused)"],
   ["Delete", "Delete the selected Node: opens its card and focuses Delete; confirmation is still required"],
   ["Esc", "Cancel a child Node being typed"],

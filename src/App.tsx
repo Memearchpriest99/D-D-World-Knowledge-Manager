@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Nodes } from "./Nodes";
-import { Search } from "./Search";
 import { SettingsDialog, type SettingsRequest } from "./SettingsDialog";
 import type { LabelFilterRequest, SettingsSection } from "./settingsSections";
 import { UndoRedo } from "./UndoRedo";
@@ -15,7 +14,6 @@ import { restoredNotice } from "./checkpointLabel";
 import { CrashPrompt } from "./DiagnosticsPanel";
 import { logUi } from "./diagnostics";
 import { AiBanner } from "./AiPanel";
-import { LoreSearch } from "./LoreSearch";
 import { LoreAssistant } from "./LoreAssistant";
 import { Onboarding } from "./OnboardingPanel";
 
@@ -140,7 +138,7 @@ export function App() {
   }
 
   if (world) {
-    // The sidebar head: World title and close, then search. Nodes renders the rest of the panes.
+    // The sidebar head: World header, banners, undo and the Lore Assistant. Nodes renders the rest of the panes.
     const head = (
       <>
         <header className="world-head">
@@ -174,8 +172,6 @@ export function App() {
           />
         )}
         <UndoRedo worldPath={world.path} />
-        <Search worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
-        <LoreSearch worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <LoreAssistant worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <SettingsDialog worldPath={world.path} request={settings} onFilterLabel={setLabelFilter} />
         {notice && <p role="status">{notice}</p>}

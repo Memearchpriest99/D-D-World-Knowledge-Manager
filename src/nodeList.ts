@@ -11,6 +11,8 @@ export interface ListNode {
   title: string;
   hook: string;
   stub?: boolean;
+  /** Cosine similarity for a result of a search by meaning; absent or null otherwise. */
+  score?: number | null;
   labels: { id: number; name: string }[];
 }
 

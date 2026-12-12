@@ -13,6 +13,10 @@ import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
 import { useLabelHighlight } from "./LabelHighlight";
 import { labelFilterAfter, type LabelFilterRequest } from "./settingsSections";
+import { nodeListView, type ListNode, type MeaningSearch, type SearchMode, type TitleSearch } from "./nodeList";
+import { NodeSearch } from "./NodeSearch";
+import { matchPercent, type LoreSearchResult } from "./loreIndex";
+import { logUi } from "./diagnostics";
 
 export interface LabelData {
   id: number;
@@ -57,12 +61,17 @@ export function Nodes({
   // A request from the settings dialog (a refused or deleted Label) that moves the Label filter.
   labelFilter?: LabelFilterRequest | null;
 }) {
-  // The list, narrowed by the Label filter.
-  const [nodes, setNodes] = useState<NodeData[]>([]);
-  // Every Node, unfiltered: the card, the Target dropdown and the canvas use this.
+  // Every Node: the list, the card, the Target dropdown and the canvas use this.
   const [allNodes, setAllNodes] = useState<NodeData[]>([]);
   const [labels, setLabels] = useState<LabelData[]>([]);
+  // The Label chip that filters the list, or null for all Nodes.
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
+  // The one search field: its text, its mode, the Include DM Secrets switch (meaning mode only) and the last results.
+  const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<SearchMode>("title");
+  const [includeSecrets, setIncludeSecrets] = useState(false);
+  const [titleSearch, setTitleSearch] = useState<TitleSearch | null>(null);
+  const [meaningSearch, setMeaningSearch] = useState<MeaningSearch | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [newTitle, setNewTitle] = useState("");
   // True while the inline child creator is open under the selected Node.
@@ -74,18 +83,15 @@ export function Nodes({
 
   // The newest refresh wins, so an answer to an earlier revision cannot overwrite a later one.
   const latestRefresh = useRef(0);
+  // The same for search by meaning: only the newest submitted search may show.
+  const latestMeaning = useRef(0);
   async function refresh() {
     const mine = ++latestRefresh.current;
     const labelList = await invoke<LabelData[]>("list_labels", { worldPath });
-    // The Label filter only narrows the list; the card and the canvas still see every Node.
+    // The Label chip narrows the list in nodeListView; the card and the canvas still see every Node.
     const everyNode = await invoke<NodeData[]>("list_nodes", { worldPath });
-    const narrowed =
-      filterLabelId === null
-        ? everyNode
-        : await invoke<NodeData[]>("list_nodes_with_label", { worldPath, labelId: filterLabelId });
     if (mine !== latestRefresh.current) return;
     setLabels(labelList);
-    setNodes(narrowed);
     setAllNodes(everyNode);
     // An undone creation or a deletion (including by undo of a deletion's inverse) can leave the selection on a gone Node.
     setSelectedId((previous) => selectionAfterReload(previous, everyNode.map((n) => n.id)));
@@ -93,7 +99,57 @@ export function Nodes({
 
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
-  }, [worldPath, filterLabelId, revision]);
+  }, [worldPath, revision]);
+
+  // Title mode asks the engine as the DM types; the answer is tagged with the query it was asked for.
+  useEffect(() => {
+    if (mode !== "title" || query.trim() === "") return;
+    let current = true;
+    const asked = query;
+    invoke<ListNode[]>("search_nodes", { worldPath, query: asked, labelId: null })
+      .then((hits) => {
+        if (current) setTitleSearch({ query: asked, hits });
+      })
+      .catch((e) => {
+        if (current) setError(String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [worldPath, query, mode, revision]);
+
+  // Meaning mode searches only on Enter; the keyword fallback and the index progress come from the shell.
+  async function searchByMeaning() {
+    const asked = query;
+    const mine = ++latestMeaning.current;
+    logUi("lore.search", { includeSecrets });
+    try {
+      const result = await invoke<LoreSearchResult>("search_lore", { worldPath, query: asked, includeSecrets });
+      if (mine !== latestMeaning.current) return;
+      setMeaningSearch({ query: asked, result });
+      setError("");
+    } catch (e) {
+      if (mine === latestMeaning.current) setError(String(e));
+    }
+  }
+
+  // Switching mode keeps the text and clears the results; Include DM Secrets goes back to off.
+  function changeMode(next: SearchMode) {
+    setMode(next);
+    setIncludeSecrets(false);
+    setTitleSearch(null);
+    setMeaningSearch(null);
+  }
+
+  // What the list shows: the Node list, or the results of the search, both narrowed by the Label chip.
+  const view = nodeListView({
+    nodes: allNodes,
+    labelId: filterLabelId,
+    query,
+    mode,
+    titleSearch,
+    meaningSearch,
+  });
 
   // A jump opens the Node's card, clearing the Label filter so the Node is listed.
   useEffect(() => {
@@ -210,23 +266,27 @@ export function Nodes({
             Create Node
           </button>
         </form>
-        <label>
-          Show Nodes with Label{" "}
-          <select
-            value={filterLabelId ?? ""}
-            onChange={(e) => setFilterLabelId(e.target.value === "" ? null : Number(e.target.value))}
-          >
-            <option value="">All Nodes</option>
-            {labels.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {nodes.length === 0 && <p>{filterLabelId === null ? "No Nodes yet." : "No Nodes with this Label."}</p>}
-        <ul className="node-list">
-          {nodes.map((n) => (
+        <NodeSearch
+          worldPath={worldPath}
+          query={query}
+          onQueryChange={setQuery}
+          mode={mode}
+          onModeChange={changeMode}
+          onSubmitMeaning={() => void searchByMeaning()}
+          includeSecrets={includeSecrets}
+          onIncludeSecrets={setIncludeSecrets}
+          labels={labels}
+          labelId={filterLabelId}
+          onLabel={setFilterLabelId}
+        />
+        {view.emptyMessage && <p>{view.emptyMessage}</p>}
+        {view.notices.map((notice) => (
+          <p key={notice.kind} role="status" className={notice.kind === "fallback" ? "lore-fallback" : "secrets-on"}>
+            {notice.text}
+          </p>
+        ))}
+        <ul className="node-list" aria-label={view.showingResults ? "Search results" : "Node list"}>
+          {view.rows.map((n) => (
             <li
               key={n.id}
               data-node-item="true"
@@ -243,6 +303,7 @@ export function Nodes({
                     {l.name}
                   </span>
                 ))}
+                {n.score != null && <span className="muted">{matchPercent(n.score)}</span>}
               </div>
               {n.hook && <div className="node-row-hook">{n.hook}</div>}
             </li>
