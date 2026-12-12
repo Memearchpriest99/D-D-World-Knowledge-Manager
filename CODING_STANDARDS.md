@@ -11,6 +11,7 @@ Judgement calls for review. A rule that a test or script enforces names it on it
 - Every Tauri command is in that table or on TAURI_ONLY. Enforced by "every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list" (`scan.rs`).
 - The UI writes through `mutate()` in `src/WorldRevision.tsx`. Enforced by "UI writes go through mutate(): writing commands are invoked only from src/WorldRevision.tsx" (`scan.test.ts`).
 - Only the Markdown files on the allow-list are tracked. Enforced by "only the allow-listed Markdown files are tracked by git" (`scan.test.ts`).
+- e2e runs happen in the background and are never seen on screen: `npm run e2e` runs the suite on a hidden desktop (`scripts/lib/hidden-desktop.ps1`). A change to the e2e scripts or harness keeps it that way, and nothing opens a window on the user's desktop. Enforced by the e2e global setup, which refuses to start a suite that was not launched through `npm run e2e` (`tests/e2e/global-setup.ts`).
 - Old-schema fixtures are frozen copies in `crates/world-engine/tests/support`. Enforced by "a_frozen_version_eight_world_has_the_same_tables_and_columns_as_a_new_world" (`schema_v8.rs`).
 - Formatting and lints: rustfmt and clippy with `-D warnings`, enforced by `scripts/check.sh`.
 - An ADR statement lives in one place. When a later decision changes it, edit the ADR rather than adding a second statement that disagrees.

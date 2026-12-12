@@ -155,28 +155,6 @@ export const DEFAULT_FAKE_AI: FakeAi = {
 };
 
 
-/**
- * Moves the app's window to the leftmost screen without activating it or changing its stacking, so a
- * test run never takes focus. Best effort: a failure here never fails a test.
- */
-function parkWindow(pid: number | undefined): void {
-  if (!pid || process.env.E2E_NO_PARK) return;
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type @'
-using System; using System.Runtime.InteropServices;
-public static class Park { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags); }
-'@
-$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
-if ($p -and $p.MainWindowHandle -ne 0) {
-  $s = [System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X } | Select-Object -First 1
-  # SWP_NOSIZE 0x1 | SWP_NOZORDER 0x4 | SWP_NOACTIVATE 0x10. Sending the window to the bottom made WebView2 treat it as occluded and run tests about 10x slower.
-  [void][Park]::SetWindowPos($p.MainWindowHandle, [IntPtr]0, $s.Bounds.X + 40, $s.Bounds.Y + 40, 0, 0, 0x15)
-}`;
-  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 20_000 });
-}
-
-
 async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
   const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
   rmSync(runDir, { recursive: true, force: true });
@@ -232,7 +210,6 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
   let tracing = false;
   try {
     await waitForDebugPort(port, child, logPath);
-    parkWindow(child.pid);
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 30_000 });
     page = await firstAppPage(browser);
     context = page.context();

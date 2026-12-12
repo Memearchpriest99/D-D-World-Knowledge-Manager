@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal knowledge graph shown as a mind-map canvas, and session logs propose canon changes that the DM approves. The Rust engine in `crates/world-engine` holds all rules, `src-tauri/` is a thin Tauri shell, and the React UI is in `src/`.
 
 ## Where things are
@@ -14,7 +16,23 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 - Create your worktree before any work: `scripts/new-worktree.sh <name>`.
 - Run `scripts/check.sh` before reporting done.
 - UI checks: `npm run e2e` drives the real app. On failure, follow `docs/agents/ui-failures.md`.
+- e2e runs must happen in the background and never appear on the user's screen. Always start them with `npm run e2e` (or `scripts/check.sh --e2e`), which runs the suite on a hidden Windows desktop. Never run `npx playwright test` directly or launch the app by hand for a test, and never set `E2E_SHOW_WINDOW` unless the user asks to watch a run.
+- Only one e2e run at a time on this machine: the app's debugging port is fixed.
 - Preview `.exe` for the user: `scripts/build-preview.sh "<label>"`. It builds, copies to the Desktop and deletes older previews, so only the newest stays.
+
+## Commands
+
+- `scripts/check.sh` runs everything (fmt, clippy `-D warnings`, cargo test, version check, UI tests, build, no-e2e-probe-in-prod check). Flags: `--fail-fast`, `--rust-only`, `--ui-only`, `--e2e`. Logs go to `target/check-logs/`.
+- One Rust test file: `cargo test -p world-engine --test undo`. One test by name: add `-- <name>`.
+- One UI test file: `node --test tests/ui/undo.test.ts` (`npm run test:ui` runs all; these are pure-logic tests of `src/*.ts` modules).
+- Dev app: `npm run tauri:dev`. Frontend only: `npm run dev`. Typecheck + bundle: `npm run build`.
+
+## Architecture
+
+- `crates/world-engine` is the single owner of persistence and rules. One SQLite file per World (ADR 0002). On open, the graph is loaded into an in-memory cache keyed by the World's revision; every write bumps the revision, so the next query sees it (ADR 0008). All writes, including undo/redo, go through one shared write path (ADR 0020). Tests live in `crates/world-engine/tests/`.
+- `src-tauri/src/main.rs` only wraps engine functions as Tauri commands and owns window/close handling. Put no rules there.
+- `src/` is React plus Cytoscape. Pure logic lives in plain `.ts` modules (`treeModel.ts`, `edgeFilter.ts`, `undo.ts`, ...) so it is testable under `tests/ui/`; components are the `.tsx` files. `src/e2eProbe.ts` exists only in e2e builds and must not reach the production bundle.
+- AI features are local-only and every AI suggestion needs DM approval (ADRs 0006, 0009).
 
 ## Gotchas
 

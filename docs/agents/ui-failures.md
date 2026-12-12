@@ -27,5 +27,5 @@ Read this when `npm run e2e` fails (locally or in the e2e CI job), or when a UI 
 
 ## Window placement
 
-- e2e windows open unfocused on the leftmost screen. The position is read at `npm run e2e:build`, so rerun it after a monitor change.
-- `E2E_NO_PARK=1` disables the harness's post-launch nudge.
+- e2e runs are never seen: `npm run e2e` runs the suite on a separate Windows desktop that is never displayed (`scripts/lib/hidden-desktop.ps1`). The app windows live there, at full rendering speed, and never show on screen, in the taskbar or take focus. Look at a failure through the failure bundle's screenshots, not by watching.
+- `E2E_SHOW_WINDOW=1` runs the suite on the user's desktop. Use it only when the user asks to watch a run.

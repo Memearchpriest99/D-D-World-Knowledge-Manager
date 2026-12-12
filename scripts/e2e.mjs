@@ -44,6 +44,26 @@ if (stale) {
 }
 
 const args = ["playwright", "test", "-c", "playwright.e2e.config.ts", ...process.argv.slice(2)];
-const suite = spawnSync("npx", args, { cwd: root, stdio: "inherit", shell: true });
+/** Quotes one argument for cmd.exe, so a `-g "two words"` filter stays one argument. */
+const quote = (arg) => (/^[\w./:=@-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '\\"')}"`);
+let suite;
+if (process.platform === "win32" && !process.env.E2E_SHOW_WINDOW) {
+  // The suite runs on a separate desktop that is never displayed: the app windows the tests open are never seen,
+  // never in the taskbar and never take focus. E2E_SHOW_WINDOW=1 runs it on the user's desktop to watch it.
+  const commandLine = `cmd.exe /d /s /c "npx ${args.map(quote).join(" ")}"`;
+  const launcher = path.join(root, "scripts", "lib", "hidden-desktop.ps1");
+  suite = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", launcher, "-CommandLine", commandLine, "-Cwd", root],
+    { cwd: root, stdio: "inherit", windowsHide: true, env: { ...process.env, E2E_HIDDEN_DESKTOP: "1" } },
+  );
+} else {
+  suite = spawnSync("npx", args.map(quote), { cwd: root, stdio: "inherit", shell: true });
+}
+// Trim build artifacts nobody has used for two weeks, so the target folder cannot grow without bound. It is
+// never fatal: a missing cargo-sweep (cargo install cargo-sweep) or a failed sweep only prints a note.
+const sweep = spawnSync("cargo", ["sweep", "--time", "14"], { cwd: root, stdio: "inherit", shell: true });
+if (sweep.status !== 0) console.log("e2e: cargo sweep skipped (install it with: cargo install cargo-sweep)");
+
 console.log(`e2e: finished in ${Math.round((Date.now() - started) / 1000)} s (exit ${suite.status})`);
 process.exit(suite.status ?? 1);

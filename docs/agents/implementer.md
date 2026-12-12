@@ -27,7 +27,7 @@ Do not ask the user to confirm seams. They are fixed:
 
 ## UI checks
 
-UI checks: `npm run e2e` drives the real app; do not launch it by hand. When it fails, follow `docs/agents/ui-failures.md`.
+UI checks: `npm run e2e` drives the real app; do not launch it by hand. It runs in the background on a hidden desktop and must never appear on the user's screen, so never start the suite another way. Run only one e2e at a time on the machine. When it fails, follow `docs/agents/ui-failures.md`.
 
 ## Test hygiene
 
