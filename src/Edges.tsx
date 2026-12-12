@@ -5,6 +5,7 @@ import { containmentHint } from "./containment";
 import { useWorldRevision } from "./WorldRevision";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeStateWords } from "./edgeState";
+import { CardSection } from "./CardSection";
 
 export interface EdgeData {
   id: number;
@@ -26,10 +27,14 @@ export function Edges({
   node,
   worldPath,
   others,
+  open,
+  onToggle,
 }: {
   node: NodeData;
   worldPath: string;
   others: NodeData[];
+  open: boolean;
+  onToggle: () => void;
 }) {
   const { revision, mutate } = useWorldRevision();
   const [edges, setEdges] = useState<EdgeData[]>([]);
@@ -79,8 +84,7 @@ export function Edges({
   }
 
   return (
-    <section aria-label="Edges">
-      <h3>Edges</h3>
+    <CardSection id="edges" title="Edges" open={open} onToggle={onToggle}>
       {edges.length === 0 && <p>No Edges yet.</p>}
       <ul>
         {edges.map((e) => (
@@ -129,7 +133,7 @@ export function Edges({
         </button>
       </form>
       {error && <p role="alert">{error}</p>}
-    </section>
+    </CardSection>
   );
 }
 

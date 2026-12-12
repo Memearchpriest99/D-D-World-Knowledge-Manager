@@ -17,6 +17,9 @@ import { nodeListView, type ListNode, type MeaningSearch, type SearchMode, type 
 import { NodeSearch } from "./NodeSearch";
 import { matchPercent, type LoreSearchResult } from "./loreIndex";
 import { logUi } from "./diagnostics";
+import { CardLabels } from "./CardLabels";
+import { CardSection } from "./CardSection";
+import { DEFAULT_COLLAPSE, toggleCollapse, type CollapseState } from "./cardSections";
 
 export interface LabelData {
   id: number;
@@ -73,6 +76,8 @@ export function Nodes({
   const [titleSearch, setTitleSearch] = useState<TitleSearch | null>(null);
   const [meaningSearch, setMeaningSearch] = useState<MeaningSearch | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  // The card's Edges and Labels open state. It lives here, not in the card, so it survives selecting other Nodes.
+  const [collapsed, setCollapsed] = useState<CollapseState>(DEFAULT_COLLAPSE);
   const [newTitle, setNewTitle] = useState("");
   // True while the inline child creator is open under the selected Node.
   const [childOpen, setChildOpen] = useState(false);
@@ -297,7 +302,6 @@ export function Nodes({
                   {n.title}
                 </button>
                 {n.stub && <span className="chip chip-stub">Stub</span>}
-                {blocked.has(n.id) && <span className="chip chip-blocked">Blocks delete</span>}
                 {n.labels.map((l) => (
                   <span key={l.id} className="chip">
                     {l.name}
@@ -337,6 +341,8 @@ export function Nodes({
             others={allNodes.filter((n) => n.id !== selected.id)}
             worldPath={worldPath}
             onOpenNode={openCard}
+            collapsed={collapsed}
+            onToggleSection={(section) => setCollapsed((c) => toggleCollapse(c, section))}
             onDeleted={async () => {
               setSelectedId(null);
             }}
@@ -354,6 +360,8 @@ function NodeCard({
   others,
   worldPath,
   onOpenNode,
+  collapsed,
+  onToggleSection,
   onDeleted,
 }: {
   node: NodeData;
@@ -361,6 +369,8 @@ function NodeCard({
   others: NodeData[];
   worldPath: string;
   onOpenNode: (id: number) => void;
+  collapsed: CollapseState;
+  onToggleSection: (section: keyof CollapseState) => void;
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
@@ -463,7 +473,10 @@ function NodeCard({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void persist();
       }}
     >
-      <h2>Index card</h2>
+      {/* The card is headed by the Node's own title, live as the DM types. */}
+      <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
+      {status && <span role="status"> {status}</span>}
+      {error && <p role="alert">{error}</p>}
       <label>
         Title
         <input className="card-title" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -486,8 +499,18 @@ function NodeCard({
       {node.is_session_log && (
         <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
       )}
-      <details>
-        <summary>DM Secrets</summary>
+      <Edges
+        node={node}
+        worldPath={worldPath}
+        others={others}
+        open={collapsed.edges}
+        onToggle={() => onToggleSection("edges")}
+      />
+      <CardLabels node={node} labels={labels} open={collapsed.labels} onToggle={() => onToggleSection("labels")} />
+      <details className="card-secrets">
+        <summary>
+          DM Secrets <span className="chip chip-secret">Hidden at the table</span>
+        </summary>
         <MentionEditor
           label="Secrets"
           multiline
@@ -497,10 +520,6 @@ function NodeCard({
           excludeId={node.id}
         />
       </details>
-      <LabelPicker node={node} labels={labels} />
-      {status && <span role="status"> {status}</span>}
-      {error && <p role="alert">{error}</p>}
-      <Edges node={node} worldPath={worldPath} others={others} />
       <DeleteNode
         node={node}
         worldPath={worldPath}
@@ -524,60 +543,3 @@ function toContent(text: CardText) {
   return { title: text.title, hook: text.hook, traits: text.traits.split("\n"), secrets: text.secrets };
 }
 
-// Labels are plain tags: toggling one just saves the Node's new Label set.
-function LabelPicker({ node, labels }: { node: NodeData; labels: LabelData[] }) {
-  const { mutate } = useWorldRevision();
-  const [newLabel, setNewLabel] = useState("");
-  const [error, setError] = useState("");
-  const onNode = new Set(node.labels.map((l) => l.id));
-
-  async function setLabelIds(ids: number[]) {
-    try {
-      await mutate("set_node_labels", { id: node.id, labelIds: ids });
-      setError("");
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function createAndAdd() {
-    try {
-      const created = await mutate<LabelData>("create_label", { name: newLabel });
-      setNewLabel("");
-      await setLabelIds([...onNode, created.id]);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  return (
-    <fieldset>
-      <legend>Labels</legend>
-      {labels.map((l) => (
-        <label key={l.id}>
-          <input
-            type="checkbox"
-            checked={onNode.has(l.id)}
-            onChange={(e) => {
-              const ids = labels.filter((x) => (x.id === l.id ? e.target.checked : onNode.has(x.id))).map((x) => x.id);
-              void setLabelIds(ids);
-            }}
-          />{" "}
-          {l.name}
-        </label>
-      ))}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (newLabel.trim() !== "") void createAndAdd();
-        }}
-      >
-        <input value={newLabel} placeholder="New custom Label" onChange={(e) => setNewLabel(e.target.value)} />
-        <button type="submit" disabled={newLabel.trim() === ""}>
-          Create Label
-        </button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-    </fieldset>
-  );
-}

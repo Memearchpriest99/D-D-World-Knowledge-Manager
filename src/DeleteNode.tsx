@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
+import { useLabelHighlight } from "./LabelHighlight";
 
 // Deleting a Node is two steps: the engine reports how many Edges would go with it,
 // and nothing is deleted until the DM confirms that count.
@@ -15,6 +16,7 @@ export function DeleteNode({
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
+  const { highlight, blocked } = useLabelHighlight();
   const [edgeCount, setEdgeCount] = useState<number | null>(null);
   const [error, setError] = useState("");
 
@@ -52,11 +54,17 @@ export function DeleteNode({
     edgeCount === 0
       ? "It has no Edges."
       : `${edgeCount} Edge${edgeCount === 1 ? "" : "s"} will be removed with it.`;
+  // A Node that is blocking a refused Label delete names that Label here, where the DM is deleting.
+  const labelText =
+    highlight && blocked.has(node.id)
+      ? ` It is on ${highlight.labelName}, which cannot be deleted while Nodes use it.`
+      : "";
 
   return (
     <div role="alertdialog" aria-label="Confirm Node deletion">
       <p>
-        Delete &quot;{node.title}&quot;? {edgeText} This cannot be undone.
+        Delete &quot;{node.title}&quot;? {edgeText}
+        {labelText} This cannot be undone.
       </p>
       <button type="button" className="danger" onClick={() => void confirm()}>
         Yes, Delete Node

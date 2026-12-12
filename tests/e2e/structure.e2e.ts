@@ -12,7 +12,9 @@ test("the World screen exposes named sidebar, canvas and card landmarks", async 
   await expect(page.getByRole("complementary", { name: "Sidebar" }).getByRole("heading", { name: "Nodes", exact: true })).toBeVisible();
   // The card has content only once a Node is open, so open the first one.
   await page.locator("[data-node-item] button").first().click();
-  await expect(page.getByRole("region", { name: "Index card" }).getByRole("heading", { name: "Index card" })).toBeVisible();
+  // The card is headed by the Node's own title (level 2), so the card's heading is the title input's value.
+  const cardTitle = await page.locator("#index-card .card-title").inputValue();
+  await expect(page.getByRole("region", { name: "Index card" }).getByRole("heading", { name: cardTitle, exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Index card" }).getByRole("heading", { name: "Edges" })).toBeVisible();
 });
 
@@ -33,7 +35,8 @@ test("the World screen has one level-1 heading and no skipped levels", async ({ 
   await openSeededWorld(app);
   const page = app.page;
   await page.locator("[data-node-item] button").first().click();
-  await expect(page.getByRole("heading", { name: "Index card" })).toBeVisible();
+  const cardTitle = await page.locator("#index-card .card-title").inputValue();
+  await expect(page.getByRole("region", { name: "Index card" }).getByRole("heading", { name: cardTitle, exact: true })).toBeVisible();
   // Visible headings in document order. Closed dialogs (the hidden Settings and Restore dialogs) are skipped.
   const levels = await page.evaluate(() =>
     [...document.querySelectorAll("h1, h2, h3, h4, h5, h6")]
@@ -47,7 +50,7 @@ test("the World screen has one level-1 heading and no skipped levels", async ({ 
   const levelOf = (text: string) => levels.find((h) => h.text === text)?.level;
   expect(levelOf("Nodes")).toBe(2);
   expect(levelOf("Neighbourhood")).toBe(2);
-  expect(levelOf("Index card")).toBe(2);
+  expect(levels.filter((h) => h.text === cardTitle && h.level === 2)).toHaveLength(1);
   expect(levelOf("Edges")).toBe(3);
   for (let i = 1; i < levels.length; i++) {
     const prev = levels[i - 1].level;

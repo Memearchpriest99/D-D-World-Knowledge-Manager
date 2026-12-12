@@ -66,9 +66,10 @@ test.describe("on the World screen", () => {
 
     // A custom Label, put on the selected Node.
     await selectNode(page, "Eldermarch");
-    await page.getByPlaceholder("New custom Label").fill("Harbour Guild");
+    await page.getByRole("button", { name: "Add label" }).click();
+    await page.getByLabel("New Label name").fill("Harbour Guild");
     await page.getByRole("button", { name: "Create Label" }).click();
-    await expect(page.getByRole("checkbox", { name: "Harbour Guild" })).toBeChecked();
+    await expect(page.getByRole("list", { name: "Labels on this Node" }).getByText("Harbour Guild", { exact: true })).toBeVisible();
 
     await gear(app).click();
     const labels = dialog(app).getByRole("region", { name: "Labels", exact: true });
