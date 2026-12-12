@@ -10,10 +10,10 @@ interface SavedOnboardingSummary {
   record: OnboardingSummaryRecord;
 }
 
-// The World's onboarding summaries (ADR 0023): kept in place of the onboarding chat, listed to read or delete.
-// Deleting is final (not undoable) and also removes the summary from the automatic copies. Shown only when
-// the World has one. `refresh` moves when onboarding ends, so a just-saved summary is listed.
-export function OnboardingSummaries({ worldPath, refresh }: { worldPath: string; refresh: number }) {
+// The World's onboarding summaries (ADR 0023), the Onboarding summaries section of the settings dialog: kept in place of
+// the onboarding chat, listed to read or delete. Deleting is final (not undoable) and also removes the summary from the
+// automatic copies. The dialog mounts this only while it is open, so a just-saved summary is listed.
+export function OnboardingSummaries({ worldPath }: { worldPath: string }) {
   const { revision } = useWorldRevision();
   const [saved, setSaved] = useState<ConversationSummary[]>([]);
   const [open, setOpen] = useState<SavedOnboardingSummary | null>(null);
@@ -32,7 +32,7 @@ export function OnboardingSummaries({ worldPath, refresh }: { worldPath: string;
     return () => {
       current = false;
     };
-  }, [worldPath, revision, refresh]);
+  }, [worldPath, revision]);
 
   async function read(id: string) {
     setError("");
@@ -67,10 +67,9 @@ export function OnboardingSummaries({ worldPath, refresh }: { worldPath: string;
       .catch(() => undefined);
   }
 
-  if (saved.length === 0 && !error) return null;
   return (
-    <section className="onboarding-summaries" aria-label="Onboarding summaries">
-      <h2>Onboarding summaries</h2>
+    <div className="onboarding-summaries">
+      {saved.length === 0 && !error && <p className="muted">No onboarding summaries saved.</p>}
       <ul>
         {saved.map((s) => (
           <li key={s.id}>
@@ -103,6 +102,6 @@ export function OnboardingSummaries({ worldPath, refresh }: { worldPath: string;
         ))}
       </ul>
       {error && <p role="alert">{error}</p>}
-    </section>
+    </div>
   );
 }

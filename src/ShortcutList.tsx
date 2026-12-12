@@ -1,4 +1,4 @@
-// Core keyboard actions, shown under the Nodes heading so they can be found.
+// Core keyboard actions. Shown in the settings dialog (ticket 02) and opened from the Shortcuts entry or Ctrl+/.
 const SHORTCUTS: [string, string][] = [
   ["Tab", "Create a child Node of the selected Node (Containment on by default)"],
   ["Ctrl+N", "New Node: focus the title field"],
@@ -8,22 +8,20 @@ const SHORTCUTS: [string, string][] = [
   ["Esc", "Cancel a child Node being typed"],
   ["Ctrl+Z", "Undo the last change (outside text fields; inside a field it is the usual text undo)"],
   ["Ctrl+Y", "Redo (also Ctrl+Shift+Z)"],
+  ["Ctrl+/", "Open this list"],
 ];
 
-export function ShortcutHint() {
+export function ShortcutList() {
   return (
-    <details>
-      <summary>Keyboard shortcuts (Tab adds a child Node)</summary>
-      <dl>
-        {SHORTCUTS.map(([key, what]) => (
-          <div key={key}>
-            <dt>
-              <kbd>{key}</kbd>
-            </dt>
-            <dd>{what}</dd>
-          </div>
-        ))}
-      </dl>
-    </details>
+    <dl className="shortcut-list">
+      {SHORTCUTS.map(([key, what]) => (
+        <div key={key}>
+          <dt>
+            <kbd>{key}</kbd>
+          </dt>
+          <dd>{what}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
