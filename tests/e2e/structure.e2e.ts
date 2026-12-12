@@ -16,6 +16,19 @@ test("the World screen exposes named sidebar, canvas and card landmarks", async 
   await expect(page.getByRole("region", { name: "Index card" }).getByRole("heading", { name: "Edges" })).toBeVisible();
 });
 
+test("the World name is shown once in the header, and the path is a tooltip", async ({ app }) => {
+  await openSeededWorld(app);
+  const page = app.page;
+  const heading = page.getByRole("heading", { level: 1, name: "Eldermarch", exact: true });
+  await expect(heading).toBeVisible();
+  await expect(heading).toHaveAttribute("title", /\.world$/);
+  // The header text holds the name once and no path; the status line does not repeat it.
+  const headerText = await page.locator(".world-head").innerText();
+  expect(headerText.split("Eldermarch").length - 1).toBe(1);
+  expect(headerText).not.toContain("\\");
+  await expect(page.getByRole("status").filter({ hasText: "Eldermarch" })).toHaveCount(0);
+});
+
 test("the World screen has one level-1 heading and no skipped levels", async ({ app }) => {
   await openSeededWorld(app);
   const page = app.page;

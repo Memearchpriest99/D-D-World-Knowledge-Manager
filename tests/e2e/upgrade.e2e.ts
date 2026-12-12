@@ -25,11 +25,18 @@ test.describe("opening an older World", () => {
 
     await openSeededWorld(app);
 
-    const notice = page.getByRole("status").filter({ hasText: "Saved a copy of the World before upgrading it to schema 12" });
-    await expect(notice).toBeVisible();
-    await expect(notice).toContainText("frozen.world.pre-v7.bak");
+    // The upgrade note is a dismissible banner, not a status message: nothing announces it.
+    const banner = page.getByRole("region", { name: "Upgrade notes" });
+    await expect(banner).toContainText("Saved a copy of the World before upgrading it to schema 12");
+    await expect(banner).toContainText("frozen.world.pre-v7.bak");
+    await expect(page.getByRole("status").filter({ hasText: "Saved a copy of the World" })).toHaveCount(0);
     expect(existsSync(backup)).toBe(true);
     expect(schemaVersion(app.worldPath)).toBe("12");
+    await expect(page.locator(".world")).toBeVisible();
+
+    // Dismissing the banner removes it for this open World.
+    await banner.getByRole("button", { name: "Dismiss upgrade notes" }).click();
+    await expect(banner).toBeHidden();
     await expect(page.locator(".world")).toBeVisible();
   });
 });
