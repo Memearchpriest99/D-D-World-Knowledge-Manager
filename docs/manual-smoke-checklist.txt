@@ -11,7 +11,6 @@ Covered by npm run e2e
   Launch and open a World ............................. smoke.e2e.ts: the real app opens the seeded World
   D Graph mode: no Node selected ...................... graph.e2e.ts: the canvas asks for a Node until one is selected
   D Predicates, 40 or fewer Edges ..................... graph.e2e.ts: with 40 or fewer Edges, no Predicate label overlaps
-                                                        (FAILS: real app bug, see docs/agents/ui-failures.md; left failing)
   D Above 40 Edges: notice, labels hidden ............. graph.e2e.ts: above 40 Edges the status says Predicates show on hover
   D Hop range: arrows, Home and End, +N validation .... graph.e2e.ts: the hop switcher moves with the arrow keys
   D Show more adds the next batch, no duplicates ...... graph.e2e.ts: Show more loads the next batch of Nodes
