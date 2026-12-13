@@ -2,7 +2,7 @@
 
 A free, local-first worldbuilding and session-logging tool for Dungeon Masters. Instead of a sprawling wiki, your world is a **knowledge graph**: small, structured cards connected by named relationships, shown as a clutter-free mind map. Everything runs on your own machine, including the optional AI assistant, which uses a small local model on your GPU. No accounts, no subscriptions, no API keys.
 
-> **Status:** in implementation. The core graph and canvas, time and certainty states, session proposals, checkpoints and undo are built; local AI (phase 3) is built, with the model delivery, logging and onboarding it needs.
+> **Status:** v1 release candidate. All three roadmap phases are built and the full automated check passes. Before v1 is declared done: a clean-machine test of the installer and model download (see [docs/clean-machine-checklist.md](docs/clean-machine-checklist.md)), and a human UI/UX evaluation.
 
 ## Why
 
