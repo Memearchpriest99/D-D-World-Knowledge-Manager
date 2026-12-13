@@ -7,7 +7,7 @@ What is proven by tests, and what only a person on a clean machine can prove. Ru
 - Tier choice: the largest tier that fits half the free VRAM, never above the hard cap; a tier fits exactly at its minimum free VRAM; less memory picks the small tier; no tier and no GPU install nothing; the GPU the DM chose decides (`crates/inference/tests/tiers.rs`, `install_tier.rs`).
 - The tier file and the pinned asset manifest are validated: licences, sizes, checksums, footprints, every tier delivered (`crates/world-engine/tests/model_tiers.rs`, `crates/model-delivery/tests/manifest.rs`, `plan.rs`).
 - Download: resume, checksum failure and retry, nothing installed until the checksum matches, logging (`crates/model-delivery/tests/download.rs`, `flow.rs`, `logging.rs`).
-- The app's download panel against a fake server (`tests/e2e/delivery.e2e.ts`), and no remote requests from the UI (`tests/e2e/csp.e2e.ts`).
+- The AI banner offers the download and the AI panel names the tier and the GPU (`tests/e2e/delivery.e2e.ts`); a page-level request to another origin is blocked (`tests/e2e/csp.e2e.ts`). The e2e does not run a download itself.
 
 ## Not proven yet
 
