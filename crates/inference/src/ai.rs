@@ -79,10 +79,11 @@ fn summary(tier: &ModelTier) -> TierSummary {
 
 /// The supervisor. Share it behind an `Arc`; every method takes `&self`.
 pub struct Ai {
-    backend: Arc<dyn Backend>,
+    /// The inference backends the app ships, in preference order (CUDA before Vulkan, ticket 08).
+    slots: Vec<Slot>,
+    /// Which slot the GPU in use runs on; set when a bring-up chooses a backend.
+    active: Mutex<usize>,
     tiers: ModelTiers,
-    /// The tier file's entry for the backend in use: its tiers and footprints (ticket 07).
-    spec: BackendTiers,
     settings_file: PathBuf,
     status: Mutex<AiStatus>,
     /// Serialises start, recheck and choose_gpu: one load decision at a time.
@@ -96,20 +97,53 @@ struct Chosen {
     notice: Option<Notice>,
 }
 
+/// One inference backend and its tier-file entry.
+struct Slot {
+    backend: Arc<dyn Backend>,
+    spec: BackendTiers,
+}
+
+/// Where a backend sits in the preference order: CUDA first, then Vulkan, then any other (ticket 08).
+fn preference_rank(id: &str) -> u8 {
+    match id {
+        "cuda" => 0,
+        "vulkan" => 1,
+        _ => 2,
+    }
+}
+
 impl Ai {
     /// A supervisor over a backend, the validated tier file, and this machine's AI settings file. Nothing
     /// is loaded until `start`.
     /// Panics when the tier file has no entry for the backend's id: the file is part of the build, and a test
     /// checks that every backend the app ships is listed.
     pub fn new(backend: Arc<dyn Backend>, tiers: ModelTiers, settings_file: PathBuf) -> Ai {
-        let spec = tiers
-            .backend(backend.id())
-            .cloned()
-            .unwrap_or_else(|| panic!("the tier file has no backend {}", backend.id()));
+        Ai::with_backends(vec![backend], tiers, settings_file)
+    }
+
+    /// A supervisor over several backends (ticket 08). Each GPU runs on the first usable backend in
+    /// preference order: CUDA, then Vulkan, then any other in the order given.
+    /// Panics when the tier file has no entry for one of the backends' ids.
+    pub fn with_backends(
+        backends: Vec<Arc<dyn Backend>>,
+        tiers: ModelTiers,
+        settings_file: PathBuf,
+    ) -> Ai {
+        let mut slots: Vec<Slot> = backends
+            .into_iter()
+            .map(|backend| {
+                let spec = tiers
+                    .backend(backend.id())
+                    .cloned()
+                    .unwrap_or_else(|| panic!("the tier file has no backend {}", backend.id()));
+                Slot { backend, spec }
+            })
+            .collect();
+        slots.sort_by_key(|slot| preference_rank(slot.backend.id()));
         Ai {
-            backend,
+            slots,
+            active: Mutex::new(0),
             tiers,
-            spec,
             settings_file,
             status: Mutex::new(AiStatus::starting()),
             loading: Mutex::new(()),
@@ -117,9 +151,49 @@ impl Ai {
         }
     }
 
+    /// The backend the GPU in use runs on (the first one before any choice).
+    fn backend(&self) -> Arc<dyn Backend> {
+        self.slots[self.active_slot()].backend.clone()
+    }
+
+    /// The tier file's entry for the backend in use: its tiers and footprints (ticket 07).
+    fn spec(&self) -> BackendTiers {
+        self.slots[self.active_slot()].spec.clone()
+    }
+
+    fn active_slot(&self) -> usize {
+        *self.active.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The first backend, in preference order, that lists this GPU; its slot index.
+    fn slot_for(&self, gpu: &Gpu) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.backend.devices().iter().any(|g| g.key == gpu.key))
+    }
+
+    /// The GPUs AI is choosing from: Vulkan's inventory (the common one, ticket 08), or the first backend's
+    /// when there is no Vulkan backend.
+    fn inventory(&self) -> Vec<Gpu> {
+        let slot = self
+            .slots
+            .iter()
+            .find(|slot| slot.backend.id() == "vulkan")
+            .unwrap_or(&self.slots[0]);
+        slot.backend.devices()
+    }
+
+    /// Whether some backend can run a model on this GPU within its budget.
+    fn fits_some_tier(&self, gpu: &Gpu, settings: &AiSettings) -> bool {
+        self.slot_for(gpu).is_some_and(|i| {
+            let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+            !tiers_that_fit(&self.slots[i].spec, budget).is_empty()
+        })
+    }
+
     /// The inference backend in use, such as `vulkan` (ticket 07). The log and the diagnostic bundle name it.
     pub fn backend_id(&self) -> &str {
-        self.backend.id()
+        self.slots[self.active_slot()].backend.id()
     }
 
     fn status_lock(&self) -> MutexGuard<'_, AiStatus> {
@@ -154,7 +228,7 @@ impl Ai {
         ai_log(
             Level::Info,
             "ai_backend",
-            json!({ "backend": self.backend.id(), "label": self.spec.label }),
+            json!({ "backend": self.backend().id(), "label": self.spec().label }),
         );
         self.bring_up()
     }
@@ -168,7 +242,7 @@ impl Ai {
             let mut status = current;
             if let Some(device) = status.device.as_mut() {
                 if let Some(now) = self
-                    .backend
+                    .backend()
                     .devices()
                     .into_iter()
                     .find(|g| g.key == device.key)
@@ -184,12 +258,16 @@ impl Ai {
     /// Every GPU with its memory now, which one is selected, which are marked failed, and the largest
     /// tier each would fit.
     pub fn picker(&self) -> Vec<PickerDevice> {
-        let devices = self.backend.devices();
+        let devices = self.inventory();
         let settings = AiSettings::load(&self.settings_file);
         let status = self.status();
-        let selected =
-            status.device.as_ref().map(|g| g.key.clone()).or_else(|| {
-                choose(&devices, &settings, &self.tiers, &self.spec).map(|c| c.gpu.key)
+        let selected = status
+            .device
+            .as_ref()
+            .map(|g| g.key.clone())
+            .or_else(|| {
+                choose(&devices, &settings, &|g| self.fits_some_tier(g, &settings))
+                    .map(|c| c.gpu.key)
             });
         devices
             .into_iter()
@@ -200,11 +278,13 @@ impl Ai {
                 let fits = if in_use {
                     status.tier.clone()
                 } else {
-                    let budget =
-                        budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-                    tiers_that_fit(&self.spec, budget)
-                        .first()
-                        .map(|t| summary(t))
+                    self.slot_for(&gpu).and_then(|i| {
+                        let budget =
+                            budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+                        tiers_that_fit(&self.slots[i].spec, budget)
+                            .first()
+                            .map(|t| summary(t))
+                    })
                 };
                 PickerDevice {
                     selected: selected.as_deref() == Some(gpu.key.as_str()),
@@ -222,8 +302,7 @@ impl Ai {
         let _loading = self.loading_lock();
         let mut settings = AiSettings::load(&self.settings_file);
         let name = self
-            .backend
-            .devices()
+            .inventory()
             .into_iter()
             .find(|g| g.key == key)
             .map(|g| g.name);
@@ -233,7 +312,7 @@ impl Ai {
         self.save(&settings);
         ai_log(Level::Info, "ai_gpu_chosen", json!({ "device": key }));
         self.scheduler
-            .run(Priority::Foreground, || self.backend.unload());
+            .run(Priority::Foreground, || self.backend().unload());
         self.bring_up()
     }
 
@@ -241,10 +320,12 @@ impl Ai {
     /// (ADR 0011). None when there is no GPU or nothing fits.
     pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
         let settings = AiSettings::load(&self.settings_file);
-        let Chosen { gpu, .. } =
-            choose(&self.backend.devices(), &settings, &self.tiers, &self.spec)?;
+        let Chosen { gpu, .. } = choose(&self.inventory(), &settings, &|g| {
+            self.fits_some_tier(g, &settings)
+        })?;
+        let index = self.slot_for(&gpu)?;
         let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-        let tier = tiers_that_fit(&self.spec, budget)
+        let tier = tiers_that_fit(&self.slots[index].spec, budget)
             .first()
             .map(|t| (*t).clone())?;
         Some((gpu, tier))
@@ -252,7 +333,7 @@ impl Ai {
 
     /// Frees the GPU. The app calls it on exit.
     pub fn shutdown(&self) {
-        self.backend.unload();
+        self.backend().unload();
     }
 
     fn save(&self, settings: &AiSettings) {
@@ -278,22 +359,28 @@ impl Ai {
             device,
             budget_bytes: None,
             notices,
+            backend: None,
         })
     }
 
     fn bring_up(&self) -> AiStatus {
         self.set_status(AiStatus::starting());
         let mut settings = AiSettings::load(&self.settings_file);
-        let devices = self.backend.devices();
+        let devices = self.inventory();
         ai_log(
             Level::Info,
             "ai_devices",
             json!({ "count": devices.len(), "devices": devices }),
         );
-        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &self.tiers, &self.spec)
-        else {
+        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &|g| {
+            self.fits_some_tier(g, &settings)
+        }) else {
             return self.unavailable(Unavailable::NoGpu, None, Vec::new());
         };
+        let Some(index) = self.slot_for(&gpu) else {
+            return self.unavailable(Unavailable::NoGpu, None, Vec::new());
+        };
+        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
         let mut notices: Vec<Notice> = notice.into_iter().collect();
         let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
         if attempts >= FAILED_AFTER_CRASHES {
@@ -304,7 +391,7 @@ impl Ai {
         }
 
         let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-        let fits: Vec<ModelTier> = tiers_that_fit(&self.spec, budget)
+        let fits: Vec<ModelTier> = tiers_that_fit(&self.spec(), budget)
             .into_iter()
             .cloned()
             .collect();
@@ -323,9 +410,9 @@ impl Ai {
         let nothing_fits = |gpu: &Gpu| Unavailable::NothingFits {
             device: gpu.name.clone(),
             free_bytes: gpu.free_bytes,
-            needed_free_bytes: smallest_need(&self.spec),
+            needed_free_bytes: smallest_need(&self.spec()),
         };
-        let largest = largest_tier(&self.spec).map(|t| t.id.clone());
+        let largest = largest_tier(&self.spec()).map(|t| t.id.clone());
         let mut forced_smaller = fits.first().map(|t| &t.id) != largest.as_ref();
         let mut missing: Option<Unavailable> = None;
 
@@ -339,25 +426,25 @@ impl Ai {
             let started = Instant::now();
             let result = self
                 .scheduler
-                .run(Priority::Foreground, || self.backend.load(&plan));
+                .run(Priority::Foreground, || self.backend().load(&plan));
             let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
             match result {
                 Ok(loaded) => {
                     settings.load_attempts.remove(&gpu.key);
                     self.save(&settings);
-                    log_load(self.backend.id(), &plan, &loaded, started.elapsed());
+                    log_load(self.backend().id(), &plan, &loaded, started.elapsed());
                     if let Some(used) = loaded.device_bytes_used.filter(|used| *used > budget) {
                         ai_log(
                             Level::Warn,
                             "ai_over_budget",
                             json!({ "tier": tier.id, "used_bytes": used, "budget_bytes": budget }),
                         );
-                        self.backend.unload();
+                        self.backend().unload();
                         forced_smaller = true;
                         continue;
                     }
                     if let Err(detail) = self.self_test_once(&mut settings, &gpu, tier) {
-                        self.backend.unload();
+                        self.backend().unload();
                         let reason = Unavailable::SelfTestFailed {
                             device: gpu.name.clone(),
                             detail,
@@ -383,6 +470,7 @@ impl Ai {
                         device: Some(gpu),
                         budget_bytes: Some(budget),
                         notices,
+                        backend: Some(self.backend().id().to_string()),
                     });
                 }
                 Err(BackendError::Crashed { exit }) => {
@@ -498,7 +586,7 @@ impl Ai {
 
     fn self_test(&self) -> Result<(), String> {
         let vector = self
-            .backend
+            .backend()
             .embed(SELF_TEST_TEXT)
             .map_err(|e| e.to_string())?;
         if vector.is_empty() || vector.iter().any(|x| !x.is_finite()) {
@@ -513,7 +601,7 @@ impl Ai {
             8,
         );
         let reply = self
-            .backend
+            .backend()
             .generate(&request, &mut |_| {}, &Cancel::new())
             .map_err(|e| e.to_string())?;
         if reply.text.trim().is_empty() {
@@ -561,7 +649,7 @@ impl Ai {
                 });
             }
             self.ready()?;
-            self.backend
+            self.backend()
                 .generate(request, on_token, cancel)
                 .map_err(AiError::Backend)
         });
@@ -580,7 +668,7 @@ impl Ai {
         self.ready()?;
         let result = self.scheduler.run(priority, || {
             self.ready()?;
-            self.backend.embed(text).map_err(AiError::Backend)
+            self.backend().embed(text).map_err(AiError::Backend)
         });
         match result {
             Err(AiError::Backend(e)) => Err(self.backend_failed(e)),
@@ -630,16 +718,10 @@ impl Ai {
 /// The saved GPU when it is present. Otherwise the default, with a notice when a saved GPU has gone: a GPU
 /// that fits a tier before one that does not, a discrete GPU before an integrated one (which shares system
 /// memory and reports it as free), then the most free memory.
-fn choose(
-    devices: &[Gpu],
-    settings: &AiSettings,
-    tiers: &ModelTiers,
-    spec: &BackendTiers,
-) -> Option<Chosen> {
+fn choose(devices: &[Gpu], settings: &AiSettings, fits: &dyn Fn(&Gpu) -> bool) -> Option<Chosen> {
     let best = devices.iter().max_by_key(|g| {
-        let budget = budget_bytes(tiers, g.free_bytes, settings.budget_override_bytes);
         (
-            !tiers_that_fit(spec, budget).is_empty(),
+            fits(g),
             !g.integrated,
             g.free_bytes,
         )

@@ -120,6 +120,8 @@ pub struct AiStatus {
     pub device: Option<Gpu>,
     pub budget_bytes: Option<u64>,
     pub notices: Vec<Notice>,
+    /// The backend the GPU runs on, such as `cuda` or `vulkan` (ticket 08).
+    pub backend: Option<String>,
 }
 
 impl AiStatus {
@@ -131,6 +133,7 @@ impl AiStatus {
             device: None,
             budget_bytes: None,
             notices: Vec::new(),
+            backend: None,
         }
     }
 }

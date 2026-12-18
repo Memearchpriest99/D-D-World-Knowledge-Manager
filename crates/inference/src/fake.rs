@@ -65,6 +65,7 @@ struct State {
 
 /// The fake backend. All methods take `&self`, so a test can script it while the supervisor holds it.
 pub struct FakeBackend {
+    id: String,
     state: Mutex<State>,
 }
 
@@ -105,7 +106,13 @@ const MIB: u64 = 1024 * 1024;
 
 impl FakeBackend {
     pub fn new(devices: Vec<Gpu>) -> FakeBackend {
+        FakeBackend::with_id("vulkan", devices)
+    }
+
+    /// A fake standing for the backend with this id in the tier file (for example `cuda`).
+    pub fn with_id(id: &str, devices: Vec<Gpu>) -> FakeBackend {
         FakeBackend {
+            id: id.to_string(),
             state: Mutex::new(State {
                 devices,
                 replies: HashMap::new(),
@@ -339,7 +346,7 @@ fn seeded_unit_vector(text: &str, dimensions: usize) -> Vec<f32> {
 
 impl Backend for FakeBackend {
     fn id(&self) -> &str {
-        "vulkan"
+        &self.id
     }
 
     fn devices(&self) -> Vec<Gpu> {
