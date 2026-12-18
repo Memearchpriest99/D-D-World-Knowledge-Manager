@@ -82,7 +82,7 @@ test.describe("graph mode", () => {
     await expect(radio("4")).toHaveAttribute("aria-checked", "true");
   });
 
-  test("a saved custom hop button is still there after the World is closed and reopened", { annotation: SOURCE }, async ({ app }) => {
+  test("a saved custom hop button is still there after the app is relaunched", { annotation: SOURCE }, async ({ app }) => {
     await openSeededWorld(app);
     const page = app.page;
     await selectNode(page, "King Aldric");
@@ -91,13 +91,12 @@ test.describe("graph mode", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Remove the 4-hop button" })).toBeVisible();
 
-    // Close World unloads the graph, so the reopened World reads its hop buttons from the World file.
-    await page.getByRole("button", { name: "Close World", exact: true }).click();
-    await expect(page.locator(".world")).toHaveCount(0);
+    // A real relaunch: the app process ends and a new one opens the same World file, so nothing in memory carries over.
+    await app.relaunch();
     await openSeededWorld(app);
-    await selectNode(page, "King Aldric");
-    await expect(page.getByRole("button", { name: "Remove the 4-hop button" })).toBeVisible();
-    await expect(page.getByRole("radio", { name: "4", exact: true })).toBeVisible();
+    await selectNode(app.page, "King Aldric");
+    await expect(app.page.getByRole("button", { name: "Remove the 4-hop button" })).toBeVisible();
+    await expect(app.page.getByRole("radio", { name: "4", exact: true })).toBeVisible();
   });
 });
 
