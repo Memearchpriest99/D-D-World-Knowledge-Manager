@@ -109,6 +109,35 @@ test.describe("on the World screen", () => {
     await expect.poll(async () => tiers.getByLabel(`Tier for ${label}`).evaluate(optionText)).toBe(to);
   });
 
+  test("after a keyboard move the moved Label's select keeps focus, and a second ArrowDown moves the same Label again", async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await gear(app).click();
+    const tiers = dialog(app).getByRole("region", { name: "Tiers", exact: true });
+    await expect(tiers).toContainText("Dungeon/POI");
+    const label = ((await tiers.getByLabel(/^Tier for /).first().getAttribute("aria-label")) ?? "").replace("Tier for ", "");
+    const select = tiers.getByLabel(`Tier for ${label}`, { exact: true });
+    const optionText = (el: HTMLSelectElement) => el.selectedOptions[0]?.text ?? "";
+    const moveText = (from: string, to: string) =>
+      to === "No Tier" ? `Removed ${label} from ${from}` : from === "No Tier" ? `Assigned ${label} to ${to}` : `Moved ${label} to ${to}`;
+    const from = await select.evaluate(optionText);
+    await select.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(select).toBeEnabled();
+    const first = await select.evaluate(optionText);
+    expect(first, "the key moved the select to another option").not.toBe(from);
+    // The move remounts the Tier lists, so focus must come back to this Label's select, not the page body.
+    await expect(select, "focus stays on the moved Label's select").toBeFocused();
+    await expect(dialog(app).getByRole("status").filter({ hasText: moveText(from, first) })).toBeVisible();
+
+    await page.keyboard.press("ArrowDown");
+    await expect(select).toBeEnabled();
+    const second = await select.evaluate(optionText);
+    expect(second, "the second key moved the same select again").not.toBe(first);
+    await expect(select).toBeFocused();
+    await expect(dialog(app).getByRole("status").filter({ hasText: moveText(first, second) })).toBeVisible();
+  });
+
   test("a Tier select stays on the new Tier while a slow Tier list reload is still pending after a keyboard move", async ({ app }) => {
     await openSeededWorld(app);
     const page = app.page;
