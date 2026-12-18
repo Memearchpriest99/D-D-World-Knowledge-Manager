@@ -137,6 +137,10 @@ test("a refused backend says why in one sentence", () => {
     backendReasonText({ ...cudaRefused, unusable: { kind: "selfTestFailed", detail: "no text" } }),
     "Its first-run self-test failed with this driver, so it is skipped until the driver changes. no text",
   );
+  assert.equal(
+    backendReasonText({ ...cudaRefused, unusable: { kind: "loadCrashed", attempts: 2 } }),
+    "It stopped while loading a model on this GPU 2 times in a row, so it is skipped until you retry the GPU from the picker.",
+  );
 });
 
 test("a usable backend says whether it is used or comes after another", () => {
