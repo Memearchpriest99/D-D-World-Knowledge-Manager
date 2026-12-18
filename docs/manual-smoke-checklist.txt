@@ -41,6 +41,9 @@ Added since this list was first written (now covered, so no longer manual)
   Ctrl+Z in a text field leaves the app's Undo alone .. undo-text.e2e.ts: Ctrl+Z inside a text field ...
   Upgrade of a schema 6 World (and the .pre- backup) .. upgrade.e2e.ts, and crates/world-engine/tests/schema_v7.rs
   Reduced motion skips Fit and zoom animation ......... motion.e2e.ts
+  Hop chips persist after the World is closed and reopened ... graph.e2e.ts: a saved custom hop button is still there after the World is closed and reopened
+  Automatic Checkpoint after 30 minutes of editing .......... checkpoints.rs: the interval is thirty minutes; one millisecond earlier takes none
+  Upgrade of a schema 7 World ............................... schema_v8.rs: a version seven World keeps its nodes, edges and labels
 
 Not yet automated (still a manual check until a test exists)
 ------------------------------------------------------------
@@ -48,14 +51,12 @@ Not yet automated (still a manual check until a test exists)
   B  Custom Labels and the Node list filter; card autosave wording
   C  Edge creation in the Edges list; Tab child creation
   D  Drag a Node and its Predicates; hover-card; Full Card; the legend text
-     Hop chips persist after closing and reopening the World
   E  Tiers: assigning a Label by keyboard; moving a Tier; the status lines
      Tree mode: no Edge passes through a Node box (needs routed-edge geometry the probe does not report)
      Tree mode: outline arrow keys; Show other links' colour
   F  Ghosted (past) and dotted (rumour) styles (a pixel look, so also a human check)
   G  Keyboard labels on the proposal controls
-  I  Checkpoint times in the list; the 31-minute automatic Checkpoint (needs a clock the test can move)
-  J  Upgrade of a schema 7 World (the schema 6 upgrade is covered)
+  I  Checkpoint times in the list
 
 Human checks (keep)
 -------------------

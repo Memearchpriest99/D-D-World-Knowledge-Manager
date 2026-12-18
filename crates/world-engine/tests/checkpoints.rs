@@ -241,6 +241,34 @@ fn the_first_write_into_a_world_that_has_changes_and_no_checkpoint_takes_one() {
     assert_eq!(list[0].revision, 1);
 }
 
+#[test]
+fn the_interval_is_thirty_minutes_and_a_write_one_millisecond_early_takes_no_checkpoint() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap(); // rev 1
+    assert!(taken(&checkpoint_on_open(&w.path))); // newest: rev 1, at T0
+    create_node(&w.path, "Before the boundary").unwrap(); // rev 2, changed, no Checkpoint
+                                                          // ADR 0019: thirty minutes. The literal keeps this test honest if the constant changes.
+    advance(30 * MINUTE - 1);
+
+    create_node(&w.path, "One millisecond early").unwrap(); // rev 3
+
+    assert_eq!(
+        list_checkpoints(&w.path).unwrap().len(),
+        1,
+        "no Checkpoint before the thirty minutes are up"
+    );
+    advance(1);
+    create_node(&w.path, "Exactly at the boundary").unwrap(); // rev 4: pre-write state is rev 3
+    let list = list_checkpoints(&w.path).unwrap();
+    assert_eq!(
+        list.len(),
+        2,
+        "the write at exactly thirty minutes takes one"
+    );
+    assert_eq!(list[0].revision, 3);
+}
+
 // ---- close ---------------------------------------------------------------------------------------
 
 #[test]
