@@ -12,6 +12,7 @@ use crate::backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Placement,
     Reply, Unusable,
 };
+use crate::benchmark::RunTiming;
 
 /// The reply when no canned reply was set for a request's kind.
 pub const DEFAULT_FAKE_REPLY: &str = "This is the fake model's reply.";
@@ -64,7 +65,23 @@ struct State {
     embed_delay: Duration,
     /// GPUs this fake refuses, with the reason (ticket 08).
     unusable: HashMap<String, Unusable>,
+    /// The timed runs the benchmark gets, in order (ticket 11). When none is queued a run takes the neutral
+    /// timing, so an unscripted backend ties with the rule's default.
+    timings: VecDeque<Result<RunTiming, BackendError>>,
+    /// The wait before each timed run (ticket 11), so a limit can be tested.
+    run_delay: Duration,
+    /// Whether the engine and model files are installed (ticket 11).
+    installed: bool,
 }
+
+/// The timing a fake reports when none was scripted: 127 tokens in a second, a 100 ms first token and a
+/// 200 ms embedding batch.
+pub const NEUTRAL_TIMING: RunTiming = RunTiming {
+    first_token_ms: 100.0,
+    gen_tokens: 127,
+    gen_ms: 1000.0,
+    embed_batch_ms: 200.0,
+};
 
 /// The fake backend. All methods take `&self`, so a test can script it while the supervisor holds it.
 pub struct FakeBackend {
@@ -128,6 +145,9 @@ impl FakeBackend {
                 reply_delay: Duration::ZERO,
                 embed_delay: Duration::ZERO,
                 unusable: HashMap::new(),
+                timings: VecDeque::new(),
+                run_delay: Duration::ZERO,
+                installed: true,
             }),
         }
     }
@@ -213,6 +233,21 @@ impl FakeBackend {
     /// This backend refuses the GPU with this key, for the given reason.
     pub fn set_unusable(&self, key: &str, reason: Unusable) {
         self.lock().unusable.insert(key.to_string(), reason);
+    }
+
+    /// The next timed run reports this timing, or this failure (ticket 11). Queued in order.
+    pub fn push_timing(&self, result: Result<RunTiming, BackendError>) {
+        self.lock().timings.push_back(result);
+    }
+
+    /// Every timed run waits this long first (ticket 11), as a real run takes time.
+    pub fn set_run_delay(&self, delay: Duration) {
+        self.lock().run_delay = delay;
+    }
+
+    /// Whether the engine and model files are installed (ticket 11). Installed by default.
+    pub fn set_installed(&self, installed: bool) {
+        self.lock().installed = installed;
     }
 
     pub fn set_devices(&self, devices: Vec<Gpu>) {
@@ -405,6 +440,28 @@ impl Backend for FakeBackend {
 
     fn unload(&self) {
         self.lock().loaded = None;
+    }
+
+    fn installed(&self, _plan: &LoadPlan) -> bool {
+        self.lock().installed
+    }
+
+    fn time_run(&self) -> Result<RunTiming, BackendError> {
+        let delay = {
+            let mut state = self.lock();
+            state.calls.push("time_run".to_string());
+            if state.loaded.is_none() {
+                return Err(BackendError::NotLoaded);
+            }
+            state.run_delay
+        };
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        self.lock()
+            .timings
+            .pop_front()
+            .unwrap_or(Ok(NEUTRAL_TIMING))
     }
 
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError> {

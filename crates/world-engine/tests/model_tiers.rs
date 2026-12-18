@@ -298,7 +298,7 @@ fn the_cuda_backend_records_the_cuda_version_its_build_was_made_with() {
     let cuda = tiers
         .backend("cuda")
         .expect("the shipped tier file has a CUDA backend");
-    assert_eq!(cuda.cuda_version.as_deref(), Some("12.4"));
+    assert_eq!(cuda.cuda_version.as_deref(), Some("13.5"));
     assert!(!cuda.tiers.is_empty());
 }
 

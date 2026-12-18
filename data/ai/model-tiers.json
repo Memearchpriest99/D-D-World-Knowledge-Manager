@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "note": "Model tier data for Phase 3 (ADR 0010). Measured by scripts/model-spike with llama.cpp b12900 on an NVIDIA GeForce RTX 5060 Laptop GPU (driver 621.24), on 2026-12-18: the vulkan backend (Vulkan1) and the cuda backend (CUDA0, the CUDA 12.4 build). Footprints are device-local bytes: weights, KV and recurrent state, and the compute buffer. Host-side token tables are in measured.hostBytes and are not budgeted. The CUDA context (about 110 MiB per server process on this machine) is not in these figures. Schema and rules: docs/ai/model-tier-spike.md; validated by crates/world-engine/src/model_tiers.rs. Each backend's footprints and tiers are its own; the budget rule uses the chosen backend's set.",
+  "note": "Model tier data for Phase 3 (ADR 0010). Measured by scripts/model-spike with llama.cpp b12900 on an NVIDIA GeForce RTX 5060 Laptop GPU (driver 621.24), on 2026-12-18: the vulkan backend (Vulkan1) and the cuda backend (CUDA0, the CUDA 13.5 build from ticket 20; its footprints equal the 12.4 build's to the byte at the same 4096 context). Footprints are device-local bytes: weights, KV and recurrent state, and the compute buffer. Host-side token tables are in measured.hostBytes and are not budgeted. The CUDA context (about 110 MiB per server process on this machine) is not in these figures. Schema and rules: docs/ai/model-tier-spike.md; validated by crates/world-engine/src/model_tiers.rs. Each backend's footprints and tiers are its own; the budget rule uses the chosen backend's set.",
   "budgetPercent": 50,
   "hardCapBytes": 4294967296,
   "models": [
@@ -208,8 +208,8 @@
       "measuredWith": {
         "llamaCpp": "b12900",
         "commit": "441d04598",
-        "cudaBuild": "llama-b12900-bin-win-cuda-12.4-x64.zip",
-        "cudaRuntime": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+        "cudaBuild": "llama-b12900-bin-win-cuda-13.5-x64.zip",
+        "cudaRuntime": "cudart-llama-bin-win-cuda-13.5-x64.zip",
         "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
         "driver": "621.24",
         "measuredOn": "2026-12-18",
@@ -269,7 +269,7 @@
           "minFreeVramBytes": 7252937278
         }
       ],
-      "cudaVersion": "12.4"
+      "cudaVersion": "13.5"
     }
   ]
 }

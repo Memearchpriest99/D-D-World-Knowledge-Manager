@@ -94,7 +94,8 @@ if (opts.engine) {
   if (!names.some((n) => /^llama-server/i.test(n))) throw new Error(`no llama-server in ${opts.engine}`);
   for (const name of names) {
     const llvm = /^libomp|LLVM/i.test(name);
-    const nvidia = /^(cudart|cublas)/i.test(name);
+    // NVIDIA's runtime libraries and the NVIDIA licence and notice texts that travel with them (ADR 0013).
+    const nvidia = /^(cudart|cublas)|^LICENSE-NVIDIA/i.test(name);
     const part = `${prefix}${name}`;
     const r = await split(join(opts.engine, name), opts.partSize, (i, n) => (n === 1 ? part : `${part}.part${i + 1}`), opts.out);
     engineFiles.push({
