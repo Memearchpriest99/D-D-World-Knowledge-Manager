@@ -9,12 +9,19 @@ What is proven by tests, and what only a person on a clean machine can prove. Ru
 - Download: resume, checksum failure and retry, nothing installed until the checksum matches, logging (`crates/model-delivery/tests/download.rs`, `flow.rs`, `logging.rs`).
 - The AI banner offers the download and the AI panel names the tier and the GPU (`tests/e2e/delivery.e2e.ts`); a page-level request to another origin is blocked (`tests/e2e/csp.e2e.ts`). The e2e does not run a download itself.
 
+## Proven on the real release (opt-in, run by hand, 2026-12-18)
+
+These ran against the hosted `models-v1` release with a fresh, empty model folder. Nothing was run in CI, and the DM's own model folder was not touched.
+
+- **The small tier installs from the real release with matching checksums.** `crates/model-delivery/tests/real_release.rs` (`DM_REAL_DOWNLOAD=1`, with `DM_REAL_DOWNLOAD_DIR` to keep the folder): 28 files, 1,937,827,955 bytes planned. Every file was checked against its pinned sha256 and size, and the test asserts the plan is empty afterwards.
+- **The engine is fetched on a folder that has none, and the sidecar then starts.** The same run planned and installed the 26 engine files (`bin/`, Vulkan) from the empty folder. `crates/inference/tests/real_sidecar.rs` (`DM_AI_REAL=1`, `DM_WORLD_AI_DIR` set to that folder) then started `llama-server` from it on the RTX 5060 Laptop GPU: the small tier loaded, its self-test passed, and it answered, streamed, cancelled and embedded. The Intel Arc 140T that the picker also lists loaded the small tier and passed its self-test; generation was not run on it.
+- **Cancel and resume on the real download.** The first pass was cancelled with the same Cancel token the app uses, at 67 MB (4.5 s). The second pass planned again, resumed the part on disk (`model_part_resume`, from 44,547,925 bytes) and finished 1,915,260,192 bytes in 82 s. This was an in-process cancel, not a killed process; a killed process is not tested.
+
 ## Not proven yet
 
 - **The Windows installer on a clean machine.** The installer builds (`npx tauri build`) and its contents are inspected (see below), but it has not been installed or run on a machine. Building makes Tauri fetch NSIS and WiX tooling, so it needs the DM's go-ahead.
-- **A real download from the hosted `models-v1` release.** The opt-in test `crates/model-delivery/tests/real_release.rs` (`DM_REAL_DOWNLOAD=1`) installs the small tier (several GB). Not run.
-- **Hardware.** The model spike and every benchmark ran on one machine: an NVIDIA RTX 5060 Laptop GPU with 8 GB. The large tier on larger cards, small-tier-only cards (4 to 6 GB), AMD and Intel GPUs on the Vulkan backend, and machines with no usable GPU are untested.
-- **The engine fetch.** The llama.cpp engine is fetched only when the model folder has none; this path has been tested with fakes, not with a clean folder and the real release.
+- **Hardware.** The model spike and the benchmarks ran on one NVIDIA RTX 5060 Laptop GPU with 8 GB. The real release run also loaded the small tier on an Intel Arc 140T (load and self-test only). Untested: the large tier on larger cards (only the small tier was downloaded), small-tier-only cards (4 to 6 GB), AMD GPUs on the Vulkan backend, Intel Arc generation, and machines with no usable GPU.
+- **The app's own download controls.** The real download was driven by the test, not through the AI panel or the banner, so the button, the progress bar and cancelling from the UI are still for a person (steps 2 to 4 below).
 
 ## Opt-in: build the installer and inspect its contents
 
@@ -37,8 +44,8 @@ Record the date, the commit, the Windows version, the GPU and its free VRAM, and
 
 1. Install the built installer on a machine that has never had the app or `dm-world-ai`. Launch the app.
 2. Open Settings, then the AI panel. Expected: it says models are missing and offers the download for the tier that fits this GPU.
-3. Start the download. Expected: a progress bar; the files land in the model folder; no tier larger than half the free VRAM is fetched.
-4. Cancel halfway, close the app, reopen, and start again. Expected: it resumes, not restarts.
+3. Start the download. Expected: a progress bar; the files land in the model folder; no tier larger than half the free VRAM is fetched. (The download itself is proven by the real-release test; this step checks the UI.)
+4. Cancel halfway, close the app, reopen, and start again. Expected: it resumes, not restarts. (Cancel and resume in the download code are proven by the real-release test; the button and the restart after closing the app are not.)
 5. After install, ask the lore assistant a question about a seeded World. Expected: an answer, with Vulkan or CUDA in use.
 6. Turn the network off and use the AI. Expected: it still works (ADR 0006).
 7. Repeat on a machine with no discrete GPU. Expected: the AI panel says AI is unavailable and the rest of the app works.
