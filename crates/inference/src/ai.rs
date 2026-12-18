@@ -20,6 +20,7 @@ use crate::benchmark::{
     LoadMonitor, RunTiming, Summary, SystemMonitor, BENCH_LIMIT, RUNS,
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
+use crate::other_programs;
 use crate::scheduler::{Priority, Scheduler};
 use crate::settings::{AiSettings, FailureStage, SelfTestFailure};
 use crate::status::{
@@ -621,6 +622,17 @@ impl Ai {
         *self.choices_lock() = self.backend_choices(&gpu, index, &settings);
         let measured = self.measured(index, &gpu);
         let mut notices: Vec<Notice> = notice.into_iter().collect();
+        // Ticket 31: the device's memory in use is other programs' (no model of this app is loaded yet).
+        let memory_use = self.slots[index].backend.memory_use(&gpu);
+        notices.extend(memory_use.and_then(|memory| {
+            other_programs::notice(
+                &self.tiers,
+                &self.slots[index].spec,
+                memory,
+                measured.free_bytes,
+                settings.budget_override_bytes,
+            )
+        }));
 
         let budget = budget_bytes(
             &self.tiers,
@@ -638,6 +650,7 @@ impl Ai {
                 "device": gpu.key,
                 "free_bytes": measured.free_bytes,
                 "free_measured": measured.free_measured,
+                "used_by_others_bytes": memory_use.map(|m| m.used),
                 "budget_bytes": budget,
                 "budget_override_bytes": settings.budget_override_bytes,
                 "tiers": fits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),

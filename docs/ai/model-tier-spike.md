@@ -220,6 +220,17 @@ The asset manifest (`data/ai/model-assets.json`, schema 2) tags every `bin/` eng
 
 Ticket 03 picks the largest tier whose `minFreeVramBytes` is met by the chosen device's free VRAM at load, and whose footprint is also within the hard cap. The supervisor reads the tiers of the backend in use.
 
+## Other programs' GPU memory on WDDM (ticket 31, 2026-12-18)
+
+Checked on the RTX 5060 Laptop GPU (driver 621.24, WDDM) with a one-off NVML probe kept outside the repo, and with `nvidia-smi -q`:
+
+- `nvmlDeviceGetMemoryInfo` reports total, free and used device memory, and matches nvidia-smi (8151 MiB total).
+- `nvmlDeviceGetComputeRunningProcesses_v3` and `nvmlDeviceGetGraphicsRunningProcesses_v3` list processes (7 and 7 entries at the time, the same programs in both lists), but every entry's `usedGpuMemory` is NVML's "not available" value (u64 max). nvidia-smi shows `[N/A]` and reads "Not available in WDDM driver model".
+
+So per-process memory is not reported on this machine, and the app does not read it. The AI panel's other-programs figure is the device's used memory less this app's own use. Before a load this app holds no model memory, so the figure is the whole used memory. It is shown when other programs changed the tier, or hold more than a quarter of the device, as "About N GB of this GPU is in use by other programs" (with ", so a smaller model is used" when the tier changed). The notice carries a byte total and a flag only, never a process name, path or id (ADR 0021). It exists only where NVML reads the GPU, which is the CUDA backend; the Vulkan backend has no such reading.
+
+Consequence: WebView2's GPU memory is counted as other programs, because the app cannot tell it apart without per-process figures.
+
 ## Judgement calls and gaps
 
 - **Tiers are 2B and 4B.** The 0.8B model is measured and rejected on quality, not on size. It needs 1106 MiB with the shared embedding model, which would have served a GPU with 2.2 GB free.

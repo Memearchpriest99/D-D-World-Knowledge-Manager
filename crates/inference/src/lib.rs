@@ -15,6 +15,7 @@ mod fake;
 mod models;
 mod onboarding;
 mod onboarding_summary;
+mod other_programs;
 mod scheduler;
 mod session;
 mod settings;
@@ -24,7 +25,7 @@ mod status;
 pub use ai::{Ai, AiError, InstallChoice, ProposeError};
 pub use backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel,
-    MemorySource, Message, Placement, Reply, Unusable,
+    MemorySource, MemoryUse, Message, Placement, Reply, Unusable,
 };
 pub use budget::{budget_bytes, tiers_that_fit};
 pub use fake::{FakeBackend, FakeLoad, Scripted, DEFAULT_FAKE_PROPOSAL_TEXT, DEFAULT_FAKE_REPLY};
