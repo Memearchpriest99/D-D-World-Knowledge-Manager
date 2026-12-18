@@ -252,7 +252,11 @@ fn a_cuda_13_0_driver_is_too_old_for_the_13_5_build_and_vulkan_takes_over() {
 #[test]
 fn the_shipped_cuda_build_requires_cuda_13_5() {
     assert_eq!(
-        tiers_with_cuda().backend("cuda").unwrap().cuda_version.as_deref(),
+        tiers_with_cuda()
+            .backend("cuda")
+            .unwrap()
+            .cuda_version
+            .as_deref(),
         Some("13.5")
     );
 }

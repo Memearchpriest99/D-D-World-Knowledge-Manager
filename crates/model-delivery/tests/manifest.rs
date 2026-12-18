@@ -207,19 +207,18 @@ fn the_shipped_manifest_pins_the_cuda_engine_and_its_runtime_under_nvidias_excep
     }
     // Ticket 20: nothing for the CUDA 12.4 build remains (its runtime names all end in _12).
     assert!(
-        !cuda.iter().any(|f| f.path.contains("_12.dll") || f.path.contains("-12.4")),
+        !cuda
+            .iter()
+            .any(|f| f.path.contains("_12.dll") || f.path.contains("-12.4")),
         "a CUDA 12 file is still pinned"
     );
     // The driver library always comes from the user's driver (ADR 0013).
     assert!(!cuda
         .iter()
         .any(|f| f.path.to_ascii_lowercase().contains("nvcuda")));
-    for f in cuda
-        .iter()
-        .filter(|f| {
-            f.path.contains("cudart") || f.path.contains("cublas") || f.path.contains("LICENSE-NVIDIA")
-        })
-    {
+    for f in cuda.iter().filter(|f| {
+        f.path.contains("cudart") || f.path.contains("cublas") || f.path.contains("LICENSE-NVIDIA")
+    }) {
         assert_eq!(f.licence, "NVIDIA CUDA EULA", "{}", f.path);
     }
 }
