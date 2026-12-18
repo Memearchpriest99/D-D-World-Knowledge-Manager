@@ -16,10 +16,13 @@ pub async fn world_rules_status(
     state: State<'_, AiShell>,
     world_path: String,
 ) -> Result<PinnedContext, String> {
-    let ai = state.ai();
-    tauri::async_runtime::spawn_blocking(move || {
-        inference::pinned_rules(&ai, Path::new(&world_path), false).map_err(crate::to_message)
+    crate::diag::tracked("world_rules_status", async move {
+        let ai = state.ai();
+        tauri::async_runtime::spawn_blocking(move || {
+            inference::pinned_rules(&ai, Path::new(&world_path), false).map_err(crate::to_message)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     })
     .await
-    .map_err(|e| e.to_string())?
 }

@@ -17,7 +17,6 @@ fn a_new_world_is_written_at_the_current_schema_with_a_conversation_kind() {
     let info = create_world(&path, "Eldermarch").unwrap();
 
     // Version 12 added the kind; later versions (13: World Rules, ADR 0027) build on it.
-    assert!(CURRENT_SCHEMA_VERSION >= 12);
     assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     assert!(columns(&path)
         .iter()
