@@ -103,6 +103,8 @@ pub struct SidecarBackend {
     launch: Launch,
     /// This backend's GPU inventory and free-memory reading.
     probe: Box<dyn GpuProbe>,
+    /// How long a server may take to become ready. READY_LIMIT in the app; tests shorten it.
+    ready_limit: Duration,
 }
 
 impl SidecarBackend {
@@ -167,6 +169,28 @@ impl SidecarBackend {
         ))
     }
 
+    /// A Vulkan sidecar that lists these GPUs instead of Vulkan's own devices (ticket 30). The GPU and its
+    /// free memory are then the same on every machine, so the end-to-end tests can run anywhere.
+    pub fn with_listed_gpus(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+        gpus: Vec<Gpu>,
+    ) -> SidecarBackend {
+        SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            Box::new(vulkan::ListedGpus(gpus)),
+        )
+    }
+
+    /// The same sidecar, with a shorter limit for a server to become ready (ticket 30). The app keeps READY_LIMIT.
+    pub fn with_ready_limit(mut self, limit: Duration) -> SidecarBackend {
+        self.ready_limit = limit;
+        self
+    }
+
     fn with_probe(
         folder: ModelFolder,
         checksum_cache: PathBuf,
@@ -183,6 +207,7 @@ impl SidecarBackend {
                 visible_env: spec.visible_devices_env.clone(),
             },
             probe,
+            ready_limit: READY_LIMIT,
         }
     }
 
@@ -256,7 +281,7 @@ impl SidecarBackend {
         let (path, sha) = checked;
         let started = Instant::now();
         let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
-        server.wait_ready(READY_LIMIT)?;
+        server.wait_ready(self.ready_limit)?;
         Ok((
             server,
             LoadedModel {
