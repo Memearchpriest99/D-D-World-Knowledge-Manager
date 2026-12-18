@@ -147,7 +147,9 @@ mod library {
     use std::ffi::c_void;
 
     use windows_sys::Win32::Foundation::FreeLibrary;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
 
     /// A loaded `nvcuda.dll`, released on drop.
     pub(super) struct Nvcuda {
@@ -157,8 +159,15 @@ mod library {
     impl Nvcuda {
         pub(super) fn load() -> Option<Nvcuda> {
             let name: Vec<u16> = "nvcuda.dll\0".encode_utf16().collect();
-            // SAFETY: the name is a NUL-terminated UTF-16 string that lives across the call.
-            let module = unsafe { LoadLibraryW(name.as_ptr()) };
+            // Only the system folder is searched, so a planted nvcuda.dll beside the app is never loaded.
+            // SAFETY: the name is a NUL-terminated UTF-16 string that lives across the call; no file handle is passed.
+            let module = unsafe {
+                LoadLibraryExW(
+                    name.as_ptr(),
+                    std::ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+            };
             (!module.is_null()).then_some(Nvcuda { module })
         }
 
