@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod engine;
+
 use inference::{Ai, FakeBackend, Gpu};
 use world_engine::{parse_model_tiers, ModelTiers};
 

@@ -9,6 +9,7 @@ use std::path::Path;
 use inference::{
     file_sha256, Backend, BackendError, FakeBackend, LoadPlan, ModelFolder, SidecarBackend,
 };
+use support::engine;
 use support::tiers;
 use world_engine::Model;
 
@@ -33,10 +34,9 @@ impl Folder {
         )
         .unwrap()
     }
-    fn add_engine(&self, from: &Path) {
-        let bin = self.root().join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::copy(from, bin.join("llama-server.exe")).unwrap();
+    /// Installs the fake engine (ticket 30) as this folder's Vulkan engine, with this config.
+    fn add_engine(&self, config: &str) {
+        engine::install(&self.root().join("bin"), config);
     }
     /// Writes a small model file and returns the model entry with its real checksum.
     fn add_model(&self, mut model: Model, bytes: &[u8]) -> Model {
@@ -63,11 +63,6 @@ fn plan() -> LoadPlan {
     }
 }
 
-fn system_exe(name: &str) -> std::path::PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into());
-    Path::new(&root).join("System32").join(name)
-}
-
 #[test]
 fn without_the_engine_a_load_reports_engine_missing() {
     let folder = Folder::new();
@@ -80,7 +75,7 @@ fn without_the_engine_a_load_reports_engine_missing() {
 #[test]
 fn without_a_model_file_a_load_names_the_file() {
     let folder = Folder::new();
-    folder.add_engine(&system_exe("cmd.exe"));
+    folder.add_engine("");
     let plan = plan();
     assert_eq!(
         folder.backend().load(&plan),
@@ -93,7 +88,7 @@ fn without_a_model_file_a_load_names_the_file() {
 #[test]
 fn a_model_that_does_not_match_its_checksum_is_refused() {
     let folder = Folder::new();
-    folder.add_engine(&system_exe("cmd.exe"));
+    folder.add_engine("");
     let plan = plan();
     // The tier file's checksum is the real model's; this file is not that model.
     folder.add_model(plan.generation.clone(), b"not the model");
@@ -108,8 +103,8 @@ fn a_model_that_does_not_match_its_checksum_is_refused() {
 #[test]
 fn an_engine_that_dies_while_loading_is_reported_as_a_crash() {
     let folder = Folder::new();
-    // cmd.exe with no input exits at once: a stand-in for a driver crash during load.
-    folder.add_engine(&system_exe("cmd.exe"));
+    // The engine stops 300 ms into its load, before it answers: a driver crash during load.
+    folder.add_engine("crash_after_ms 300\n");
     let mut plan = plan();
     plan.generation = folder.add_model(plan.generation.clone(), b"generation");
     plan.embedding = folder.add_model(plan.embedding.clone(), b"embedding");
