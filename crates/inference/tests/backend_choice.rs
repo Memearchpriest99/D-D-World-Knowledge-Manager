@@ -9,7 +9,7 @@ use inference::{
     Ai, AiState, Backend, CudaDevice, FakeBackend, FakeCudaDriver, Gpu, ModelFolder, Scripted,
     SidecarBackend, Unusable,
 };
-use support::rtx;
+use support::{rtx, MIB};
 use tempfile::TempDir;
 
 const NVIDIA: u32 = 0x10DE;
@@ -303,4 +303,23 @@ fn a_remembered_self_test_failure_is_forgotten_when_the_driver_changes() {
     )
     .unwrap();
     assert!(saved.get("selfTestFailures").is_none(), "{saved}");
+}
+
+#[test]
+fn the_budget_uses_the_free_memory_the_chosen_backend_measures() {
+    let dir = TempDir::new().unwrap();
+    // Vulkan sees 7131 MiB free; CUDA measures 6000 MiB free on the same GPU. The budget is half of CUDA's.
+    let mut cuda_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    cuda_gpu.free_bytes = 6000 * MIB;
+    let ai = Ai::with_backends(
+        vec![
+            cuda_fake(vec![cuda_gpu]),
+            vulkan_fake(vec![vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(status.backend.as_deref(), Some("cuda"));
+    assert_eq!(status.budget_bytes, Some(3000 * MIB));
 }

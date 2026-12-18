@@ -222,10 +222,21 @@ impl Ai {
         slot.backend.devices()
     }
 
+    /// The GPU as backend `index` measures it: its own free memory (ticket 08). The GPU itself when the backend
+    /// does not list it.
+    fn measured(&self, index: usize, gpu: &Gpu) -> Gpu {
+        self.slots[index]
+            .backend
+            .usable(gpu)
+            .map(|placement| placement.gpu)
+            .unwrap_or_else(|_| gpu.clone())
+    }
+
     /// Whether some backend can run a model on this GPU within its budget.
     fn fits_some_tier(&self, gpu: &Gpu, settings: &AiSettings) -> bool {
         self.slot_for(gpu, settings).is_some_and(|i| {
-            let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+            let free = self.measured(i, gpu).free_bytes;
+            let budget = budget_bytes(&self.tiers, free, settings.budget_override_bytes);
             !tiers_that_fit(&self.slots[i].spec, budget).is_empty()
         })
     }
@@ -318,8 +329,8 @@ impl Ai {
                     status.tier.clone()
                 } else {
                     self.slot_for(&gpu, &settings).and_then(|i| {
-                        let budget =
-                            budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+                        let free = self.measured(i, &gpu).free_bytes;
+                        let budget = budget_bytes(&self.tiers, free, settings.budget_override_bytes);
                         tiers_that_fit(&self.slots[i].spec, budget)
                             .first()
                             .map(|t| summary(t))
@@ -363,7 +374,8 @@ impl Ai {
             self.fits_some_tier(g, &settings)
         })?;
         let index = self.slot_for(&gpu, &settings)?;
-        let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+        let free = self.measured(index, &gpu).free_bytes;
+        let budget = budget_bytes(&self.tiers, free, settings.budget_override_bytes);
         let tier = tiers_that_fit(&self.slots[index].spec, budget)
             .first()
             .map(|t| (*t).clone())?;
@@ -430,6 +442,7 @@ impl Ai {
         };
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
         *self.choices_lock() = self.backend_choices(&gpu, index, &settings);
+        let measured = self.measured(index, &gpu);
         let mut notices: Vec<Notice> = notice.into_iter().collect();
         let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
         if attempts >= FAILED_AFTER_CRASHES {
@@ -439,7 +452,7 @@ impl Ai {
             return self.unavailable(reason, Some(gpu), notices);
         }
 
-        let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
+        let budget = budget_bytes(&self.tiers, measured.free_bytes, settings.budget_override_bytes);
         let fits: Vec<ModelTier> = tiers_that_fit(&self.spec(), budget)
             .into_iter()
             .cloned()
@@ -449,8 +462,8 @@ impl Ai {
             "ai_plan",
             json!({
                 "device": gpu.key,
-                "free_bytes": gpu.free_bytes,
-                "free_measured": gpu.free_measured,
+                "free_bytes": measured.free_bytes,
+                "free_measured": measured.free_measured,
                 "budget_bytes": budget,
                 "budget_override_bytes": settings.budget_override_bytes,
                 "tiers": fits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
@@ -458,7 +471,7 @@ impl Ai {
         );
         let nothing_fits = |gpu: &Gpu| Unavailable::NothingFits {
             device: gpu.name.clone(),
-            free_bytes: gpu.free_bytes,
+            free_bytes: measured.free_bytes,
             needed_free_bytes: smallest_need(&self.spec()),
         };
         let largest = largest_tier(&self.spec()).map(|t| t.id.clone());
@@ -527,7 +540,7 @@ impl Ai {
                         notices.push(Notice::SmallerTier {
                             tier: tier.label.clone(),
                             device: gpu.name.clone(),
-                            free_bytes: gpu.free_bytes,
+                            free_bytes: measured.free_bytes,
                         });
                     }
                     ai_log(
