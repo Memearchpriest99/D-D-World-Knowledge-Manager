@@ -9,10 +9,15 @@
 //! missing" to the resolver development builds use.
 
 mod download;
+mod licences;
 mod manifest;
 mod plan;
 
 pub use download::{DeliveryError, Downloader, Progress};
+pub use licences::{
+    licence_components, read_notice, LicenceComponent, LicenceError, LicenceNotice, NoticeOrigin,
+    NoticeStatus,
+};
 pub use manifest::{
     parse_asset_manifest, validate_asset_manifest, AssetFile, AssetManifest, ManifestError, Part,
     MAX_PART_BYTES,

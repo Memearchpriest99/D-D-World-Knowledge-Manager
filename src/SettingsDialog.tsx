@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AiSettings, useAi } from "./AiPanel";
 import { Diagnostics } from "./DiagnosticsPanel";
 import { LabelCatalogue } from "./LabelCatalogue";
+import { LicenceSettings } from "./LicenceSettings";
 import { OnboardingSummaries } from "./OnboardingSummaries";
 import { ShortcutList } from "./ShortcutList";
 import { TierSettings } from "./TierSettings";
@@ -125,6 +126,11 @@ export function SettingsDialog({
             <section id="settings-diagnostics" aria-label="Diagnostics" className="scroll-frame scroll-frame--wide">
               <Diagnostics />
             </section>
+          )}
+          {has("licences") && (
+            <Titled id="licences" title="Licences">
+              <LicenceSettings />
+            </Titled>
           )}
           {has("labels") && worldPath !== undefined && (
             <Titled id="labels" title="Labels">

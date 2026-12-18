@@ -1459,6 +1459,28 @@ dialog.restore-dialog::backdrop {
   white-space: pre-wrap;
 }
 
+/* The Licences section (ticket 32): a list of components, each with its notice texts read-only. */
+.licence-list,
+.licence-notices {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-1) 0;
+}
+
+.licence-component,
+.licence-notice {
+  margin-bottom: var(--space-2);
+}
+
+.licence-text {
+  display: block;
+  width: 100%;
+  margin: var(--space-1) 0;
+  font-size: var(--text-sm);
+  white-space: pre;
+  overflow: auto;
+}
+
 .ai-download progress {
   width: 100%;
 }
