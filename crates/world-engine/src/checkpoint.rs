@@ -32,6 +32,8 @@ pub const CHECKPOINT_INTERVAL_MS: u64 = 30 * 60 * 1000;
 const WORLD_ID_KEY: &str = "world_id";
 const REVISION_KEY: &str = "revision";
 const EXTENSION: &str = "world";
+/// The file in an identity's Checkpoint folder that names the World file owning the identity.
+const OWNER_FILE: &str = "owner";
 
 /// One Checkpoint as the list shows it. `changes` is the revision difference to the next older
 /// Checkpoint, or the revision itself for the oldest.
@@ -221,20 +223,89 @@ fn read_world_id(path: &Path) -> Result<Option<String>, EngineError> {
     read_meta(&conn, WORLD_ID_KEY).map_err(|e| classify(path, e))
 }
 
-/// The World identity, created now if the World has none. A random version 4 UUID.
-fn ensure_world_id(path: &Path) -> Result<String, EngineError> {
-    if let Some(id) = read_world_id(path)? {
+/// The World identity, created now if the World has none. A random version 4 UUID. The identity's
+/// Checkpoint folder records this file as its owner.
+fn ensure_world_id(dir: &Path, path: &Path) -> Result<String, EngineError> {
+    if let Some(id) = resolve_world_id(dir, path)? {
         return Ok(id);
     }
     let id = random_uuid()?;
+    set_world_id(path, &id)?;
+    let folder = dir.join(&id);
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join(OWNER_FILE), canonical_text(path))?;
+    Ok(id)
+}
+
+/// Writes a World identity into the World file's meta table.
+fn set_world_id(path: &Path, id: &str) -> Result<(), EngineError> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| classify(path, e))?;
     conn.execute(
-        "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![WORLD_ID_KEY, id],
     )
     .map_err(|e| classify(path, e))?;
-    Ok(id)
+    Ok(())
+}
+
+/// The World identity after the duplicate rule (ADR 0019), or None when the World has never been
+/// checkpointed. Each identity's Checkpoint folder names the World file that owns it (`owner`, kept
+/// beside the Checkpoints rather than in the World, so no path travels with a shared file). When the
+/// owner is another file, still at that path and still holding this identity, this file is a copy: it
+/// takes a new identity and a folder of its own, and the original's Checkpoints are left as they are.
+/// In every other case the identity is kept and this path becomes the owner (a moved World keeps
+/// its identity).
+fn resolve_world_id(dir: &Path, path: &Path) -> Result<Option<String>, EngineError> {
+    let Some(id) = read_world_id(path)? else {
+        return Ok(None);
+    };
+    let here = canonical_text(path);
+    let folder = dir.join(&id);
+    let owner_file = folder.join(OWNER_FILE);
+    let owner = fs::read_to_string(&owner_file).ok();
+    match owner {
+        Some(owner) if owner == here => Ok(Some(id)),
+        Some(owner) if holds_identity(Path::new(&owner), &id) => {
+            let new_id = random_uuid()?;
+            set_world_id(path, &new_id)?;
+            let new_folder = dir.join(&new_id);
+            fs::create_dir_all(&new_folder)?;
+            fs::write(new_folder.join(OWNER_FILE), &here)?;
+            eprintln!(
+                "checkpoint: a copy of a World was opened; it takes a new identity ({} -> {})",
+                short(&id),
+                short(&new_id)
+            );
+            Ok(Some(new_id))
+        }
+        _ => {
+            // Claiming the folder is best effort: a read-only World keeps its identity and its Checkpoints.
+            let claimed = fs::create_dir_all(&folder).and_then(|_| fs::write(&owner_file, &here));
+            if let Err(e) = claimed {
+                eprintln!("checkpoint: could not record the World's owner: {e}");
+            }
+            Ok(Some(id))
+        }
+    }
+}
+
+/// Whether the World file at `owner` exists and holds the identity `id`.
+fn holds_identity(owner: &Path, id: &str) -> bool {
+    owner.is_file() && read_world_id(owner).ok().flatten().as_deref() == Some(id)
+}
+
+/// The path as the owner file records it: absolute and with links resolved, so one file has one text.
+fn canonical_text(path: &Path) -> String {
+    fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The first eight characters of an identity, for the log: ids are random and hold no lore.
+fn short(id: &str) -> &str {
+    &id[..id.len().min(8)]
 }
 
 /// A random version 4 UUID.
@@ -257,7 +328,10 @@ pub(crate) fn random_uuid() -> Result<String, EngineError> {
 /// Every Checkpoint file of this World, newest first. None when no folder is set or the World has never
 /// been checkpointed.
 pub(crate) fn checkpoint_files(path: &Path) -> Result<Vec<PathBuf>, EngineError> {
-    let (Some(dir), Some(world_id)) = (folder(), read_world_id(path)?) else {
+    let Some(dir) = folder() else {
+        return Ok(Vec::new());
+    };
+    let Some(world_id) = resolve_world_id(&dir, path)? else {
         return Ok(Vec::new());
     };
     let world_dir = dir.join(world_id);
@@ -308,7 +382,7 @@ fn verify_copy(file: &Path, expected_id: &str) -> Result<u64, EngineError> {
 /// copy, renames it into place and prunes the folder. The caller holds the TAKING lock.
 fn take(path: &Path, dir: &Path, taken_ms: u64) -> Result<Checkpoint, EngineError> {
     fs::create_dir_all(dir)?;
-    let id = ensure_world_id(path)?;
+    let id = ensure_world_id(dir, path)?;
     let folder = dir.join(&id);
     fs::create_dir_all(&folder)?;
     let partial = folder.join(".partial.tmp");
@@ -370,7 +444,7 @@ fn newest_known(path: &Path, dir: &Path) -> Result<Option<(u64, u64)>, EngineErr
     if let Some(known) = newest_map().get(path) {
         return Ok(*known);
     }
-    let newest = match read_world_id(path)? {
+    let newest = match resolve_world_id(dir, path)? {
         Some(id) => scan(&dir.join(id))
             .into_iter()
             .next()
@@ -469,7 +543,7 @@ pub(crate) fn before_upgrade(path: &Path) -> Result<(), EngineError> {
 /// Checkpoints of a World, newest first, with the change count of each.
 pub fn list_checkpoints(path: &Path) -> Result<Vec<Checkpoint>, EngineError> {
     let dir = folder().ok_or(EngineError::CheckpointFolderNotSet)?;
-    let Some(id) = read_world_id(path)? else {
+    let Some(id) = resolve_world_id(&dir, path)? else {
         return Ok(Vec::new());
     };
     let found = scan(&dir.join(id));
@@ -517,7 +591,7 @@ pub fn restore_checkpoint(
     if id.is_empty() || id.contains(['/', '\\', '.']) {
         return Err(not_found());
     }
-    let world_id = read_world_id(path)?.ok_or_else(not_found)?;
+    let world_id = resolve_world_id(&dir, path)?.ok_or_else(not_found)?;
     let source = dir.join(&world_id).join(format!("{id}.{EXTENSION}"));
     if !source.is_file() {
         return Err(not_found());
