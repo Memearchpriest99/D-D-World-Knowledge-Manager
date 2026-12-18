@@ -11,7 +11,6 @@ Covered by npm run e2e
   Launch and open a World ............................. smoke.e2e.ts: the real app opens the seeded World
   D Graph mode: no Node selected ...................... graph.e2e.ts: the canvas asks for a Node until one is selected
   D Predicates, 40 or fewer Edges ..................... graph.e2e.ts: with 40 or fewer Edges, no Predicate label overlaps
-                                                        (FAILS: real app bug, see docs/agents/ui-failures.md; left failing)
   D Above 40 Edges: notice, labels hidden ............. graph.e2e.ts: above 40 Edges the status says Predicates show on hover
   D Hop range: arrows, Home and End, +N validation .... graph.e2e.ts: the hop switcher moves with the arrow keys
   D Show more adds the next batch, no duplicates ...... graph.e2e.ts: Show more loads the next batch of Nodes
@@ -33,22 +32,30 @@ Covered by npm run e2e
   I Closing the window leaves a Checkpoint ............ checkpoints.e2e.ts: closing the window with a change
   Light and dark schemes render (screenshots) ......... appearance.e2e.ts (attached to the report)
 
+Added since this list was first written (now covered, so no longer manual)
+--------------------------------------------------------------------------
+  Create a World from the start screen ................ empty.e2e.ts: a blank World offers the first step
+  Certainty control switches canon and rumor .......... edges.e2e.ts: the Certainty control switches canon and rumor
+  Mark All Past and its Undo; Convert ................. proposals.e2e.ts: Mark All Past ...; Convert turns a Session Log ...
+  Typed text is one Undo step ......................... undo-text.e2e.ts: typing in a text field is one Undo step
+  Ctrl+Z in a text field leaves the app's Undo alone .. undo-text.e2e.ts: Ctrl+Z inside a text field ...
+  Upgrade of a schema 6 World (and the .pre- backup) .. upgrade.e2e.ts, and crates/world-engine/tests/schema_v7.rs
+  Reduced motion skips Fit and zoom animation ......... motion.e2e.ts
+
 Not yet automated (still a manual check until a test exists)
 ------------------------------------------------------------
-  A  Create a World from the start screen; Tab order of the World header
-  B  Add Nodes, Labels and custom Labels; the Node list filter; card autosave
-  C  Edge creation in the Edges list; Tab child creation; @ mention and its Edge
-  D  Drag a Node and its Predicates; Fit, Zoom and Reset layout; hover-card; Full Card; the legend text
-     Reset layout's glide, and that it jumps with Windows animation off
+  A  Tab order of the World header
+  B  Custom Labels and the Node list filter; card autosave wording
+  C  Edge creation in the Edges list; Tab child creation
+  D  Drag a Node and its Predicates; hover-card; Full Card; the legend text
      Hop chips persist after closing and reopening the World
   E  Tiers: assigning a Label by keyboard; moving a Tier; the status lines
-     Tree mode: no Edge passes through a Node box (routed edges need a geometry the probe does not yet report)
+     Tree mode: no Edge passes through a Node box (needs routed-edge geometry the probe does not report)
      Tree mode: outline arrow keys; Show other links' colour
-  F  Ghosted (past) and dotted (rumour) styles; the action bar's Time State and Certainty words
-  G  Swap Direction, Mark Past, Mark All Past, Convert and its Undo; keyboard labels on proposal controls
-  H  Typed text grouped into one Undo step; Ctrl+Z inside a text field undoes the text only
-  I  Checkpoint times in the list; the 31-minute automatic Checkpoint; Escape returns focus
-  J  Upgrade of a schema 6 or 7 World (needs a World file from the tester)
+  F  Ghosted (past) and dotted (rumour) styles (a pixel look, so also a human check)
+  G  Keyboard labels on the proposal controls
+  I  Checkpoint times in the list; the 31-minute automatic Checkpoint (needs a clock the test can move)
+  J  Upgrade of a schema 7 World (the schema 6 upgrade is covered)
 
 Human checks (keep)
 -------------------
