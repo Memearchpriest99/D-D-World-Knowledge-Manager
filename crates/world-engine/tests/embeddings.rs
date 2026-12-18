@@ -499,6 +499,70 @@ fn undoing_an_edit_leaves_the_vector_stale_rather_than_restoring_it() {
 }
 
 #[test]
+fn a_sentence_moved_into_secrets_leaves_search_before_the_refresh_runs() {
+    let w = world();
+    let duke = node(
+        &w.path,
+        "Duke Arvel",
+        "Ruler of the river city who drinks souls",
+        &[],
+        "",
+    );
+    let harasia = node(&w.path, "Harasia", "A walled city", &[], "");
+    embed_all(&w.path, MODEL);
+
+    // The DM moves the sentence from the hook into DM Secrets. The re-embed has not run yet.
+    update_node(
+        &w.path,
+        duke,
+        NodeContent {
+            title: "Duke Arvel".into(),
+            hook: "Ruler of the river city".into(),
+            traits: vec![],
+            secrets: "He drinks souls".into(),
+        },
+        None,
+    )
+    .unwrap();
+
+    let public = semantic_search(
+        &w.path,
+        MODEL,
+        &bag_of_words("drinks souls"),
+        VectorIndex::Public,
+        10,
+    )
+    .unwrap();
+    let full = semantic_search(
+        &w.path,
+        MODEL,
+        &bag_of_words("drinks souls"),
+        VectorIndex::Full,
+        10,
+    )
+    .unwrap();
+    assert!(
+        !ids(&public).contains(&duke),
+        "the old public vector still matched the moved sentence: {public:?}"
+    );
+    assert!(
+        !ids(&full).contains(&duke),
+        "the old full vector still matched the moved sentence: {full:?}"
+    );
+
+    // A stale Node is skipped, and the fresh Nodes still come back.
+    let walled = semantic_search(
+        &w.path,
+        MODEL,
+        &bag_of_words("walled"),
+        VectorIndex::Public,
+        10,
+    )
+    .unwrap();
+    assert_eq!(ids(&walled), vec![harasia]);
+}
+
+#[test]
 fn deleting_a_node_removes_its_vectors() {
     let w = world();
     let id = node(
@@ -525,7 +589,7 @@ fn deleting_a_node_removes_its_vectors() {
 }
 
 #[test]
-fn checkpoints_carry_the_vectors() {
+fn a_restore_marks_every_vector_stale_until_refreshed() {
     use_temp_checkpoints();
     let w = world();
     let tavern = node(
@@ -542,10 +606,31 @@ fn checkpoints_carry_the_vectors() {
 
     restore_checkpoint(&w.path, &id, RestoreChats::KeepCurrent).unwrap();
 
-    assert!(
-        stale_embeddings(&w.path, MODEL).unwrap().is_empty(),
-        "the restored World has its vectors"
+    let stale: Vec<(i64, VectorIndex)> = stale_embeddings(&w.path, MODEL)
+        .unwrap()
+        .iter()
+        .map(|j| (j.node_id, j.index))
+        .collect();
+    assert_eq!(
+        stale.len(),
+        2,
+        "a restore leaves both vectors of every Node stale: {stale:?}"
     );
+    let before = semantic_search(
+        &w.path,
+        MODEL,
+        &bag_of_words("tavern ale"),
+        VectorIndex::Public,
+        5,
+    )
+    .unwrap();
+    assert!(
+        before.is_empty(),
+        "stale vectors stay out of search: {before:?}"
+    );
+
+    embed_all(&w.path, MODEL);
+
     let hits = semantic_search(
         &w.path,
         MODEL,
