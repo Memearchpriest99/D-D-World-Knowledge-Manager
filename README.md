@@ -69,7 +69,7 @@ All of these are Apache-2.0 (ADR 0013). **Gemma 4** (also Apache-2.0) was consid
 | Storage | One SQLite file per world (`.world`) holding the graph, full-text index (FTS5) and vectors (`sqlite-vec`). Move, back up or share a world by copying one file |
 | Graph engine | One in-memory graph loaded from SQLite and kept in sync; used by both the canvas and retrieval |
 | Canvas | Cytoscape.js |
-| Local inference | Bundled llama.cpp (prebuilt binaries) in a separate process, with CUDA and Vulkan backends (Metal later) |
+| Local inference | Bundled llama.cpp (prebuilt binaries) in a separate process. The Vulkan backend ships today (NVIDIA, AMD and Intel GPUs). A CUDA backend for NVIDIA is planned, not yet shipped (ADR 0007). Metal is out of scope (no macOS support) |
 | Retrieval | Vector search finds entry nodes, the in-memory graph expands 2 hops along current edges, and the result is formatted as compact `[subject] -> [predicate] -> [object]` triples plus hooks |
 
 Worlds live in the OS app-data directory by default, and any `.world` file can be opened from anywhere. Reference images are stored as paths or URLs, never inside the file.
