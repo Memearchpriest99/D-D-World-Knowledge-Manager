@@ -758,12 +758,14 @@ impl Ai {
 
     /// Sets the benchmark's result for the panel and the log, and returns the backend to use: the report's choice
     /// when it is one of the candidates, else the rule's.
-    fn settle(&self, report: BenchmarkReport, rule: usize, candidates: &[usize]) -> usize {
+    fn settle(&self, mut report: BenchmarkReport, rule: usize, candidates: &[usize]) -> usize {
         let index = candidates
             .iter()
             .copied()
             .find(|&i| self.slots[i].backend.id() == report.chosen)
             .unwrap_or(rule);
+        // The panel must name the backend that is used, even when a stored choice was not a candidate.
+        report.chosen = self.slots[index].backend.id().to_string();
         ai_log(
             Level::Info,
             "ai_benchmark",
