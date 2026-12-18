@@ -11,11 +11,11 @@ What is proven by tests, and what only a person on a clean machine can prove. Ru
 
 ## Proven on the real release (opt-in, run by hand, 2026-12-18)
 
-These ran against the hosted `models-v1` release with a fresh, empty model folder. Nothing was run in CI, and the DM's own model folder was not touched.
+These ran against the hosted `models-v1` release with a fresh, empty model folder, on the code as merged with `post-v1-integration` (2026-12-18). Nothing was run in CI, and the DM's own model folder was not touched.
 
 - **The small tier installs from the real release with matching checksums.** `crates/model-delivery/tests/real_release.rs` (`DM_REAL_DOWNLOAD=1`, with `DM_REAL_DOWNLOAD_DIR` to keep the folder): 28 files, 1,937,827,955 bytes planned. Every file was checked against its pinned sha256 and size, and the test asserts the plan is empty afterwards.
 - **The engine is fetched on a folder that has none, and the sidecar then starts.** The same run planned and installed the 26 engine files (`bin/`, Vulkan) from the empty folder. `crates/inference/tests/real_sidecar.rs` (`DM_AI_REAL=1`, `DM_WORLD_AI_DIR` set to that folder) then started `llama-server` from it on the RTX 5060 Laptop GPU: the small tier loaded, its self-test passed, and it answered, streamed, cancelled and embedded. The Intel Arc 140T that the picker also lists loaded the small tier and passed its self-test; generation was not run on it.
-- **Cancel and resume on the real download.** The first pass was cancelled with the same Cancel token the app uses, at 67 MB (4.5 s). The second pass planned again, resumed the part on disk (`model_part_resume`, from 44,547,925 bytes) and finished 1,915,260,192 bytes in 82 s. This was an in-process cancel, not a killed process; a killed process is not tested.
+- **Cancel and resume on the real download.** The first pass was cancelled with the same Cancel token the app uses, at 67 MB (9 s). The second pass planned again, resumed the part on disk (`model_part_resume`, from 44,547,925 bytes) and finished 1,915,260,192 bytes in 34 s. Both runs were on the merged `post-v1-integration` code. This was an in-process cancel, not a killed process; a killed process is not tested.
 
 ## Not proven yet
 
