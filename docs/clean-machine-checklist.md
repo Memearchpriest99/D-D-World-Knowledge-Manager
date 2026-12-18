@@ -15,6 +15,7 @@ What is proven by tests, and what only a person on a clean machine can prove. Ru
 - **A real download from the hosted `models-v1` release.** The opt-in test `crates/model-delivery/tests/real_release.rs` (`DM_REAL_DOWNLOAD=1`) installs the small tier (several GB). Not run.
 - **Hardware.** The model spike and every benchmark ran on one machine: an NVIDIA RTX 5060 Laptop GPU with 8 GB. The large tier on larger cards, small-tier-only cards (4 to 6 GB), AMD and Intel GPUs on the Vulkan backend, and machines with no usable GPU are untested.
 - **The engine fetch.** The llama.cpp engine is fetched only when the model folder has none; this path has been tested with fakes, not with a clean folder and the real release.
+- **CUDA.** The CUDA set (llama.cpp b12900, cuda-12.4 build, `bin/cuda/`, pinned in `data/ai/model-assets.json`) is not yet uploaded to the hosted release, so downloading it from there is not proven. It ran once on the RTX 5060 Laptop GPU (driver 621.24) from a local copy of the same files, checked against the pinned sha256. Not proven: other NVIDIA GPUs and drivers, a clean machine, the NVIDIA licence texts beside the files (ADR 0013 conditions 4 to 6), and the CUDA footprints, which are copies of the Vulkan figures until ticket 10 measures them.
 
 ## Opt-in: build the installer and inspect its contents
 
@@ -39,7 +40,7 @@ Record the date, the commit, the Windows version, the GPU and its free VRAM, and
 2. Open Settings, then the AI panel. Expected: it says models are missing and offers the download for the tier that fits this GPU.
 3. Start the download. Expected: a progress bar; the files land in the model folder; no tier larger than half the free VRAM is fetched.
 4. Cancel halfway, close the app, reopen, and start again. Expected: it resumes, not restarts.
-5. After install, ask the lore assistant a question about a seeded World. Expected: an answer, with Vulkan or CUDA in use.
+5. After install, ask the lore assistant a question about a seeded World. Expected: an answer. On an NVIDIA GPU the app chooses CUDA and the AI panel says so, with the CUDA set listed in the delivery plan before anything is fetched (about 1.43 GB of files, on top of the models); the log's `ai_backend` event names the same backend. Other GPUs use Vulkan, which the panel also names.
 6. Turn the network off and use the AI. Expected: it still works (ADR 0006).
 7. Repeat on a machine with no discrete GPU. Expected: the AI panel says AI is unavailable and the rest of the app works.
 8. Damage one model file by hand and relaunch. Expected: the app notices and offers the download again.
