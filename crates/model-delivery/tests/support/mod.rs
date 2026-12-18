@@ -267,6 +267,7 @@ impl FakeModel {
             size_bytes: self.bytes.len() as u64,
             sha256: self.model.sha256.clone(),
             licence: self.model.licence.clone(),
+            source: None,
             model: Some(self.model.id.clone()),
             backend: None,
             parts,
@@ -309,6 +310,7 @@ impl Fixture {
             licence: "MIT".into(),
             model: None,
             backend: Some("vulkan".into()),
+            source: None,
             parts: vec![Part {
                 name: "engine-server.bin".into(),
                 url: None,
@@ -377,6 +379,26 @@ impl Fixture {
         }
     }
 
+    /// The manifest with licence texts beside the small model and the engine (ADR 0013).
+    pub fn manifest_with_notices(&self, base_url: &str) -> AssetManifest {
+        let mut manifest = self.manifest(base_url);
+        manifest.files.push(notice(
+            "models/LICENSE-gen-small.txt",
+            Some("gen-small"),
+            None,
+            "Apache-2.0",
+            MODEL_NOTICE,
+        ));
+        manifest.files.push(notice(
+            "bin/LICENSE",
+            None,
+            Some("vulkan"),
+            "MIT",
+            ENGINE_NOTICE,
+        ));
+        manifest
+    }
+
     /// A server with every part published.
     pub fn server(&self) -> Server {
         let server = Server::start();
@@ -385,6 +407,34 @@ impl Fixture {
         }
         server.put("engine-server.bin", self.engine_bytes.clone());
         server
+    }
+}
+
+pub const MODEL_NOTICE: &[u8] = b"Apache License, Version 2.0 (test text)";
+pub const ENGINE_NOTICE: &[u8] = b"MIT License (test text)";
+
+/// A licence or notice text as the manifest pins it: one part named after the file.
+pub fn notice(
+    path: &str,
+    model: Option<&str>,
+    backend: Option<&str>,
+    licence: &str,
+    text: &[u8],
+) -> AssetFile {
+    AssetFile {
+        path: path.into(),
+        size_bytes: text.len() as u64,
+        sha256: sha256(text),
+        licence: licence.into(),
+        model: model.map(Into::into),
+        backend: backend.map(Into::into),
+        source: None,
+        parts: vec![Part {
+            name: path.rsplit('/').next().unwrap_or_default().into(),
+            url: None,
+            size_bytes: text.len() as u64,
+            sha256: sha256(text),
+        }],
     }
 }
 

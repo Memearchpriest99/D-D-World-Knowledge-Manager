@@ -116,7 +116,11 @@ const keptEngine = opts.engine
 files.push(...keptEngine, ...engineFiles);
 
 const wanted = [...new Set(tiers.backends.flatMap((b) => b.tiers.flatMap((t) => [t.generation, t.embedding])))];
+// The licence texts beside a model (models/LICENSE-*, ADR 0013) are not hashed from the models folder: they are
+// kept as they were, even when --models re-hashes the model files, so a run never drops them.
+const isModelNotice = (f) => /^models\/LICENSE/i.test(f.path);
 if (!opts.models) files.push(...previousFiles.filter((f) => f.path.startsWith("models/")));
+else files.push(...previousFiles.filter(isModelNotice));
 for (const id of opts.models ? wanted : []) {
   const model = tiers.models.find((m) => m.id === id);
   const path = join(opts.models, model.file);

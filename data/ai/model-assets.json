@@ -821,6 +821,21 @@
       ]
     },
     {
+      "path": "models/LICENSE-Qwen3.5-2B.txt",
+      "sizeBytes": 11544,
+      "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a",
+      "licence": "Apache-2.0",
+      "model": "qwen3.5-2b-q4_k_m",
+      "source": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/15852e8c16360a2fea060d615a32b45270f8a8fc/LICENSE",
+      "parts": [
+        {
+          "name": "LICENSE-Qwen3.5-2B.txt",
+          "sizeBytes": 11544,
+          "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
+        }
+      ]
+    },
+    {
       "path": "models/Qwen3-Embedding-0.6B-Q5_K_M.gguf",
       "sizeBytes": 444184768,
       "sha256": "86547133f826af4a2649bb4ca4793b5d0bb49fa1b5726df3b396007755d4afb6",
@@ -855,6 +870,21 @@
           "name": "Qwen_Qwen3.5-4B-Q4_K_M.gguf.part3",
           "sizeBytes": 865544160,
           "sha256": "bd2996e9987c7e01ab276290f55748f080662b9c0e541417987869ef79f88a84"
+        }
+      ]
+    },
+    {
+      "path": "models/LICENSE-Qwen3.5-4B.txt",
+      "sizeBytes": 11544,
+      "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a",
+      "licence": "Apache-2.0",
+      "model": "qwen3.5-4b-q4_k_m",
+      "source": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE",
+      "parts": [
+        {
+          "name": "LICENSE-Qwen3.5-4B.txt",
+          "sizeBytes": 11544,
+          "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
         }
       ]
     }

@@ -4,7 +4,7 @@ mod support;
 
 use inference::ModelFolder;
 use model_delivery::plan_delivery;
-use support::{server_exe, Fixture};
+use support::{server_exe, Fixture, ENGINE_NOTICE, MODEL_NOTICE};
 
 fn paths(plan: &model_delivery::DeliveryPlan) -> Vec<String> {
     plan.files.iter().map(|f| f.path.clone()).collect()
@@ -172,4 +172,122 @@ fn the_cuda_plan_for_the_shipped_manifest_shows_the_whole_cuda_set_before_anythi
         .files
         .iter()
         .all(|f| f.backend.as_deref() != Some("vulkan")));
+}
+
+/// A folder holding the small tier's two models, the engine and whatever licence texts the test lists.
+fn folder_with(f: &Fixture, dir: &std::path::Path, texts: &[&str]) -> ModelFolder {
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let folder = ModelFolder::new(dir);
+    std::fs::write(folder.model_path("gen-small.gguf"), &f.small.bytes).unwrap();
+    std::fs::write(folder.model_path("embed.gguf"), &f.embedding.bytes).unwrap();
+    std::fs::write(dir.join("bin").join(server_exe()), &f.engine_bytes).unwrap();
+    for text in texts {
+        match *text {
+            "model" => {
+                std::fs::write(folder.model_path("LICENSE-gen-small.txt"), MODEL_NOTICE).unwrap()
+            }
+            "engine" => std::fs::write(dir.join("bin/LICENSE"), ENGINE_NOTICE).unwrap(),
+            other => panic!("unknown text {other}"),
+        }
+    }
+    folder
+}
+
+#[test]
+fn a_missing_model_licence_text_makes_the_tier_damaged_and_only_the_text_is_fetched() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, dir.path(), &["engine"]);
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert_eq!(paths(&plan), ["models/LICENSE-gen-small.txt"]);
+}
+
+#[test]
+fn a_missing_engine_licence_text_is_fetched_when_the_installed_engine_is_the_release_one() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, dir.path(), &["model"]);
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert_eq!(paths(&plan), ["bin/LICENSE"]);
+}
+
+#[test]
+fn a_development_engine_is_given_no_licence_texts() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, dir.path(), &["model"]);
+    // Another build's llama-server: not the pinned one, so the folder keeps its own engine and no texts.
+    std::fs::write(dir.path().join("bin").join(server_exe()), b"dev engine").unwrap();
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert!(plan.files.iter().all(|file| !file.is_engine()));
+}
+
+#[test]
+fn the_plan_names_each_model_and_the_engine_with_its_licence() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ModelFolder::new(dir.path());
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    let lines: Vec<(String, Vec<String>)> = plan
+        .components
+        .iter()
+        .map(|c| (c.name.clone(), c.licences.clone()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (
+                "llama.cpp engine (vulkan)".to_string(),
+                vec!["MIT".to_string()]
+            ),
+            ("gen-small.gguf".to_string(), vec!["Apache-2.0".to_string()]),
+            ("embed.gguf".to_string(), vec!["Apache-2.0".to_string()]),
+        ]
+    );
+}
+
+#[test]
+fn an_altered_licence_text_makes_the_tier_damaged_too() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, dir.path(), &["engine"]);
+    std::fs::write(folder.model_path("LICENSE-gen-small.txt"), b"edited text").unwrap();
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert_eq!(paths(&plan), ["models/LICENSE-gen-small.txt"]);
 }

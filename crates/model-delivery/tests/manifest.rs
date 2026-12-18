@@ -245,3 +245,75 @@ fn nvidias_driver_library_is_refused_in_the_cuda_engine() {
         "cuda-runtime"
     );
 }
+
+/// The release pins the Apache-2.0 licence text beside each Qwen generation model (ADR 0013). The embedding
+/// model's official repository publishes no licence file, so it has none pinned.
+#[test]
+fn each_generation_model_has_its_licence_text_pinned_beside_it() {
+    let tiers = parse_model_tiers(TIER_FILE).unwrap();
+    let manifest = parse_asset_manifest(MANIFEST_FILE, &tiers).unwrap();
+    for id in ["qwen3.5-2b-q4_k_m", "qwen3.5-4b-q4_k_m"] {
+        let notices: Vec<&AssetFile> = manifest
+            .files
+            .iter()
+            .filter(|f| f.model.as_deref() == Some(id) && f.path.starts_with("models/LICENSE"))
+            .collect();
+        assert_eq!(notices.len(), 1, "{id} has no licence text pinned");
+        assert_eq!(notices[0].licence, "Apache-2.0", "{id}");
+    }
+}
+
+#[test]
+fn a_model_licence_text_must_record_the_models_licence() {
+    let f = Fixture::new();
+    let mut manifest = f.manifest_with_notices("");
+    let notice = manifest
+        .files
+        .iter_mut()
+        .find(|f| f.path == "models/LICENSE-gen-small.txt")
+        .unwrap();
+    notice.licence = "MIT".into();
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &f.tiers())),
+        "licence"
+    );
+}
+
+#[test]
+fn a_licence_text_does_not_stand_in_for_the_model_it_covers() {
+    let f = Fixture::new();
+    let mut manifest = f.manifest_with_notices("");
+    manifest
+        .files
+        .retain(|file| file.path != "models/gen-small.gguf");
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &f.tiers())),
+        "tier-model"
+    );
+}
+
+/// Each licence text records the upstream repository and revision it was copied from, so a reviewer can check
+/// the bytes against the source (ADR 0013).
+#[test]
+fn each_shipped_licence_text_records_its_upstream_source() {
+    let tiers = parse_model_tiers(TIER_FILE).unwrap();
+    let manifest = parse_asset_manifest(MANIFEST_FILE, &tiers).unwrap();
+    let texts: Vec<&AssetFile> = manifest
+        .files
+        .iter()
+        .filter(|f| f.is_notice() && f.model.is_some())
+        .collect();
+    assert!(texts.len() >= 2, "the Qwen licence texts are pinned");
+    for text in texts {
+        let source = text.source.as_deref().unwrap_or_default();
+        assert!(
+            source.starts_with("https://huggingface.co/Qwen/") && source.ends_with("/LICENSE"),
+            "{} has no upstream source: {source:?}",
+            text.path
+        );
+        assert!(
+            source.contains("/blob/"),
+            "{source} is not pinned to a revision"
+        );
+    }
+}

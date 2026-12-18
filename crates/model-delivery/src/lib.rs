@@ -17,7 +17,7 @@ pub use manifest::{
     parse_asset_manifest, validate_asset_manifest, AssetFile, AssetManifest, ManifestError, Part,
     MAX_PART_BYTES,
 };
-pub use plan::{plan_delivery, DeliveryPlan};
+pub use plan::{components, plan_delivery, Component, DeliveryPlan};
 
 /// Overrides the manifest's `baseUrl` when set and not empty.
 pub const BASE_URL_ENV: &str = "DM_WORLD_MODEL_BASE_URL";

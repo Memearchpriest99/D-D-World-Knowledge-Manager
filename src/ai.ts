@@ -296,11 +296,21 @@ export interface DownloadOffer {
     tierLabel: string;
     device: string | null;
     files: { path: string; sizeBytes: number }[];
+    /** Each model and the engine in the download, with the licence names its files carry (ticket 17). */
+    components: { name: string; licences: string[] }[];
     totalBytes: number;
   };
   /** The extra files only the backend benchmark needs, when it is waiting for them (ticket 11). */
   benchmark: { backends: string[]; labels: string[]; bytes: number } | null;
 }
+
+/** Each model and engine in the download with its licence names, one line each (ticket 17). */
+export function licenceLines(offer: DownloadOffer): string[] {
+  return offer.plan.components.map((c) => `${c.name}: ${c.licences.join(", ")}`);
+}
+
+/** Shown under the licence lines: the texts travel with the files (ADR 0013). */
+export const LICENCE_TEXT_NOTE = "Each licence and notice text is saved in the AI folder beside its files.";
 
 export interface DownloadProgress {
   doneBytes: number;

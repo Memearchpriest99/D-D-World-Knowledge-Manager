@@ -15,6 +15,9 @@ test.describe("when the model files are missing", () => {
     const offer = app.page.getByRole("region", { name: "Model download" });
     await expect(offer).toContainText(`AI needs the Large model for ${RTX.name}`);
     await expect(offer).not.toContainText("Downloads are not set up in this build");
+    // Each model in the download names its licence, and the texts are kept beside the files (ticket 17).
+    await expect(offer.getByRole("list", { name: "Licences" })).toContainText("Apache-2.0");
+    await expect(offer).toContainText("is saved in the AI folder beside its files");
 
     // The build carries the release address; the harness points it at a local server that answers 404, so
     // the download is offered and tried, and fails without reaching the real release.
