@@ -246,3 +246,11 @@ fn estimate_tokens_is_a_conservative_count_of_characters() {
     assert_eq!(estimate_tokens("abc"), 1);
     assert_eq!(estimate_tokens("abcd"), 2);
 }
+
+#[test]
+fn estimate_tokens_counts_non_ascii_text_at_a_higher_weight() {
+    // CJK and other non-English text takes about one token per character, far more than a third of one (ticket 34).
+    assert_eq!(estimate_tokens("世界"), 4);
+    assert_eq!(estimate_tokens("é"), 2);
+    assert!(estimate_tokens("王国の首都は大きい") >= 9);
+}
