@@ -123,3 +123,16 @@ test("focus stays in the Labels section: a removed chip hands focus to the chip 
   await expect(page.locator("#add-label-popover")).toHaveCount(0);
   await expect(addLabel).toBeFocused();
 });
+
+test("typing on the card autosaves it after a pause and says Saved, and the text is there when the Node is opened again", { annotation: { type: "source", description: "src/Nodes.tsx" } }, async ({ app }) => {
+  const page = app.page;
+  await openSeededWorld(app);
+  await selectNode(page, "King Aldric");
+  const hook = page.getByLabel("Hook", { exact: true });
+  await hook.press("End");
+  await hook.pressSequentially(" (autosaved)");
+  await expect(page.getByRole("status").filter({ hasText: /^\s*Saved\.$/ })).toBeVisible({ timeout: 10_000 });
+  await selectNode(page, "Session 12");
+  await selectNode(page, "King Aldric");
+  await expect(page.getByLabel("Hook", { exact: true })).toHaveValue(/ \(autosaved\)$/);
+});
