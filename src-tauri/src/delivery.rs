@@ -84,6 +84,16 @@ pub fn init(app: &AppHandle, data_dir: &Path) {
 }
 
 impl DeliveryShell {
+    /// What the licence screen reads (ticket 32): the pinned manifest (None when this build's manifest is invalid), the
+    /// model folder and the checksum cache.
+    pub fn licence_facts(&self) -> (Option<&AssetManifest>, &ModelFolder, &Path) {
+        (
+            self.manifest.as_ref(),
+            &self.folder,
+            self.checksum_cache.as_path(),
+        )
+    }
+
     /// The files the tier the supervisor would load still needs, plus what the backend benchmark needs (ticket
     /// 11), or None when nothing is missing (or no tier fits, which the AI banner already explains).
     fn plan(&self, ai: &Ai) -> Option<(DeliveryPlan, Option<BenchmarkOffer>)> {

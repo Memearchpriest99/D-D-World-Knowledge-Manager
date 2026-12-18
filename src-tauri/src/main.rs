@@ -3,6 +3,7 @@
 mod ai;
 mod delivery;
 mod diag;
+mod licences;
 mod lore;
 mod onboarding;
 mod world_rules;
@@ -714,6 +715,9 @@ fn main() {
             onboarding::onboarding_modes,
             onboarding::onboarding_turn,
             world_rules::world_rules_status,
+            licences::licence_screen,
+            licences::licence_text,
+            licences::end_user_terms,
             onboarding::onboarding_redo,
             onboarding::accept_node_proposal,
             onboarding::onboarding_created_nodes,
