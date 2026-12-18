@@ -3,18 +3,18 @@
 mod support;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::Connection;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    checkpoint_on_open, close_world, create_edge, create_node, create_world, history_labels,
-    list_checkpoints, list_nodes, open_world, restore_checkpoint, set_checkpoint_clock,
-    clear_event_sink, event_sink_is_set, set_checkpoint_dir, set_event_sink, undo, world_revision,
-    CheckpointOutcome, EngineError, EngineEvent, RestoreChats,
+    checkpoint_on_open, clear_event_sink, close_world, create_edge, create_node, create_world,
+    event_sink_is_set, history_labels, list_checkpoints, list_nodes, open_world,
+    restore_checkpoint, set_checkpoint_clock, set_checkpoint_dir, set_event_sink, undo,
+    world_revision, CheckpointOutcome, EngineError, EngineEvent, RestoreChats,
 };
 
 /// 2027-01-15T08:00:00Z in milliseconds.
