@@ -566,6 +566,7 @@ pub fn restore_checkpoint(
             params![REVISION_KEY, (replaced + 1).to_string()],
         )
         .map_err(|e| classify(&partial, e))?;
+        super::embeddings::mark_vectors_stale(&conn, &partial)?;
         drop(conn);
         verify_copy(&partial, &world_id).map(|_| ())
     })();
