@@ -46,6 +46,8 @@ Section numbers refer to the CUDA EULA as published at <https://docs.nvidia.com/
 
 This reading is the project's working interpretation of NVIDIA's text, not legal advice.
 
+**Status after ticket 20 (2026-12-18).** The pinned CUDA version is 13.5. The EULA was read again on 2026-12-18 (the page says "Last updated: January 26, 2026" and its footer "Last updated on Dec 03, 2026"). The Attachment A files shipped are `cudart64_13.dll`, `cublas64_13.dll` and `cublasLt64_13.dll`, and the validator's prefixes match them. The NVIDIA licence text and the Attachment B notices are pinned as manifest entries beside the runtime (`bin/cuda/LICENSE-NVIDIA-CUDA-EULA.txt` and `bin/cuda/LICENSE-NVIDIA-ATTACHMENT-B.txt`), so the installer places them with the files. Attachment B is included whole, not filtered to the three shipped libraries, which is the cautious reading. Still open for the DM or legal review: condition 4 (the end-user terms and the licence screen, which does not exist yet), condition 5 (a named owner for reports to NVIDIA), the legal reading that an Apache-2.0 project may carry the Attachment A files (see above), and the upload of the CUDA set. The CUDA 13.5 build's minimum driver is branch R620 (NVIDIA release notes, Table 2).
+
 ## Known gaps
 
 - Nothing re-checks a pinned model's upstream licence after it is pinned; a later upstream licence change is noticed only by review.

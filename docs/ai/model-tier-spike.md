@@ -6,7 +6,7 @@ Findings from benchmarking the candidate models on the DM's machine, and the sch
 
 - Tiers: **small** (Qwen3.5 2B, Q4_K_M) and **large** (Qwen3.5 4B, Q4_K_M). Both use one embedding model, Qwen3-Embedding-0.6B Q5_K_M.
 - Two backends are measured per tier, Vulkan and CUDA (ticket 10, 2026-12-18). Each backend has its own footprints and tiers in the data file; the budget uses the chosen backend's set. The CUDA figures are measured, not copies of Vulkan's.
-- The CUDA build is llama.cpp b12900 CUDA 12.4 (the pin). The official CUDA 13.5 build of the same release is measured for comparison and is not shipped. See "CUDA against Vulkan" below for the speed, the cold start and the verdict for ticket 11.
+- The CUDA build is llama.cpp b12900 CUDA 13.5 (the pin since ticket 20; the 12.4 build it replaced is kept for comparison). See "CUDA against Vulkan" below for the speed, the cold start and the verdict for ticket 11.
 - Qwen3.5 0.8B was measured and rejected (6 of 13 eval items; see below). It stays in the data file as a candidate, referenced by no tier.
 - The eval is opt-in and local: `DM_MODEL_SPIKE=1 npm run model-spike -- --khazan <path>`. It is never run by `scripts/check.sh` or CI.
 
@@ -21,8 +21,8 @@ Findings from benchmarking the candidate models on the DM's machine, and the sch
 
 - GPU and driver: the same RTX 5060 Laptop GPU (compute capability 12.0, 8151 MiB), driver 621.24, which reports CUDA 13.5 to applications.
 - Vulkan: `llama-b12900-bin-win-vulkan-x64.zip`, sha256 `7434b12a…`, the GitHub release digest.
-- CUDA 12.4 (the shipped pin): `llama-b12900-bin-win-cuda-12.4-x64.zip` (sha256 `2425c09f…`) and `cudart-llama-bin-win-cuda-12.4-x64.zip` (sha256 `8c79a9b2…`).
-- CUDA 13.5 (comparison only): `llama-b12900-bin-win-cuda-13.5-x64.zip` (sha256 `e7544eb7…`, 234,064,479 bytes) and `cudart-llama-bin-win-cuda-13.5-x64.zip` (sha256 `c2bf4cc2…`, 426,314,199 bytes).
+- CUDA 12.4 (replaced by 13.5 in ticket 20): `llama-b12900-bin-win-cuda-12.4-x64.zip` (sha256 `2425c09f…`) and `cudart-llama-bin-win-cuda-12.4-x64.zip` (sha256 `8c79a9b2…`).
+- CUDA 13.5 (the shipped pin, ticket 20): `llama-b12900-bin-win-cuda-13.5-x64.zip` (sha256 `e7544eb7…`, 234,064,479 bytes) and `cudart-llama-bin-win-cuda-13.5-x64.zip` (sha256 `c2bf4cc2…`, 426,314,199 bytes).
 - Every archive was checked against its GitHub digest and extracted into a scratch folder outside the repo. Models were fetched fresh from the pinned `models-v1` release and checked against the manifest. Nothing was written to the DM's model folder or to the app's data folder. The Khazan eval World was copied read-only from app data into scratch. The driver's default JIT cache (`%APPDATA%\NVIDIA\ComputeCache`) was written by the spike runs, since they used the default cache path.
 
 ## Candidate models
@@ -234,7 +234,7 @@ Ticket 03 picks the largest tier whose `minFreeVramBytes` is met by the chosen d
 
 - **`measured_bytes` reads 0 for CUDA on this machine: a measurement limit, not an arithmetic bug.** The sidecar's post-load reading is the drop in `cuMemGetInfo` free memory across the load. A standalone probe reproduced the app's read path: free memory read 7043 MiB before a 2B load, 7043 MiB with the server loaded (nvidia-smi went from 806 to 2269 MiB), and 7043 MiB three seconds later and after the stop. The driver's free figure did not move when another process allocated 1463 MiB. The reading is therefore 0 by construction on this WDDM machine. The same probe also reads free memory before a load, so the budget's free figure may be overstated while another process holds CUDA memory. This was observed in one configuration (a single llama-server process). A correct source is NVML's device memory figure, which nvidia-smi reads. That is a new binding and a device mapping, not a small fix, so it was not made here. It is a follow-up for the DM. The Vulkan probe uses `VK_EXT_memory_budget` and was not tested this way.
 - **CUDA context overhead** (about 108 MiB per CUDA process, see the table above) is not budgeted. The 50% rule has room for two processes, but this is a decision for the DM.
-- **Build choice.** The shipped pin stays on 12.4 (see the 13.x section). Ticket 10 does not switch it.
+- **Build choice.** Ticket 10 did not switch the pin; ticket 20 did, to 13.5 (see "CUDA 13.5 pin" at the end).
 - **CUDA set measured on three models only.** The validator needs a measurement only for the models a tier uses.
 - **Embedding gap is load-dependent.** Quoting the quiet and loaded numbers separately is deliberate: one set alone would give the wrong sign.
 
@@ -252,3 +252,34 @@ DM_MODEL_SPIKE=1 node scripts/model-spike/run.mjs --backend cuda --bin <llama-b1
 ```
 
 `--backend vulkan` runs the Vulkan build on `Vulkan1`. `--speed` adds the llama-bench and embedding batch timings. Cold start: set `CUDA_CACHE_PATH` to an empty folder and start the embedding and generation servers in the sidecar's order.
+
+## CUDA 13.5 pin (ticket 20, 2026-12-18)
+
+Machine: the same RTX 5060 Laptop GPU, driver 621.24 (reports CUDA 13.5), llama.cpp b12900 (commit 441d04598). Builds: `llama-b12900-bin-win-cuda-13.5-x64.zip` (sha256 `e7544eb7…`, 234,064,479 bytes) and `cudart-llama-bin-win-cuda-13.5-x64.zip` (sha256 `c2bf4cc2…`, 426,314,199 bytes), both equal to GitHub's published digests, extracted to a scratch folder. The pinned set is 31 files under `bin/cuda/`, 829,558,372 bytes raw (the 12.4 set was 1,431,688,531). The zip has no MIT `LICENSE`: that file is upstream b12900's, sha256 `94f29bbe…`, the same as the Vulkan pin. `llama-connect.exe` and the other tools are not pinned; `nvcuda.dll` is never shipped.
+
+Footprints at the tier contexts (`--ctx 4096 --embctx 512`), device-local bytes:
+
+| Model | Weights | KV | Compute | GPU total | Host | nvidia-smi delta (MiB) |
+|---|---|---|---|---|---|---|
+| Qwen3.5 2B Q4_K_M | 1,320,576,614 | 70,537,708 | 29,370,614 | **1,420,484,936** | 417,175,962 | 1411 |
+| Qwen3.5 4B Q4_K_M | 2,873,884,672 | 186,908,672 | 40,904,950 | **3,101,698,294** | 521,467,331 | 3128 |
+| Qwen3-Embedding 0.6B Q5_K_M | 438,241,853 | 58,720,256 | 27,808,236 | **524,770,345** | 127,401,984 | 683 |
+
+These equal the 12.4 figures to the byte, so the tier data keeps its CUDA footprints (small 1,945,255,281 B, large 3,626,468,639 B) and only the `cudaVersion` and build names change. Quality on 13.5: 2B 13 of 13, 4B 13 of 13, embedding recall@5 at 1024 = 1.
+
+Speed, 5 runs each, at the tier contexts. The host was not quiet (CPU load 33 to 51 percent during these runs, as printed in the results file):
+
+- 2B: prompt 5,978 tok/s; generation median 91.1 tok/s (samples 71.0 to 121.7).
+- 4B: prompt 2,537 tok/s; generation median 69.6 tok/s (45.6 to 71.7).
+- Embedding batch of 24 texts: median 339 ms (329 to 342).
+
+An earlier run at the default 8192 context, kept for comparison and not used for footprints: 2B generation median 129.5 tok/s (79.6 to 147.3, CPU load 40 to 54 percent), 4B 53.3 tok/s (52.0 to 54.1, CPU 79 to 90 percent), embedding 289 ms (281 to 301, CPU 88 to 73 percent). Host load moves these by tens of percent. Ticket 10's quiet 13.5 figures (2B 125.8, 4B 68.2 tok/s) remain the quiet reference.
+
+Real run, from a fresh scratch folder (not the DM's `dm-world-ai` or app data), with `real_sidecar` and the shipped tier file:
+
+- CUDA: `ai_backend` chose `cuda`. Start 21.6 s on the first run (4B load 12.7 s, embedding load 4.3 s) and 10.6 s on the second. First self-test ok in 367 ms. The reply to a short question was generated on the large tier (4B) at 57.6 tok/s, and the log agrees. `measured_bytes` reads 0 on CUDA, the limit from ticket 10.
+- Forced Vulkan (`DM_AI_BACKEND_OVERRIDE=vulkan`): `ai_backend` chose `vulkan`, start 38.4 s, self-test ok in 282 ms, reply generated.
+
+Minimum driver: CUDA 13.5 belongs to driver branch R620 (NVIDIA CUDA Toolkit release notes, Table 2, "CUDA Toolkit and Corresponding Driver Branch"). The notes give no Windows build number for that branch, so this document does not state one. The usability rule compares the CUDA version the driver reports with `cudaVersion` (13.5), so a driver that reports 13.0 to 13.4 (driver branches R580, R590, R595, R610 and R615, which the same table maps to CUDA 13.0 to 13.4) is refused for CUDA, with the reason shown, and Vulkan is used. NVIDIA's minor-version compatibility table lists 580 or later for the 13.x family, which the rule deliberately does not rely on.
+
+Licence texts beside the runtime: `bin/cuda/LICENSE-NVIDIA-CUDA-EULA.txt` (the CUDA EULA with Attachment A, read 2026-12-18 from docs.nvidia.com/cuda/eula) and `bin/cuda/LICENSE-NVIDIA-ATTACHMENT-B.txt` (the whole of Attachment B). The hosting list for the CUDA set is in the ticket 20 comment.
