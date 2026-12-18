@@ -105,8 +105,9 @@ fn a_backend_without_a_gpu_probe_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let data: world_engine::ModelTiers =
         world_engine::parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();
+    // `cuda` has a probe now (ticket 08), so the example is an id no probe exists for.
     let mut spec = data.backend("vulkan").unwrap().clone();
-    spec.id = "cuda".into();
+    spec.id = "metal".into();
     let refused = inference::SidecarBackend::new(
         ModelFolder::new(dir.path()),
         dir.path().join("checksums.json"),

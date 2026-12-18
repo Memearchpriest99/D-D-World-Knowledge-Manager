@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::backend::Gpu;
+use crate::backend::{Gpu, Unusable};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +25,10 @@ pub enum AiState {
 pub enum Unavailable {
     /// No Vulkan GPU was found.
     NoGpu,
+    /// Every inference backend refuses this GPU (ticket 08); the panel shows each reason.
+    NoUsableBackend {
+        device: String,
+    },
     /// No tier fits the budget on this device.
     NothingFits {
         device: String,
@@ -71,6 +75,7 @@ impl Unavailable {
     pub fn kind(&self) -> &'static str {
         match self {
             Unavailable::NoGpu => "NoGpu",
+            Unavailable::NoUsableBackend { .. } => "NoUsableBackend",
             Unavailable::NothingFits { .. } => "NothingFits",
             Unavailable::DeviceFailed { .. } => "DeviceFailed",
             Unavailable::LoadCrashed { .. } => "LoadCrashed",
@@ -109,6 +114,20 @@ pub struct TierSummary {
     pub label: String,
 }
 
+/// One inference backend as the AI panel shows the choice for the GPU in use (ticket 08).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendChoice {
+    pub id: String,
+    pub label: String,
+    /// This is the backend the GPU runs on.
+    pub chosen: bool,
+    /// Why this backend cannot run on the GPU; None when it can.
+    pub unusable: Option<Unusable>,
+    /// The GPU's index in this backend's own numbering (Vulkan's index, or CUDA's ordinal); None when unusable.
+    pub device_index: Option<u32>,
+}
+
 /// The supervisor's state as the UI shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +139,10 @@ pub struct AiStatus {
     pub device: Option<Gpu>,
     pub budget_bytes: Option<u64>,
     pub notices: Vec<Notice>,
+    /// The backend the GPU runs on, such as `cuda` or `vulkan` (ticket 08).
+    pub backend: Option<String>,
+    /// Every backend, in preference order, with whether it can run the GPU and why not (ticket 08).
+    pub backends: Vec<BackendChoice>,
 }
 
 impl AiStatus {
@@ -131,6 +154,8 @@ impl AiStatus {
             device: None,
             budget_bytes: None,
             notices: Vec::new(),
+            backend: None,
+            backends: Vec::new(),
         }
     }
 }

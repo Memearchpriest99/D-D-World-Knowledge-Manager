@@ -55,6 +55,7 @@ fn plan() -> LoadPlan {
     let model = |id: &str| t.models.iter().find(|m| m.id == id).unwrap().clone();
     LoadPlan {
         gpu: FakeBackend::gpu(0, "Test GPU", 8 << 30, 7 << 30, false),
+        device_index: 0,
         generation: model(&tier.generation),
         embedding: model(&tier.embedding),
         tier,
