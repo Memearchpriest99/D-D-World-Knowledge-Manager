@@ -92,6 +92,33 @@ fn the_vulkan_backend_keeps_its_measured_footprints_and_device_argument() {
 }
 
 #[test]
+fn the_cuda_backend_carries_footprints_measured_on_cuda_not_copies_of_vulkan() {
+    // Ticket 10: measured on the RTX 5060 with llama.cpp b12900 (CUDA 12.4 build) and checked with nvidia-smi.
+    let tiers = parse_model_tiers(&shipped()).unwrap();
+    let cuda = tiers.backend("cuda").expect("the CUDA backend is listed");
+    assert_eq!(cuda.server_device, "CUDA0");
+    assert_eq!(cuda.visible_devices_env, "CUDA_VISIBLE_DEVICES");
+    assert_eq!(
+        cuda.measured["qwen3.5-2b-q4_k_m"].footprint_bytes,
+        1_420_484_936
+    );
+    assert_eq!(
+        cuda.measured["qwen3.5-4b-q4_k_m"].footprint_bytes,
+        3_101_698_294
+    );
+    assert_eq!(
+        cuda.measured["qwen3-embedding-0.6b-q5_k_m"].footprint_bytes,
+        524_770_345
+    );
+    let small = &cuda.tiers[0];
+    let large = &cuda.tiers[1];
+    assert_eq!(small.footprint_bytes, 1_945_255_281);
+    assert_eq!(small.min_free_vram_bytes, 3_890_510_562);
+    assert_eq!(large.footprint_bytes, 3_626_468_639);
+    assert_eq!(large.min_free_vram_bytes, 7_252_937_278);
+}
+
+#[test]
 fn a_second_backend_with_its_own_footprints_is_kept_apart_from_vulkan() {
     // Adding a backend is adding data: this copy of Vulkan has the 2B model 1 MiB heavier.
     let json = edited(|v| {

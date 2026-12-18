@@ -4,8 +4,12 @@
 // eval fixture in eval-set.json against the Khazan test World (read only).
 // Runs only when DM_MODEL_SPIKE=1. Never part of scripts/check.sh or CI.
 //
-// Usage: DM_MODEL_SPIKE=1 node scripts/model-spike/run.mjs [--device Vulkan1] [--gen id,id] [--emb id,id]
+// Usage: DM_MODEL_SPIKE=1 node scripts/model-spike/run.mjs [--backend vulkan|cuda] [--device Vulkan1|CUDA0] [--gen id,id] [--emb id,id]
 //          [--khazan <Khazan.world.bak>] [--bin <llama bin dir>] [--models <gguf dir>] [--out <results.json>]
+//          [--speed] [--speed-runs 5]
+// --backend picks the default device (vulkan: Vulkan1, cuda: CUDA0). --speed adds llama-bench prompt and
+// generation tokens per second (512 and 128 tokens, median of --speed-runs repetitions) and the median time of
+// one embedding batch (the public text of every Khazan and synthetic node in one request).
 
 import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
@@ -27,7 +31,10 @@ const DEFAULTS = {
   models: AI + "/models",
   out: AI + "/spike/results.json",
   khazan: (process.env.APPDATA ?? "") + "/app.dmworld.knowledgegraph/worlds/Khazan.world.bak",
-  device: "Vulkan1",
+  backend: "vulkan",
+  device: null,
+  speed: false,
+  speedRuns: 5,
   ctx: 8192,
   embCtx: 512,
   gen: [
@@ -47,6 +54,9 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = argv[i + 1];
     if (k === "--device") o.device = v, i++;
+    else if (k === "--backend") o.backend = v, i++;
+    else if (k === "--speed") o.speed = true;
+    else if (k === "--speed-runs") o.speedRuns = Number(v), i++;
     else if (k === "--khazan") o.khazan = v, i++;
     else if (k === "--bin") o.bin = v, i++;
     else if (k === "--models") o.models = v, i++;
@@ -57,6 +67,8 @@ function parseArgs(argv) {
     else if (k === "--emb") o.embOnly = v.split(","), i++;
     else throw new Error("unknown argument " + k);
   }
+  if (!["vulkan", "cuda"].includes(o.backend)) throw new Error("--backend must be vulkan or cuda");
+  if (!o.device) o.device = o.backend === "cuda" ? "CUDA0" : "Vulkan1";
   if (o.genOnly) o.gen = o.gen.filter((m) => o.genOnly.includes(m.id));
   if (o.embOnly) o.emb = o.emb.filter((m) => o.embOnly.includes(m.id));
   return o;
@@ -142,12 +154,13 @@ function footprint(log) {
   const text = readFileSync(log, "utf8");
   const last = (re) => { let m = null; for (const x of text.matchAll(re)) m = x; return m; };
   const MiB = (s) => Math.round(Number(s) * 1024 * 1024);
-  const weights = last(/load_tensors:\s+(Vulkan\d+) model buffer size =\s+([\d.]+) MiB/g);
-  const host = last(/load_tensors:\s+(CPU_Mapped|Vulkan_Host) model buffer size =\s+([\d.]+) MiB/g);
+  // Device names: Vulkan0/Vulkan1 for the Vulkan build, CUDA0 for the CUDA build; host buffers are CPU_Mapped, Vulkan_Host, CUDA_Host.
+  const weights = last(/load_tensors:\s+((?:Vulkan|CUDA)\d+) model buffer size =\s+([\d.]+) MiB/g);
+  const host = last(/load_tensors:\s+(CPU_Mapped|Vulkan_Host|CUDA_Host) model buffer size =\s+([\d.]+) MiB/g);
   const kv = last(/llama_kv_cache: size =\s+([\d.]+) MiB/g);
   const rs = last(/llama_memory_recurrent: size =\s+([\d.]+) MiB/g);
-  const compute = last(/sched_reserve:\s+(Vulkan\d+) compute buffer size =\s+([\d.]+) MiB/g);
-  const breakdown = last(/- (Vulkan\d+)[^\n]*/g);
+  const compute = last(/sched_reserve:\s+((?:Vulkan|CUDA)\d+) compute buffer size =\s+([\d.]+) MiB/g);
+  const breakdown = last(/- ((?:Vulkan|CUDA)\d+)[^\n]*/g);
   const licence = last(/general\.license str\s+=\s+(\S+)/g);
   const ctx = last(/llama_context: n_ctx\s+=\s+(\d+)/g);
   const g = (m, i) => (m ? MiB(m[i]) : 0);
@@ -297,6 +310,57 @@ async function runEmbedding(srv, docs) {
   return { dimensions: dimOut, recall, queries };
 }
 
+// ---- speed (--speed) -------------------------------------------------------------------------
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+// What else was busy: CPU load (all cores, percent) and GPU utilisation at the moment of a run.
+function machineLoad() {
+  let cpuPercent = null;
+  try {
+    cpuPercent = Number(execFileSync("powershell", ["-NoProfile", "-Command", "(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average"], { encoding: "utf8" }).trim());
+  } catch {}
+  const gpuPercent = Number(execFileSync("nvidia-smi", ["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], { encoding: "utf8" }).trim().split("\n")[0]);
+  return { cpuPercent, gpuPercent };
+}
+
+// Prompt (512 tokens) and generation (128 tokens) speed from llama-bench, one row per test, each run's own sample.
+function benchGeneration(model) {
+  const loadBefore = machineLoad();
+  const out = execFileSync(args.bin + "/llama-bench.exe", ["-m", args.models + "/" + model.file, "-ngl", "99", "-dev", args.device, "-p", "512", "-n", "128", "-r", String(args.speedRuns), "-b", "512", "-ub", "256", "-o", "json"], { encoding: "utf8", maxBuffer: 64 << 20 });
+  const loadAfter = machineLoad();
+  const rows = JSON.parse(out.slice(out.indexOf("[")));
+  const pp = rows.find((r) => r.n_prompt === 512 && r.n_gen === 0);
+  const tg = rows.find((r) => r.n_gen === 128 && r.n_prompt === 0);
+  if (!pp || !tg) throw new Error("llama-bench rows missing for " + model.id);
+  return {
+    runs: args.speedRuns,
+    promptTokPerSec: +median(pp.samples_ts).toFixed(1),
+    promptSamples: pp.samples_ts.map((x) => +x.toFixed(1)),
+    genTokPerSec: +median(tg.samples_ts).toFixed(1),
+    genSamples: tg.samples_ts.map((x) => +x.toFixed(1)),
+    loadBefore,
+    loadAfter,
+  };
+}
+
+// One embedding batch: every node's public text in one /v1/embeddings request, median wall time over the runs.
+async function benchEmbeddingBatch(port, docs) {
+  const texts = docs.map((d) => d.text);
+  await embed(port, texts);
+  const loadBefore = machineLoad();
+  const ms = [];
+  for (let i = 0; i < args.speedRuns; i++) {
+    const t0 = performance.now();
+    await embed(port, texts);
+    ms.push(performance.now() - t0);
+  }
+  return { docs: texts.length, runs: args.speedRuns, batchMsMedian: +median(ms).toFixed(1), batchMsSamples: ms.map((x) => +x.toFixed(1)), loadBefore, loadAfter: machineLoad() };
+}
+
 // ---- main ------------------------------------------------------------------------------------
 const khazan = readKhazan(args.khazan);
 const docs = [
@@ -304,11 +368,15 @@ const docs = [
   ...eval_.synthetic.map((s) => ({ key: s.id, text: publicText({ title: s.title, labels: s.labels, hook: s.hook, traits: s.traits }) })),
 ];
 const gpuName = execFileSync("nvidia-smi", ["--query-gpu=name", "--format=csv,noheader"], { encoding: "utf8" }).trim();
+const driverVersion = execFileSync("nvidia-smi", ["--query-gpu=driver_version", "--format=csv,noheader"], { encoding: "utf8" }).trim();
 const results = {
   date: new Date().toISOString(),
   llamaCpp: { tag: "b12900", commit: "441d04598", dir: args.bin },
+  backend: args.backend,
   device: args.device,
   gpu: gpuName,
+  driver: driverVersion,
+  speed: args.speed ? { runs: args.speedRuns, promptTokens: 512, genTokens: 128 } : null,
   khazanNodes: khazan.nodes.length,
   khazanEdges: khazan.edges.length,
   syntheticNodes: eval_.synthetic.length,
@@ -341,6 +409,8 @@ for (const m of args.gen) {
     await chat(srv.port, { max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
     return runGeneration(srv, khazan);
   });
+  // llama-bench loads the model itself, so it runs after the server has stopped and the footprint is already taken.
+  if (args.speed) r.speed = benchGeneration(m);
   results.generation.push(r);
   console.log(m.id, "passed", r.passed + "/" + r.total, "gpu", (r.footprint.gpuTotalBytes / 1048576).toFixed(0), "MiB");
 }
@@ -348,7 +418,8 @@ for (const m of args.gen) {
 for (const m of args.emb) {
   const r = await withServer(m, ["--embeddings", "--pooling", "last", "-c", String(args.embCtx), "-np", "1", "-b", "2048", "-ub", "512"], async (srv) => {
     await embed(srv.port, ["warm-up"]);
-    return runEmbedding(srv, docs);
+    const out = await runEmbedding(srv, docs);
+    return args.speed ? { ...out, speed: await benchEmbeddingBatch(srv.port, docs) } : out;
   });
   results.embedding.push(r);
   console.log(m.id, "recall@5 at 1024:", r.recall[1024]?.["recall@5"], "gpu", (r.footprint.gpuTotalBytes / 1048576).toFixed(0), "MiB");
