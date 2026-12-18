@@ -9,7 +9,7 @@ mod probe;
 mod process;
 mod vulkan;
 
-pub use cuda::{CudaDevice, CudaDriver, CudaVersion, FakeCudaDriver};
+pub use cuda::{CudaDevice, CudaDriver, CudaProbe, CudaVersion, FakeCudaDriver};
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -111,7 +111,7 @@ impl SidecarBackend {
         checksum_cache: PathBuf,
         spec: &BackendTiers,
     ) -> Result<SidecarBackend, String> {
-        let probe = probe_for(&spec.id)
+        let probe = probe_for(spec)
             .ok_or_else(|| format!("no GPU probe is built for the {} backend", spec.id))?;
         Ok(SidecarBackend::with_probe(
             folder,
@@ -122,14 +122,19 @@ impl SidecarBackend {
     }
 
     /// The CUDA sidecar over a driver library (ticket 08). The app uses the real `nvcuda.dll` driver; tests
-    /// pass a `FakeCudaDriver`. The pinned CUDA build's version is `PINNED_CUDA_VERSION`.
+    /// pass a `FakeCudaDriver`. The required CUDA version is the tier file's `cudaVersion` (ticket 09).
     pub fn with_cuda_driver(
         folder: ModelFolder,
         checksum_cache: PathBuf,
         spec: &BackendTiers,
         driver: Box<dyn CudaDriver>,
     ) -> Result<SidecarBackend, String> {
-        let probe = Box::new(cuda::CudaProbe::new(driver, cuda::PINNED_CUDA_VERSION));
+        let required = spec
+            .cuda_version
+            .as_deref()
+            .and_then(CudaVersion::parse)
+            .ok_or_else(|| "the cuda backend names no CUDA version".to_string())?;
+        let probe = Box::new(cuda::CudaProbe::new(driver, required));
         Ok(SidecarBackend::with_probe(
             folder,
             checksum_cache,
@@ -258,7 +263,7 @@ impl Backend for SidecarBackend {
         self.unload();
         let exe = self
             .folder
-            .llama_server()
+            .llama_server_for(&self.launch.backend)
             .ok_or(BackendError::EngineMissing)?;
         let (gen_path, gen_sha) = self.checked_model(&plan.generation)?;
         let (emb_path, emb_sha) = self.checked_model(&plan.embedding)?;

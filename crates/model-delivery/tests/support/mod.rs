@@ -352,6 +352,7 @@ impl Fixture {
                 self.embedding.model.clone(),
             ],
             backends: vec![BackendTiers {
+                cuda_version: None,
                 id: "vulkan".into(),
                 label: "Vulkan".into(),
                 server_device: "Vulkan0".into(),

@@ -214,10 +214,12 @@ pub fn validate_asset_manifest(
             .iter()
             .filter(|f| f.is_engine() && f.backend.as_deref() == Some(backend.id.as_str()))
             .collect();
-        if !engine
-            .iter()
-            .any(|f| f.path.starts_with("bin/llama-server"))
-        {
+        if !engine.iter().any(|f| {
+            f.path
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.starts_with("llama-server"))
+        }) {
             return Err(invalid(
                 "engine",
                 format!("backend {} has no llama-server in the manifest", backend.id),
@@ -244,21 +246,82 @@ fn check_engine_backend(file: &AssetFile, tiers: &ModelTiers) -> Result<(), Mani
             ),
         ));
     }
+    // Vulkan's engine sits in bin/; every other backend's in bin/<id>/ (ticket 09), so the two never clash.
+    let folder = if id == "vulkan" {
+        "bin/".to_string()
+    } else {
+        format!("bin/{id}/")
+    };
+    let inside = file.path.strip_prefix(folder.as_str());
+    if inside.is_none_or(|name| name.contains('/')) {
+        return Err(invalid(
+            "backend",
+            format!("{} must sit in {folder} for backend {id}", file.path),
+        ));
+    }
+    check_cuda_file(file)
+}
+
+/// The CUDA engine's NVIDIA files (ADR 0013). The driver library `nvcuda.dll` is never shipped. An NVIDIA
+/// runtime library is one of the three Attachment A files the pinned build loads, under NVIDIA's licence.
+fn check_cuda_file(file: &AssetFile) -> Result<(), ManifestError> {
+    if file.backend.as_deref() != Some("cuda") {
+        return Ok(());
+    }
+    let name = file
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name.starts_with("nvcuda") {
+        return Err(invalid(
+            "cuda-runtime",
+            format!("{} is the user's driver and is never shipped", file.path),
+        ));
+    }
+    const NVIDIA_PREFIXES: [&str; 8] = [
+        "cudart", "cublas", "nvrtc", "cufft", "curand", "cusparse", "cusolver", "npp",
+    ];
+    const ATTACHMENT_A: [&str; 3] = ["cudart64_", "cublas64_", "cublaslt64_"];
+    if NVIDIA_PREFIXES.iter().any(|p| name.starts_with(p)) {
+        if !(name.ends_with(".dll") && ATTACHMENT_A.iter().any(|p| name.starts_with(p))) {
+            return Err(invalid(
+                "cuda-runtime",
+                format!("{} is not a library ADR 0013 permits", file.path),
+            ));
+        }
+        if file.licence != "NVIDIA CUDA EULA" {
+            return Err(invalid(
+                "licence",
+                format!("{} must record NVIDIA's licence", file.path),
+            ));
+        }
+    }
     Ok(())
 }
 
 fn check_path(path: &str) -> Result<(), ManifestError> {
-    let bad = || invalid("path", format!("{path} is not models/<file> or bin/<file>"));
-    let (folder, name) = path.split_once('/').ok_or_else(bad)?;
-    if !matches!(folder, "models" | "bin")
-        || name.is_empty()
-        || name.contains(['/', '\\', ':'])
-        || name == "."
-        || name == ".."
-    {
-        return Err(bad());
+    let bad = || {
+        invalid(
+            "path",
+            format!("{path} is not models/<file>, bin/<file> or bin/<backend>/<file>"),
+        )
+    };
+    let plain = |name: &str| {
+        !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
+    };
+    let segments: Vec<&str> = path.split('/').collect();
+    let ok = match segments.as_slice() {
+        ["models", name] | ["bin", name] => plain(name),
+        ["bin", backend, name] => plain(backend) && plain(name),
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(bad())
     }
-    Ok(())
 }
 
 fn check_model(file: &AssetFile, tiers: &ModelTiers) -> Result<(), ManifestError> {

@@ -22,6 +22,7 @@ These ran against the hosted `models-v1` release with a fresh, empty model folde
 - **The Windows installer on a clean machine.** The installer builds (`npx tauri build`) and its contents are inspected (see below), but it has not been installed or run on a machine. Building makes Tauri fetch NSIS and WiX tooling, so it needs the DM's go-ahead.
 - **Hardware.** The model spike and the benchmarks ran on one NVIDIA RTX 5060 Laptop GPU with 8 GB. The real release run also loaded the small tier on an Intel Arc 140T (load and self-test only). Untested: the large tier on larger cards (only the small tier was downloaded), small-tier-only cards (4 to 6 GB), AMD GPUs on the Vulkan backend, Intel Arc generation, and machines with no usable GPU.
 - **The app's own download controls.** The real download was driven by the test, not through the AI panel or the banner, so the button, the progress bar and cancelling from the UI are still for a person (steps 2 to 4 below).
+- **CUDA.** The CUDA set (llama.cpp b12900, cuda-12.4 build, `bin/cuda/`, pinned in `data/ai/model-assets.json`) is not yet uploaded to the hosted release, so downloading it from there is not proven. It ran once on the RTX 5060 Laptop GPU (driver 621.24) from a local copy of the same files, checked against the pinned sha256. Not proven: other NVIDIA GPUs and drivers, a clean machine, the NVIDIA licence texts beside the files (ADR 0013 conditions 4 to 6), and the CUDA footprints, which are copies of the Vulkan figures until ticket 10 measures them.
 
 ## Opt-in: build the installer and inspect its contents
 
@@ -46,7 +47,7 @@ Record the date, the commit, the Windows version, the GPU and its free VRAM, and
 2. Open Settings, then the AI panel. Expected: it says models are missing and offers the download for the tier that fits this GPU.
 3. Start the download. Expected: a progress bar; the files land in the model folder; no tier larger than half the free VRAM is fetched. (The download itself is proven by the real-release test; this step checks the UI.)
 4. Cancel halfway, close the app, reopen, and start again. Expected: it resumes, not restarts. (Cancel and resume in the download code are proven by the real-release test; the button and the restart after closing the app are not.)
-5. After install, ask the lore assistant a question about a seeded World. Expected: an answer, with Vulkan or CUDA in use.
+5. After install, ask the lore assistant a question about a seeded World. Expected: an answer. On an NVIDIA GPU the app chooses CUDA and the AI panel says so, with the CUDA set listed in the delivery plan before anything is fetched (about 1.43 GB of files, on top of the models); the log's `ai_backend` event names the same backend. Other GPUs use Vulkan, which the panel also names.
 6. Turn the network off and use the AI. Expected: it still works (ADR 0006).
 7. Repeat on a machine with no discrete GPU. Expected: the AI panel says AI is unavailable and the rest of the app works.
 8. Damage one model file by hand and relaunch. Expected: the app notices and offers the download again.

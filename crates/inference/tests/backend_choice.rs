@@ -6,8 +6,8 @@ mod support;
 use std::sync::Arc;
 
 use inference::{
-    Ai, AiState, Backend, CudaDevice, FakeBackend, FakeCudaDriver, Gpu, ModelFolder, Scripted,
-    SidecarBackend, Unusable,
+    Ai, AiState, Backend, CudaDevice, CudaProbe, CudaVersion, FakeBackend, FakeCudaDriver, Gpu,
+    ModelFolder, Scripted, SidecarBackend, Unusable,
 };
 use support::{rtx, MIB};
 use tempfile::TempDir;
@@ -68,21 +68,39 @@ fn choice<'a>(status: &'a inference::AiStatus, id: &str) -> &'a inference::Backe
     status.backends.iter().find(|b| b.id == id).unwrap()
 }
 
-/// The real tier file plus a `cuda` backend that copies the Vulkan footprints. Only tests use it: the
-/// shipped data has no CUDA backend yet (ticket 09).
+/// The shipped tier file, which lists the CUDA backend (ticket 09).
 fn tiers_with_cuda() -> world_engine::ModelTiers {
+    support::tiers()
+}
+
+#[test]
+fn the_required_cuda_version_is_the_tier_files_not_a_constant() {
     let mut json: serde_json::Value =
         serde_json::from_str(include_str!("../../../data/ai/model-tiers.json")).unwrap();
-    let backends = json["backends"].as_array_mut().unwrap();
-    let mut cuda = backends
-        .iter()
-        .find(|b| b["id"] == "vulkan")
+    let cuda = json["backends"]
+        .as_array_mut()
         .unwrap()
-        .clone();
-    cuda["id"] = "cuda".into();
-    cuda["label"] = "CUDA (test)".into();
-    backends.insert(0, cuda);
-    world_engine::parse_model_tiers(&json.to_string()).expect("tier file with a cuda test backend")
+        .iter_mut()
+        .find(|b| b["id"] == "cuda")
+        .unwrap();
+    cuda["cudaVersion"] = "12.2".into();
+    let tiers = world_engine::parse_model_tiers(&json.to_string()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let backend = SidecarBackend::with_cuda_driver(
+        ModelFolder::resolve(dir.path(), None),
+        dir.path().join("ai-checksums.json"),
+        tiers.backend("cuda").unwrap(),
+        Box::new(FakeCudaDriver::new(
+            Some("12.3"),
+            vec![cuda_device(0, "RTX", RTX_LUID)],
+        )),
+    )
+    .unwrap();
+    let gpu = vulkan_gpu(1, "NVIDIA GeForce RTX 5060 Laptop GPU", NVIDIA, RTX_LUID);
+    assert!(
+        backend.usable(&gpu).is_ok(),
+        "CUDA 12.3 covers a build made for 12.2"
+    );
 }
 
 fn cuda_fake(devices: Vec<inference::Gpu>) -> Arc<FakeBackend> {
@@ -464,4 +482,20 @@ fn when_every_backend_refuses_the_gpu_ai_is_unavailable_with_each_reason() {
         choice(&status, "vulkan").unusable,
         Some(Unusable::NotListed)
     );
+}
+
+#[test]
+fn the_cuda_probe_reads_the_free_memory_of_the_device_by_its_cuda_ordinal() {
+    let driver = FakeCudaDriver::new(
+        Some("12.6"),
+        vec![
+            cuda_device(0, "Other", OTHER_LUID),
+            cuda_device(1, "RTX", RTX_LUID),
+        ],
+    )
+    .with_free_memory(vec![(0, 2 * 1024 * MIB), (1, 7 * 1024 * MIB)]);
+    let probe = CudaProbe::new(Box::new(driver), CudaVersion::parse("12.4").unwrap());
+    assert_eq!(probe.free_memory(1), Some(7 * 1024 * MIB));
+    assert_eq!(probe.free_memory(0), Some(2 * 1024 * MIB));
+    assert_eq!(probe.free_memory(5), None);
 }

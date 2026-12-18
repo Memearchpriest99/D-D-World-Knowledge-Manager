@@ -95,9 +95,11 @@ fn the_vulkan_backend_keeps_its_measured_footprints_and_device_argument() {
 fn a_second_backend_with_its_own_footprints_is_kept_apart_from_vulkan() {
     // Adding a backend is adding data: this copy of Vulkan has the 2B model 1 MiB heavier.
     let json = edited(|v| {
+        v["backends"].as_array_mut().unwrap().truncate(1);
         let mut cuda = v["backends"][0].clone();
         cuda["id"] = Value::from("cuda");
         cuda["label"] = Value::from("CUDA");
+        cuda["cudaVersion"] = Value::from("12.4");
         let m = &mut cuda["measured"]["qwen3.5-2b-q4_k_m"];
         m["weightsBytes"] = Value::from(1_320_576_614u64 + 1_048_576);
         m["footprintBytes"] = Value::from(1_422_582_088u64 + 1_048_576);
@@ -123,8 +125,10 @@ fn every_tier_of_every_backend_uses_the_same_embedding_model() {
     });
     assert_eq!(rejected_by(&json), "one-embedding-model");
     let json = edited(|v| {
+        v["backends"].as_array_mut().unwrap().truncate(1);
         let mut cuda = v["backends"][0].clone();
         cuda["id"] = Value::from("cuda");
+        cuda["cudaVersion"] = Value::from("12.4");
         cuda["tiers"][0]["embedding"] = Value::from("qwen3-embedding-0.6b-q8_0");
         v["backends"].as_array_mut().unwrap().push(cuda);
     });
@@ -259,4 +263,31 @@ fn an_unknown_schema_version_is_rejected() {
         v["schemaVersion"] = Value::from(3);
     });
     assert_eq!(rejected_by(&json), "schema-version");
+}
+
+#[test]
+fn the_cuda_backend_records_the_cuda_version_its_build_was_made_with() {
+    let tiers = parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();
+    let cuda = tiers
+        .backend("cuda")
+        .expect("the shipped tier file has a CUDA backend");
+    assert_eq!(cuda.cuda_version.as_deref(), Some("12.4"));
+    assert!(!cuda.tiers.is_empty());
+}
+
+#[test]
+fn a_cuda_backend_without_a_cuda_version_is_refused() {
+    let mut json: serde_json::Value =
+        serde_json::from_str(include_str!("../../../data/ai/model-tiers.json")).unwrap();
+    let cuda = json["backends"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|b| b["id"] == "cuda")
+        .unwrap();
+    cuda.as_object_mut().unwrap().remove("cudaVersion");
+    match parse_model_tiers(&json.to_string()) {
+        Err(TierFileError::Invalid { rule, .. }) => assert_eq!(rule, "cuda-version"),
+        other => panic!("expected a refused cuda-version rule, got {other:?}"),
+    }
 }
