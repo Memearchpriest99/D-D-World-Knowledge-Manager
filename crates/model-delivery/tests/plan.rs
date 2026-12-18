@@ -269,3 +269,20 @@ fn the_plan_names_each_model_and_the_engine_with_its_licence() {
         ]
     );
 }
+
+#[test]
+fn an_altered_licence_text_makes_the_tier_damaged_too() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, dir.path(), &["engine"]);
+    std::fs::write(folder.model_path("LICENSE-gen-small.txt"), b"edited text").unwrap();
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert_eq!(paths(&plan), ["models/LICENSE-gen-small.txt"]);
+}

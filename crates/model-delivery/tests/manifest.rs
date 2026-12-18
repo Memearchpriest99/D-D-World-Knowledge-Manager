@@ -289,3 +289,22 @@ fn a_licence_text_does_not_stand_in_for_the_model_it_covers() {
         "tier-model"
     );
 }
+
+/// Each licence text records the upstream repository and revision it was copied from, so a reviewer can check
+/// the bytes against the source (ADR 0013).
+#[test]
+fn each_shipped_licence_text_records_its_upstream_source() {
+    let tiers = parse_model_tiers(TIER_FILE).unwrap();
+    let manifest = parse_asset_manifest(MANIFEST_FILE, &tiers).unwrap();
+    let texts: Vec<&AssetFile> = manifest.files.iter().filter(|f| f.is_notice() && f.model.is_some()).collect();
+    assert!(texts.len() >= 2, "the Qwen licence texts are pinned");
+    for text in texts {
+        let source = text.source.as_deref().unwrap_or_default();
+        assert!(
+            source.starts_with("https://huggingface.co/Qwen/") && source.ends_with("/LICENSE"),
+            "{} has no upstream source: {source:?}",
+            text.path
+        );
+        assert!(source.contains("/blob/"), "{source} is not pinned to a revision");
+    }
+}

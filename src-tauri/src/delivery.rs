@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use diagnostics::{log, Level, Origin};
 use inference::{Ai, AiStatus, Cancel, ModelFolder, MODEL_FOLDER_ENV};
 use model_delivery::{
-    parse_asset_manifest, plan_delivery, AssetManifest, DeliveryPlan, Downloader, Progress,
-    BASE_URL_ENV,
+    components, parse_asset_manifest, plan_delivery, AssetManifest, DeliveryPlan, Downloader,
+    Progress, BASE_URL_ENV,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -140,6 +140,7 @@ impl DeliveryShell {
             offer.labels.push(spec.label.clone());
         }
         plan.total_bytes = plan.files.iter().map(|f| f.size_bytes).sum();
+        plan.components = components(manifest, &plan.files);
         Some(offer)
     }
 

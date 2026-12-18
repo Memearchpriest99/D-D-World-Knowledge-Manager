@@ -21,6 +21,8 @@ pub struct DeliveryPlan {
     pub device: Option<String>,
     /// Missing or damaged files only; empty when the tier is installed.
     pub files: Vec<AssetFile>,
+    /// What the plan fetches, each model and engine with its licence names (ticket 17).
+    pub components: Vec<Component>,
     pub total_bytes: u64,
 }
 
@@ -30,9 +32,65 @@ impl DeliveryPlan {
     }
 }
 
+/// One thing the download names to the DM: a model, or the engine of one backend, with the licences its files
+/// carry (ADR 0013). A model's licence texts belong to the model; the engine's to the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Component {
+    pub name: String,
+    /// The distinct licences of its files, in the order the plan fetches them.
+    pub licences: Vec<String>,
+}
+
+/// The components of `files`, in the order their first file appears.
+pub fn components(manifest: &AssetManifest, files: &[AssetFile]) -> Vec<Component> {
+    let mut groups: Vec<(String, Component)> = Vec::new();
+    for file in files {
+        let (key, name) = if let Some(id) = &file.model {
+            (format!("model:{id}"), model_name(manifest, id))
+        } else if let Some(backend) = &file.backend {
+            (
+                format!("engine:{backend}"),
+                format!("llama.cpp engine ({backend})"),
+            )
+        } else {
+            continue;
+        };
+        let index = match groups.iter().position(|(k, _)| *k == key) {
+            Some(index) => index,
+            None => {
+                groups.push((
+                    key,
+                    Component {
+                        name,
+                        licences: Vec::new(),
+                    },
+                ));
+                groups.len() - 1
+            }
+        };
+        let licences = &mut groups[index].1.licences;
+        if !licences.contains(&file.licence) {
+            licences.push(file.licence.clone());
+        }
+    }
+    groups.into_iter().map(|(_, component)| component).collect()
+}
+
+/// A model's file name, as the offer shows it: the model file's name in the manifest, or its id.
+fn model_name(manifest: &AssetManifest, id: &str) -> String {
+    manifest
+        .files
+        .iter()
+        .find(|f| f.model.as_deref() == Some(id) && !f.is_notice())
+        .and_then(|f| f.path.rsplit('/').next())
+        .map_or_else(|| id.to_string(), str::to_string)
+}
+
 /// The files `tier` needs on `backend` that `folder` does not hold with the pinned checksum. The engine's
-/// files of that backend are needed only when the folder has no engine at all (a development folder keeps
-/// its own release folder).
+/// files of that backend are needed when the folder has no engine at all (a development folder keeps its own
+/// release folder), and again when the folder's llama-server is the pinned one, so its licence texts are
+/// checked too (ADR 0013).
 pub fn plan_delivery(
     manifest: &AssetManifest,
     tier: &ModelTier,
@@ -41,9 +99,16 @@ pub fn plan_delivery(
     checksum_cache: &Path,
 ) -> DeliveryPlan {
     let needs_engine = folder.llama_server_for(backend).is_none();
+    let pinned_engine_installed = manifest.files.iter().any(|f| {
+        f.is_engine()
+            && f.backend.as_deref() == Some(backend)
+            && f.path.rsplit('/').next().is_some_and(|n| n.starts_with("llama-server"))
+            && installed(f, folder, checksum_cache)
+    });
+    let engine_wanted = needs_engine || pinned_engine_installed;
     let wanted = |file: &AssetFile| {
         if file.is_engine() {
-            needs_engine && file.backend.as_deref() == Some(backend)
+            engine_wanted && file.backend.as_deref() == Some(backend)
         } else {
             file.model.as_deref() == Some(tier.generation.as_str())
                 || file.model.as_deref() == Some(tier.embedding.as_str())
@@ -69,6 +134,7 @@ pub fn plan_delivery(
         tier_label: tier.label.clone(),
         backend: backend.to_string(),
         device: None,
+        components: components(manifest, &files),
         total_bytes: files.iter().map(|f| f.size_bytes).sum(),
         files,
     }

@@ -40,6 +40,10 @@ pub struct AssetFile {
     /// files and absent from model files, which every backend shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
+    /// Where a licence or notice text was copied from: the upstream repository's URL, for a text the release
+    /// pins (ADR 0013). Recorded for reviewers; the download does not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// In order; concatenated they are the file.
     pub parts: Vec<Part>,
 }
@@ -48,6 +52,15 @@ impl AssetFile {
     /// Part of the inference engine rather than a model.
     pub fn is_engine(&self) -> bool {
         self.path.starts_with("bin/")
+    }
+
+    /// A licence or notice text. It is delivered beside the files it covers and counts as one of them: a
+    /// missing or altered one makes the folder damaged (ADR 0013).
+    pub fn is_notice(&self) -> bool {
+        self.path.rsplit('/').next().is_some_and(|name| {
+            let upper = name.to_ascii_uppercase();
+            upper.starts_with("LICENSE") || upper.starts_with("NOTICE")
+        })
     }
 }
 
@@ -173,7 +186,11 @@ pub fn validate_asset_manifest(
             ));
         }
         if file.path.starts_with("models/") {
-            check_model(file, tiers)?;
+            if file.is_notice() {
+                check_model_notice(file, tiers)?;
+            } else {
+                check_model(file, tiers)?;
+            }
             if file.backend.is_some() {
                 return Err(invalid(
                     "backend",
@@ -195,7 +212,7 @@ pub fn validate_asset_manifest(
                 if !manifest
                     .files
                     .iter()
-                    .any(|f| f.model.as_deref() == Some(id.as_str()))
+                    .any(|f| f.model.as_deref() == Some(id.as_str()) && !f.is_notice())
                 {
                     return Err(invalid(
                         "tier-model",
@@ -355,6 +372,30 @@ fn check_model(file: &AssetFile, tiers: &ModelTiers) -> Result<(), ManifestError
             format!(
                 "{} must record the tier file's Apache-2.0 or MIT licence",
                 file.path
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// A licence text beside a model: it names a model in the tier file, records that model's licence, and sits
+/// in the model folder (ADR 0013). It is not the model file, so its checksum is its own.
+fn check_model_notice(file: &AssetFile, tiers: &ModelTiers) -> Result<(), ManifestError> {
+    let id = file
+        .model
+        .as_deref()
+        .ok_or_else(|| invalid("model", format!("{} names no model", file.path)))?;
+    let model = tiers
+        .models
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| invalid("model", format!("{} is not in the tier file", id)))?;
+    if file.licence != model.licence {
+        return Err(invalid(
+            "licence",
+            format!(
+                "{} must record {id}'s licence, {}",
+                file.path, model.licence
             ),
         ));
     }
