@@ -86,8 +86,10 @@ test.describe("on the World screen", () => {
     await gear(app).click();
     const tiers = dialog(app).getByRole("region", { name: "Tiers", exact: true });
     await expect(tiers).toContainText("Dungeon/POI");
-    const select = tiers.getByLabel(/^Tier for /).first();
-    const label = ((await select.getAttribute("aria-label")) ?? "").replace("Tier for ", "");
+    // Pinned to one Label's select by name: a move re-sorts the Tiers, so the first select on the page can be another Label's.
+    const firstSelect = tiers.getByLabel(/^Tier for /).first();
+    const label = ((await firstSelect.getAttribute("aria-label")) ?? "").replace("Tier for ", "");
+    const select = tiers.getByLabel(`Tier for ${label}`, { exact: true });
     const optionText = (el: HTMLSelectElement) => el.selectedOptions[0]?.text ?? "";
     const from = await select.evaluate(optionText);
     await select.focus();
@@ -105,6 +107,34 @@ test.describe("on the World screen", () => {
     await expect(dialog(app)).toBeHidden();
     await gear(app).click();
     await expect.poll(async () => tiers.getByLabel(`Tier for ${label}`).evaluate(optionText)).toBe(to);
+  });
+
+  test("a Tier select stays on the new Tier while a slow Tier list reload is still pending after a keyboard move", async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await gear(app).click();
+    const tiers = dialog(app).getByRole("region", { name: "Tiers", exact: true });
+    await expect(tiers).toContainText("Dungeon/POI");
+    const label = ((await tiers.getByLabel(/^Tier for /).first().getAttribute("aria-label")) ?? "").replace("Tier for ", "");
+    const select = tiers.getByLabel(`Tier for ${label}`, { exact: true });
+    const optionText = (el: HTMLSelectElement) => el.selectedOptions[0]?.text ?? "";
+    const from = await select.evaluate(optionText);
+    // Delays only the Tier list reads made after the move, so the save finishes before the list shows it. The select must
+    // not come back enabled on the old Tier in that gap (a second key would then act on the old value). The delay is on the
+    // webview's request for list_tiers, so the app is unchanged.
+    const reads = { slow: false };
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (reads.slow && url.includes("list_tiers")) await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.fallback();
+    });
+    reads.slow = true;
+    await select.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(select).toBeEnabled();
+    const to = await select.evaluate(optionText);
+    expect(to, "the select is enabled on the Tier the key moved it to").not.toBe(from);
+    await expect.poll(async () => tiers.getByLabel(`Tier for ${label}`, { exact: true }).evaluate(optionText)).toBe(to);
   });
 
   test("the Labels section refuses to rename or delete a built-in Label, and a custom Label in use", async ({ app }) => {
