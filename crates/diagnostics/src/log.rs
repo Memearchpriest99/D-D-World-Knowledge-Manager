@@ -329,12 +329,23 @@ pub fn log_command(
 
 /// An event the engine reports (world-engine's event sink, ADR 0021). The name is kept when it is a code
 /// identifier, the World ids are kept cut to 8 characters, and the engine's text is only its length and
-/// hash: a Checkpoint failure can quote a path or a title.
-pub fn log_engine_event(logger: &Logger, event: &str, ids: &[String], text: &str, failure: bool) {
+/// hash: a Checkpoint failure can quote a path or a title. The reason is the engine's closed code for a
+/// failure (such as `read_only`); it is kept only when it is a code identifier, so no path or message is.
+pub fn log_engine_event(
+    logger: &Logger,
+    event: &str,
+    ids: &[String],
+    text: &str,
+    failure: bool,
+    reason: Option<&str>,
+) {
     let mut fields = Map::new();
     let short: Vec<String> = ids.iter().map(|id| id.chars().take(8).collect()).collect();
     fields.insert("ids".into(), json!(short));
     fields.insert("message".into(), text_summary(text));
+    if let Some(reason) = reason.filter(|r| is_code_identifier(r)) {
+        fields.insert("reason".into(), json!(reason));
+    }
     let name = if is_code_identifier(event) {
         event
     } else {

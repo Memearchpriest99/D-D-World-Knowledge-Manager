@@ -20,7 +20,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{backup::Backup, params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
-use super::events::report;
+use super::events::{report, report_failure};
+use super::FailureReason;
 use super::{
     classify, open_world, read_meta, revision_on, EngineError, WorldInfo, CURRENT_SCHEMA_VERSION,
 };
@@ -56,8 +57,22 @@ pub enum CheckpointOutcome {
     NotNeeded,
     /// No Checkpoint folder is configured, so Checkpoints are off.
     Disabled,
-    /// The copy failed; the reason is for the user or the log.
-    Failed(String),
+    /// The copy failed: the text is for the user or stderr, the code is what the log keeps.
+    Failed(CheckpointFailure),
+}
+
+/// A failed Checkpoint (ADR 0021).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointFailure {
+    pub reason: String,
+    pub code: FailureReason,
+}
+
+fn failed(error: EngineError) -> CheckpointOutcome {
+    CheckpointOutcome::Failed(CheckpointFailure {
+        reason: error.to_string(),
+        code: FailureReason::for_error(&error),
+    })
 }
 
 static FOLDER: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -311,10 +326,10 @@ fn resolve_locked(
                 if writes == Writes::Required {
                     return Err(e);
                 }
-                report(
+                report_failure(
                     "checkpoint.identity_kept",
                     vec![short(&id).to_string()],
-                    true,
+                    FailureReason::for_error(&e),
                     format!(
                         "checkpoint: a copy of a World could not take a new identity, so it keeps {}: {e}",
                         short(&id)
@@ -334,10 +349,10 @@ fn resolve_locked(
                 if writes == Writes::Required {
                     return Err(e);
                 }
-                report(
+                report_failure(
                     "checkpoint.copy_owner_not_recorded",
                     Vec::new(),
-                    true,
+                    FailureReason::for_error(&e),
                     format!("checkpoint: could not record the copy's owner: {e}"),
                 );
             }
@@ -357,10 +372,10 @@ fn resolve_locked(
             // Claiming the folder is best effort: a read-only World keeps its identity and its Checkpoints.
             let claimed = fs::create_dir_all(&folder).and_then(|_| fs::write(&owner_file, &here));
             if let Err(e) = claimed {
-                report(
+                report_failure(
                     "checkpoint.owner_not_recorded",
                     Vec::new(),
-                    true,
+                    FailureReason::for_io(&e),
                     format!("checkpoint: could not record the World's owner: {e}"),
                 );
             }
@@ -504,10 +519,10 @@ fn take(path: &Path, dir: &Path, taken_ms: u64) -> Result<Checkpoint, EngineErro
 fn prune(folder: &Path) {
     for (_, _, stem) in scan(folder).into_iter().skip(CHECKPOINT_LIMIT) {
         if let Err(e) = fs::remove_file(folder.join(format!("{stem}.{EXTENSION}"))) {
-            report(
+            report_failure(
                 "checkpoint.prune_failed",
                 Vec::new(),
-                true,
+                FailureReason::for_io(&e),
                 format!("checkpoint: could not prune {stem}: {e}"),
             );
         }
@@ -562,7 +577,7 @@ fn checkpoint_if_changed(
     let _taking = lock(&TAKING);
     let newest = match newest_known(path, dir) {
         Ok(newest) => newest,
-        Err(e) => return CheckpointOutcome::Failed(e.to_string()),
+        Err(e) => return failed(e),
     };
     if respect_interval {
         if let Some((taken, _)) = newest {
@@ -573,7 +588,7 @@ fn checkpoint_if_changed(
     }
     let revision = match read_revision(path) {
         Ok(revision) => revision,
-        Err(e) => return CheckpointOutcome::Failed(e.to_string()),
+        Err(e) => return failed(e),
     };
     let changed = match newest {
         Some((_, newest_revision)) => revision > newest_revision,
@@ -584,7 +599,7 @@ fn checkpoint_if_changed(
     }
     match take_and_record_locked(path, dir, now) {
         Ok(checkpoint) => CheckpointOutcome::Taken(checkpoint.id),
-        Err(e) => CheckpointOutcome::Failed(e.to_string()),
+        Err(e) => failed(e),
     }
 }
 
@@ -612,14 +627,15 @@ pub(crate) fn before_write(path: &Path) {
         Some(dir) => checkpoint_if_changed(path, &dir, now_ms(), true),
         None => CheckpointOutcome::Disabled,
     };
-    if let CheckpointOutcome::Failed(reason) = outcome {
-        report(
+    if let CheckpointOutcome::Failed(failure) = outcome {
+        report_failure(
             "checkpoint.before_write_failed",
             Vec::new(),
-            true,
+            failure.code,
             format!(
-                "checkpoint before write failed for {}: {reason}",
-                path.display()
+                "checkpoint before write failed for {}: {}",
+                path.display(),
+                failure.reason
             ),
         );
     }
@@ -709,10 +725,10 @@ pub fn restore_checkpoint(
     match checkpoint_changed(path) {
         CheckpointOutcome::Taken(_) | CheckpointOutcome::NotNeeded => {}
         CheckpointOutcome::Disabled => return Err(EngineError::CheckpointFolderNotSet),
-        CheckpointOutcome::Failed(reason) => {
+        CheckpointOutcome::Failed(failure) => {
             return Err(EngineError::RestoreRefused {
                 path: path.to_path_buf(),
-                reason,
+                reason: failure.reason,
             })
         }
     }

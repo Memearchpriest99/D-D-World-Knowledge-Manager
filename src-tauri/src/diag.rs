@@ -163,7 +163,14 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     // The engine's events (Checkpoints, World identity changes) go to the same log (ADR 0021).
     if let Some(logger) = diagnostics::global() {
         world_engine::set_event_sink(Box::new(move |e| {
-            log_engine_event(&logger, e.event, &e.ids, &e.text, e.failure)
+            log_engine_event(
+                &logger,
+                e.event,
+                &e.ids,
+                &e.text,
+                e.failure,
+                e.reason.map(|r| r.as_str()),
+            )
         }));
     }
     install_panic_hook(data_dir.join("logs"));
