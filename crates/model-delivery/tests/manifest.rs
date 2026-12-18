@@ -194,22 +194,31 @@ fn the_shipped_manifest_pins_the_cuda_engine_and_its_runtime_under_nvidias_excep
     for name in [
         "llama-server.exe",
         "ggml-cuda.dll",
-        "cudart64_12.dll",
-        "cublas64_12.dll",
-        "cublasLt64_12.dll",
+        "cudart64_13.dll",
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "LICENSE-NVIDIA-CUDA-EULA.txt",
+        "LICENSE-NVIDIA-ATTACHMENT-B.txt",
     ] {
         assert!(
             cuda.iter().any(|f| f.path == format!("bin/cuda/{name}")),
             "{name} is not pinned for CUDA"
         );
     }
+    // Ticket 20: nothing for the CUDA 12.4 build remains (its runtime names all end in _12).
+    assert!(
+        !cuda.iter().any(|f| f.path.contains("_12.dll") || f.path.contains("-12.4")),
+        "a CUDA 12 file is still pinned"
+    );
     // The driver library always comes from the user's driver (ADR 0013).
     assert!(!cuda
         .iter()
         .any(|f| f.path.to_ascii_lowercase().contains("nvcuda")));
     for f in cuda
         .iter()
-        .filter(|f| f.path.contains("cudart") || f.path.contains("cublas"))
+        .filter(|f| {
+            f.path.contains("cudart") || f.path.contains("cublas") || f.path.contains("LICENSE-NVIDIA")
+        })
     {
         assert_eq!(f.licence, "NVIDIA CUDA EULA", "{}", f.path);
     }
