@@ -283,23 +283,24 @@ fn check_engine_backend(file: &AssetFile, tiers: &ModelTiers) -> Result<(), Mani
     check_cuda_file(file)
 }
 
-/// The CUDA engine's NVIDIA files (ADR 0013). The driver library `nvcuda.dll` is never shipped. An NVIDIA
+/// The engine folders' NVIDIA files (ADR 0013). The driver library `nvcuda.dll` and NVIDIA's management library
+/// `nvml.dll` come with the user's driver and are never shipped, in any engine folder (ticket 25). An NVIDIA
 /// runtime library is one of the three Attachment A files the pinned build loads, under NVIDIA's licence.
 fn check_cuda_file(file: &AssetFile) -> Result<(), ManifestError> {
-    if file.backend.as_deref() != Some("cuda") {
-        return Ok(());
-    }
     let name = file
         .path
         .rsplit('/')
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if name.starts_with("nvcuda") {
+    if name.starts_with("nvcuda") || name.starts_with("nvml") {
         return Err(invalid(
             "cuda-runtime",
             format!("{} is the user's driver and is never shipped", file.path),
         ));
+    }
+    if file.backend.as_deref() != Some("cuda") {
+        return Ok(());
     }
     const NVIDIA_PREFIXES: [&str; 8] = [
         "cudart", "cublas", "nvrtc", "cufft", "curand", "cusparse", "cusolver", "npp",
