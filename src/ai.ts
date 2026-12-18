@@ -66,11 +66,13 @@ export interface BusyLoad {
   gpuPercent: number | null;
 }
 
-/** Why the benchmark did not decide, or what it decided (crates/inference `BenchOutcome`, ticket 11). */
+/** Why the benchmark did not decide, or what it decided (crates/inference `BenchOutcome`, tickets 11 and 28). */
 export type BenchOutcome =
   | { kind: "ran" }
   | { kind: "cached" }
   | { kind: "off" }
+  | { kind: "running" }
+  | { kind: "stoppedAiInUse" }
   | { kind: "skippedBusy"; load: BusyLoad }
   | { kind: "abortedBusy"; load: BusyLoad }
   | { kind: "timedOut" }
@@ -234,6 +236,12 @@ function decisionText(report: BenchmarkReport, rule: string, chosen: string): st
   return `Kept ${rule}: ${best.label} is ${ratio} times ${rule} on the combined result, short of the ${BENCHMARK_MARGIN_PERCENT}% margin.`;
 }
 
+/** When the verdict names another backend, the row that says it applies from the next start (ticket 28). */
+function nextStartRows(status: AiStatus, report: BenchmarkReport, inUse: string): string[] {
+  if (report.chosen === status.backend) return [];
+  return [`${backendLabel(status, report.chosen)} is used from the next start; ${inUse} serves AI until then.`];
+}
+
 /**
  * The benchmark's rows for the AI panel: each backend's median and whether the rule's choice stood (ticket 11).
  * Every row that says a backend is used names the rule's choice, so a fallback is never silent.
@@ -242,15 +250,26 @@ export function benchmarkRows(status: AiStatus): string[] {
   const report = status.benchmark;
   if (!report) return [];
   const rule = backendLabel(status, report.ruleChoice);
+  // The backend serving AI now; a verdict that differs applies only from the next start (ticket 28).
+  const inUse = backendLabel(status, status.backend ?? report.ruleChoice);
   switch (report.outcome.kind) {
     case "ran":
-      return [...report.results.map(summaryText), decisionText(report, rule, backendLabel(status, report.chosen))];
+      return [
+        ...report.results.map(summaryText),
+        decisionText(report, rule, backendLabel(status, report.chosen)),
+        ...nextStartRows(status, report, inUse),
+      ];
     case "cached":
       return [
         "Benchmark result cached for this GPU, driver and engine builds.",
         ...report.results.map(summaryText),
         decisionText(report, rule, backendLabel(status, report.chosen)),
+        ...nextStartRows(status, report, inUse),
       ];
+    case "running":
+      return [`Benchmark running in the background. ${inUse} serves AI meanwhile.`];
+    case "stoppedAiInUse":
+      return [`Benchmark stopped, AI was in use. ${inUse} is used; it is timed again on a quiet start.`];
     case "off":
       return [`Benchmark is off (developer setting). ${rule} is used.`];
     case "skippedBusy":
