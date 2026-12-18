@@ -98,6 +98,50 @@ test.describe("graph mode", () => {
     await expect(app.page.getByRole("button", { name: "Remove the 4-hop button" })).toBeVisible();
     await expect(app.page.getByRole("radio", { name: "4", exact: true })).toBeVisible();
   });
+
+  test("dragging a Node moves it, and the Edges on it follow", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "King Aldric");
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.animating ?? true).toBe(false);
+    const before = (await readCanvas(page, "graph"))!;
+    const moved = before.nodes.find((n) => !n.classes.includes("focus"))!;
+    const connected = before.edges.filter((e) => e.source === moved.id || e.target === moved.id);
+    expect(connected.length).toBeGreaterThan(0);
+    const surface = (await page.locator(".graph-canvas").first().boundingBox())!;
+    const x = surface.x + (moved.box.x1 + moved.box.x2) / 2;
+    const y = surface.y + (moved.box.y1 + moved.box.y2) / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y + 40, { steps: 10 });
+    await page.mouse.up();
+    await expect
+      .poll(async () => {
+        const node = (await readCanvas(page, "graph"))!.nodes.find((n) => n.id === moved.id)!;
+        return Math.hypot(node.box.x1 - moved.box.x1, node.box.y1 - moved.box.y1);
+      })
+      .toBeGreaterThan(20);
+    const after = (await readCanvas(page, "graph"))!;
+    for (const edge of connected) {
+      const follows = after.edges.find((e) => e.id === edge.id)!;
+      expect(follows.box, `the Edge ${edge.label} follows its moved Node`).not.toEqual(edge.box);
+    }
+  });
+
+  test("hovering a Node shows its title in a tooltip", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "King Aldric");
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.animating ?? true).toBe(false);
+    const canvas = (await readCanvas(page, "graph"))!;
+    const neighbour = canvas.nodes.find((n) => !n.classes.includes("focus"))!;
+    const surface = (await page.locator(".graph-canvas").first().boundingBox())!;
+    const x = surface.x + (neighbour.box.x1 + neighbour.box.x2) / 2;
+    const y = surface.y + (neighbour.box.y1 + neighbour.box.y2) / 2;
+    await page.mouse.move(x - 5, y - 5);
+    await page.mouse.move(x, y, { steps: 4 });
+    await expect(page.getByRole("tooltip")).toContainText(neighbour.title);
+  });
 });
 
 test.describe("graph mode with 600 Nodes", () => {
