@@ -5,7 +5,6 @@
 !GLOSSARY.md
 !CODING_STANDARDS.md
 !docs/**/*.md
-!licences/*.md
 AGENTS.md
 .claude/
 .cursor/

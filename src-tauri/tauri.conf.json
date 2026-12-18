@@ -30,7 +30,7 @@
     ],
     "resources": {
       "../LICENSE": "LICENSE",
-      "../licences/THIRD-PARTY-NOTICES.md": "licences/THIRD-PARTY-NOTICES.md",
+      "../licences/THIRD-PARTY-NOTICES.txt": "licences/THIRD-PARTY-NOTICES.txt",
       "../licences/OFL-1.1.txt": "licences/OFL-1.1.txt",
       "../licences/CC-BY-SA-4.0-legalcode.txt": "licences/CC-BY-SA-4.0-legalcode.txt"
     }
