@@ -115,3 +115,19 @@ fn a_backend_without_a_gpu_probe_is_refused() {
     );
     assert!(refused.is_err(), "a backend with no probe must not start");
 }
+
+#[test]
+fn a_cuda_engine_lives_in_bin_cuda_and_never_stands_in_for_vulkan() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ModelFolder::new(dir.path());
+    let cuda = dir.path().join("bin").join("cuda");
+    fs::create_dir_all(&cuda).unwrap();
+    fs::write(cuda.join("llama-server.exe"), b"").unwrap();
+    assert_eq!(
+        folder.llama_server_for("cuda"),
+        Some(cuda.join("llama-server.exe"))
+    );
+    // The Vulkan engine is never read from bin/cuda, and the CUDA engine is never read for Vulkan.
+    assert_eq!(folder.llama_server(), None);
+    assert_eq!(folder.llama_server_for("vulkan"), None);
+}

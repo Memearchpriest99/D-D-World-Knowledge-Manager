@@ -302,11 +302,6 @@ impl Ai {
     /// Blocks until done; call it off the UI thread.
     pub fn start(&self) -> AiStatus {
         let _loading = self.loading_lock();
-        ai_log(
-            Level::Info,
-            "ai_backend",
-            json!({ "backend": self.backend().id(), "label": self.spec().label }),
-        );
         self.bring_up()
     }
 
@@ -474,6 +469,12 @@ impl Ai {
             return self.unavailable(reason, Some(gpu), notice.into_iter().collect());
         };
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        // Logged once the backend is chosen, so the event names the one that runs (ticket 09).
+        ai_log(
+            Level::Info,
+            "ai_backend",
+            json!({ "backend": self.slots[index].backend.id(), "label": self.slots[index].spec.label }),
+        );
         *self.choices_lock() = self.backend_choices(&gpu, index, &settings);
         let measured = self.measured(index, &gpu);
         let mut notices: Vec<Notice> = notice.into_iter().collect();

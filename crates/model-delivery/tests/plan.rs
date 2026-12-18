@@ -108,3 +108,68 @@ fn a_plan_fetches_only_the_engine_of_its_own_backend() {
         ]
     );
 }
+
+#[test]
+fn a_cuda_plan_fetches_the_cuda_engine_even_when_the_vulkan_engine_is_installed() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+    std::fs::write(dir.path().join("bin").join(server_exe()), b"vulkan").unwrap();
+    let folder = ModelFolder::new(dir.path());
+    let mut manifest = f.manifest("");
+    let mut cuda_engine = manifest
+        .files
+        .iter()
+        .find(|f| f.path.starts_with("bin/"))
+        .unwrap()
+        .clone();
+    cuda_engine.path = format!("bin/cuda/{}", server_exe());
+    cuda_engine.backend = Some("cuda".into());
+    cuda_engine.parts[0].name = format!("cuda-{}", server_exe());
+    manifest.files.push(cuda_engine);
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &manifest,
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "cuda",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert_eq!(
+        paths(&plan),
+        [
+            format!("bin/cuda/{}", server_exe()),
+            "models/gen-small.gguf".to_string(),
+            "models/embed.gguf".to_string()
+        ]
+    );
+}
+
+#[test]
+fn the_cuda_plan_for_the_shipped_manifest_shows_the_whole_cuda_set_before_anything_is_fetched() {
+    const TIER_FILE: &str = include_str!("../../../data/ai/model-tiers.json");
+    const ASSETS: &str = include_str!("../../../data/ai/model-assets.json");
+    let tiers = world_engine::parse_model_tiers(TIER_FILE).unwrap();
+    let manifest = model_delivery::parse_asset_manifest(ASSETS, &tiers).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ModelFolder::new(dir.path());
+    let tier = &tiers.backend("cuda").unwrap().tiers[0];
+    let plan = plan_delivery(&manifest, tier, "cuda", &folder, &dir.path().join("c.json"));
+    let cuda_set: u64 = manifest
+        .files
+        .iter()
+        .filter(|f| f.backend.as_deref() == Some("cuda"))
+        .map(|f| f.size_bytes)
+        .sum();
+    let models: u64 = plan
+        .files
+        .iter()
+        .filter(|f| f.model.is_some())
+        .map(|f| f.size_bytes)
+        .sum();
+    assert_eq!(plan.total_bytes, cuda_set + models);
+    assert!(plan
+        .files
+        .iter()
+        .all(|f| f.backend.as_deref() != Some("vulkan")));
+}

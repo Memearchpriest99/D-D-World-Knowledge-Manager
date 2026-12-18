@@ -22,14 +22,18 @@ pub(crate) trait GpuProbe: Send + Sync {
     }
 }
 
-/// The probe for a backend id from the tier file, or None when no probe is built for it.
-pub(crate) fn probe_for(backend: &str) -> Option<Box<dyn GpuProbe>> {
-    match backend {
+/// The probe for a backend of the tier file, or None when no probe is built for it. The CUDA probe needs the
+/// CUDA version the backend's build was made with, which the tier file records (ticket 09).
+pub(crate) fn probe_for(spec: &world_engine::BackendTiers) -> Option<Box<dyn GpuProbe>> {
+    match spec.id.as_str() {
         "vulkan" => Some(Box::new(super::vulkan::VulkanProbe)),
-        "cuda" => Some(Box::new(super::cuda::CudaProbe::new(
-            Box::new(super::cuda::NvcudaDriver),
-            super::cuda::PINNED_CUDA_VERSION,
-        ))),
+        "cuda" => {
+            let required = super::cuda::CudaVersion::parse(spec.cuda_version.as_deref()?)?;
+            Some(Box::new(super::cuda::CudaProbe::new(
+                Box::new(super::cuda::NvcudaDriver),
+                required,
+            )))
+        }
         _ => None,
     }
 }

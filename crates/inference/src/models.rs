@@ -49,7 +49,19 @@ impl ModelFolder {
         self.root.join("models").join(file)
     }
 
-    /// The inference engine: `bin/llama-server.exe`, or the first `bin/<folder>/llama-server.exe` by name.
+    /// The engine a backend runs: Vulkan's is `bin/llama-server.exe` (or a release folder under `bin`), and
+    /// CUDA's is `bin/cuda/llama-server.exe` (ticket 09). Each backend has its own files, so the two never
+    /// stand in for each other.
+    pub fn llama_server_for(&self, backend: &str) -> Option<PathBuf> {
+        if backend == "vulkan" {
+            return self.llama_server();
+        }
+        let exe = self.root.join("bin").join(backend).join(SERVER_EXE);
+        exe.is_file().then_some(exe)
+    }
+
+    /// The Vulkan engine: `bin/llama-server.exe`, or the first `bin/<folder>/llama-server.exe` by name, never
+    /// the CUDA engine's folder.
     pub fn llama_server(&self) -> Option<PathBuf> {
         let bin = self.root.join("bin");
         let direct = bin.join(SERVER_EXE);
@@ -60,6 +72,7 @@ impl ModelFolder {
             .ok()?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.is_dir())
+            .filter(|p| p.file_name().is_none_or(|name| name != "cuda"))
             .collect();
         folders.sort();
         folders

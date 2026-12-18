@@ -40,7 +40,7 @@ pub fn plan_delivery(
     folder: &ModelFolder,
     checksum_cache: &Path,
 ) -> DeliveryPlan {
-    let needs_engine = folder.llama_server().is_none();
+    let needs_engine = folder.llama_server_for(backend).is_none();
     let wanted = |file: &AssetFile| {
         if file.is_engine() {
             needs_engine && file.backend.as_deref() == Some(backend)

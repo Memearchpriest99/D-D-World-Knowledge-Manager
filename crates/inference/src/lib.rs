@@ -40,7 +40,7 @@ pub use onboarding_summary::{
 pub use scheduler::Priority;
 pub use session::{suggest_session_proposals, SessionSuggestError, SESSION_PROPOSAL_KIND};
 pub use sidecar::{embedding_args, generation_args, gpu_from_device, SidecarBackend};
-pub use sidecar::{CudaDevice, CudaDriver, CudaVersion, FakeCudaDriver};
+pub use sidecar::{CudaDevice, CudaDriver, CudaProbe, CudaVersion, FakeCudaDriver};
 pub use status::{
     AiState, AiStatus, BackendChoice, Notice, PickerDevice, TierSummary, Unavailable,
 };

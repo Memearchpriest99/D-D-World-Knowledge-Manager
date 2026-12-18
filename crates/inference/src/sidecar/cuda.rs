@@ -11,13 +11,6 @@ use crate::backend::{Gpu, Placement, Unusable};
 /// NVIDIA's PCI vendor id (what Vulkan reports).
 pub const NVIDIA_VENDOR_ID: u32 = 0x10DE;
 
-/// The CUDA version the pinned CUDA build is made with. A driver must support at least this. Ticket 09 ships
-/// the CUDA assets built against it; until then no CUDA backend is in the shipped data.
-pub const PINNED_CUDA_VERSION: CudaVersion = CudaVersion {
-    major: 12,
-    minor: 4,
-};
-
 /// A CUDA version as `major.minor`, ordered by major then minor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CudaVersion {
@@ -59,6 +52,8 @@ pub trait CudaDriver: Send + Sync {
     fn supported_version(&self) -> Option<CudaVersion>;
     /// Every CUDA device, each with its ordinal.
     fn devices(&self) -> Vec<CudaDevice>;
+    /// The free device memory of the device with this ordinal, in bytes, when the driver reports it.
+    fn free_memory(&self, ordinal: u32) -> Option<u64>;
 }
 
 /// A driver library that answers as given. `library` is the supported CUDA version (`12.6`), or None for a
@@ -66,6 +61,8 @@ pub trait CudaDriver: Send + Sync {
 pub struct FakeCudaDriver {
     version: Option<CudaVersion>,
     devices: Vec<CudaDevice>,
+    /// Free bytes by device ordinal; a device not listed reports none.
+    free: Vec<(u32, u64)>,
 }
 
 impl FakeCudaDriver {
@@ -73,7 +70,14 @@ impl FakeCudaDriver {
         FakeCudaDriver {
             version: library.and_then(CudaVersion::parse),
             devices,
+            free: Vec::new(),
         }
+    }
+
+    /// The free memory each device ordinal reports.
+    pub fn with_free_memory(mut self, free: Vec<(u32, u64)>) -> FakeCudaDriver {
+        self.free = free;
+        self
     }
 }
 
@@ -84,6 +88,13 @@ impl CudaDriver for FakeCudaDriver {
 
     fn devices(&self) -> Vec<CudaDevice> {
         self.devices.clone()
+    }
+
+    fn free_memory(&self, ordinal: u32) -> Option<u64> {
+        self.free
+            .iter()
+            .find(|(o, _)| *o == ordinal)
+            .map(|(_, bytes)| *bytes)
     }
 }
 
@@ -180,6 +191,12 @@ mod library {
     pub(super) type CuDeviceGetName = unsafe extern "system" fn(*mut u8, i32, i32) -> i32;
     pub(super) type CuDeviceGetUuid = unsafe extern "system" fn(*mut [u8; 16], i32) -> i32;
     pub(super) type CuDeviceGetLuid = unsafe extern "system" fn(*mut [u8; 8], *mut u32, i32) -> i32;
+    pub(super) type CuDevicePrimaryCtxRetain =
+        unsafe extern "system" fn(*mut *mut c_void, i32) -> i32;
+    pub(super) type CuDevicePrimaryCtxRelease = unsafe extern "system" fn(i32) -> i32;
+    pub(super) type CuCtxPushCurrent = unsafe extern "system" fn(*mut c_void) -> i32;
+    pub(super) type CuCtxPopCurrent = unsafe extern "system" fn(*mut *mut c_void) -> i32;
+    pub(super) type CuMemGetInfo = unsafe extern "system" fn(*mut usize, *mut usize) -> i32;
 }
 
 #[cfg(windows)]
@@ -201,6 +218,51 @@ impl CudaDriver for NvcudaDriver {
             major: (value / 1000) as u32,
             minor: ((value % 1000) / 10) as u32,
         })
+    }
+
+    fn free_memory(&self, ordinal: u32) -> Option<u64> {
+        use library::*;
+        let nv = Nvcuda::load()?;
+        let init: CuInit = nv.function(b"cuInit\0")?;
+        let get: CuDeviceGet = nv.function(b"cuDeviceGet\0")?;
+        let retain: CuDevicePrimaryCtxRetain = nv.function(b"cuDevicePrimaryCtxRetain\0")?;
+        let release: CuDevicePrimaryCtxRelease = nv
+            .function(b"cuDevicePrimaryCtxRelease_v2\0")
+            .or_else(|| nv.function(b"cuDevicePrimaryCtxRelease\0"))?;
+        let push: CuCtxPushCurrent = nv
+            .function(b"cuCtxPushCurrent_v2\0")
+            .or_else(|| nv.function(b"cuCtxPushCurrent\0"))?;
+        let pop: CuCtxPopCurrent = nv
+            .function(b"cuCtxPopCurrent_v2\0")
+            .or_else(|| nv.function(b"cuCtxPopCurrent\0"))?;
+        let mem: CuMemGetInfo = nv
+            .function(b"cuMemGetInfo_v2\0")
+            .or_else(|| nv.function(b"cuMemGetInfo\0"))?;
+        // SAFETY: the driver's own functions, each called with pointers to locals of the type it writes. The
+        // primary context is retained for the reading and released again, so the probe leaves no context.
+        unsafe {
+            if init(0) != 0 {
+                return None;
+            }
+            let mut device = 0i32;
+            if get(&mut device, ordinal as i32) != 0 {
+                return None;
+            }
+            let mut ctx: *mut std::ffi::c_void = std::ptr::null_mut();
+            if retain(&mut ctx, device) != 0 {
+                return None;
+            }
+            let mut free = 0usize;
+            let mut total = 0usize;
+            let mut previous: *mut std::ffi::c_void = std::ptr::null_mut();
+            let read = push(ctx) == 0 && {
+                let ok = mem(&mut free, &mut total) == 0;
+                pop(&mut previous);
+                ok
+            };
+            release(device);
+            read.then_some(free as u64)
+        }
     }
 
     fn devices(&self) -> Vec<CudaDevice> {
@@ -280,6 +342,10 @@ impl CudaDriver for NvcudaDriver {
     fn devices(&self) -> Vec<CudaDevice> {
         Vec::new()
     }
+
+    fn free_memory(&self, _ordinal: u32) -> Option<u64> {
+        None
+    }
 }
 
 /// The CUDA probe: `usable` over a driver library. It lists no GPUs of its own; the supervisor's inventory
@@ -295,13 +361,20 @@ impl CudaProbe {
     }
 }
 
+impl CudaProbe {
+    /// The free device memory of the CUDA device with this ordinal, when the driver reports it (ticket 09).
+    pub fn free_memory(&self, ordinal: u32) -> Option<u64> {
+        self.driver.free_memory(ordinal)
+    }
+}
+
 impl GpuProbe for CudaProbe {
     fn devices(&self) -> Vec<Gpu> {
         Vec::new()
     }
 
-    fn free_now(&self, _index: u32) -> Option<u64> {
-        None
+    fn free_now(&self, index: u32) -> Option<u64> {
+        self.free_memory(index)
     }
 
     fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
