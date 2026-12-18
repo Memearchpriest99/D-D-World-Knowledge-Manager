@@ -46,6 +46,27 @@ test.describe("on the World screen", () => {
     await expect(dialog(app)).toBeHidden();
   });
 
+  test("a dialog reopened in the same task as its close still shows its sections", async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await gear(app).click();
+    await expect(dialog(app)).toBeVisible();
+    // A dialog's close event runs in a later task than the close. Closing and reopening in one task, as a quick Escape
+    // then Ctrl+/ can, leaves that event pending after the dialog is open again. The open dialog must keep its sections.
+    await page.evaluate(async () => {
+      const d = document.querySelector<HTMLDialogElement>("dialog.settings-dialog")!;
+      const closeEvent = new Promise((resolve) => d.addEventListener("close", resolve, { once: true }));
+      d.close();
+      d.showModal();
+      await closeEvent;
+      // Let the app handle that close event and render before the test reads the dialog.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    await expect(dialog(app).getByRole("region", { name: "Keyboard shortcuts", exact: true })).toContainText("Ctrl+Z");
+    await dialog(app).getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog(app)).toBeHidden();
+  });
+
   test("the Tiers section lists the Tiers from the top down", async ({ app }) => {
     await openSeededWorld(app);
     await gear(app).click();
