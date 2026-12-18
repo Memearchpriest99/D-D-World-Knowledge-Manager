@@ -54,8 +54,18 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
   useEffect(() => {
     const id = focusAfterMove.current;
     const select = id === null ? undefined : selects.current.get(id);
-    if (!select || select.disabled) return;
-    if (document.activeElement && document.activeElement !== document.body) return;
+    // A request for a Label that is not listed any more is stale: drop it. A select still busy is mid-save, so the
+    // request waits for it; dropping it there would lose the focus when the move's own read lands first.
+    if (!select) {
+      focusAfterMove.current = null;
+      return;
+    }
+    if (select.disabled) return;
+    // The user moved focus elsewhere during the save: the request is stale and must not steal focus later.
+    if (document.activeElement && document.activeElement !== document.body) {
+      focusAfterMove.current = null;
+      return;
+    }
     select.focus();
     focusAfterMove.current = null;
   }, [grouping, busyLabelId]);
