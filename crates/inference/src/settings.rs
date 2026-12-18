@@ -26,6 +26,9 @@ pub(crate) struct AiSettings {
     /// driver version changes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub self_test_failures: BTreeMap<String, BTreeMap<String, SelfTestFailure>>,
+    /// Hidden developer override: this backend id is used whatever the rules say (ticket 08). Edited by hand only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_override: Option<String>,
     /// Hidden developer override: the budget never exceeds this many bytes. Edited by hand only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_override_bytes: Option<u64>,

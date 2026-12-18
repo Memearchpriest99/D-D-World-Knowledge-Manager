@@ -340,3 +340,117 @@ fn the_install_names_the_backend_the_gpu_runs_on() {
     assert_eq!(install.backend, "cuda");
     assert_eq!(install.gpu.key, rtx_gpu.key);
 }
+
+#[test]
+fn the_hidden_developer_setting_forces_a_backend_even_when_cuda_is_usable() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("ai-settings.json"),
+        r#"{"backendOverride": "vulkan"}"#,
+    )
+    .unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let ai = Ai::with_backends(
+        vec![
+            cuda_fake(vec![rtx_gpu.clone()]),
+            vulkan_fake(vec![rtx_gpu]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    assert!(!choice(&status, "cuda").chosen);
+    assert_eq!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::Overridden {
+            backend: "vulkan".into()
+        })
+    );
+}
+
+#[test]
+fn a_forced_backend_that_refuses_the_gpu_is_unavailable_and_is_not_replaced() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("ai-settings.json"),
+        r#"{"backendOverride": "cuda"}"#,
+    )
+    .unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.set_unusable(&rtx_gpu.key, Unusable::LibraryMissing);
+    let ai = Ai::with_backends(
+        vec![cuda, vulkan_fake(vec![rtx_gpu])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Unavailable);
+    assert_eq!(status.backend, None);
+    assert_eq!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::LibraryMissing)
+    );
+    assert!(!choice(&status, "vulkan").chosen);
+}
+
+#[test]
+fn cuda_matches_the_gpu_by_uuid_when_there_is_no_luid() {
+    let dir = TempDir::new().unwrap();
+    let uuid = "0c1d2e3f-4a5b-6c7d-8e9f-a0b1c2d3e4f5";
+    let mut rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    rtx_gpu.luid = None;
+    rtx_gpu.uuid = Some(uuid.to_string());
+    let cuda = cuda_sidecar(
+        &dir,
+        Some("12.6"),
+        vec![
+            CudaDevice {
+                ordinal: 0,
+                name: "Other".into(),
+                luid: None,
+                uuid: Some("ffffffff-0000-0000-0000-000000000000".into()),
+            },
+            CudaDevice {
+                ordinal: 1,
+                name: "RTX".into(),
+                luid: None,
+                uuid: Some(uuid.into()),
+            },
+        ],
+    );
+    let ai = Ai::with_backends(
+        vec![cuda, vulkan_fake(vec![rtx_gpu])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert!(choice(&status, "cuda").chosen);
+    assert_eq!(choice(&status, "cuda").device_index, Some(1));
+}
+
+#[test]
+fn when_every_backend_refuses_the_gpu_ai_is_unavailable_with_each_reason() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.set_unusable(&rtx_gpu.key, Unusable::LibraryMissing);
+    let vulkan = vulkan_fake(vec![rtx_gpu.clone()]);
+    vulkan.set_unusable(&rtx_gpu.key, Unusable::NotListed);
+    let ai = Ai::with_backends(
+        vec![cuda, vulkan],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Unavailable);
+    assert_eq!(
+        status.unavailable,
+        Some(inference::Unavailable::NoUsableBackend {
+            device: rtx_gpu.name.clone()
+        })
+    );
+    assert_eq!(choice(&status, "cuda").unusable, Some(Unusable::LibraryMissing));
+    assert_eq!(choice(&status, "vulkan").unusable, Some(Unusable::NotListed));
+}

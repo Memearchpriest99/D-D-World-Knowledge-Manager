@@ -26,6 +26,10 @@ pub(crate) trait GpuProbe: Send + Sync {
 pub(crate) fn probe_for(backend: &str) -> Option<Box<dyn GpuProbe>> {
     match backend {
         "vulkan" => Some(Box::new(super::vulkan::VulkanProbe)),
+        "cuda" => Some(Box::new(super::cuda::CudaProbe::new(
+            Box::new(super::cuda::NvcudaDriver),
+            super::cuda::PINNED_CUDA_VERSION,
+        ))),
         _ => None,
     }
 }

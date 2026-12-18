@@ -183,6 +183,11 @@ impl Ai {
     /// on this GPU with this driver (ticket 08). None when it can.
     fn refusal(&self, index: usize, gpu: &Gpu, settings: &AiSettings) -> Option<Unusable> {
         let backend = self.slots[index].backend.id();
+        if let Some(forced) = self.forced(settings).filter(|forced| *forced != backend) {
+            return Some(Unusable::Overridden {
+                backend: forced.to_string(),
+            });
+        }
         if let Err(reason) = self.slots[index].backend.usable(gpu) {
             return Some(reason);
         }
@@ -194,6 +199,14 @@ impl Ai {
             .map(|failure| Unusable::SelfTestFailed {
                 detail: failure.detail.clone(),
             })
+    }
+
+    /// The developer override, when it names a backend this build has (an unknown name is ignored).
+    fn forced<'a>(&self, settings: &'a AiSettings) -> Option<&'a str> {
+        settings
+            .backend_override
+            .as_deref()
+            .filter(|name| self.slots.iter().any(|slot| slot.backend.id() == *name))
     }
 
     /// The first backend, in preference order, that can run this GPU now; its slot index.

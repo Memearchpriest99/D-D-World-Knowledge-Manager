@@ -123,6 +123,159 @@ fn matches_gpu(device: &CudaDevice, gpu: &Gpu) -> bool {
     }
 }
 
+/// The user's NVIDIA driver library, `nvcuda.dll`, loaded and read through the CUDA driver API (ticket 08). It
+/// is loaded for each call and released again, so a missing or broken driver is only ever a refusal.
+#[cfg(windows)]
+pub(crate) struct NvcudaDriver;
+
+#[cfg(windows)]
+mod library {
+    use std::ffi::c_void;
+
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    /// A loaded `nvcuda.dll`, released on drop.
+    pub(super) struct Nvcuda {
+        module: *mut c_void,
+    }
+
+    impl Nvcuda {
+        pub(super) fn load() -> Option<Nvcuda> {
+            let name: Vec<u16> = "nvcuda.dll\0".encode_utf16().collect();
+            // SAFETY: the name is a NUL-terminated UTF-16 string that lives across the call.
+            let module = unsafe { LoadLibraryW(name.as_ptr()) };
+            (!module.is_null()).then_some(Nvcuda { module })
+        }
+
+        /// The exported function `name` (NUL-terminated), as the type `F` the caller names.
+        pub(super) fn function<F: Copy>(&self, name: &[u8]) -> Option<F> {
+            debug_assert_eq!(std::mem::size_of::<F>(), std::mem::size_of::<*const c_void>());
+            // SAFETY: the module is loaded and the name is NUL-terminated; the caller names the signature.
+            let proc = unsafe { GetProcAddress(self.module, name.as_ptr()) }?;
+            // SAFETY: a function pointer has the size of `F`, a function pointer type the caller chose.
+            Some(unsafe { std::mem::transmute_copy::<_, F>(&proc) })
+        }
+    }
+
+    impl Drop for Nvcuda {
+        fn drop(&mut self) {
+            // SAFETY: the module was loaded by `load` and is released exactly once.
+            unsafe {
+                FreeLibrary(self.module);
+            }
+        }
+    }
+
+    pub(super) type CuInit = unsafe extern "system" fn(u32) -> i32;
+    pub(super) type CuDriverGetVersion = unsafe extern "system" fn(*mut i32) -> i32;
+    pub(super) type CuDeviceGetCount = unsafe extern "system" fn(*mut i32) -> i32;
+    pub(super) type CuDeviceGet = unsafe extern "system" fn(*mut i32, i32) -> i32;
+    pub(super) type CuDeviceGetName = unsafe extern "system" fn(*mut u8, i32, i32) -> i32;
+    pub(super) type CuDeviceGetUuid = unsafe extern "system" fn(*mut [u8; 16], i32) -> i32;
+    pub(super) type CuDeviceGetLuid = unsafe extern "system" fn(*mut [u8; 8], *mut u32, i32) -> i32;
+}
+
+#[cfg(windows)]
+impl CudaDriver for NvcudaDriver {
+    fn supported_version(&self) -> Option<CudaVersion> {
+        use library::*;
+        let nv = Nvcuda::load()?;
+        let init: CuInit = nv.function(b"cuInit\0")?;
+        let version: CuDriverGetVersion = nv.function(b"cuDriverGetVersion\0")?;
+        let mut value = 0i32;
+        // SAFETY: the driver's own functions, called with valid pointers to locals.
+        unsafe {
+            if init(0) != 0 || version(&mut value) != 0 {
+                return None;
+            }
+        }
+        // CUDA encodes the version as 1000 * major + 10 * minor.
+        Some(CudaVersion {
+            major: (value / 1000) as u32,
+            minor: ((value % 1000) / 10) as u32,
+        })
+    }
+
+    fn devices(&self) -> Vec<CudaDevice> {
+        use library::*;
+        let Some(nv) = Nvcuda::load() else {
+            return Vec::new();
+        };
+        let (Some(init), Some(count_fn), Some(get), Some(name_fn)) = (
+            nv.function::<CuInit>(b"cuInit\0"),
+            nv.function::<CuDeviceGetCount>(b"cuDeviceGetCount\0"),
+            nv.function::<CuDeviceGet>(b"cuDeviceGet\0"),
+            nv.function::<CuDeviceGetName>(b"cuDeviceGetName\0"),
+        ) else {
+            return Vec::new();
+        };
+        let uuid_fn = nv
+            .function::<CuDeviceGetUuid>(b"cuDeviceGetUuid_v2\0")
+            .or_else(|| nv.function::<CuDeviceGetUuid>(b"cuDeviceGetUuid\0"));
+        let luid_fn = nv.function::<CuDeviceGetLuid>(b"cuDeviceGetLuid\0");
+        let mut out = Vec::new();
+        // SAFETY: every call passes pointers to locals or buffers of the size the driver writes.
+        unsafe {
+            if init(0) != 0 {
+                return out;
+            }
+            let mut count = 0i32;
+            if count_fn(&mut count) != 0 {
+                return out;
+            }
+            for ordinal in 0..count {
+                let mut device = 0i32;
+                if get(&mut device, ordinal) != 0 {
+                    continue;
+                }
+                let mut buffer = [0u8; 256];
+                let name = if name_fn(buffer.as_mut_ptr(), buffer.len() as i32, device) == 0 {
+                    let end = buffer.iter().position(|b| *b == 0).unwrap_or(buffer.len());
+                    String::from_utf8_lossy(&buffer[..end]).into_owned()
+                } else {
+                    String::new()
+                };
+                let uuid = uuid_fn.and_then(|f| {
+                    let mut bytes = [0u8; 16];
+                    (f(&mut bytes, device) == 0).then(|| diagnostics::uuid_text(bytes))
+                });
+                let luid = luid_fn.and_then(|f| {
+                    let mut bytes = [0u8; 8];
+                    let mut node_mask = 0u32;
+                    (f(&mut bytes, &mut node_mask, device) == 0).then(|| {
+                        let mut eight = [0u8; 8];
+                        eight.copy_from_slice(&bytes);
+                        diagnostics::luid_text(eight)
+                    })
+                });
+                out.push(CudaDevice {
+                    ordinal: ordinal as u32,
+                    name,
+                    luid,
+                    uuid,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// Off Windows there is no `nvcuda.dll`: CUDA is always refused.
+#[cfg(not(windows))]
+pub(crate) struct NvcudaDriver;
+
+#[cfg(not(windows))]
+impl CudaDriver for NvcudaDriver {
+    fn supported_version(&self) -> Option<CudaVersion> {
+        None
+    }
+
+    fn devices(&self) -> Vec<CudaDevice> {
+        Vec::new()
+    }
+}
+
 /// The CUDA probe: `usable` over a driver library. It lists no GPUs of its own; the supervisor's inventory
 /// is Vulkan's (ticket 08).
 pub struct CudaProbe {

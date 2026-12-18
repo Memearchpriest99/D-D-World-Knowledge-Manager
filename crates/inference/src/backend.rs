@@ -56,6 +56,8 @@ pub enum Unusable {
     NoMatchingDevice,
     /// The first-run self-test failed on this GPU with this driver, so the backend is skipped.
     SelfTestFailed { detail: String },
+    /// The hidden developer setting names another backend, so this one is not used.
+    Overridden { backend: String },
 }
 
 /// Where a usable backend runs a GPU: the index its server is given, and the GPU as that backend measures
