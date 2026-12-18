@@ -35,6 +35,23 @@ pub fn gpu_from_device(device: &GpuDevice) -> Option<Gpu> {
     })
 }
 
+/// The GPUs a test lists in place of Vulkan's, each with the free memory it was given (ticket 30). The app never
+/// builds one; `SidecarBackend::with_listed_gpus` does, so the end-to-end tests run on any machine.
+pub(crate) struct ListedGpus(pub Vec<Gpu>);
+
+impl GpuProbe for ListedGpus {
+    fn devices(&self) -> Vec<Gpu> {
+        self.0.clone()
+    }
+
+    fn free_now(&self, index: u32) -> Option<u64> {
+        self.0
+            .iter()
+            .find(|g| g.index == index)
+            .map(|g| g.free_bytes)
+    }
+}
+
 /// Reads Vulkan's physical devices. Each call probes the driver afresh.
 pub(crate) struct VulkanProbe;
 

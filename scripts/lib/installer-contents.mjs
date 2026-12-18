@@ -13,6 +13,12 @@ export const REQUIRED_ENTRIES = [
   { id: "cc-by-sa", label: "CC BY-SA 4.0 legal text (Nodesto Caps Condensed)", path: "licences/CC-BY-SA-4.0-legalcode.txt" },
 ];
 
+// Files the installer must never carry, wherever they sit in the folder. The fake llama-server is a test build of
+// the inference engine (ticket 30); the real engine is downloaded, never packaged.
+export const FORBIDDEN_ENTRIES = [
+  { id: "fake-engine", label: "test-only fake llama-server", path: "fake-llama-server.exe" },
+];
+
 const normalise = (p) => p.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
 
 // Parses `7z l -slt <archive>` output. Entries are the blocks after the line of dashes; the archive's own
@@ -69,4 +75,11 @@ export function checkContents(entries, required = REQUIRED_ENTRIES) {
   const found = new Map(entries.map((e) => [normalise(e.path), e.size]));
   const missing = required.filter((r) => !((found.get(normalise(r.path)) ?? 0) > 0));
   return { missing };
+}
+
+// Returns { present } listing each forbidden entry that some file in `entries` has as its name, in any folder.
+export function checkForbidden(entries, forbidden = FORBIDDEN_ENTRIES) {
+  const names = new Set(entries.map((e) => normalise(e.path).split("/").pop()));
+  const present = forbidden.filter((f) => names.has(normalise(f.path).split("/").pop()));
+  return { present };
 }

@@ -11,7 +11,7 @@
 #                                  Off by default: it builds the debug app and drives it for about a minute.
 #
 # Steps: cargo fmt --check, cargo clippy -D warnings, cargo test --workspace, npm run check:versions, npm run check:network,
-# npm run test:ui, npm run test:e2e-lib, npm run build, and a check that the production bundle has no
+# npm run test:ui, npm run test:installer, npm run test:e2e-lib, npm run build, and a check that the production bundle has no
 # end-to-end probe. --e2e adds npm run e2e. Each step's full output goes to target/check-logs/ and the last
 # lines of a failing step are printed. Exit code is 0 only when every run step passed.
 set -euo pipefail
@@ -83,6 +83,7 @@ step rust "cargo test" cargo test --workspace
 step ui "npm run check:versions" npm run check:versions
 step ui "npm run check:network" npm run check:network
 step ui "npm run test:ui" npm run test:ui
+step ui "npm run test:installer" npm run test:installer
 step ui "npm run test:e2e-lib" npm run test:e2e-lib
 step ui "npm run build" npm run build
 step ui "production has no e2e probe" bash -c '! grep -l "__e2e" dist/assets/*.js'

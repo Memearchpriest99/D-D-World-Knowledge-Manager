@@ -17,5 +17,11 @@ world-engine = { path = "../world-engine" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
 
+[[bin]]
+# The fake llama-server for the end-to-end sidecar tests (ticket 30). Test-only: no installer or app bundle
+# names it, and inspect-installer refuses it (scripts/lib/installer-contents.mjs).
+name = "fake-llama-server"
+path = "tests/support/fake_llama_server.rs"
+
 [dev-dependencies]
 tempfile = "3.27.0"
