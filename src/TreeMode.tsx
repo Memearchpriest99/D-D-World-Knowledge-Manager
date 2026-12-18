@@ -483,7 +483,7 @@ export function TreeMode({
           <span className="legend-arrow" aria-hidden="true">&uarr;</span> Arrows point from the contained Node up to its container
         </li>
         <li>
-          <span className="legend-mismatch" aria-hidden="true">(!)</span> Contained by a lower Tier
+          <span className="legend-mismatch" aria-hidden="true">(!)</span> Contained by the same or a lower Tier
         </li>
         <li>
           <span className="legend-more" aria-hidden="true">(+N more)</span> Containment children not shown
@@ -591,7 +591,7 @@ export function TreeMode({
                   {row.inferred ? " (inferred)" : ""}
                 </span>
               )}
-              {row.mismatch && <span className="outline-warning"> Warning: contained by a lower Tier</span>}
+              {row.mismatch && <span className="outline-warning"> Warning: contained by the same or a lower Tier</span>}
               {row.hiddenChildren > 0 && <span className="outline-meta"> +{row.hiddenChildren} more</span>}
             </li>
           ))}

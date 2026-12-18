@@ -102,7 +102,9 @@ pub struct NodeTier {
     pub inferred: bool,
     /// The first container: the target of the earliest containment Edge that starts at this Node.
     pub container_id: Option<i64>,
-    /// True when the container sits in a lower Tier than this Node (allowed, but flagged).
+    /// True when the container sits in the same or a lower Tier than this Node, a backwards
+    /// containment Edge (allowed, but flagged; ADR 0018). Only a Node with a tiered Label of its
+    /// own is flagged: an inferred Node shares its container's band only at the bottom Tier.
     pub mismatch: bool,
 }
 
@@ -212,7 +214,11 @@ fn resolve_bands(
             let band = resolver.band(id);
             let container_id = first_container.get(&id).copied();
             let container_band = container_id.and_then(|c| resolver.band(c));
-            let mismatch = matches!((band, container_band), (Some(b), Some(c)) if c > b);
+            // A container in the same band or a lower one reads backwards (ADR 0018). An inferred
+            // Node is set one band below its container, so it can only match it by clamping at the
+            // bottom Tier; that is not a backwards Edge, so only a Node with its own Tier is checked.
+            let mismatch = own.contains_key(&id)
+                && matches!((band, container_band), (Some(b), Some(c)) if c >= b);
             NodeTier {
                 node_id: id,
                 tier: band.map(|b| bands[b].clone()),
