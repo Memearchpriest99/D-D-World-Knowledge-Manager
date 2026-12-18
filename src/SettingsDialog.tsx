@@ -29,6 +29,7 @@ export function SettingsDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   // The last request shown. A dialog that mounts with an old request (after a World opens or closes) does not reopen.
   const shownSeq = useRef(request?.seq ?? null);
   const [open, setOpen] = useState(false);
@@ -41,6 +42,9 @@ export function SettingsDialog({
     if (!dialog || dialog.open) return;
     openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.showModal();
+    // Focus starts on Close. Without this, showModal focuses the first control in the dialog, which is a section's VocabHint
+    // when sections are still mounted (a reopen before the earlier close was handled). A hint takes Escape while it is open.
+    closeRef.current?.focus();
     setOpen(true);
   }
 
@@ -89,6 +93,9 @@ export function SettingsDialog({
   }, [open, request]);
 
   function closed() {
+    // The close event runs in a later task than the close. If the dialog was reopened in between (Escape, then Ctrl+/ before
+    // the event ran), this event is stale: the dialog is open again and keeps its sections.
+    if (dialogRef.current?.open) return;
     setOpen(false);
     // The AI section's open state follows the dialog, so the banner can open it again.
     if (pickerOpen) setPickerOpen(false);
@@ -136,7 +143,7 @@ export function SettingsDialog({
           )}
         </>
       )}
-      <button type="button" onClick={() => dialogRef.current?.close()}>
+      <button ref={closeRef} type="button" onClick={() => dialogRef.current?.close()}>
         Close
       </button>
     </dialog>
