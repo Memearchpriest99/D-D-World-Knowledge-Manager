@@ -2,6 +2,8 @@
 
 status: pending
 
+What is missing: the licence screen and the end-user terms it shows (condition 4), and a named owner for reports to NVIDIA (condition 5). Both need the DM's wording and choice, so they are not written. Also open: the legal reading of the CUDA set and its upload (see Status after ticket 20). The Qwen generation models' licence texts are pinned and placed beside them (ticket 17). Model licence checks are built (`crates/world-engine/src/model_tiers.rs`, `crates/model-delivery/src/manifest.rs`).
+
 We host the model files as release assets of a public Apache-2.0 project and our installer redistributes them, so the model list may only contain Apache-2.0 or MIT licensed models, with the licence recorded beside each entry. Models with custom licences that restrict redistribution or demand attribution UI are excluded, even if stronger.
 
 **Which licence counts.** Many GGUF files are quantised and published by a third party. Both the upstream model's licence and the repackager's stated licence must be Apache-2.0 or MIT, and both are recorded when a file is pinned.
@@ -43,6 +45,8 @@ Section numbers refer to the CUDA EULA as published at <https://docs.nvidia.com/
 **Fallback.** If the conditions cannot be met, the installer does not bundle the libraries. It sends the user to NVIDIA's own download or uses the user's installed CUDA runtime, and CUDA is used only when those are present. Vulkan stays the default (ADR 0007).
 
 This reading is the project's working interpretation of NVIDIA's text, not legal advice.
+
+**Status after ticket 20 (2026-12-18).** The pinned CUDA version is 13.5. The EULA was read again on 2026-12-18 (the page says "Last updated: January 26, 2026" and its footer "Last updated on Dec 03, 2026"). The Attachment A files shipped are `cudart64_13.dll`, `cublas64_13.dll` and `cublasLt64_13.dll`, and the validator's prefixes match them. The NVIDIA licence text and the Attachment B notices are pinned as manifest entries beside the runtime (`bin/cuda/LICENSE-NVIDIA-CUDA-EULA.txt` and `bin/cuda/LICENSE-NVIDIA-ATTACHMENT-B.txt`), so the installer places them with the files. Attachment B is included whole, not filtered to the three shipped libraries, which is the cautious reading. Still open for the DM or legal review: condition 4 (the end-user terms and the licence screen, which does not exist yet), condition 5 (a named owner for reports to NVIDIA), the legal reading that an Apache-2.0 project may carry the Attachment A files (see above), and the upload of the CUDA set. The CUDA 13.5 build's minimum driver is branch R620 (NVIDIA release notes, Table 2).
 
 ## Known gaps
 

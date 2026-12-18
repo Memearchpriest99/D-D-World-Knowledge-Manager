@@ -94,3 +94,23 @@ test("Node rows are two lines at the default sidebar width", async ({ app }) => 
     expect(h.row, "Node row is taller than two lines").toBeLessThanOrEqual(68);
   }
 });
+
+test("Tab visits the World header's enabled buttons in document order", { annotation: { type: "source", description: "src/App.tsx" } }, async ({ app }) => {
+  await openSeededWorld(app);
+  const page = app.page;
+  const enabled = page.locator(".world-head button:not([disabled])");
+  const count = await enabled.count();
+  expect(count, "Shortcuts, Settings and the World menu are always enabled").toBeGreaterThanOrEqual(3);
+  await enabled.first().focus();
+  // Index of the focused button among the header's enabled buttons, or -1 when focus has left them.
+  const focusedIndex = () =>
+    page.evaluate(() => {
+      const list = [...document.querySelectorAll(".world-head button:not([disabled])")];
+      return list.indexOf(document.activeElement as HTMLButtonElement);
+    });
+  expect(await focusedIndex()).toBe(0);
+  for (let i = 1; i < count; i++) {
+    await page.keyboard.press("Tab");
+    expect(await focusedIndex(), `Tab stop ${i + 1} of the header`).toBe(i);
+  }
+});

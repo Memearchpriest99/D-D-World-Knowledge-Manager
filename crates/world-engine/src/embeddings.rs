@@ -245,10 +245,23 @@ fn from_blob(blob: &[u8]) -> Vec<f32> {
         .collect()
 }
 
+/// Candidates loaded per round while walking the ranking for fresh vectors.
+const SEARCH_BATCH: usize = 64;
+
+/// Marks every stored vector stale: no text hashes to the empty string, so each one now differs from
+/// the text its Node has. Used when a restore brings back a file whose vectors may not match its text
+/// (ADR 0019). The refresh replaces them.
+pub(crate) fn mark_vectors_stale(conn: &Connection, path: &Path) -> Result<(), EngineError> {
+    conn.execute("UPDATE node_vectors SET content_hash = ''", [])
+        .map_err(|e| classify(path, e))?;
+    Ok(())
+}
+
 /// The Nodes whose `index` vector from `model` is most similar to `query` (cosine), best first, at most
 /// `limit`. Nodes scoring zero or less are left out. The public index holds no secrets, so a phrase found
-/// only in DM Secrets is never returned from it. Vectors whose text has since changed still count until
-/// the refresh replaces them; vectors from another model never do.
+/// only in DM Secrets is never returned from it. A stale vector (its Node's text has changed since it was
+/// made, or a restore marked it) is skipped until the refresh replaces it, so a moved sentence cannot match
+/// through its old text; a stale Node is not an error. Vectors from another model never count.
 pub fn semantic_search(
     path: &Path,
     model: &str,
@@ -259,44 +272,64 @@ pub fn semantic_search(
     let conn = connect(path)?;
     let query = normalized(query);
     let mut stmt = conn
-        .prepare("SELECT node_id, vector FROM node_vectors WHERE model = ?1 AND kind = ?2")
+        .prepare(
+            "SELECT node_id, vector, content_hash FROM node_vectors WHERE model = ?1 AND kind = ?2",
+        )
         .map_err(|e| classify(path, e))?;
     let rows = stmt
         .query_map(params![model, index.as_str()], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })
         .map_err(|e| classify(path, e))?;
-    let mut scored: Vec<(f32, i64)> = Vec::new();
+    let mut scored: Vec<(f32, i64, String)> = Vec::new();
     for row in rows {
-        let (id, blob) = row.map_err(|e| classify(path, e))?;
+        let (id, blob, stored_hash) = row.map_err(|e| classify(path, e))?;
         let vector = from_blob(&blob);
         if vector.len() != query.len() {
             continue;
         }
         let score: f32 = vector.iter().zip(&query).map(|(a, b)| a * b).sum();
         if score > 0.0 {
-            scored.push((score, id));
+            scored.push((score, id, stored_hash));
         }
     }
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.truncate(limit);
-    let ids: Vec<i64> = scored.iter().map(|(_, id)| *id).collect();
-    let mut nodes: HashMap<i64, Node> = load_nodes(&conn, path, &ids)?
-        .into_iter()
-        .map(|n| (n.id, n))
-        .collect();
-    Ok(scored
-        .into_iter()
-        .filter_map(|(score, id)| {
-            nodes.remove(&id).map(|n| SemanticHit {
-                id: n.id,
-                title: n.title,
-                hook: n.hook,
-                labels: n.labels,
-                score,
-            })
-        })
-        .collect())
+
+    // Walk the ranking best first, keeping only fresh vectors, until `limit` hits are found.
+    let mut hits = Vec::new();
+    if limit == 0 {
+        return Ok(hits);
+    }
+    for batch in scored.chunks(SEARCH_BATCH) {
+        let ids: Vec<i64> = batch.iter().map(|(_, id, _)| *id).collect();
+        let mut nodes: HashMap<i64, Node> = load_nodes(&conn, path, &ids)?
+            .into_iter()
+            .map(|n| (n.id, n))
+            .collect();
+        for (score, id, stored_hash) in batch {
+            let Some(node) = nodes.remove(id) else {
+                continue;
+            };
+            if job(&node, index).content_hash != *stored_hash {
+                continue;
+            }
+            hits.push(SemanticHit {
+                id: node.id,
+                title: node.title,
+                hook: node.hook,
+                labels: node.labels,
+                score: *score,
+            });
+            if hits.len() == limit {
+                return Ok(hits);
+            }
+        }
+    }
+    Ok(hits)
 }
 
 /// The fallback when the embedding model is unavailable: Nodes whose title or hook contains any word of

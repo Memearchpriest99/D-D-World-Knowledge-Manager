@@ -261,6 +261,43 @@ fn a_node_in_a_lower_tier_than_its_container_is_flagged_as_a_mismatch() {
 }
 
 #[test]
+fn a_node_in_the_same_tier_as_its_container_is_flagged_as_a_mismatch() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    // Two Cities, one inside the other: the containment Edge reads backwards (ADR 0018), though
+    // neither Node is in a higher or lower band than the other.
+    let brackwater = node_labelled(&path, "Brackwater", &["City"]);
+    let kingsfall = node_labelled(&path, "Kingsfall", &["City"]);
+    create_edge(&path, kingsfall, brackwater, "located in", true).unwrap();
+
+    let flagged = resolved(&path, kingsfall);
+
+    assert_eq!(flagged.container_id, Some(brackwater));
+    assert!(
+        flagged.mismatch,
+        "a Node in the same Tier as its container is flagged"
+    );
+    assert!(!resolved(&path, brackwater).mismatch);
+}
+
+#[test]
+fn an_untiered_node_on_the_bottom_tier_under_a_bottom_tier_container_is_not_flagged() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    // The rat has no tiered Label, so its band is one below the Warren's, clamped to the bottom
+    // Tier. Sharing the bottom band is the clamp, not a backwards Edge.
+    let warren = node_labelled(&path, "Warren", &["Dungeon/POI"]);
+    let rat = node_labelled(&path, "Giant Rat", &[]);
+    create_edge(&path, rat, warren, "located in", true).unwrap();
+
+    let placed = resolved(&path, rat);
+
+    assert_eq!(tier_name(&placed), Some("Dungeon/POI"));
+    assert!(placed.inferred);
+    assert!(!placed.mismatch, "an inferred Node is never flagged");
+}
+
+#[test]
 fn a_rumoured_containment_edge_places_a_node_under_no_filter_until_it_is_canon() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());

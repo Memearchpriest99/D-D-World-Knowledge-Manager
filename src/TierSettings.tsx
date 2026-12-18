@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useWorldRevision } from "./WorldRevision";
 import {
@@ -20,16 +20,26 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
   const [busyLabelId, setBusyLabelId] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  // The select of each Label, and the Label whose select keeps focus across a move. A move unmounts the select and
+  // mounts it again under the other Tier's list, so focus is put back on the new select once it is enabled.
+  const selects = useRef(new Map<number, HTMLSelectElement>());
+  const focusAfterMove = useRef<number | null>(null);
+
+  const readGrouping = useCallback(
+    () =>
+      Promise.all([
+        invoke<TierInput[]>("list_tiers", { worldPath }),
+        invoke<LabelRef[]>("list_labels", { worldPath }),
+      ]).then(([tiers, labels]) => groupLabelsByTier(tiers, labels)),
+    [worldPath],
+  );
 
   // Reads the Tiers and Labels again after any World change.
   useEffect(() => {
     let live = true;
-    Promise.all([
-      invoke<TierInput[]>("list_tiers", { worldPath }),
-      invoke<LabelRef[]>("list_labels", { worldPath }),
-    ])
-      .then(([tiers, labels]) => {
-        if (live) setGrouping(groupLabelsByTier(tiers, labels));
+    readGrouping()
+      .then((next) => {
+        if (live) setGrouping(next);
       })
       .catch((e) => {
         if (live) setError(String(e));
@@ -37,7 +47,28 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
     return () => {
       live = false;
     };
-  }, [revision, worldPath]);
+  }, [revision, readGrouping]);
+
+  // After a keyboard move, puts focus back on the moved Label's select once it is enabled on the new Tier. Focus is
+  // only restored when the page lost it (the body): a user who moved focus elsewhere while the move was saving keeps it.
+  useEffect(() => {
+    const id = focusAfterMove.current;
+    const select = id === null ? undefined : selects.current.get(id);
+    // A request for a Label that is not listed any more is stale: drop it. A select still busy is mid-save, so the
+    // request waits for it; dropping it there would lose the focus when the move's own read lands first.
+    if (!select) {
+      focusAfterMove.current = null;
+      return;
+    }
+    if (select.disabled) return;
+    // The user moved focus elsewhere during the save: the request is stale and must not steal focus later.
+    if (document.activeElement && document.activeElement !== document.body) {
+      focusAfterMove.current = null;
+      return;
+    }
+    select.focus();
+    focusAfterMove.current = null;
+  }, [grouping, busyLabelId]);
 
   // Moves a Label to a Tier, or out of its Tier when toTierId is null.
   async function moveLabel(label: LabelRef, toTierId: number | null) {
@@ -55,6 +86,10 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
         await mutate("assign_label_to_tier", { labelId: label.id, tierId: toTierId });
       }
       setStatus(moveMessage({ label: label.name, from: tierName(fromTierId), to: tierName(toTierId) }));
+      focusAfterMove.current = label.id;
+      // The select stays busy until the Tiers read after the write has landed. Enabling it on the write alone shows the old
+      // Tier until the list reloads, and a key pressed in that gap acts on the old Tier.
+      setGrouping(await readGrouping());
     } catch (e) {
       setError(String(e));
     } finally {
@@ -68,6 +103,10 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
         <span className="chip">{label.name}</span>
         <select
           aria-label={`Tier for ${label.name}`}
+          ref={(el) => {
+            if (el) selects.current.set(label.id, el);
+            else selects.current.delete(label.id);
+          }}
           value={currentTierId ?? ""}
           disabled={busyLabelId === label.id}
           onChange={(e) => void moveLabel(label, e.target.value === "" ? null : Number(e.target.value))}

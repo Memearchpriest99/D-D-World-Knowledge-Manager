@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  backendRows,
   bannerText,
+  benchmarkRows,
   deviceLabel,
   deviceNotes,
   needsDownload,
@@ -200,6 +202,15 @@ export function AiSettings() {
     >
       <summary>AI and GPU</summary>
       <p role="status">{status ? statusLine(status) : "AI is starting…"}</p>
+      {status && backendRows(status).length > 0 && (
+        <ul className="ai-backends">
+          {[...backendRows(status), ...benchmarkRows(status)].map((row) => (
+            <li key={row} className="muted">
+              {row}
+            </li>
+          ))}
+        </ul>
+      )}
       {status?.notices.map((notice) => (
         <p key={noticeText(notice)} role="status" className="ai-notice">
           {noticeText(notice)}

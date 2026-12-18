@@ -1,13 +1,16 @@
 //! The real sidecar on this machine's GPU. Opt-in and local only: it needs a GPU, the llama.cpp build and
 //! the models, so CI and scripts/check.sh skip it. Run it with
 //!   DM_AI_REAL=1 DM_WORLD_AI_DIR=<model folder> cargo test -p inference --test real_sidecar -- --nocapture
+//! The backends are the tier file's, as the app builds them, so the rules choose (CUDA, then Vulkan).
+//! DM_AI_BACKEND_OVERRIDE=<id> writes the hidden developer override into the test's settings file, and
+//! DM_AI_EXPECT_BACKEND=<id> asserts the backend the status names (ticket 09).
 mod support;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use inference::{
-    Ai, AiState, Cancel, GenerateRequest, Message, ModelFolder, Priority, SidecarBackend,
+    Ai, AiState, Backend, Cancel, GenerateRequest, Message, ModelFolder, Priority, SidecarBackend,
     MODEL_FOLDER_ENV,
 };
 
@@ -26,15 +29,22 @@ fn the_real_sidecar_loads_answers_streams_cancels_and_embeds() {
         diagnostics::Logger::open(diagnostics::LogConfig::new(dir.path().join("logs"))).unwrap();
     diagnostics::install_global(logger.clone());
     let folder = ModelFolder::resolve(dir.path(), std::env::var_os(MODEL_FOLDER_ENV));
-    let backend = Arc::new(SidecarBackend::new(
-        folder,
-        dir.path().join("checksums.json"),
-    ));
-    let ai = Ai::new(
-        backend,
-        support::tiers(),
-        dir.path().join("ai-settings.json"),
-    );
+    let tiers = support::tiers();
+    let backends: Vec<Arc<dyn Backend>> = tiers
+        .backends
+        .iter()
+        .map(|spec| {
+            Arc::new(
+                SidecarBackend::new(folder.clone(), dir.path().join("checksums.json"), spec)
+                    .unwrap(),
+            ) as Arc<dyn Backend>
+        })
+        .collect();
+    let settings_file = dir.path().join("ai-settings.json");
+    if let Ok(id) = std::env::var("DM_AI_BACKEND_OVERRIDE") {
+        std::fs::write(&settings_file, format!("{{\"backendOverride\": \"{id}\"}}")).unwrap();
+    }
+    let ai = Ai::with_backends(backends, tiers, settings_file);
     for gpu in ai.picker() {
         eprintln!(
             "gpu {} index {} free {} MiB of {} MiB (measured {}) fits {:?}",
@@ -50,6 +60,9 @@ fn the_real_sidecar_loads_answers_streams_cancels_and_embeds() {
     let status = ai.start();
     eprintln!("start took {:?}: {status:#?}", started.elapsed());
     assert_eq!(status.state, AiState::Ready);
+    if let Ok(expected) = std::env::var("DM_AI_EXPECT_BACKEND") {
+        assert_eq!(status.backend.as_deref(), Some(expected.as_str()));
+    }
 
     let request = GenerateRequest::chat(
         "chat",
@@ -134,6 +147,7 @@ fn the_real_sidecar_loads_answers_streams_cancels_and_embeds() {
             "\"model_load\"",
             "\"ai_generation\"",
             "\"ai_self_test\"",
+            "\"ai_backend\"",
             "\"ai_plan\"",
         ]
         .iter()

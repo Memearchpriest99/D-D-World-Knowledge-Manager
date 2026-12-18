@@ -4,10 +4,12 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use world_engine::{Model, ModelTier};
+
+use crate::benchmark::{benchmark_texts, RunTiming, GENERATION_TOKENS, PROMPT};
 
 /// One GPU as the picker shows it and the budget reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -22,16 +24,67 @@ pub struct Gpu {
     pub integrated: bool,
     /// The size of the device-local heap.
     pub device_local_bytes: u64,
+    /// The vendor's PCI id (NVIDIA is 0x10DE). CUDA runs only on NVIDIA GPUs (ticket 08).
+    pub vendor_id: u32,
+    /// The adapter LUID as Windows names it, and the device UUID, both from Vulkan. CUDA matches its device
+    /// to this GPU by them, never by index (ticket 08).
+    pub luid: Option<String>,
+    /// Kept in memory for CUDA's matching only. Never serialised: logs and the diagnostic bundle must not
+    /// carry it (ADR 0021).
+    #[serde(skip)]
+    pub uuid: Option<String>,
+    /// The driver's version text. A self-test failure is remembered only for this driver (ticket 08).
+    pub driver_version: String,
     /// Free device-local memory now. Measured with VK_EXT_memory_budget when `free_measured`; else the heap
     /// size, which overstates it.
     pub free_bytes: u64,
     pub free_measured: bool,
 }
 
+/// Why a backend cannot run a model on a GPU (ticket 08). The AI panel shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Unusable {
+    /// The backend does not list this GPU.
+    NotListed,
+    /// CUDA runs only on NVIDIA GPUs.
+    NotNvidia,
+    /// The NVIDIA driver library (nvcuda.dll) did not load.
+    LibraryMissing,
+    /// The driver supports an older CUDA version than the backend's pinned build.
+    DriverTooOld {
+        driver_cuda: String,
+        required: String,
+    },
+    /// CUDA lists no device with this GPU's LUID or UUID.
+    NoMatchingDevice,
+    /// The first-run self-test failed on this GPU with this driver, so the backend is skipped.
+    SelfTestFailed { detail: String },
+    /// The backend stopped while loading a model on this GPU this many times in a row, so it is skipped until
+    /// Retry from the picker (ticket 08).
+    LoadCrashed { attempts: u32 },
+    /// The hidden developer setting names another backend, so this one is not used.
+    Overridden { backend: String },
+}
+
+/// Where a usable backend runs a GPU: the index its server is given, and the GPU as that backend measures
+/// it (its own free memory, ticket 08).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub device_index: u32,
+    pub gpu: Gpu,
+}
+
 /// What to load: the tier's two models on one GPU, within a budget.
 #[derive(Clone, Debug)]
 pub struct LoadPlan {
     pub gpu: Gpu,
+    /// The GPU's index in the backend's own numbering (Vulkan's, or CUDA's ordinal), which the server is given.
+    pub device_index: u32,
     pub tier: ModelTier,
     pub generation: Model,
     pub embedding: Model,
@@ -195,12 +248,49 @@ impl std::fmt::Display for BackendError {
 /// Runs models. One implementation per way of running them; the supervisor (`Ai`) owns the rules
 /// (budget, tiers, queueing, crash protection) and calls these one at a time.
 pub trait Backend: Send + Sync {
+    /// The backend's id in the tier file, such as `vulkan`. The tiers and footprints used are that entry's.
+    fn id(&self) -> &str;
     /// Every GPU that could run a model, with its free memory now.
     fn devices(&self) -> Vec<Gpu>;
+    /// Whether this backend can run a model on the GPU, and where. The default is the GPUs `devices` lists.
+    fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
+        self.devices()
+            .into_iter()
+            .find(|g| g.key == gpu.key)
+            .map(|g| Placement {
+                device_index: g.index,
+                gpu: g,
+            })
+            .ok_or(Unusable::NotListed)
+    }
     /// Loads both models of the plan. Replaces anything loaded before.
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError>;
     /// Frees the GPU. Safe to call when nothing is loaded.
     fn unload(&self);
+    /// Whether this backend's engine and both model files of the plan are installed (ticket 11). The benchmark
+    /// runs only when they all are; the download offer fetches the rest.
+    fn installed(&self, _plan: &LoadPlan) -> bool {
+        true
+    }
+    /// One timed run on the loaded models (ticket 11): a fixed prompt's first token and generation, then an
+    /// embedding batch. The default times the real calls; a fake returns the timings it was given.
+    fn time_run(&self) -> Result<RunTiming, BackendError> {
+        let request =
+            GenerateRequest::chat("benchmark", vec![Message::user(PROMPT)], GENERATION_TOKENS);
+        let reply = self.generate(&request, &mut |_| {}, &Cancel::new())?;
+        let first = reply.first_token.unwrap_or(reply.total);
+        let started = Instant::now();
+        for text in benchmark_texts() {
+            self.embed(&text)?;
+        }
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        Ok(RunTiming {
+            first_token_ms: ms(first),
+            gen_tokens: reply.tokens.saturating_sub(1),
+            gen_ms: ms(reply.total.saturating_sub(first)),
+            embed_batch_ms: ms(started.elapsed()),
+        })
+    }
     /// One embedding vector for the text.
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError>;
     /// Generates a reply, passing each piece of text to `on_token` as it arrives. Stops early, with

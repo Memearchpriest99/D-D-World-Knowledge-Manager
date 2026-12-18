@@ -1,28 +1,8 @@
 {
-  "schemaVersion": 1,
-  "note": "Model tier data for Phase 3 (ADR 0010). Measured by scripts/model-spike with llama.cpp b12900 (Vulkan) on an NVIDIA GeForce RTX 5060 Laptop GPU. Footprints are device-local bytes: weights, KV and recurrent state, and the compute buffer. Host-side token tables are in measured.hostBytes and are not budgeted. Schema and rules: docs/ai/model-tier-spike.md; validated by crates/world-engine/src/model_tiers.rs.",
+  "schemaVersion": 2,
+  "note": "Model tier data for Phase 3 (ADR 0010). Measured by scripts/model-spike with llama.cpp b12900 on an NVIDIA GeForce RTX 5060 Laptop GPU (driver 621.24), on 2026-12-18: the vulkan backend (Vulkan1) and the cuda backend (CUDA0, the CUDA 13.5 build from ticket 20; its footprints equal the 12.4 build's to the byte at the same 4096 context). Footprints are device-local bytes: weights, KV and recurrent state, and the compute buffer. Host-side token tables are in measured.hostBytes and are not budgeted. The CUDA context (about 110 MiB per server process on this machine) is not in these figures. Schema and rules: docs/ai/model-tier-spike.md; validated by crates/world-engine/src/model_tiers.rs. Each backend's footprints and tiers are its own; the budget rule uses the chosen backend's set.",
   "budgetPercent": 50,
   "hardCapBytes": 4294967296,
-  "tiers": [
-    {
-      "id": "small",
-      "label": "Small",
-      "generation": "qwen3.5-2b-q4_k_m",
-      "embedding": "qwen3-embedding-0.6b-q5_k_m",
-      "contextLength": 4096,
-      "footprintBytes": 1943158129,
-      "minFreeVramBytes": 3886316258
-    },
-    {
-      "id": "large",
-      "label": "Large",
-      "generation": "qwen3.5-4b-q4_k_m",
-      "embedding": "qwen3-embedding-0.6b-q5_k_m",
-      "contextLength": 4096,
-      "footprintBytes": 3622274335,
-      "minFreeVramBytes": 7244548670
-    }
-  ],
   "models": [
     {
       "id": "qwen3.5-0.8b-q4_k_m",
@@ -36,13 +16,6 @@
       "licence": "Apache-2.0",
       "source": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
       "contextLength": 4096,
-      "measured": {
-        "weightsBytes": 546905784,
-        "kvBytes": 70537708,
-        "computeBytes": 22030582,
-        "footprintBytes": 639474074,
-        "hostBytes": 208593224
-      },
       "evaluation": {
         "passed": 6,
         "total": 13
@@ -61,13 +34,6 @@
       "licence": "Apache-2.0",
       "source": "bartowski/Qwen_Qwen3.5-2B-GGUF",
       "contextLength": 4096,
-      "measured": {
-        "weightsBytes": 1320576614,
-        "kvBytes": 70537708,
-        "computeBytes": 31467766,
-        "footprintBytes": 1422582088,
-        "hostBytes": 417175962
-      },
       "evaluation": {
         "passed": 13,
         "total": 13
@@ -85,13 +51,6 @@
       "licence": "Apache-2.0",
       "source": "bartowski/Qwen_Qwen3.5-4B-GGUF",
       "contextLength": 4096,
-      "measured": {
-        "weightsBytes": 2873884672,
-        "kvBytes": 186908672,
-        "computeBytes": 40904950,
-        "footprintBytes": 3101698294,
-        "hostBytes": 521467331
-      },
       "evaluation": {
         "passed": 13,
         "total": 13
@@ -110,13 +69,6 @@
       "source": "requantised locally from Qwen/Qwen3-Embedding-0.6B-GGUF (f16)",
       "dimensions": 1024,
       "contextLength": 512,
-      "measured": {
-        "weightsBytes": 438241853,
-        "kvBytes": 58720256,
-        "computeBytes": 23613932,
-        "footprintBytes": 520576041,
-        "hostBytes": 127401984
-      },
       "evaluation": {
         "queries": 15,
         "recallAt5At1024": 1
@@ -135,13 +87,6 @@
       "source": "Qwen/Qwen3-Embedding-0.6B-GGUF",
       "dimensions": 1024,
       "contextLength": 512,
-      "measured": {
-        "weightsBytes": 633203589,
-        "kvBytes": 58720256,
-        "computeBytes": 23613932,
-        "footprintBytes": 715537777,
-        "hostBytes": 165014405
-      },
       "evaluation": {
         "queries": 15,
         "recallAt5At1024": 0.933
@@ -160,13 +105,6 @@
       "source": "Qwen/Qwen3-Embedding-0.6B-GGUF",
       "dimensions": 1024,
       "contextLength": 512,
-      "measured": {
-        "weightsBytes": 1191685652,
-        "kvBytes": 58720256,
-        "computeBytes": 23613932,
-        "footprintBytes": 1274019840,
-        "hostBytes": 310619668
-      },
       "evaluation": {
         "queries": 15,
         "recallAt5At1024": 0.933
@@ -174,22 +112,164 @@
       "note": "Reference only; the source for the local Q5_K_M requantisation."
     }
   ],
-  "measuredWith": {
-    "llamaCpp": "b12900",
-    "commit": "441d04598",
-    "backend": "vulkan",
-    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
-    "generationLoad": {
-      "batchSize": 512,
-      "ubatchSize": 256,
-      "parallelSlots": 1,
-      "fitOff": true
+  "backends": [
+    {
+      "id": "vulkan",
+      "label": "Vulkan",
+      "serverDevice": "Vulkan0",
+      "visibleDevicesEnv": "GGML_VK_VISIBLE_DEVICES",
+      "measuredWith": {
+        "llamaCpp": "b12900",
+        "commit": "441d04598",
+        "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+        "generationLoad": {
+          "batchSize": 512,
+          "ubatchSize": 256,
+          "parallelSlots": 1,
+          "fitOff": true
+        },
+        "embeddingLoad": {
+          "batchSize": 2048,
+          "ubatchSize": 512,
+          "parallelSlots": 1,
+          "pooling": "last"
+        }
+      },
+      "measured": {
+        "qwen3.5-0.8b-q4_k_m": {
+          "weightsBytes": 546905784,
+          "kvBytes": 70537708,
+          "computeBytes": 22030582,
+          "footprintBytes": 639474074,
+          "hostBytes": 208593224
+        },
+        "qwen3.5-2b-q4_k_m": {
+          "weightsBytes": 1320576614,
+          "kvBytes": 70537708,
+          "computeBytes": 31467766,
+          "footprintBytes": 1422582088,
+          "hostBytes": 417175962
+        },
+        "qwen3.5-4b-q4_k_m": {
+          "weightsBytes": 2873884672,
+          "kvBytes": 186908672,
+          "computeBytes": 40904950,
+          "footprintBytes": 3101698294,
+          "hostBytes": 521467331
+        },
+        "qwen3-embedding-0.6b-q5_k_m": {
+          "weightsBytes": 438241853,
+          "kvBytes": 58720256,
+          "computeBytes": 23613932,
+          "footprintBytes": 520576041,
+          "hostBytes": 127401984
+        },
+        "qwen3-embedding-0.6b-q8_0": {
+          "weightsBytes": 633203589,
+          "kvBytes": 58720256,
+          "computeBytes": 23613932,
+          "footprintBytes": 715537777,
+          "hostBytes": 165014405
+        },
+        "qwen3-embedding-0.6b-f16": {
+          "weightsBytes": 1191685652,
+          "kvBytes": 58720256,
+          "computeBytes": 23613932,
+          "footprintBytes": 1274019840,
+          "hostBytes": 310619668
+        }
+      },
+      "tiers": [
+        {
+          "id": "small",
+          "label": "Small",
+          "generation": "qwen3.5-2b-q4_k_m",
+          "embedding": "qwen3-embedding-0.6b-q5_k_m",
+          "contextLength": 4096,
+          "footprintBytes": 1943158129,
+          "minFreeVramBytes": 3886316258
+        },
+        {
+          "id": "large",
+          "label": "Large",
+          "generation": "qwen3.5-4b-q4_k_m",
+          "embedding": "qwen3-embedding-0.6b-q5_k_m",
+          "contextLength": 4096,
+          "footprintBytes": 3622274335,
+          "minFreeVramBytes": 7244548670
+        }
+      ]
     },
-    "embeddingLoad": {
-      "batchSize": 2048,
-      "ubatchSize": 512,
-      "parallelSlots": 1,
-      "pooling": "last"
+    {
+      "id": "cuda",
+      "label": "CUDA",
+      "serverDevice": "CUDA0",
+      "visibleDevicesEnv": "CUDA_VISIBLE_DEVICES",
+      "measuredWith": {
+        "llamaCpp": "b12900",
+        "commit": "441d04598",
+        "cudaBuild": "llama-b12900-bin-win-cuda-13.5-x64.zip",
+        "cudaRuntime": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+        "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+        "driver": "621.24",
+        "measuredOn": "2026-12-18",
+        "generationLoad": {
+          "batchSize": 512,
+          "ubatchSize": 256,
+          "parallelSlots": 1,
+          "fitOff": true
+        },
+        "embeddingLoad": {
+          "batchSize": 2048,
+          "ubatchSize": 512,
+          "parallelSlots": 1,
+          "pooling": "last"
+        }
+      },
+      "measured": {
+        "qwen3.5-2b-q4_k_m": {
+          "weightsBytes": 1320576614,
+          "kvBytes": 70537708,
+          "computeBytes": 29370614,
+          "footprintBytes": 1420484936,
+          "hostBytes": 417175962
+        },
+        "qwen3.5-4b-q4_k_m": {
+          "weightsBytes": 2873884672,
+          "kvBytes": 186908672,
+          "computeBytes": 40904950,
+          "footprintBytes": 3101698294,
+          "hostBytes": 521467331
+        },
+        "qwen3-embedding-0.6b-q5_k_m": {
+          "weightsBytes": 438241853,
+          "kvBytes": 58720256,
+          "computeBytes": 27808236,
+          "footprintBytes": 524770345,
+          "hostBytes": 127401984
+        }
+      },
+      "tiers": [
+        {
+          "id": "small",
+          "label": "Small",
+          "generation": "qwen3.5-2b-q4_k_m",
+          "embedding": "qwen3-embedding-0.6b-q5_k_m",
+          "contextLength": 4096,
+          "footprintBytes": 1945255281,
+          "minFreeVramBytes": 3890510562
+        },
+        {
+          "id": "large",
+          "label": "Large",
+          "generation": "qwen3.5-4b-q4_k_m",
+          "embedding": "qwen3-embedding-0.6b-q5_k_m",
+          "contextLength": 4096,
+          "footprintBytes": 3626468639,
+          "minFreeVramBytes": 7252937278
+        }
+      ],
+      "cudaVersion": "13.5"
     }
-  }
+  ]
 }

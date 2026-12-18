@@ -2,24 +2,31 @@
 //! loads and self-tests, runs one request at a time, counts load crashes, and turns proposal output into
 //! checked values. It never writes a World.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use diagnostics::{ai_text, log, Level, Origin};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use world_engine::{ModelTier, ModelTiers};
+use world_engine::{BackendTiers, ModelTier, ModelTiers};
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply, Unusable,
+};
+use crate::benchmark::{
+    cache_key, decide, engine_build, is_quiet, summarise, BenchOutcome, BenchmarkReport,
+    LoadMonitor, RunTiming, Summary, SystemMonitor, BENCH_LIMIT, RUNS,
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::scheduler::{Priority, Scheduler};
-use crate::settings::AiSettings;
-use crate::status::{AiState, AiStatus, Notice, PickerDevice, TierSummary, Unavailable};
+use crate::settings::{AiSettings, SelfTestFailure};
+use crate::status::{
+    AiState, AiStatus, BackendChoice, Notice, PickerDevice, TierSummary, Unavailable,
+};
 
-/// Load crashes in a row that mark a GPU failed.
+/// Load crashes in a row that mark a backend failed on a GPU.
 const FAILED_AFTER_CRASHES: u32 = 2;
 /// What the self-test embeds.
 const SELF_TEST_TEXT: &str = "Self-test: the app checks that the embedding model answers.";
@@ -79,13 +86,24 @@ fn summary(tier: &ModelTier) -> TierSummary {
 
 /// The supervisor. Share it behind an `Arc`; every method takes `&self`.
 pub struct Ai {
-    backend: Arc<dyn Backend>,
+    /// The inference backends the app ships, in preference order (CUDA before Vulkan, ticket 08).
+    slots: Vec<Slot>,
+    /// Which slot the GPU in use runs on; set when a bring-up chooses a backend.
+    active: Mutex<usize>,
+    /// Every backend's answer for the GPU in use, shown in the AI panel (ticket 08).
+    choices: Mutex<Vec<BackendChoice>>,
     tiers: ModelTiers,
     settings_file: PathBuf,
     status: Mutex<AiStatus>,
     /// Serialises start, recheck and choose_gpu: one load decision at a time.
     loading: Mutex<()>,
     scheduler: Scheduler,
+    /// How busy the machine is, read before and during the backend benchmark (ticket 11).
+    monitor: Box<dyn LoadMonitor>,
+    /// The most time the backend benchmark may take.
+    benchmark_limit: Duration,
+    /// The benchmark's result for the GPU in use, shown in the AI panel.
+    benchmark: Mutex<Option<BenchmarkReport>>,
 }
 
 /// The GPU to use and any notice the choice raises.
@@ -94,18 +112,232 @@ struct Chosen {
     notice: Option<Notice>,
 }
 
+/// What the installer fetches for the GPU AI would use (ADR 0011).
+#[derive(Clone, Debug)]
+pub struct InstallChoice {
+    pub gpu: Gpu,
+    /// The backend whose engine and footprints the tier uses (ticket 08).
+    pub backend: String,
+    pub tier: ModelTier,
+}
+
+/// One inference backend and its tier-file entry.
+struct Slot {
+    backend: Arc<dyn Backend>,
+    spec: BackendTiers,
+}
+
+/// Where a backend sits in the preference order: CUDA first, then Vulkan, then any other (ticket 08).
+fn preference_rank(id: &str) -> u8 {
+    match id {
+        "cuda" => 0,
+        "vulkan" => 1,
+        _ => 2,
+    }
+}
+
+/// The load crashes this backend has had on this GPU, not yet cleared by a load that finished or a Retry.
+fn crashes(settings: &AiSettings, backend: &str, gpu: &Gpu) -> u32 {
+    settings
+        .load_attempts
+        .get(&AiSettings::backend_gpu_key(backend, &gpu.key))
+        .copied()
+        .unwrap_or(0)
+}
+
 impl Ai {
     /// A supervisor over a backend, the validated tier file, and this machine's AI settings file. Nothing
     /// is loaded until `start`.
+    /// Panics when the tier file has no entry for the backend's id: the file is part of the build, and a test
+    /// checks that every backend the app ships is listed.
     pub fn new(backend: Arc<dyn Backend>, tiers: ModelTiers, settings_file: PathBuf) -> Ai {
+        Ai::with_backends(vec![backend], tiers, settings_file)
+    }
+
+    /// A supervisor over several backends (ticket 08). Each GPU runs on the first usable backend in
+    /// preference order: CUDA, then Vulkan, then any other in the order given.
+    /// Panics when the tier file has no entry for one of the backends' ids.
+    pub fn with_backends(
+        backends: Vec<Arc<dyn Backend>>,
+        tiers: ModelTiers,
+        settings_file: PathBuf,
+    ) -> Ai {
+        let mut slots: Vec<Slot> = backends
+            .into_iter()
+            .map(|backend| {
+                let spec = tiers
+                    .backend(backend.id())
+                    .cloned()
+                    .unwrap_or_else(|| panic!("the tier file has no backend {}", backend.id()));
+                Slot { backend, spec }
+            })
+            .collect();
+        slots.sort_by_key(|slot| preference_rank(slot.backend.id()));
         Ai {
-            backend,
+            slots,
+            active: Mutex::new(0),
+            choices: Mutex::new(Vec::new()),
             tiers,
             settings_file,
             status: Mutex::new(AiStatus::starting()),
             loading: Mutex::new(()),
             scheduler: Scheduler::default(),
+            monitor: Box::new(SystemMonitor),
+            benchmark_limit: BENCH_LIMIT,
+            benchmark: Mutex::new(None),
         }
+    }
+
+    /// Replaces how the machine's load is read and how long the backend benchmark may take. Tests use this to
+    /// script a busy machine and a short limit; the app keeps the defaults.
+    pub fn with_benchmark(mut self, monitor: Box<dyn LoadMonitor>, limit: Duration) -> Ai {
+        self.monitor = monitor;
+        self.benchmark_limit = limit;
+        self
+    }
+
+    /// The backends whose engine or model files are still to download for the benchmark on this GPU (ticket 11),
+    /// so the download offer can show them before anything is fetched. Empty when nothing is pending.
+    pub fn benchmark_downloads(&self) -> Vec<String> {
+        let settings = AiSettings::load(&self.settings_file);
+        let Some(Chosen { gpu, .. }) = choose(&self.inventory(), &settings, &|g| {
+            self.fits_some_tier(g, &settings)
+        }) else {
+            return Vec::new();
+        };
+        self.benchmark_pending_downloads(&gpu, &settings)
+    }
+
+    /// The backend the GPU in use runs on (the first one before any choice).
+    fn backend(&self) -> Arc<dyn Backend> {
+        self.slots[self.active_slot()].backend.clone()
+    }
+
+    /// The tier file's entry for the backend in use: its tiers and footprints (ticket 07).
+    fn spec(&self) -> BackendTiers {
+        self.slots[self.active_slot()].spec.clone()
+    }
+
+    fn active_slot(&self) -> usize {
+        *self.active.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Why slot `index` cannot run this GPU now: the backend refuses it, its first-run self-test or a load failed
+    /// on this GPU with this driver, or it crashed too often loading on this GPU (ticket 08). None when it can.
+    fn refusal(&self, index: usize, gpu: &Gpu, settings: &AiSettings) -> Option<Unusable> {
+        let backend = self.slots[index].backend.id();
+        if let Some(forced) = self.forced(settings).filter(|forced| *forced != backend) {
+            return Some(Unusable::Overridden {
+                backend: forced.to_string(),
+            });
+        }
+        if let Err(reason) = self.slots[index].backend.usable(gpu) {
+            return Some(reason);
+        }
+        if let Some(failure) = settings
+            .self_test_failures
+            .get(&gpu.key)
+            .and_then(|failures| failures.get(backend))
+            .filter(|failure| failure.driver_version == gpu.driver_version)
+        {
+            return Some(Unusable::SelfTestFailed {
+                detail: failure.detail.clone(),
+            });
+        }
+        let attempts = crashes(settings, backend, gpu);
+        (attempts >= FAILED_AFTER_CRASHES).then_some(Unusable::LoadCrashed { attempts })
+    }
+
+    /// The developer override, when it names a backend this build has (an unknown name is ignored).
+    fn forced<'a>(&self, settings: &'a AiSettings) -> Option<&'a str> {
+        settings
+            .backend_override
+            .as_deref()
+            .filter(|name| self.slots.iter().any(|slot| slot.backend.id() == *name))
+    }
+
+    /// The first backend, in preference order, that can run this GPU now; its slot index.
+    fn slot_for(&self, gpu: &Gpu, settings: &AiSettings) -> Option<usize> {
+        (0..self.slots.len()).find(|&i| self.refusal(i, gpu, settings).is_none())
+    }
+
+    /// Whether no backend can run this GPU because a backend has crashed too often loading on it (ticket 08).
+    fn device_failed(&self, gpu: &Gpu, settings: &AiSettings) -> bool {
+        self.slot_for(gpu, settings).is_none()
+            && (0..self.slots.len()).any(|i| {
+                matches!(
+                    self.refusal(i, gpu, settings),
+                    Some(Unusable::LoadCrashed { .. })
+                )
+            })
+    }
+
+    /// Whether another backend can run this GPU if slot `index` is set aside after a failed load.
+    fn has_fallback(&self, index: usize, gpu: &Gpu, settings: &AiSettings) -> bool {
+        (0..self.slots.len()).any(|i| i != index && self.refusal(i, gpu, settings).is_none())
+    }
+
+    /// Every backend in preference order, with whether it can run the GPU and why not (ticket 08).
+    fn backend_choices(
+        &self,
+        gpu: &Gpu,
+        chosen: usize,
+        settings: &AiSettings,
+    ) -> Vec<BackendChoice> {
+        self.slots
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| BackendChoice {
+                id: slot.backend.id().to_string(),
+                label: slot.spec.label.clone(),
+                chosen: i == chosen,
+                device_index: slot.backend.usable(gpu).ok().map(|p| p.device_index),
+                unusable: self.refusal(i, gpu, settings),
+            })
+            .collect()
+    }
+
+    fn choices_lock(&self) -> MutexGuard<'_, Vec<BackendChoice>> {
+        self.choices.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn benchmark_lock(&self) -> MutexGuard<'_, Option<BenchmarkReport>> {
+        self.benchmark.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The GPUs AI is choosing from: Vulkan's inventory (the common one, ticket 08), or the first backend's
+    /// when there is no Vulkan backend.
+    fn inventory(&self) -> Vec<Gpu> {
+        let slot = self
+            .slots
+            .iter()
+            .find(|slot| slot.backend.id() == "vulkan")
+            .unwrap_or(&self.slots[0]);
+        slot.backend.devices()
+    }
+
+    /// The GPU as backend `index` measures it: its own free memory (ticket 08). The GPU itself when the backend
+    /// does not list it.
+    fn measured(&self, index: usize, gpu: &Gpu) -> Gpu {
+        self.slots[index]
+            .backend
+            .usable(gpu)
+            .map(|placement| placement.gpu)
+            .unwrap_or_else(|_| gpu.clone())
+    }
+
+    /// Whether some backend can run a model on this GPU within its budget.
+    fn fits_some_tier(&self, gpu: &Gpu, settings: &AiSettings) -> bool {
+        self.slot_for(gpu, settings).is_some_and(|i| {
+            let free = self.measured(i, gpu).free_bytes;
+            let budget = budget_bytes(&self.tiers, free, settings.budget_override_bytes);
+            !tiers_that_fit(&self.slots[i].spec, budget).is_empty()
+        })
+    }
+
+    /// The inference backend in use, such as `vulkan` (ticket 07). The log and the diagnostic bundle name it.
+    pub fn backend_id(&self) -> &str {
+        self.slots[self.active_slot()].backend.id()
     }
 
     fn status_lock(&self) -> MutexGuard<'_, AiStatus> {
@@ -145,11 +377,16 @@ impl Ai {
     pub fn recheck(&self) -> AiStatus {
         let _loading = self.loading_lock();
         let current = self.status();
-        if current.state == AiState::Ready {
+        // A benchmark waiting for its engine runs once the download is in, which needs a fresh bring-up.
+        let benchmark_waiting = matches!(
+            current.benchmark.as_ref().map(|r| &r.outcome),
+            Some(BenchOutcome::NeedsDownload { .. })
+        );
+        if current.state == AiState::Ready && !benchmark_waiting {
             let mut status = current;
             if let Some(device) = status.device.as_mut() {
                 if let Some(now) = self
-                    .backend
+                    .backend()
                     .devices()
                     .into_iter()
                     .find(|g| g.key == device.key)
@@ -165,14 +402,12 @@ impl Ai {
     /// Every GPU with its memory now, which one is selected, which are marked failed, and the largest
     /// tier each would fit.
     pub fn picker(&self) -> Vec<PickerDevice> {
-        let devices = self.backend.devices();
+        let devices = self.inventory();
         let settings = AiSettings::load(&self.settings_file);
         let status = self.status();
-        let selected = status
-            .device
-            .as_ref()
-            .map(|g| g.key.clone())
-            .or_else(|| choose(&devices, &settings, &self.tiers).map(|c| c.gpu.key));
+        let selected = status.device.as_ref().map(|g| g.key.clone()).or_else(|| {
+            choose(&devices, &settings, &|g| self.fits_some_tier(g, &settings)).map(|c| c.gpu.key)
+        });
         devices
             .into_iter()
             .map(|gpu| {
@@ -182,16 +417,18 @@ impl Ai {
                 let fits = if in_use {
                     status.tier.clone()
                 } else {
-                    let budget =
-                        budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-                    tiers_that_fit(&self.tiers, budget)
-                        .first()
-                        .map(|t| summary(t))
+                    self.slot_for(&gpu, &settings).and_then(|i| {
+                        let free = self.measured(i, &gpu).free_bytes;
+                        let budget =
+                            budget_bytes(&self.tiers, free, settings.budget_override_bytes);
+                        tiers_that_fit(&self.slots[i].spec, budget)
+                            .first()
+                            .map(|t| summary(t))
+                    })
                 };
                 PickerDevice {
                     selected: selected.as_deref() == Some(gpu.key.as_str()),
-                    failed: settings.load_attempts.get(&gpu.key).copied().unwrap_or(0)
-                        >= FAILED_AFTER_CRASHES,
+                    failed: self.device_failed(&gpu, &settings),
                     fits,
                     gpu,
                 }
@@ -204,36 +441,49 @@ impl Ai {
         let _loading = self.loading_lock();
         let mut settings = AiSettings::load(&self.settings_file);
         let name = self
-            .backend
-            .devices()
+            .inventory()
             .into_iter()
             .find(|g| g.key == key)
             .map(|g| g.name);
         settings.device = Some(key.to_string());
         settings.device_name = name;
-        settings.load_attempts.remove(key);
+        self.forget_crashes(&mut settings, key);
         self.save(&settings);
         ai_log(Level::Info, "ai_gpu_chosen", json!({ "device": key }));
         self.scheduler
-            .run(Priority::Foreground, || self.backend.unload());
+            .run(Priority::Foreground, || self.backend().unload());
         self.bring_up()
     }
 
-    /// The GPU AI would use and the largest tier that fits its budget now: what the installer fetches
-    /// (ADR 0011). None when there is no GPU or nothing fits.
-    pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
+    /// What the installer fetches (ADR 0011): the GPU AI would use, the backend it runs on and the largest tier
+    /// that fits its budget. None when there is no GPU or nothing fits.
+    pub fn install_choice(&self) -> Option<InstallChoice> {
         let settings = AiSettings::load(&self.settings_file);
-        let Chosen { gpu, .. } = choose(&self.backend.devices(), &settings, &self.tiers)?;
-        let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-        let tier = tiers_that_fit(&self.tiers, budget)
+        let Chosen { gpu, .. } = choose(&self.inventory(), &settings, &|g| {
+            self.fits_some_tier(g, &settings)
+        })?;
+        let index = self.slot_for(&gpu, &settings)?;
+        let free = self.measured(index, &gpu).free_bytes;
+        let budget = budget_bytes(&self.tiers, free, settings.budget_override_bytes);
+        let tier = tiers_that_fit(&self.slots[index].spec, budget)
             .first()
             .map(|t| (*t).clone())?;
-        Some((gpu, tier))
+        Some(InstallChoice {
+            gpu,
+            backend: self.slots[index].backend.id().to_string(),
+            tier,
+        })
+    }
+
+    /// The GPU and the largest tier the installer fetches (see `install_choice`).
+    pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
+        self.install_choice()
+            .map(|install| (install.gpu, install.tier))
     }
 
     /// Frees the GPU. The app calls it on exit.
     pub fn shutdown(&self) {
-        self.backend.unload();
+        self.backend().unload();
     }
 
     fn save(&self, settings: &AiSettings) {
@@ -244,6 +494,56 @@ impl Ai {
                 json!({ "io_kind": format!("{:?}", e.kind()) }),
             );
         }
+    }
+
+    /// Clears every backend's crash count on this GPU (the picker's Retry).
+    fn forget_crashes(&self, settings: &mut AiSettings, gpu_key: &str) {
+        for slot in &self.slots {
+            settings
+                .load_attempts
+                .remove(&AiSettings::backend_gpu_key(slot.backend.id(), gpu_key));
+        }
+    }
+
+    /// Remembers that backend `backend` failed on this GPU with this driver, so it is skipped until the driver
+    /// changes (ticket 08).
+    fn remember_failure(
+        &self,
+        settings: &mut AiSettings,
+        gpu: &Gpu,
+        backend: &str,
+        detail: String,
+    ) {
+        settings
+            .self_test_failures
+            .entry(gpu.key.clone())
+            .or_default()
+            .insert(
+                backend.to_string(),
+                SelfTestFailure {
+                    driver_version: gpu.driver_version.clone(),
+                    detail,
+                },
+            );
+        self.save(settings);
+    }
+
+    /// Sets backend `backend` aside for this GPU and driver after a failed load, and brings up the next usable
+    /// backend (ticket 08). Nothing is retried with the same driver.
+    fn fall_back(
+        &self,
+        settings: &mut AiSettings,
+        gpu: &Gpu,
+        backend: &str,
+        detail: String,
+    ) -> AiStatus {
+        ai_log(
+            Level::Warn,
+            "ai_backend_fallback",
+            json!({ "backend": backend, "device": gpu.key, "detail": detail }),
+        );
+        self.remember_failure(settings, gpu, backend, detail);
+        self.bring_up()
     }
 
     fn unavailable(
@@ -259,32 +559,70 @@ impl Ai {
             device,
             budget_bytes: None,
             notices,
+            backend: None,
+            backends: self.choices_lock().clone(),
+            benchmark: self.benchmark_lock().clone(),
         })
     }
 
     fn bring_up(&self) -> AiStatus {
         self.set_status(AiStatus::starting());
+        self.choices_lock().clear();
+        *self.benchmark_lock() = None;
         let mut settings = AiSettings::load(&self.settings_file);
-        let devices = self.backend.devices();
+        // Crash counts are kept per backend and GPU; entries under a bare GPU key (older builds) are not read.
+        settings.load_attempts.retain(|key, _| {
+            key.split_once('/').is_some_and(|(backend, _)| {
+                self.slots.iter().any(|slot| slot.backend.id() == backend)
+            })
+        });
+        let devices = self.inventory();
         ai_log(
             Level::Info,
             "ai_devices",
             json!({ "count": devices.len(), "devices": devices }),
         );
-        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &self.tiers) else {
+        let Some(Chosen { gpu, notice }) =
+            choose(&devices, &settings, &|g| self.fits_some_tier(g, &settings))
+        else {
             return self.unavailable(Unavailable::NoGpu, None, Vec::new());
         };
-        let mut notices: Vec<Notice> = notice.into_iter().collect();
-        let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
-        if attempts >= FAILED_AFTER_CRASHES {
-            let reason = Unavailable::DeviceFailed {
-                device: gpu.name.clone(),
-            };
-            return self.unavailable(reason, Some(gpu), notices);
+        if settings.forget_changed_drivers(&gpu.key, &gpu.driver_version) {
+            self.save(&settings);
         }
+        let Some(rule) = self.slot_for(&gpu, &settings) else {
+            let reason = if self.device_failed(&gpu, &settings) {
+                Unavailable::DeviceFailed {
+                    device: gpu.name.clone(),
+                }
+            } else {
+                Unavailable::NoUsableBackend {
+                    device: gpu.name.clone(),
+                }
+            };
+            *self.choices_lock() = self.backend_choices(&gpu, self.slots.len(), &settings);
+            return self.unavailable(reason, Some(gpu), notice.into_iter().collect());
+        };
+        // The backend benchmark (ticket 11) may change the backend. It only considers backends that have not failed on
+        // this GPU, so a failed backend is never loaded here.
+        let index = self.benchmark_stage(&gpu, rule, &mut settings);
+        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        // Logged once the backend is chosen, so the event names the one that runs (ticket 09).
+        ai_log(
+            Level::Info,
+            "ai_backend",
+            json!({ "backend": self.slots[index].backend.id(), "label": self.slots[index].spec.label }),
+        );
+        *self.choices_lock() = self.backend_choices(&gpu, index, &settings);
+        let measured = self.measured(index, &gpu);
+        let mut notices: Vec<Notice> = notice.into_iter().collect();
 
-        let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-        let fits: Vec<ModelTier> = tiers_that_fit(&self.tiers, budget)
+        let budget = budget_bytes(
+            &self.tiers,
+            measured.free_bytes,
+            settings.budget_override_bytes,
+        );
+        let fits: Vec<ModelTier> = tiers_that_fit(&self.spec(), budget)
             .into_iter()
             .cloned()
             .collect();
@@ -293,8 +631,8 @@ impl Ai {
             "ai_plan",
             json!({
                 "device": gpu.key,
-                "free_bytes": gpu.free_bytes,
-                "free_measured": gpu.free_measured,
+                "free_bytes": measured.free_bytes,
+                "free_measured": measured.free_measured,
                 "budget_bytes": budget,
                 "budget_override_bytes": settings.budget_override_bytes,
                 "tiers": fits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
@@ -302,10 +640,10 @@ impl Ai {
         );
         let nothing_fits = |gpu: &Gpu| Unavailable::NothingFits {
             device: gpu.name.clone(),
-            free_bytes: gpu.free_bytes,
-            needed_free_bytes: smallest_need(&self.tiers),
+            free_bytes: measured.free_bytes,
+            needed_free_bytes: smallest_need(&self.spec()),
         };
-        let largest = largest_tier(&self.tiers).map(|t| t.id.clone());
+        let largest = largest_tier(&self.spec()).map(|t| t.id.clone());
         let mut forced_smaller = fits.first().map(|t| &t.id) != largest.as_ref();
         let mut missing: Option<Unavailable> = None;
 
@@ -314,30 +652,43 @@ impl Ai {
                 Some(plan) => plan,
                 None => continue,
             };
-            *settings.load_attempts.entry(gpu.key.clone()).or_insert(0) += 1;
+            let backend_id = self.backend().id().to_string();
+            let key = AiSettings::backend_gpu_key(&backend_id, &gpu.key);
+            *settings.load_attempts.entry(key.clone()).or_insert(0) += 1;
             self.save(&settings);
             let started = Instant::now();
             let result = self
                 .scheduler
-                .run(Priority::Foreground, || self.backend.load(&plan));
-            let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
+                .run(Priority::Foreground, || self.backend().load(&plan));
+            let attempts = settings.load_attempts.get(&key).copied().unwrap_or(0);
             match result {
                 Ok(loaded) => {
-                    settings.load_attempts.remove(&gpu.key);
+                    settings.load_attempts.remove(&key);
                     self.save(&settings);
-                    log_load(&plan, &loaded, started.elapsed());
+                    log_load(self.backend().id(), &plan, &loaded, started.elapsed());
                     if let Some(used) = loaded.device_bytes_used.filter(|used| *used > budget) {
                         ai_log(
                             Level::Warn,
                             "ai_over_budget",
                             json!({ "tier": tier.id, "used_bytes": used, "budget_bytes": budget }),
                         );
-                        self.backend.unload();
+                        self.backend().unload();
                         forced_smaller = true;
                         continue;
                     }
                     if let Err(detail) = self.self_test_once(&mut settings, &gpu, tier) {
-                        self.backend.unload();
+                        self.backend().unload();
+                        // Remember the failure for this backend and driver, then try the next usable
+                        // backend on this GPU (ticket 08). Nothing is retried with the same driver.
+                        ai_log(
+                            Level::Warn,
+                            "ai_backend_fallback",
+                            json!({ "backend": backend_id, "device": gpu.key, "detail": detail }),
+                        );
+                        self.remember_failure(&mut settings, &gpu, &backend_id, detail.clone());
+                        if self.slot_for(&gpu, &settings).is_some() {
+                            return self.bring_up();
+                        }
                         let reason = Unavailable::SelfTestFailed {
                             device: gpu.name.clone(),
                             detail,
@@ -348,7 +699,7 @@ impl Ai {
                         notices.push(Notice::SmallerTier {
                             tier: tier.label.clone(),
                             device: gpu.name.clone(),
-                            free_bytes: gpu.free_bytes,
+                            free_bytes: measured.free_bytes,
                         });
                     }
                     ai_log(
@@ -363,6 +714,9 @@ impl Ai {
                         device: Some(gpu),
                         budget_bytes: Some(budget),
                         notices,
+                        backend: Some(self.backend().id().to_string()),
+                        backends: self.choices_lock().clone(),
+                        benchmark: self.benchmark_lock().clone(),
                     });
                 }
                 Err(BackendError::Crashed { exit }) => {
@@ -371,6 +725,11 @@ impl Ai {
                         "ai_load_crashed",
                         json!({ "device": gpu.key, "tier": tier.id, "exit": exit, "attempts": attempts }),
                     );
+                    // Another usable backend takes over, and this one is skipped on this driver (ticket 08).
+                    if self.has_fallback(self.active_slot(), &gpu, &settings) {
+                        let detail = BackendError::Crashed { exit }.to_string();
+                        return self.fall_back(&mut settings, &gpu, &backend_id, detail);
+                    }
                     let reason = if attempts >= FAILED_AFTER_CRASHES {
                         Unavailable::DeviceFailed {
                             device: gpu.name.clone(),
@@ -385,7 +744,7 @@ impl Ai {
                 }
                 Err(error) => {
                     // Not a crash: the GPU is not to blame, so the attempt does not count.
-                    settings.load_attempts.remove(&gpu.key);
+                    settings.load_attempts.remove(&key);
                     self.save(&settings);
                     ai_log(
                         Level::Warn,
@@ -407,6 +766,10 @@ impl Ai {
                             );
                         }
                         other => {
+                            if self.has_fallback(self.active_slot(), &gpu, &settings) {
+                                let detail = other.to_string();
+                                return self.fall_back(&mut settings, &gpu, &backend_id, detail);
+                            }
                             let reason = Unavailable::LoadFailed {
                                 device: gpu.name.clone(),
                                 detail: other.to_string(),
@@ -422,14 +785,241 @@ impl Ai {
     }
 
     fn plan(&self, gpu: &Gpu, tier: &ModelTier, budget: u64) -> Option<LoadPlan> {
+        self.plan_for(self.active_slot(), gpu, tier, budget)
+    }
+
+    /// The load plan for one slot's backend on this GPU (ticket 11 loads each candidate, not only the active one).
+    fn plan_for(&self, index: usize, gpu: &Gpu, tier: &ModelTier, budget: u64) -> Option<LoadPlan> {
         let model = |id: &str| self.tiers.models.iter().find(|m| m.id == id).cloned();
+        let device_index = self.slots[index].backend.usable(gpu).ok()?.device_index;
         Some(LoadPlan {
             gpu: gpu.clone(),
+            device_index,
             tier: tier.clone(),
             generation: model(&tier.generation)?,
             embedding: model(&tier.embedding)?,
             budget_bytes: budget,
         })
+    }
+
+    /// The slots that can run the benchmark's models on this GPU now, in preference order. The rule's choice is
+    /// always the first of them (`slot_for` picks the first usable one).
+    fn benchmark_candidates(&self, gpu: &Gpu, settings: &AiSettings) -> Vec<usize> {
+        (0..self.slots.len())
+            .filter(|&i| self.refusal(i, gpu, settings).is_none())
+            .collect()
+    }
+
+    /// The smallest tier's load plan for one candidate: the benchmark times the smallest generation model (ticket 11).
+    fn benchmark_plan(&self, index: usize, gpu: &Gpu, settings: &AiSettings) -> Option<LoadPlan> {
+        let tier = self.slots[index].spec.tiers.first()?.clone();
+        let free = self.measured(index, gpu).free_bytes;
+        let budget = budget_bytes(&self.tiers, free, settings.budget_override_bytes);
+        self.plan_for(index, gpu, &tier, budget)
+    }
+
+    /// The cache key for the benchmark of these candidates on this GPU: the GPU, its driver and each engine build.
+    fn benchmark_key(&self, gpu: &Gpu, candidates: &[usize]) -> String {
+        let engines: Vec<(String, String)> = candidates
+            .iter()
+            .map(|&i| {
+                (
+                    self.slots[i].backend.id().to_string(),
+                    engine_build(&self.slots[i].spec),
+                )
+            })
+            .collect();
+        cache_key(gpu, &engines)
+    }
+
+    /// Sets the benchmark's result for the panel and the log, and returns the backend to use: the report's choice
+    /// when it is one of the candidates, else the rule's.
+    fn settle(&self, mut report: BenchmarkReport, rule: usize, candidates: &[usize]) -> usize {
+        let index = candidates
+            .iter()
+            .copied()
+            .find(|&i| self.slots[i].backend.id() == report.chosen)
+            .unwrap_or(rule);
+        // The panel must name the backend that is used, even when a stored choice was not a candidate.
+        report.chosen = self.slots[index].backend.id().to_string();
+        ai_log(
+            Level::Info,
+            "ai_benchmark",
+            json!({ "outcome": report.outcome, "rule_choice": report.rule_choice, "chosen": report.chosen, "results": report.results, "combined": report.combined }),
+        );
+        *self.benchmark_lock() = Some(report);
+        index
+    }
+
+    /// The backend benchmark (ticket 11). It runs only when two backends can run this GPU, both engines and the
+    /// smallest models are installed, no result is cached for this GPU, driver and engine builds (or the DM asked
+    /// for a rerun), and the machine is quiet. It times each backend three times, interleaved, and the median
+    /// decides by the rule's margin. Any other outcome leaves the rule's choice, which is returned.
+    fn benchmark_stage(&self, gpu: &Gpu, rule: usize, settings: &mut AiSettings) -> usize {
+        let candidates = self.benchmark_candidates(gpu, settings);
+        if candidates.len() < 2 {
+            *self.benchmark_lock() = None;
+            return rule;
+        }
+        let rule_id = self.slots[rule].backend.id().to_string();
+        let not_run = |outcome: BenchOutcome| BenchmarkReport {
+            outcome,
+            rule_choice: rule_id.clone(),
+            chosen: rule_id.clone(),
+            results: Vec::new(),
+            combined: BTreeMap::new(),
+            measured_at: None,
+        };
+        let setting = settings.benchmark.clone();
+        if setting.as_deref() == Some("off") {
+            return self.settle(not_run(BenchOutcome::Off), rule, &candidates);
+        }
+        let rerun = setting.as_deref() == Some("rerun");
+        let key = self.benchmark_key(gpu, &candidates);
+        if !rerun {
+            if let Some(cached) = settings.benchmarks.get(&key).cloned() {
+                let report = BenchmarkReport {
+                    outcome: BenchOutcome::Cached,
+                    rule_choice: rule_id,
+                    ..cached
+                };
+                return self.settle(report, rule, &candidates);
+            }
+        }
+        let plans: Vec<(usize, LoadPlan)> = candidates
+            .iter()
+            .filter_map(|&i| self.benchmark_plan(i, gpu, settings).map(|plan| (i, plan)))
+            .collect();
+        if plans.len() != candidates.len() {
+            return self.settle(
+                not_run(BenchOutcome::Failed {
+                    detail: "a backend has no tiers to time".into(),
+                }),
+                rule,
+                &candidates,
+            );
+        }
+        let missing: Vec<String> = plans
+            .iter()
+            .filter(|(i, plan)| !self.slots[*i].backend.installed(plan))
+            .map(|(i, _)| self.slots[*i].backend.id().to_string())
+            .collect();
+        if !missing.is_empty() {
+            return self.settle(
+                not_run(BenchOutcome::NeedsDownload { backends: missing }),
+                rule,
+                &candidates,
+            );
+        }
+        let load = self.monitor.sample();
+        if !is_quiet(load) {
+            return self.settle(
+                not_run(BenchOutcome::SkippedBusy { load }),
+                rule,
+                &candidates,
+            );
+        }
+        let deadline = Instant::now() + self.benchmark_limit;
+        let timed = self.time_backends(&plans, deadline);
+        for (i, _) in &plans {
+            self.slots[*i].backend.unload();
+        }
+        match timed {
+            Err(outcome) => self.settle(not_run(outcome), rule, &candidates),
+            Ok(runs) => {
+                let summaries: Vec<Summary> = candidates
+                    .iter()
+                    .map(|&i| {
+                        let backend = &self.slots[i];
+                        summarise(backend.backend.id(), &backend.spec.label, &runs[&i])
+                    })
+                    .collect();
+                let verdict = decide(&summaries);
+                let report = BenchmarkReport {
+                    outcome: BenchOutcome::Ran,
+                    rule_choice: rule_id,
+                    chosen: verdict.chosen,
+                    results: summaries,
+                    combined: verdict.combined,
+                    measured_at: SystemTime::now()
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs()),
+                };
+                settings.benchmarks.insert(key, report.clone());
+                if rerun {
+                    settings.benchmark = None;
+                }
+                self.save(settings);
+                self.settle(report, rule, &candidates)
+            }
+        }
+    }
+
+    /// The timed runs: RUNS rounds, each round loading and timing every candidate in turn, so the machine's
+    /// state is shared out between them. The machine is checked before each load and after each run, and the
+    /// limit before each step. Only one model is ever loaded at a time.
+    fn time_backends(
+        &self,
+        plans: &[(usize, LoadPlan)],
+        deadline: Instant,
+    ) -> Result<BTreeMap<usize, Vec<RunTiming>>, BenchOutcome> {
+        let failed = |e: BackendError| BenchOutcome::Failed {
+            detail: e.to_string(),
+        };
+        let mut runs: BTreeMap<usize, Vec<RunTiming>> =
+            plans.iter().map(|(i, _)| (*i, Vec::new())).collect();
+        for _ in 0..RUNS {
+            for (index, plan) in plans {
+                if Instant::now() >= deadline {
+                    return Err(BenchOutcome::TimedOut);
+                }
+                for (other, _) in plans {
+                    self.slots[*other].backend.unload();
+                }
+                let before = self.monitor.sample();
+                if !is_quiet(before) {
+                    return Err(BenchOutcome::AbortedBusy { load: before });
+                }
+                let backend = self.slots[*index].backend.clone();
+                backend.load(plan).map_err(failed)?;
+                let timing = backend.time_run().map_err(failed)?;
+                runs.entry(*index).or_default().push(timing);
+                let after = self.monitor.sample();
+                if !is_quiet(after) {
+                    return Err(BenchOutcome::AbortedBusy { load: after });
+                }
+            }
+        }
+        Ok(runs)
+    }
+
+    /// The backends the benchmark still needs installed, for the download offer (ticket 11). Empty when the
+    /// benchmark is off, does not apply, or its result is cached.
+    fn benchmark_pending_downloads(&self, gpu: &Gpu, settings: &AiSettings) -> Vec<String> {
+        if settings.benchmark.as_deref() == Some("off") {
+            return Vec::new();
+        }
+        let candidates = self.benchmark_candidates(gpu, settings);
+        if candidates.len() < 2 {
+            return Vec::new();
+        }
+        let rerun = settings.benchmark.as_deref() == Some("rerun");
+        if !rerun
+            && settings
+                .benchmarks
+                .contains_key(&self.benchmark_key(gpu, &candidates))
+        {
+            return Vec::new();
+        }
+        candidates
+            .iter()
+            .filter(|&&i| {
+                self.benchmark_plan(i, gpu, settings)
+                    .is_some_and(|plan| !self.slots[i].backend.installed(&plan))
+            })
+            .map(|&i| self.slots[i].backend.id().to_string())
+            .collect()
     }
 
     /// The first-run self-test, once per GPU and tier: embed a string and generate a few tokens.
@@ -439,9 +1029,10 @@ impl Ai {
         gpu: &Gpu,
         tier: &ModelTier,
     ) -> Result<(), String> {
+        let key = AiSettings::backend_gpu_key(self.backend().id(), &gpu.key);
         let passed = settings
             .self_tests
-            .get(&gpu.key)
+            .get(&key)
             .is_some_and(|tiers| tiers.contains(&tier.id));
         if passed {
             return Ok(());
@@ -468,7 +1059,7 @@ impl Ai {
         if outcome.is_ok() {
             settings
                 .self_tests
-                .entry(gpu.key.clone())
+                .entry(key)
                 .or_default()
                 .push(tier.id.clone());
             self.save(settings);
@@ -478,7 +1069,7 @@ impl Ai {
 
     fn self_test(&self) -> Result<(), String> {
         let vector = self
-            .backend
+            .backend()
             .embed(SELF_TEST_TEXT)
             .map_err(|e| e.to_string())?;
         if vector.is_empty() || vector.iter().any(|x| !x.is_finite()) {
@@ -493,7 +1084,7 @@ impl Ai {
             8,
         );
         let reply = self
-            .backend
+            .backend()
             .generate(&request, &mut |_| {}, &Cancel::new())
             .map_err(|e| e.to_string())?;
         if reply.text.trim().is_empty() {
@@ -541,7 +1132,7 @@ impl Ai {
                 });
             }
             self.ready()?;
-            self.backend
+            self.backend()
                 .generate(request, on_token, cancel)
                 .map_err(AiError::Backend)
         });
@@ -560,7 +1151,7 @@ impl Ai {
         self.ready()?;
         let result = self.scheduler.run(priority, || {
             self.ready()?;
-            self.backend.embed(text).map_err(AiError::Backend)
+            self.backend().embed(text).map_err(AiError::Backend)
         });
         match result {
             Err(AiError::Backend(e)) => Err(self.backend_failed(e)),
@@ -610,15 +1201,10 @@ impl Ai {
 /// The saved GPU when it is present. Otherwise the default, with a notice when a saved GPU has gone: a GPU
 /// that fits a tier before one that does not, a discrete GPU before an integrated one (which shares system
 /// memory and reports it as free), then the most free memory.
-fn choose(devices: &[Gpu], settings: &AiSettings, tiers: &ModelTiers) -> Option<Chosen> {
-    let best = devices.iter().max_by_key(|g| {
-        let budget = budget_bytes(tiers, g.free_bytes, settings.budget_override_bytes);
-        (
-            !tiers_that_fit(tiers, budget).is_empty(),
-            !g.integrated,
-            g.free_bytes,
-        )
-    })?;
+fn choose(devices: &[Gpu], settings: &AiSettings, fits: &dyn Fn(&Gpu) -> bool) -> Option<Chosen> {
+    let best = devices
+        .iter()
+        .max_by_key(|g| (fits(g), !g.integrated, g.free_bytes))?;
     match &settings.device {
         Some(key) => match devices.iter().find(|g| &g.key == key) {
             Some(saved) => Some(Chosen {
@@ -640,12 +1226,13 @@ fn choose(devices: &[Gpu], settings: &AiSettings, tiers: &ModelTiers) -> Option<
     }
 }
 
-fn log_load(plan: &LoadPlan, loaded: &Loaded, took: Duration) {
+fn log_load(backend: &str, plan: &LoadPlan, loaded: &Loaded, took: Duration) {
     for model in &loaded.models {
         ai_log(
             Level::Info,
             "model_load",
             json!({
+                "backend": backend,
                 "tier": plan.tier.id,
                 "device": plan.gpu.key,
                 "role": model.role,
@@ -660,6 +1247,7 @@ fn log_load(plan: &LoadPlan, loaded: &Loaded, took: Duration) {
         Level::Info,
         "ai_loaded",
         json!({
+            "backend": backend,
             "tier": plan.tier.id,
             "device": plan.gpu.key,
             "load_ms": millis(took),

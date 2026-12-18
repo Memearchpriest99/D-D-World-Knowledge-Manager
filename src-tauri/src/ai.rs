@@ -29,6 +29,13 @@ pub struct AiShell {
     cancels: Mutex<HashMap<u32, Cancel>>,
 }
 
+impl AiShell {
+    /// The inference backend in use, named in the diagnostic bundle (ticket 07).
+    pub(crate) fn backend_id(&self) -> String {
+        self.ai.backend_id().to_string()
+    }
+}
+
 fn fake_backend() -> Option<FakeBackend> {
     if !cfg!(debug_assertions) {
         return None;
@@ -42,14 +49,27 @@ fn fake_backend() -> Option<FakeBackend> {
 /// seconds, and a broken driver must not stop the window from opening.
 pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     let tiers = world_engine::parse_model_tiers(TIER_FILE).map_err(|e| e.to_string())?;
-    let backend: Arc<dyn Backend> = match fake_backend() {
-        Some(fake) => Arc::new(fake),
-        None => Arc::new(SidecarBackend::new(
-            ModelFolder::resolve(data_dir, std::env::var_os(MODEL_FOLDER_ENV)),
-            data_dir.join("ai-checksums.json"),
-        )),
+    // One backend per entry in the tier file (ticket 08). The shipped data lists Vulkan only, so the
+    // choice is Vulkan until CUDA's assets are added as data (ticket 09).
+    let backends: Vec<Arc<dyn Backend>> = match fake_backend() {
+        Some(fake) => vec![Arc::new(fake)],
+        None => {
+            let mut backends: Vec<Arc<dyn Backend>> = Vec::new();
+            for spec in &tiers.backends {
+                backends.push(Arc::new(SidecarBackend::new(
+                    ModelFolder::resolve(data_dir, std::env::var_os(MODEL_FOLDER_ENV)),
+                    data_dir.join("ai-checksums.json"),
+                    spec,
+                )?));
+            }
+            backends
+        }
     };
-    let ai = Arc::new(Ai::new(backend, tiers, data_dir.join("ai-settings.json")));
+    let ai = Arc::new(Ai::with_backends(
+        backends,
+        tiers,
+        data_dir.join("ai-settings.json"),
+    ));
     app.manage(AiShell {
         ai: ai.clone(),
         cancels: Mutex::new(HashMap::new()),

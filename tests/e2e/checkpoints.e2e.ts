@@ -47,4 +47,18 @@ test.describe("Checkpoints", () => {
     expect(exited, "the app exits after the close Checkpoint").toBe(true);
     expect(checkpointFiles(app.dataDir).length).toBeGreaterThan(before);
   });
+
+  test("each Checkpoint in the list shows when it was taken, with its time and change count", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await page.getByRole("button", { name: "Restore an earlier version…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Restore an earlier version" });
+    const entries = dialog.getByRole("button", { name: /\d+ changes?$/ });
+    await expect(entries.first()).toBeVisible();
+    const count = await entries.count();
+    for (let i = 0; i < count; i++) {
+      // Today, Yesterday or a date, then a 24-hour time, then the change count: "Today 14:32, 3 changes".
+      await expect(entries.nth(i)).toHaveText(/\d{2}:\d{2}, \d+ changes?$/);
+    }
+  });
 });

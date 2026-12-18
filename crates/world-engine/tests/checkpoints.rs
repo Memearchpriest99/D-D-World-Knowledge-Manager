@@ -241,6 +241,34 @@ fn the_first_write_into_a_world_that_has_changes_and_no_checkpoint_takes_one() {
     assert_eq!(list[0].revision, 1);
 }
 
+#[test]
+fn the_interval_is_thirty_minutes_and_a_write_one_millisecond_early_takes_no_checkpoint() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap(); // rev 1
+    assert!(taken(&checkpoint_on_open(&w.path))); // newest: rev 1, at T0
+    create_node(&w.path, "Before the boundary").unwrap(); // rev 2, changed, no Checkpoint
+                                                          // ADR 0019: thirty minutes. The literal keeps this test honest if the constant changes.
+    advance(30 * MINUTE - 1);
+
+    create_node(&w.path, "One millisecond early").unwrap(); // rev 3
+
+    assert_eq!(
+        list_checkpoints(&w.path).unwrap().len(),
+        1,
+        "no Checkpoint before the thirty minutes are up"
+    );
+    advance(1);
+    create_node(&w.path, "Exactly at the boundary").unwrap(); // rev 4: pre-write state is rev 3
+    let list = list_checkpoints(&w.path).unwrap();
+    assert_eq!(
+        list.len(),
+        2,
+        "the write at exactly thirty minutes takes one"
+    );
+    assert_eq!(list[0].revision, 3);
+}
+
 // ---- close ---------------------------------------------------------------------------------------
 
 #[test]
@@ -655,4 +683,266 @@ fn a_checkpoint_of_a_five_thousand_node_world_is_within_budget() {
         "took {elapsed:?}, budget {:?}",
         budget(CHECKPOINT_BUDGET)
     );
+}
+
+// ---- world identity on copy (ADR 0019) ----------------------------------------------------------
+
+/// The identity stored in a World file: the name of its Checkpoint folder.
+fn identity_of(path: &Path) -> String {
+    let conn = Connection::open(path).unwrap();
+    conn.query_row("SELECT value FROM meta WHERE key = 'world_id'", [], |r| {
+        r.get(0)
+    })
+    .expect("the World has an identity")
+}
+
+/// A copy of the World file, made the way a person copies it on disk.
+fn copy_of(w: &World, name: &str) -> PathBuf {
+    let copy = w._dir.path().join(name);
+    std::fs::copy(&w.path, &copy).unwrap();
+    copy
+}
+
+/// A World with one Checkpoint, then a copy of it opened after the original. The copy takes its own
+/// identity and checkpoints, so the two no longer share a Checkpoint folder.
+fn copied_world() -> (World, PathBuf, String) {
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap(); // rev 1
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let original_id = identity_of(&w.path);
+    let copy = copy_of(&w, "campaign copy.world");
+    assert!(
+        taken(&checkpoint_on_open(&copy)),
+        "the copy is checkpointed under its own identity"
+    );
+    (w, copy, original_id)
+}
+
+#[test]
+fn a_copy_opened_after_the_original_gets_its_own_identity_and_checkpoint_list() {
+    let _guard = setup();
+    let (w, copy, original_id) = copied_world();
+
+    assert_eq!(
+        identity_of(&w.path),
+        original_id,
+        "the original keeps its identity"
+    );
+    assert_ne!(identity_of(&copy), original_id, "the copy takes a new one");
+    assert_eq!(list_checkpoints(&w.path).unwrap().len(), 1);
+    assert_eq!(list_checkpoints(&copy).unwrap().len(), 1);
+    let original_file = checkpoint_file(&w.path, &list_checkpoints(&w.path).unwrap()[0].id);
+    let copy_file = checkpoint_file(&copy, &list_checkpoints(&copy).unwrap()[0].id);
+    assert!(original_file.exists() && copy_file.exists());
+    assert_ne!(
+        original_file, copy_file,
+        "each World's Checkpoint lives in its own folder"
+    );
+}
+
+#[test]
+fn a_copy_opened_before_the_original_still_leaves_the_original_identity_alone() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let original_id = identity_of(&w.path);
+    let copy = copy_of(&w, "campaign copy.world");
+
+    assert!(taken(&checkpoint_on_open(&copy)));
+    assert_eq!(identity_of(&w.path), original_id);
+    assert_ne!(identity_of(&copy), original_id);
+    assert_eq!(
+        list_checkpoints(&w.path).unwrap().len(),
+        1,
+        "the original's list is untouched"
+    );
+}
+
+#[test]
+fn opening_the_original_again_after_the_split_keeps_its_identity_and_checkpoints() {
+    let _guard = setup();
+    let (w, _copy, original_id) = copied_world();
+    let before = list_checkpoints(&w.path).unwrap();
+    create_node(&w.path, "Written after the copy").unwrap(); // rev 2
+
+    assert!(
+        taken(&checkpoint_on_open(&w.path)),
+        "the original is checkpointed as before"
+    );
+
+    assert_eq!(identity_of(&w.path), original_id);
+    let after = list_checkpoints(&w.path).unwrap();
+    assert_eq!(after.len(), 2);
+    assert_eq!(
+        after[1], before[0],
+        "the older Checkpoint is still there, unchanged"
+    );
+}
+
+#[test]
+fn writes_to_the_copy_after_the_split_checkpoint_the_copy_alone() {
+    let _guard = setup();
+    let (w, copy, _original_id) = copied_world();
+    create_node(&copy, "Only in the copy").unwrap(); // copy rev 2
+    advance(INTERVAL);
+
+    create_node(&copy, "After the window").unwrap(); // copy rev 3: pre-write state is copy rev 2
+
+    let copy_list = list_checkpoints(&copy).unwrap();
+    assert_eq!(copy_list.len(), 2);
+    assert_eq!(copy_list[0].revision, 2);
+    assert_eq!(
+        list_checkpoints(&w.path).unwrap().len(),
+        1,
+        "the original's Checkpoints are not pruned or added to"
+    );
+}
+
+#[test]
+fn a_moved_original_is_not_a_duplicate_so_the_moved_file_keeps_its_identity() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let original_id = identity_of(&w.path);
+    let moved = w._dir.path().join("moved.world");
+    std::fs::rename(&w.path, &moved).unwrap();
+
+    assert_eq!(checkpoint_on_open(&moved), CheckpointOutcome::NotNeeded);
+    assert_eq!(identity_of(&moved), original_id);
+    assert_eq!(list_checkpoints(&moved).unwrap().len(), 1);
+}
+
+#[test]
+fn a_copy_whose_new_identity_cannot_be_written_takes_no_checkpoint_and_mixes_nothing() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let original_id = identity_of(&w.path);
+    let copy = copy_of(&w, "campaign copy.world");
+    // A trigger refuses any change to the copy's identity. It goes in before the copy is first written,
+    // because that first write already gives the copy its new identity (the shared write path checks it).
+    let refuse = Connection::open(&copy).unwrap();
+    refuse
+        .execute_batch(
+            "CREATE TRIGGER refuse_identity BEFORE UPDATE ON meta WHEN NEW.key = 'world_id'
+             BEGIN SELECT RAISE(ABORT, 'identity is locked'); END;",
+        )
+        .unwrap();
+    create_node(&copy, "Changed in the copy").unwrap();
+
+    let outcome = checkpoint_on_open(&copy);
+
+    refuse
+        .execute_batch("DROP TRIGGER refuse_identity;")
+        .unwrap();
+    drop(refuse);
+    assert!(
+        matches!(outcome, CheckpointOutcome::Failed(_)),
+        "got {outcome:?}"
+    );
+    assert_eq!(
+        identity_of(&copy),
+        original_id,
+        "the copy keeps the identity it could not change"
+    );
+    assert_eq!(
+        list_checkpoints(&w.path).unwrap().len(),
+        1,
+        "the original's Checkpoints are neither pruned nor added to"
+    );
+}
+
+/// The Checkpoint folders whose owner file names this file: a folder per identity claimed by this copy.
+fn folders_owned_by(file: &Path) -> Vec<PathBuf> {
+    let owner = std::fs::canonicalize(file)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    std::fs::read_dir(root())
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|folder| {
+                    std::fs::read_to_string(folder.join("owner"))
+                        .ok()
+                        .as_deref()
+                        == Some(owner.as_str())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_read_only_copy_still_lists_its_checkpoints() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let original_id = identity_of(&w.path);
+    let copy = copy_of(&w, "read only copy.world");
+    let original = std::fs::metadata(&copy).unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&copy, read_only).unwrap();
+
+    let listed = list_checkpoints(&copy);
+
+    std::fs::set_permissions(&copy, original).unwrap();
+    assert_eq!(
+        listed
+            .expect("a read-only copy lists its Checkpoints")
+            .len(),
+        1
+    );
+    assert_eq!(
+        identity_of(&copy),
+        original_id,
+        "a read-only copy cannot take a new identity, so it keeps the one it has"
+    );
+}
+
+#[test]
+fn two_threads_opening_the_same_copy_agree_on_one_identity() {
+    let _guard = setup();
+    for round in 0..8 {
+        let w = new_world();
+        create_node(&w.path, "Harasia").unwrap();
+        assert!(taken(&checkpoint_on_open(&w.path)));
+        let copy = copy_of(&w, &format!("racing copy {round}.world"));
+        let start = std::sync::Barrier::new(2);
+        let outcomes: Vec<CheckpointOutcome> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..2)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        checkpoint_on_open(&copy)
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| !matches!(o, CheckpointOutcome::Failed(_))),
+            "round {round}: {outcomes:?}"
+        );
+        let owned = folders_owned_by(&copy);
+        assert_eq!(
+            owned.len(),
+            1,
+            "round {round}: the copy claimed {} identities",
+            owned.len()
+        );
+        assert_eq!(
+            owned[0].file_name().unwrap().to_string_lossy(),
+            identity_of(&copy),
+            "round {round}: the copy's identity is the one folder it owns"
+        );
+        assert_eq!(list_checkpoints(&copy).unwrap().len(), 1);
+    }
 }

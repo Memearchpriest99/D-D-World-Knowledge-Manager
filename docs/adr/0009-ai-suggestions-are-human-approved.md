@@ -1,6 +1,6 @@
 # Canon changes from AI are suggestions the DM approves, never automatic
 
-status: pending
+status: completed
 
 Session Log processing is hybrid: mentions alone produce proposals by rule (new Edges between Nodes mentioned in the log's bullets, ending a mentioned Node's current Edges, and converting the log to a Historical Event), and when a local model is available it also proposes Predicates and Edge flips to past (Time State changes).
 

@@ -1,23 +1,32 @@
-//! The real backend: llama.cpp's `llama-server` with the Vulkan backend, run as two supervised child
-//! processes (one per model) on 127.0.0.1 (ADR 0022). A crash in either ends only that process; the app and
-//! the open World carry on.
+//! The real backend: llama.cpp's `llama-server`, run as two supervised child processes (one per model) on
+//! 127.0.0.1 (ADR 0022). Which backend it is (Vulkan today) and how it is started, and the GPU probe that
+//! reads its free memory, come from the tier file and `probe` (ticket 07). A crash in either ends only that
+//! process; the app and the open World carry on.
 
+mod cuda;
 mod http;
+mod probe;
 mod process;
+mod vulkan;
+
+pub use cuda::{CudaDevice, CudaDriver, CudaProbe, CudaVersion, FakeCudaDriver};
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use diagnostics::{vulkan_devices, GpuDevice};
 use serde_json::{json, Value};
-use world_engine::Model;
+use world_engine::{BackendTiers, Model};
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Reply,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Placement,
+    Reply, Unusable,
 };
 use crate::models::{file_sha256, ModelFolder};
-use process::Server;
+use probe::{probe_for, GpuProbe};
+use process::{Launch, Server};
+
+pub use vulkan::gpu_from_device;
 
 /// How long a model may take to become ready.
 const READY_LIMIT: Duration = Duration::from_secs(180);
@@ -26,9 +35,9 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The load parameters the tier footprints were measured with (data/ai/model-tiers.json
 /// `measuredWith`). The compute buffer depends on the batch sizes, so the app must load with these for
-/// the budget to hold; a test pins them to the data file.
-pub fn generation_args(model: &str, context: u32) -> Vec<String> {
-    let mut args = common_args(model, context);
+/// the budget to hold; a test pins them to the data file. `device` is the backend's server device argument.
+pub fn generation_args(model: &str, context: u32, device: &str) -> Vec<String> {
+    let mut args = common_args(model, context, device);
     args.extend(
         ["-b", "512", "-ub", "256", "--reasoning", "off"]
             .iter()
@@ -38,8 +47,8 @@ pub fn generation_args(model: &str, context: u32) -> Vec<String> {
 }
 
 /// See `generation_args`.
-pub fn embedding_args(model: &str, context: u32) -> Vec<String> {
-    let mut args = common_args(model, context);
+pub fn embedding_args(model: &str, context: u32, device: &str) -> Vec<String> {
+    let mut args = common_args(model, context, device);
     args.extend(
         [
             "--embeddings",
@@ -56,7 +65,7 @@ pub fn embedding_args(model: &str, context: u32) -> Vec<String> {
     args
 }
 
-fn common_args(model: &str, context: u32) -> Vec<String> {
+fn common_args(model: &str, context: u32, device: &str) -> Vec<String> {
     [
         "-m",
         model,
@@ -69,7 +78,7 @@ fn common_args(model: &str, context: u32) -> Vec<String> {
         "-ngl",
         "99",
         "--device",
-        "Vulkan0",
+        device,
         "--no-webui",
         "--log-colors",
         "off",
@@ -77,40 +86,6 @@ fn common_args(model: &str, context: u32) -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect()
-}
-
-/// A Vulkan device as the picker and budget see it: its largest device-local heap.
-pub fn gpu_from_device(device: &GpuDevice) -> Option<Gpu> {
-    if device.device_type == "cpu" {
-        return None;
-    }
-    let heap = device
-        .heaps
-        .iter()
-        .filter(|h| h.device_local)
-        .max_by_key(|h| h.size_bytes)?;
-    let free = device.free_device_local_bytes();
-    Some(Gpu {
-        key: format!(
-            "{:04x}:{:04x}:{}",
-            device.vendor_id, device.device_id, device.name
-        ),
-        index: device.index,
-        name: device.name.clone(),
-        integrated: device.integrated,
-        device_local_bytes: heap.size_bytes,
-        free_bytes: free.unwrap_or(heap.size_bytes),
-        free_measured: free.is_some(),
-    })
-}
-
-fn free_now(index: u32) -> Option<u64> {
-    vulkan_devices()
-        .iter()
-        .find(|d| d.index == index)
-        .and_then(gpu_from_device)
-        .filter(|g| g.free_measured)
-        .map(|g| g.free_bytes)
 }
 
 struct Running {
@@ -122,15 +97,68 @@ pub struct SidecarBackend {
     folder: ModelFolder,
     checksum_cache: PathBuf,
     running: Mutex<Option<Running>>,
+    /// How this backend's server is started and named in the log.
+    launch: Launch,
+    /// This backend's GPU inventory and free-memory reading.
+    probe: Box<dyn GpuProbe>,
 }
 
 impl SidecarBackend {
-    /// `checksum_cache` remembers verified model checksums between launches.
-    pub fn new(folder: ModelFolder, checksum_cache: PathBuf) -> SidecarBackend {
+    /// The sidecar for one backend's tier-file entry. `checksum_cache` remembers verified model checksums
+    /// between launches. Fails when no probe is built for the backend's id.
+    pub fn new(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+    ) -> Result<SidecarBackend, String> {
+        let probe = probe_for(spec)
+            .ok_or_else(|| format!("no GPU probe is built for the {} backend", spec.id))?;
+        Ok(SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            probe,
+        ))
+    }
+
+    /// The CUDA sidecar over a driver library (ticket 08). The app uses the real `nvcuda.dll` driver; tests
+    /// pass a `FakeCudaDriver`. The required CUDA version is the tier file's `cudaVersion` (ticket 09).
+    pub fn with_cuda_driver(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+        driver: Box<dyn CudaDriver>,
+    ) -> Result<SidecarBackend, String> {
+        let required = spec
+            .cuda_version
+            .as_deref()
+            .and_then(CudaVersion::parse)
+            .ok_or_else(|| "the cuda backend names no CUDA version".to_string())?;
+        let probe = Box::new(cuda::CudaProbe::new(driver, required));
+        Ok(SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            probe,
+        ))
+    }
+
+    fn with_probe(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+        probe: Box<dyn GpuProbe>,
+    ) -> SidecarBackend {
         SidecarBackend {
             folder,
             checksum_cache,
             running: Mutex::new(None),
+            launch: Launch {
+                backend: spec.id.clone(),
+                server_device: spec.server_device.clone(),
+                visible_env: spec.visible_devices_env.clone(),
+            },
+            probe,
         }
     }
 
@@ -190,69 +218,81 @@ fn crashed(running: &mut Option<Running>) -> Option<Option<i32>> {
     Some(exit)
 }
 
-fn load_one(
-    role: &'static str,
-    exe: &std::path::Path,
-    args: Vec<String>,
-    plan: &LoadPlan,
-    model: &Model,
-    path: &std::path::Path,
-    sha: String,
-) -> Result<(Server, LoadedModel), BackendError> {
-    let started = Instant::now();
-    let mut server = Server::spawn(role, exe, &args, plan.gpu.index)?;
-    server.wait_ready(READY_LIMIT)?;
-    Ok((
-        server,
-        LoadedModel {
-            role: role.to_string(),
-            path: path.to_string_lossy().into_owned(),
-            size_bytes: model.size_bytes,
-            sha256: sha,
-            load_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        },
-    ))
+impl SidecarBackend {
+    /// Starts one model's server on the plan's GPU and waits until it answers.
+    fn load_one(
+        &self,
+        role: &'static str,
+        exe: &std::path::Path,
+        args: Vec<String>,
+        plan: &LoadPlan,
+        model: &Model,
+        checked: (&std::path::Path, String),
+    ) -> Result<(Server, LoadedModel), BackendError> {
+        let (path, sha) = checked;
+        let started = Instant::now();
+        let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
+        server.wait_ready(READY_LIMIT)?;
+        Ok((
+            server,
+            LoadedModel {
+                role: role.to_string(),
+                path: path.to_string_lossy().into_owned(),
+                size_bytes: model.size_bytes,
+                sha256: sha,
+                load_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            },
+        ))
+    }
 }
 
 impl Backend for SidecarBackend {
+    fn id(&self) -> &str {
+        &self.launch.backend
+    }
+
     fn devices(&self) -> Vec<Gpu> {
-        vulkan_devices()
-            .iter()
-            .filter_map(gpu_from_device)
-            .collect()
+        self.probe.devices()
+    }
+
+    fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
+        self.probe.usable(gpu)
     }
 
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {
         self.unload();
         let exe = self
             .folder
-            .llama_server()
+            .llama_server_for(&self.launch.backend)
             .ok_or(BackendError::EngineMissing)?;
         let (gen_path, gen_sha) = self.checked_model(&plan.generation)?;
         let (emb_path, emb_sha) = self.checked_model(&plan.embedding)?;
-        let before = free_now(plan.gpu.index);
+        let before = self.probe.free_now(plan.device_index);
+        let device = self.launch.server_device.as_str();
         let embedding_context = plan.embedding.context_length;
-        let (embedding, emb_model) = load_one(
+        let (embedding, emb_model) = self.load_one(
             "embedding",
             &exe,
-            embedding_args(&emb_path.to_string_lossy(), embedding_context),
+            embedding_args(&emb_path.to_string_lossy(), embedding_context, device),
             plan,
             &plan.embedding,
-            &emb_path,
-            emb_sha,
+            (&emb_path, emb_sha),
         )?;
-        let (generation, gen_model) = load_one(
+        let (generation, gen_model) = self.load_one(
             "generation",
             &exe,
-            generation_args(&gen_path.to_string_lossy(), plan.tier.context_length),
+            generation_args(
+                &gen_path.to_string_lossy(),
+                plan.tier.context_length,
+                device,
+            ),
             plan,
             &plan.generation,
-            &gen_path,
-            gen_sha,
+            (&gen_path, gen_sha),
         )?;
         // The budget extension's free figure already counts other processes' use, so what the sidecar took
         // is the drop in free memory across the load.
-        let after = free_now(plan.gpu.index);
+        let after = self.probe.free_now(plan.device_index);
         let used = before.zip(after).map(|(b, a)| b.saturating_sub(a));
         *self.lock() = Some(Running {
             generation,
@@ -267,6 +307,12 @@ impl Backend for SidecarBackend {
     fn unload(&self) {
         let running = self.lock().take();
         drop(running);
+    }
+
+    fn installed(&self, plan: &LoadPlan) -> bool {
+        self.folder.llama_server_for(&self.launch.backend).is_some()
+            && self.folder.model_path(&plan.generation.file).is_file()
+            && self.folder.model_path(&plan.embedding.file).is_file()
     }
 
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError> {

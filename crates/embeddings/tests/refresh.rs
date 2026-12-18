@@ -340,10 +340,14 @@ fn khazan_backfills_end_to_end() {
             rig.dir.path(),
             std::env::var_os(inference::MODEL_FOLDER_ENV),
         );
-        let backend = Arc::new(inference::SidecarBackend::new(
-            folder,
-            rig.dir.path().join("checksums.json"),
-        ));
+        let backend = Arc::new(
+            inference::SidecarBackend::new(
+                folder,
+                rig.dir.path().join("checksums.json"),
+                tiers().backend("vulkan").unwrap(),
+            )
+            .unwrap(),
+        );
         let ai = Arc::new(Ai::new(
             backend,
             tiers(),

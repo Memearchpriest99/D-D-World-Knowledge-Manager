@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
+  LICENCE_TEXT_NOTE,
+  licenceLines,
   needsDownload,
   offerText,
   progressText,
@@ -58,6 +60,17 @@ export function ModelDownload({ status, onStatus }: { status: AiStatus | null; o
   return (
     <section className="ai-download" aria-label="Model download">
       {offer && <p>{offerText(offer)}</p>}
+      {offer && (
+        <div className="ai-licences">
+          <p className="muted">Licences:</p>
+          <ul aria-label="Licences">
+            {licenceLines(offer).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p className="muted">{LICENCE_TEXT_NOTE}</p>
+        </div>
+      )}
       {offer?.configured && !running && (
         <button type="button" onClick={() => void start()}>
           {progress ? "Continue download" : "Download"}

@@ -10,12 +10,13 @@ from itself only (no network font request). Trial and personal-use faces are not
 - Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0),
   https://creativecommons.org/licenses/by-sa/4.0/legalcode
 - The ShareAlike term applies to the font file itself if it is redistributed: a redistributed copy of the font stays under CC BY-SA 4.0.
+- The legal text, verbatim from the official source (fetched 2026-12-18), is `licences/CC-BY-SA-4.0-legalcode.txt`. The installer ships it with `licences/THIRD-PARTY-NOTICES.txt`.
 
 ## Alegreya (body text, controls, hints)
 
 - Files: `Alegreya-Regular.ttf`, `Alegreya-Bold.ttf`, unmodified.
 - Copyright 2011 The Alegreya Project Authors (https://github.com/huertatipografica/Alegreya).
-- Licence: SIL Open Font License, Version 1.1 (text below, copied from the Alegreya package).
+- Licence: SIL Open Font License, Version 1.1 (text below, copied from the Alegreya package; also `licences/OFL-1.1.txt`, which the installer ships).
 
 ---
 

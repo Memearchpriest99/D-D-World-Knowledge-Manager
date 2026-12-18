@@ -21,7 +21,21 @@ test.describe("Session Log proposals", () => {
     await expect(page.getByRole("button", { name: "Accept new Edge The Far Isles → Lord Mire" })).toHaveCount(0);
   });
 
-  test("a dismissed proposal stays dismissed after the Session Log is reopened", { annotation: SOURCE }, async ({ app }) => {
+  test("each control on a proposal takes keyboard focus under its own name", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Session 12");
+    // Swap and Dismiss take focus. Accept is disabled until a Predicate is typed, so it is checked for its name and state.
+    for (const name of ["Swap Direction of Lord Mire → The Far Isles", "Dismiss proposal Lord Mire → The Far Isles"]) {
+      const control = page.getByRole("button", { name, exact: true });
+      await control.focus();
+      await expect(control, `${name} takes focus`).toBeFocused();
+    }
+    const accept = page.getByRole("button", { name: "Accept new Edge Lord Mire → The Far Isles", exact: true });
+    await expect(accept).toBeDisabled();
+  });
+
+  test("a dismissed proposal stays dismissed after the Session Log is reopened",{ annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Session 12");

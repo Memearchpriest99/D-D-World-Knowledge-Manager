@@ -20,7 +20,12 @@ const WRITE_KEYWORDS: [&str; 11] = [
 ];
 
 /// Writes allowed outside the shared write path and the migrations: (file, enclosing function, reason).
-const ALLOWED_WRITES: [(&str, &str, &str); 9] = [
+const ALLOWED_WRITES: [(&str, &str, &str); 10] = [
+    (
+        "embeddings.rs",
+        "mark_vectors_stale",
+        "a restored copy's vectors are marked stale before the copy replaces the World, so search skips them until refreshed (ticket 14, ADR 0012, ADR 0019); derived data, so not undone",
+    ),
     (
         "embeddings.rs",
         "store_embedding",
@@ -28,8 +33,8 @@ const ALLOWED_WRITES: [(&str, &str, &str); 9] = [
     ),
     (
         "checkpoint.rs",
-        "ensure_world_id",
-        "writes the World identity row in meta, so Checkpoints are found after the file moves",
+        "set_world_id",
+        "writes the World identity row in meta (first identity, or a new one for a copy), so Checkpoints are found after the file moves",
     ),
     (
         "checkpoint.rs",

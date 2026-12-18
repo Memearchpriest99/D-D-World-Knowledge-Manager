@@ -3,6 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  backendReasonText,
+  backendRows,
   bannerText,
   deviceLabel,
   deviceNotes,
@@ -11,6 +13,7 @@ import {
   statusLine,
   unavailableText,
   type AiStatus,
+  type BackendChoice,
   type PickerDevice,
 } from "../../src/ai.ts";
 
@@ -30,7 +33,17 @@ const rtx: PickerDevice = {
 };
 
 function status(partial: Partial<AiStatus>): AiStatus {
-  return { state: "ready", unavailable: null, tier: null, device: null, budgetBytes: null, notices: [], ...partial };
+  return {
+    state: "ready",
+    unavailable: null,
+    tier: null,
+    device: null,
+    budgetBytes: null,
+    notices: [],
+    backend: null,
+    backends: [],
+    ...partial,
+  };
 }
 
 test("memory is shown in GB with one decimal", () => {
@@ -94,4 +107,65 @@ test("a picker row names the GPU with its memory and notes", () => {
     "Crashed while loading",
     "Too little free memory for any model",
   ]);
+});
+
+const cudaRefused: BackendChoice = {
+  id: "cuda",
+  label: "CUDA",
+  chosen: false,
+  unusable: { kind: "driverTooOld", driverCuda: "11.8", required: "13.5" },
+  deviceIndex: null,
+};
+const vulkanUsed: BackendChoice = {
+  id: "vulkan",
+  label: "Vulkan",
+  chosen: true,
+  unusable: null,
+  deviceIndex: 1,
+};
+
+test("a refused backend says why in one sentence", () => {
+  assert.equal(
+    backendReasonText(cudaRefused),
+    "The NVIDIA driver supports CUDA 11.8, but this build needs CUDA 13.5 or newer. Update the NVIDIA driver to use CUDA.",
+  );
+  assert.equal(
+    backendReasonText({ ...cudaRefused, unusable: { kind: "libraryMissing" } }),
+    "The NVIDIA driver library (nvcuda.dll) did not load.",
+  );
+  assert.equal(
+    backendReasonText({ ...cudaRefused, unusable: { kind: "selfTestFailed", detail: "no text" } }),
+    "Its first-run self-test failed with this driver, so it is skipped until the driver changes. no text",
+  );
+  assert.equal(
+    backendReasonText({ ...cudaRefused, unusable: { kind: "loadCrashed", attempts: 2 } }),
+    "It stopped while loading a model on this GPU 2 times in a row, so it is skipped until you retry the GPU from the picker.",
+  );
+});
+
+test("a usable backend says whether it is used or comes after another", () => {
+  assert.equal(backendReasonText(vulkanUsed), "It is the first backend that can run this GPU.");
+  assert.equal(
+    backendReasonText({ ...vulkanUsed, chosen: false }),
+    "It can run this GPU, but another backend comes first.",
+  );
+});
+
+test("the panel rows name the GPU and each backend's state", () => {
+  assert.deepEqual(
+    backendRows(status({ device: rtx, backend: "vulkan", backends: [cudaRefused, vulkanUsed] })),
+    [
+      "GPU: NVIDIA GeForce RTX 5060 Laptop GPU",
+      "CUDA: not used. The NVIDIA driver supports CUDA 11.8, but this build needs CUDA 13.5 or newer. Update the NVIDIA driver to use CUDA.",
+      "Vulkan: in use. It is the first backend that can run this GPU.",
+    ],
+  );
+  assert.deepEqual(backendRows(status({ device: null })), []);
+});
+
+test("when every backend refuses the GPU the reason names the device", () => {
+  assert.equal(
+    unavailableText({ kind: "noUsableBackend", device: "Intel UHD" }),
+    "No AI backend can run on Intel UHD. The rows below say why each one cannot.",
+  );
 });

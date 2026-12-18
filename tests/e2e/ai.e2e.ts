@@ -33,6 +33,11 @@ test.describe("with an integrated and a discrete GPU", () => {
     await expect(app.page.locator("#ai-settings").getByRole("status").first()).toContainText(
       `AI is on: Large model on ${RTX.name}.`,
     );
+    // The fake build lists Vulkan only, so Vulkan is the backend in use and the panel says why (ticket 08).
+    await expect(app.page.locator(".ai-backends")).toContainText(`GPU: ${RTX.name}`);
+    await expect(app.page.locator(".ai-backends")).toContainText("Vulkan: in use.");
+    // Only one backend is listed, so there is nothing to benchmark and no benchmark row (ticket 11).
+    await expect(app.page.locator(".ai-backends")).not.toContainText("Benchmark");
 
     // The radio follows the supervisor: it shows checked once the GPU has loaded.
     await radioFor(app, INTEL.name).click();
@@ -40,6 +45,20 @@ test.describe("with an integrated and a discrete GPU", () => {
     await expect(app.page.locator("#ai-settings").getByRole("status").first()).toContainText(INTEL.name);
     const saved = JSON.parse(readFileSync(path.join(app.dataDir, "ai-settings.json"), "utf8"));
     expect(saved.device).toContain(INTEL.name);
+  });
+
+  test("the GPU the DM chose is still chosen after the app is relaunched", async ({ app }) => {
+    await openSeededWorld(app);
+    await openAiPanel(app);
+    await radioFor(app, INTEL.name).click();
+    await expect(radioFor(app, INTEL.name)).toBeChecked();
+
+    // Without the saved choice the discrete GPU would be preselected again, so this shows the file was read back.
+    await app.relaunch();
+    await openSeededWorld(app);
+    await openAiPanel(app);
+    await expect(radioFor(app, INTEL.name)).toBeChecked();
+    await expect(radioFor(app, RTX.name)).not.toBeChecked();
   });
 });
 

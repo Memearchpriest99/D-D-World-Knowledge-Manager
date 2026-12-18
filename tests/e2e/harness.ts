@@ -1,15 +1,22 @@
 // Launches the real app for one test and connects Playwright to its WebView2 over the DevTools
 // Protocol. Each test gets its own data folder (DM_WORLD_DATA_DIR) with a copy of a seeded World, so
 // no test reads or writes a person's real data. On failure it saves a snapshot to test-results/e2e/.
+//
+// Relaunch: session.relaunch() closes the app window as the X button does, waits for the process to exit, then starts a
+// new app process on the same data folder, World file and WebView2 profile, as a person quitting and opening the app
+// would. Nothing in memory survives it, so a test that reads something back after a relaunch proves it was saved in
+// the World file or the data folder. It runs inside the same test, so it is still one app at a time on the debugging
+// port, and npm run e2e still runs it on the hidden desktop (the child process inherits that desktop).
 import { test as base, chromium, expect, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
-import { appendFileSync, copyFileSync, createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, createWriteStream, mkdirSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
 import path from "node:path";
 import { SCENARIOS, type Scenario } from "./scenarios";
 import { APP_EXE, DEBUG_PORT, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
 import { runFolderFor, slugFor, type FailureRecord } from "./lib/bundle";
+import { launchPlan, type LaunchKind } from "./lib/relaunch";
 
 export interface AppSession {
   page: Page;
@@ -21,17 +28,22 @@ export interface AppSession {
   dataDir: string;
   /** Closes the window as the X button does (WM_CLOSE). Resolves true when the app has exited. */
   closeWindow(timeoutMs?: number): Promise<boolean>;
-  /** Console messages and uncaught page errors seen so far. */
+  /** Quits the app as a person would (closes its window and waits for the process to exit), then starts a new app
+   * process on the same data folder and World file, and points `page` at its window. Settings and Checkpoints saved
+   * by the first process are read back by the second. Throws if the first process does not exit in time. */
+  relaunch(): Promise<void>;
+  /** Console messages and uncaught page errors seen so far, across relaunches. */
   consoleLines: string[];
 }
 
 interface Run {
   session: AppSession;
-  page: Page;
   context: BrowserContext;
   child: ChildProcess;
+  log: WriteStream;
   runDir: string;
   logPath: string;
+  fakeAiPath: string;
   tracing: boolean;
 }
 
@@ -154,41 +166,25 @@ export const DEFAULT_FAKE_AI: FakeAi = {
   devices: [{ name: "Fake Discrete GPU", totalMib: 8192, freeMib: 7600 }],
 };
 
-
-async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
-  const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
-  rmSync(runDir, { recursive: true, force: true });
-  const dataDir = path.join(runDir, "data");
-  const worldsDir = path.join(dataDir, "worlds");
-  mkdirSync(worldsDir, { recursive: true });
-  const worldName = SCENARIOS[scenario].worldName;
-  const worldPath = path.join(worldsDir, `${scenario}.world`);
-  copyFileSync(path.join(SEED_DIR, `${scenario}.world`), worldPath);
-  writeFileSync(
-    path.join(dataDir, "recent-worlds.json"),
-    JSON.stringify([{ path: worldPath, name: worldName }], null, 2),
-  );
-
-  // A run that never ended cleanly leaves this marker in the log folder (crates/diagnostics session.rs).
-  if (previousRunCrashed) {
-    mkdirSync(path.join(dataDir, "logs"), { recursive: true });
-    writeFileSync(path.join(dataDir, "logs", "running.marker"), "pid 1 since an earlier run\n");
-  }
-
-  // The e2e app never touches a real GPU: debug builds run the fake AI backend this file describes.
-  const fakeAiPath = path.join(dataDir, "fake-ai.json");
-  writeFileSync(fakeAiPath, JSON.stringify(fakeAi, null, 2));
-
+/** Starts one app process on the debugging port and connects Playwright to its window. Used by the first launch and
+ * by every relaunch, so both get the same port guard, environment and console capture. */
+async function startApp(
+  kind: LaunchKind,
+  dataDir: string,
+  fakeAiPath: string,
+  runDir: string,
+  logPath: string,
+  consoleLines: string[],
+) {
   // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
   // program on this port, would answer instead of this run's app.
   const port = DEBUG_PORT;
-  // The previous test's app can still be releasing the port for a moment, so wait before calling it taken.
+  // The previous app can still be releasing the port for a moment, so wait before calling it taken.
   for (let waited = 0; waited < 15_000 && (await freePort(port)) !== port; waited += 250) await sleep(250);
   if ((await freePort(port)) !== port) {
     throw new Error(`Port ${port} is in use; the e2e app needs it for its debugging port. Close the program using it.`);
   }
-  const logPath = path.join(runDir, "app.log");
-  const log = createWriteStream(logPath);
+  const log = createWriteStream(logPath, { flags: launchPlan(kind).logFlag });
   const child = spawn(APP_EXE, [], {
     env: {
       ...process.env,
@@ -204,7 +200,6 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
   child.stdout?.pipe(log, { end: false });
   child.stderr?.pipe(log, { end: false });
 
-  const consoleLines: string[] = [];
   let page: Page;
   let context: BrowserContext;
   let tracing = false;
@@ -224,27 +219,94 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
     if (!exited(child)) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
     throw error;
   }
+  return { child, log, page, context, tracing };
+}
 
-  const closeWindow = async (timeoutMs = 20_000): Promise<boolean> => {
-    if (exited(child)) return true;
-    const script = `$p = Get-Process -Id ${child.pid} -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow() }`;
-    spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
-      windowsHide: true,
-      timeout: 20_000,
-    });
-    return waitForExit(child, timeoutMs);
-  };
+/** Closes the window of an app process as the X button does, and waits up to timeoutMs for it to exit. */
+async function closeApp(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+  if (exited(child)) return true;
+  const script = `$p = Get-Process -Id ${child.pid} -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow() }`;
+  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    windowsHide: true,
+    timeout: 20_000,
+  });
+  return waitForExit(child, timeoutMs);
+}
+
+/** Quits the running app and starts a new process on the same data (see AppSession.relaunch). */
+async function relaunch(run: Run): Promise<void> {
+  if (!(await closeApp(run.child, 20_000))) {
+    throw new Error(`The app did not exit within 20 seconds of its window closing, so it was not relaunched. Log: ${run.logPath}`);
+  }
+  // Let the old process's output reach the log before the new process appends to it.
+  await new Promise<void>((resolve) => run.log.end(resolve));
+  appendFileSync(run.logPath, "\n[harness] app stopped for a relaunch\n");
+  // The old window's trace cannot be saved any more; stop it so its recording is not left running.
+  if (run.tracing) await Promise.race([run.context.tracing.stop().catch(() => undefined), sleep(5_000)]);
+  const { child, log, page, context, tracing } = await startApp(
+    "relaunch",
+    run.session.dataDir,
+    run.fakeAiPath,
+    run.runDir,
+    run.logPath,
+    run.session.consoleLines,
+  );
+  Object.assign(run, { child, log, context, tracing });
+  run.session.page = page;
+}
+
+async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
+  const plan = launchPlan("first");
+  const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
+  // A repeat reuses the folder of the one before it. The app's WebView2 processes can still hold files in it for a moment
+  // after the app is stopped, so the wipe retries those lock errors (EPERM, ENOTEMPTY, EBUSY) for up to about 5 seconds.
+  if (plan.wipeRunDir) rmSync(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  const dataDir = path.join(runDir, "data");
+  const worldsDir = path.join(dataDir, "worlds");
+  mkdirSync(worldsDir, { recursive: true });
+  const worldName = SCENARIOS[scenario].worldName;
+  const worldPath = path.join(worldsDir, `${scenario}.world`);
+  if (plan.copySeed) copyFileSync(path.join(SEED_DIR, `${scenario}.world`), worldPath);
+  writeFileSync(
+    path.join(dataDir, "recent-worlds.json"),
+    JSON.stringify([{ path: worldPath, name: worldName }], null, 2),
+  );
+
+  // A run that never ended cleanly leaves this marker in the log folder (crates/diagnostics session.rs).
+  if (previousRunCrashed) {
+    mkdirSync(path.join(dataDir, "logs"), { recursive: true });
+    writeFileSync(path.join(dataDir, "logs", "running.marker"), "pid 1 since an earlier run\n");
+  }
+
+  // The e2e app never touches a real GPU: debug builds run the fake AI backend this file describes.
+  const fakeAiPath = path.join(dataDir, "fake-ai.json");
+  writeFileSync(fakeAiPath, JSON.stringify(fakeAi, null, 2));
+
+  const logPath = path.join(runDir, "app.log");
+  const consoleLines: string[] = [];
+  const attached = await startApp("first", dataDir, fakeAiPath, runDir, logPath, consoleLines);
 
   const session: AppSession = {
-    page,
+    page: attached.page,
     scenario,
     worldName,
     worldPath,
     dataDir,
-    closeWindow,
+    closeWindow: (timeoutMs = 20_000) => closeApp(run.child, timeoutMs),
+    relaunch: () => relaunch(run),
     consoleLines,
   };
-  return { session, page, context, child, runDir, logPath, tracing };
+  const run: Run = {
+    session,
+    context: attached.context,
+    child: attached.child,
+    log: attached.log,
+    runDir,
+    logPath,
+    fakeAiPath,
+    tracing: attached.tracing,
+  };
+  return run;
 }
 
 /** Saves what an agent needs to fix a failing test, into test-results/e2e/<slug>/. */
@@ -263,7 +325,7 @@ async function saveFailureSnapshot(run: Run, testInfo: TestInfo): Promise<void> 
       problems.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const { page } = run;
+  const page = run.session.page;
 
   await attempt("full-page.png", () => page.screenshot({ path: path.join(dir, "full-page.png"), fullPage: true, timeout: 10_000 }));
   await attempt("canvas.png", () =>

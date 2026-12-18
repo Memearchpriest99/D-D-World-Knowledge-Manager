@@ -41,21 +41,30 @@ Added since this list was first written (now covered, so no longer manual)
   Ctrl+Z in a text field leaves the app's Undo alone .. undo-text.e2e.ts: Ctrl+Z inside a text field ...
   Upgrade of a schema 6 World (and the .pre- backup) .. upgrade.e2e.ts, and crates/world-engine/tests/schema_v7.rs
   Reduced motion skips Fit and zoom animation ......... motion.e2e.ts
+  Hop chips persist after the app is relaunched ........ graph.e2e.ts: a saved custom hop button is still there after the app is relaunched
+  AI GPU choice persists after the app is relaunched .. ai.e2e.ts: the GPU the DM chose is still chosen after the app is relaunched
+  Automatic Checkpoint after 30 minutes of editing .......... checkpoints.rs: the interval is thirty minutes; one millisecond earlier takes none
+  Upgrade of a schema 7 World ............................... schema_v8.rs: a version seven World keeps its nodes, edges and labels
+  Header: Tab visits its buttons in order ................... structure.e2e.ts: Tab visits the World header's enabled buttons in document order
+  Custom Labels; Node list filter by Label .................. search.e2e.ts: a Label chip filters the list; settings.e2e.ts: the Labels section refuses ...
+  Card autosave: Saving, then Saved ........................ card.e2e.ts: typing on the card autosaves it after a pause and says Saved
+  Edge added in the Edges list ............................. edges.e2e.ts: an Edge added in the Edges list appears in the list and on the canvas
+  Tab with a Node selected opens the child form ............ edges.e2e.ts: Tab with a Node selected opens the child form
+  Drag a Node; its Edges follow ............................ graph.e2e.ts: dragging a Node moves it, and the Edges on it follow
+  Hover a Node: its title in a tooltip ..................... graph.e2e.ts: hovering a Node shows its title in a tooltip
+  Label moved to a Tier by keyboard; the status line ....... settings.e2e.ts: a Label moves to another Tier from its select by keyboard
+                                                             (the wording: tests/ui/tierSettings.test.ts, moveMessage)
+  Tree outline arrow keys (the decision) ................... tests/ui/treeModel.test.ts: outlineKeyAction (pure logic)
+  Proposal controls take focus under their names ........... proposals.e2e.ts: each control on a proposal takes keyboard focus
+  Checkpoint times in the list ............................. checkpoints.e2e.ts: each Checkpoint in the list shows when it was taken
 
-Not yet automated (still a manual check until a test exists)
-------------------------------------------------------------
-  A  Tab order of the World header
-  B  Custom Labels and the Node list filter; card autosave wording
-  C  Edge creation in the Edges list; Tab child creation
-  D  Drag a Node and its Predicates; hover-card; Full Card; the legend text
-     Hop chips persist after closing and reopening the World
-  E  Tiers: assigning a Label by keyboard; moving a Tier; the status lines
-     Tree mode: no Edge passes through a Node box (needs routed-edge geometry the probe does not report)
-     Tree mode: outline arrow keys; Show other links' colour
-  F  Ghosted (past) and dotted (rumour) styles (a pixel look, so also a human check)
-  G  Keyboard labels on the proposal controls
-  I  Checkpoint times in the list; the 31-minute automatic Checkpoint (needs a clock the test can move)
-  J  Upgrade of a schema 7 World (the schema 6 upgrade is covered)
+Still manual (each with the reason no test covers it)
+----------------------------------------------------
+  D  Open Full Card ....................... a click test would show only the card already beside the canvas
+  D  The legend's wording ................. a judgement on the words; kept with the human checks below
+  Tree mode: no Edge through a Node box ... needs routed-edge geometry, which the probe does not report
+  Tree mode: Show other links' colour ..... a colour judgement, not structure or state
+  F  Ghosted (past) and dotted (rumour) .... a pixel look (the rumour class itself is asserted in edges.e2e.ts)
 
 Human checks (keep)
 -------------------

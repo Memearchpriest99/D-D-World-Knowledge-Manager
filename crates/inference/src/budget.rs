@@ -1,6 +1,6 @@
 //! The VRAM budget and tier choice (ADR 0010). Pure functions over the tier file.
 
-use world_engine::{ModelTier, ModelTiers};
+use world_engine::{BackendTiers, ModelTier, ModelTiers};
 
 /// The bytes AI may use on a device: `min(hard cap, budgetPercent of free device-local memory)`, lowered
 /// further by the developer override when one is set. The override never raises the budget.
@@ -12,9 +12,9 @@ pub fn budget_bytes(tiers: &ModelTiers, free_bytes: u64, override_bytes: Option<
         .min(override_bytes.unwrap_or(u64::MAX))
 }
 
-/// The tiers whose footprint fits the budget, largest first.
-pub fn tiers_that_fit(tiers: &ModelTiers, budget_bytes: u64) -> Vec<&ModelTier> {
-    let mut fit: Vec<&ModelTier> = tiers
+/// The tiers of a backend whose footprint fits the budget, largest first.
+pub fn tiers_that_fit(backend: &BackendTiers, budget_bytes: u64) -> Vec<&ModelTier> {
+    let mut fit: Vec<&ModelTier> = backend
         .tiers
         .iter()
         .filter(|t| t.footprint_bytes <= budget_bytes)
@@ -24,13 +24,13 @@ pub fn tiers_that_fit(tiers: &ModelTiers, budget_bytes: u64) -> Vec<&ModelTier> 
 }
 
 /// The tier with the largest footprint: anything else is a "smaller tier".
-pub(crate) fn largest_tier(tiers: &ModelTiers) -> Option<&ModelTier> {
-    tiers.tiers.iter().max_by_key(|t| t.footprint_bytes)
+pub(crate) fn largest_tier(backend: &BackendTiers) -> Option<&ModelTier> {
+    backend.tiers.iter().max_by_key(|t| t.footprint_bytes)
 }
 
 /// The free memory the smallest tier needs.
-pub(crate) fn smallest_need(tiers: &ModelTiers) -> u64 {
-    tiers
+pub(crate) fn smallest_need(backend: &BackendTiers) -> u64 {
+    backend
         .tiers
         .iter()
         .map(|t| t.min_free_vram_bytes)

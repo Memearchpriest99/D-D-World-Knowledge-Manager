@@ -78,3 +78,33 @@ test.describe("Certainty on the Edge bar", () => {
     expect((await fundsEdge()).label).not.toContain("?");
   });
 });
+
+test.describe("adding Edges and Nodes from the keyboard", () => {
+  test("an Edge added in the Edges list appears in the list and on the canvas", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "King Aldric");
+    const section = page.locator('section[aria-label="Edges"]');
+    await section.locator("form select").selectOption({ label: "The Lost Letter" });
+    await section.getByPlaceholder("e.g. secretly funds").fill("guards");
+    await section.getByRole("button", { name: "Add Edge", exact: true }).click();
+    await expect(section.locator("li", { hasText: "guards" })).toBeVisible();
+    await expect(section.getByPlaceholder("e.g. secretly funds")).toHaveValue("");
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.edges.some((e) => e.label.includes("guards")) ?? false).toBe(true);
+  });
+
+  test("Tab with a Node selected opens the child form, and Enter creates the child under that Node", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "King Aldric");
+    await page.locator("[data-node-item]").getByRole("button", { name: "King Aldric", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    const form = page.getByRole("form", { name: "New child of King Aldric" });
+    await expect(form).toBeVisible();
+    await form.getByLabel("Title").fill("Aldric's Squire");
+    await form.getByLabel("Predicate").fill("serves");
+    await form.getByLabel("Predicate").press("Enter");
+    await expect(form).toHaveCount(0);
+    await expect(page.locator("[data-node-item]").getByRole("button", { name: "Aldric's Squire", exact: true })).toBeVisible();
+  });
+});

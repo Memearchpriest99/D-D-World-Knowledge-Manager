@@ -478,10 +478,11 @@ pub struct TreeNode {
     pub tier: Option<TierRef>,
     /// True when the Tier comes from the container because no Label of the Node is tiered.
     pub inferred: bool,
-    /// The first container: the container of the earliest containment Edge that is shown in the
-    /// result if there is one, else the earliest containment Edge's container.
+    /// The first container (ADR 0015): the target of the earliest current, canon containment Edge,
+    /// whether or not that container is in this result.
     pub parent_id: Option<i64>,
-    /// True when the first container sits in a lower Tier than this Node (allowed, but flagged).
+    /// True when the first container sits in the same or a lower Tier than this Node, a backwards
+    /// containment Edge (allowed, but flagged; ADR 0018).
     pub mismatch: bool,
     /// Every containment child of this Node in the whole World, oldest Edge first, each once. The
     /// tree page counts the ones not loaded yet for "+N more", so the count stays right as batches arrive.
@@ -601,12 +602,7 @@ fn tree_view_batch(
     for (i, &(_, depth, id)) in batch.iter().enumerate() {
         let node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
         let placed_tier = &tiers[i];
-        let containers = view.containers.get(&id).map(Vec::as_slice).unwrap_or(&[]);
-        let parent_id = containers
-            .iter()
-            .copied()
-            .find(|c| reach.contains_key(c))
-            .or_else(|| containers.first().copied());
+        let parent_id = first_container.get(&id).copied();
         let mut child_ids: Vec<i64> = Vec::new();
         if let Some(kids) = view.children.get(&id) {
             let mut seen: HashSet<i64> = HashSet::new();
