@@ -205,3 +205,14 @@ test("when every backend refuses the GPU the reason names the device", () => {
     "No AI backend can run on Intel UHD. The rows below say why each one cannot.",
   );
 });
+
+test("other programs' memory is named with its total, and the smaller model when it made the tier smaller (ticket 31)", () => {
+  assert.equal(
+    noticeText({ kind: "otherPrograms", bytes: 2899 * MIB, changedTier: true }),
+    "About 2.8 GB of this GPU is in use by other programs, so a smaller model is used.",
+  );
+  assert.equal(
+    noticeText({ kind: "otherPrograms", bytes: 7000 * MIB, changedTier: false }),
+    "About 6.8 GB of this GPU is in use by other programs.",
+  );
+});

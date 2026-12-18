@@ -40,7 +40,9 @@ export interface BackendChoice {
 
 export type Notice =
   | { kind: "smallerTier"; tier: string; device: string; freeBytes: number }
-  | { kind: "deviceGone"; saved: string; using: string };
+  | { kind: "deviceGone"; saved: string; using: string }
+  /** Other programs hold this much of the GPU's memory (ticket 31). Only a total: no process is named. */
+  | { kind: "otherPrograms"; bytes: number; changedTier: boolean };
 
 export interface TierSummary {
   id: string;
@@ -129,6 +131,10 @@ export function noticeText(notice: Notice): string {
       return `Using ${notice.tier} model: ${notice.device} has ${gigabytes(notice.freeBytes)} available.`;
     case "deviceGone":
       return `${notice.saved} is not present, so AI is using ${notice.using}.`;
+    case "otherPrograms": {
+      const held = `About ${gigabytes(notice.bytes)} of this GPU is in use by other programs`;
+      return notice.changedTier ? `${held}, so a smaller model is used.` : `${held}.`;
+    }
   }
 }
 
