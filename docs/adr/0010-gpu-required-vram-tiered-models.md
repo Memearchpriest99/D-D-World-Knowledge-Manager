@@ -1,6 +1,6 @@
 # AI requires a GPU; the model is chosen from a fixed list by available VRAM
 
-status: pending
+status: completed
 
 AI features require a GPU, but the rest of the app (graph, cards, canvas, session logging) runs on any machine. When a model loads, the app measures the free device-local VRAM of the chosen GPU and picks the largest tier that fits the budget: `min(4 GiB, 50% of that free VRAM)`. The budget covers the generation model, the embedding model, and their KV and compute buffers at the configured context length. A running model is never evicted; only new loads are refused. If no tier fits, AI is unavailable (there is no CPU fallback) and the rule-based fallbacks apply.
 
