@@ -19,16 +19,16 @@ fn the_hosted_release_installs_the_small_tier() {
         manifest.base_url.starts_with("https://"),
         "baseUrl is not set"
     );
-    let tier = tiers.tiers.first().unwrap();
+    let tier = tiers.backend("vulkan").unwrap().tiers.first().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let folder = ModelFolder::new(dir.path().join("ai"));
     let cache = dir.path().join("ai-checksums.json");
 
-    let plan = plan_delivery(&manifest, tier, &folder, &cache);
+    let plan = plan_delivery(&manifest, tier, "vulkan", &folder, &cache);
     assert!(!plan.is_empty());
     Downloader::new(manifest.base_url.clone(), folder.clone(), cache.clone())
         .fetch(&plan, &mut |_| {}, &Cancel::new())
         .unwrap();
-    assert!(plan_delivery(&manifest, tier, &folder, &cache).is_empty());
+    assert!(plan_delivery(&manifest, tier, "vulkan", &folder, &cache).is_empty());
     assert!(folder.llama_server().is_some());
 }

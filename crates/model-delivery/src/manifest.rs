@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use world_engine::{ModelTiers, ALLOWED_LICENCES};
 
 /// The only schema version this build reads.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 2;
 /// The largest part allowed: GitHub Releases refuses files of 2 GiB or more.
 pub const MAX_PART_BYTES: u64 = 2 * 1024 * 1024 * 1024 - 1;
 
@@ -36,6 +36,10 @@ pub struct AssetFile {
     /// The tier file's model id, for model files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The inference backend this engine file belongs to (the tier file's backend id). Required for engine
+    /// files and absent from model files, which every backend shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     /// In order; concatenated they are the file.
     pub parts: Vec<Part>,
 }
@@ -170,29 +174,75 @@ pub fn validate_asset_manifest(
         }
         if file.path.starts_with("models/") {
             check_model(file, tiers)?;
+            if file.backend.is_some() {
+                return Err(invalid(
+                    "backend",
+                    format!("{} is a model, which every backend shares", file.path),
+                ));
+            }
         } else if file.model.is_some() {
             return Err(invalid(
                 "model",
                 format!("{} is not under models/", file.path),
             ));
+        } else {
+            check_engine_backend(file, tiers)?;
         }
     }
-    for tier in &tiers.tiers {
-        for id in [&tier.generation, &tier.embedding] {
-            if !manifest
-                .files
-                .iter()
-                .any(|f| f.model.as_deref() == Some(id.as_str()))
-            {
-                return Err(invalid(
-                    "tier-model",
-                    format!(
-                        "tier {} uses {id}, which the manifest does not deliver",
-                        tier.id
-                    ),
-                ));
+    for backend in &tiers.backends {
+        for tier in &backend.tiers {
+            for id in [&tier.generation, &tier.embedding] {
+                if !manifest
+                    .files
+                    .iter()
+                    .any(|f| f.model.as_deref() == Some(id.as_str()))
+                {
+                    return Err(invalid(
+                        "tier-model",
+                        format!(
+                            "tier {} uses {id}, which the manifest does not deliver",
+                            tier.id
+                        ),
+                    ));
+                }
             }
         }
+        // Every backend in the tier file must be deliverable: its engine has to be in the manifest, with
+        // llama-server itself, or the app could not start it.
+        let engine: Vec<&AssetFile> = manifest
+            .files
+            .iter()
+            .filter(|f| f.is_engine() && f.backend.as_deref() == Some(backend.id.as_str()))
+            .collect();
+        if !engine
+            .iter()
+            .any(|f| f.path.starts_with("bin/llama-server"))
+        {
+            return Err(invalid(
+                "engine",
+                format!("backend {} has no llama-server in the manifest", backend.id),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// An engine file names a backend the tier file lists.
+fn check_engine_backend(file: &AssetFile, tiers: &ModelTiers) -> Result<(), ManifestError> {
+    let id = file.backend.as_deref().ok_or_else(|| {
+        invalid(
+            "backend",
+            format!("{} is an engine file and names no backend", file.path),
+        )
+    })?;
+    if tiers.backend(id).is_none() {
+        return Err(invalid(
+            "backend",
+            format!(
+                "{} names backend {id}, which the tier file does not list",
+                file.path
+            ),
+        ));
     }
     Ok(())
 }

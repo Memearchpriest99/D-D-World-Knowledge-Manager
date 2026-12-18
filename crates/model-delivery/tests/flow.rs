@@ -31,12 +31,12 @@ fn run(free_mib: u64) -> (Vec<String>, Vec<String>) {
     let folder = ModelFolder::new(dir.path().join("ai"));
     let cache = dir.path().join("ai-checksums.json");
     let manifest = f.manifest(&server.base_url);
-    let plan = plan_delivery(&manifest, &tier, &folder, &cache);
+    let plan = plan_delivery(&manifest, &tier, "vulkan", &folder, &cache);
     Downloader::new(server.base_url.clone(), folder.clone(), cache.clone())
         .retry_wait(Duration::from_millis(5))
         .fetch(&plan, &mut |_| {}, &Cancel::new())
         .unwrap();
-    assert!(plan_delivery(&manifest, &tier, &folder, &cache).is_empty());
+    assert!(plan_delivery(&manifest, &tier, "vulkan", &folder, &cache).is_empty());
 
     let mut installed: Vec<String> = std::fs::read_dir(folder.root().join("models"))
         .unwrap()

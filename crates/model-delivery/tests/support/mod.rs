@@ -8,8 +8,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use model_delivery::{AssetFile, AssetManifest, Part};
+use serde_json::json;
 use sha2::{Digest, Sha256};
-use world_engine::{Measured, Model, ModelTier, ModelTiers};
+use world_engine::{BackendTiers, Measured, Model, ModelTier, ModelTiers};
 
 pub const MIB: u64 = 1024 * 1024;
 
@@ -204,6 +205,8 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
 /// One fake model: its tier-file entry, its bytes and its parts.
 pub struct FakeModel {
     pub model: Model,
+    /// Its footprint on the fake backend (ticket 07: measurements are per backend).
+    pub measured: Measured,
     pub bytes: Vec<u8>,
     pub part_size: usize,
 }
@@ -226,15 +229,15 @@ impl FakeModel {
                 source: "test".into(),
                 dimensions: None,
                 context_length: 4096,
-                measured: Measured {
-                    weights_bytes: footprint,
-                    kv_bytes: 0,
-                    compute_bytes: 0,
-                    footprint_bytes: footprint,
-                    host_bytes: 0,
-                },
                 evaluation: None,
                 note: None,
+            },
+            measured: Measured {
+                weights_bytes: footprint,
+                kv_bytes: 0,
+                compute_bytes: 0,
+                footprint_bytes: footprint,
+                host_bytes: 0,
             },
             bytes,
             part_size,
@@ -265,6 +268,7 @@ impl FakeModel {
             sha256: self.model.sha256.clone(),
             licence: self.model.licence.clone(),
             model: Some(self.model.id.clone()),
+            backend: None,
             parts,
         }
     }
@@ -294,8 +298,8 @@ impl Fixture {
         let mut embedding = FakeModel::new("embed", "embedding", 120_000, 3, 120_000);
         // Footprints the budget reads (the bytes on disk stay small).
         for (m, mib) in [(&mut small, 300), (&mut large, 500), (&mut embedding, 100)] {
-            m.model.measured.weights_bytes = mib * MIB;
-            m.model.measured.footprint_bytes = mib * MIB;
+            m.measured.weights_bytes = mib * MIB;
+            m.measured.footprint_bytes = mib * MIB;
         }
         let engine_bytes = content(40_000, 9);
         let engine = AssetFile {
@@ -304,6 +308,7 @@ impl Fixture {
             sha256: sha256(&engine_bytes),
             licence: "MIT".into(),
             model: None,
+            backend: Some("vulkan".into()),
             parts: vec![Part {
                 name: "engine-server.bin".into(),
                 url: None,
@@ -322,8 +327,7 @@ impl Fixture {
 
     pub fn tiers(&self) -> ModelTiers {
         let tier = |id: &str, gen: &FakeModel| {
-            let footprint =
-                gen.model.measured.footprint_bytes + self.embedding.model.measured.footprint_bytes;
+            let footprint = gen.measured.footprint_bytes + self.embedding.measured.footprint_bytes;
             ModelTier {
                 id: id.into(),
                 label: format!("{}{}", id[..1].to_uppercase(), &id[1..]),
@@ -334,22 +338,34 @@ impl Fixture {
                 min_free_vram_bytes: footprint * 2,
             }
         };
+        let measured = [&self.small, &self.large, &self.embedding]
+            .iter()
+            .map(|m| (m.model.id.clone(), m.measured.clone()))
+            .collect();
         ModelTiers {
-            schema_version: 1,
+            schema_version: 2,
             budget_percent: 50,
             hard_cap_bytes: 4096 * MIB,
-            tiers: vec![tier("small", &self.small), tier("large", &self.large)],
             models: vec![
                 self.small.model.clone(),
                 self.large.model.clone(),
                 self.embedding.model.clone(),
             ],
+            backends: vec![BackendTiers {
+                id: "vulkan".into(),
+                label: "Vulkan".into(),
+                server_device: "Vulkan0".into(),
+                visible_devices_env: "GGML_VK_VISIBLE_DEVICES".into(),
+                measured_with: json!({}),
+                measured,
+                tiers: vec![tier("small", &self.small), tier("large", &self.large)],
+            }],
         }
     }
 
     pub fn manifest(&self, base_url: &str) -> AssetManifest {
         AssetManifest {
-            schema_version: 1,
+            schema_version: 2,
             base_url: base_url.into(),
             files: vec![
                 self.engine.clone(),
