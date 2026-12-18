@@ -386,10 +386,14 @@ fn khazan_assistant() {
     let dir = tempfile::tempdir().unwrap();
     let folder =
         inference::ModelFolder::resolve(dir.path(), std::env::var_os(inference::MODEL_FOLDER_ENV));
-    let backend = Arc::new(inference::SidecarBackend::new(
-        folder,
-        dir.path().join("checksums.json"),
-    ));
+    let backend = Arc::new(
+        inference::SidecarBackend::new(
+            folder,
+            dir.path().join("checksums.json"),
+            tiers().backend("vulkan").unwrap(),
+        )
+        .unwrap(),
+    );
     let ai = Ai::new(backend, tiers(), dir.path().join("real-ai.json"));
     let status = ai.start();
     assert_eq!(status.state, AiState::Ready, "{status:#?}");

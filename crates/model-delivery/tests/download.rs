@@ -42,7 +42,13 @@ impl Run {
     fn plan(&self) -> DeliveryPlan {
         let manifest = self.fixture.manifest(&self.server.base_url);
         let tiers = self.fixture.tiers();
-        plan_delivery(&manifest, &tiers.tiers[0], &self.folder(), &self.cache())
+        plan_delivery(
+            &manifest,
+            &tiers.backend("vulkan").unwrap().tiers[0],
+            "vulkan",
+            &self.folder(),
+            &self.cache(),
+        )
     }
 
     fn fetch(&self, plan: &DeliveryPlan) -> (Result<(), DeliveryError>, Vec<Progress>) {

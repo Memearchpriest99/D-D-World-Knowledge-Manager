@@ -338,6 +338,10 @@ fn seeded_unit_vector(text: &str, dimensions: usize) -> Vec<f32> {
 }
 
 impl Backend for FakeBackend {
+    fn id(&self) -> &str {
+        "vulkan"
+    }
+
     fn devices(&self) -> Vec<Gpu> {
         self.lock().devices.clone()
     }

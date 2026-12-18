@@ -31,8 +31,13 @@ pub use search::{
 
 use world_engine::ModelTiers;
 
-/// The embedding model every tier shares (the tier file is validated to have one), or None for a tier file
-/// with no tiers.
+/// The embedding model every tier of every backend shares (the tier file is validated to have one), or None
+/// for a tier file with no tiers.
 pub fn shared_embedding_model(tiers: &ModelTiers) -> Option<String> {
-    tiers.tiers.first().map(|t| t.embedding.clone())
+    tiers
+        .backends
+        .iter()
+        .flat_map(|b| b.tiers.iter())
+        .next()
+        .map(|t| t.embedding.clone())
 }

@@ -22,7 +22,7 @@ fn rule(result: Result<(), ManifestError>) -> &'static str {
 fn the_shipped_manifest_delivers_every_tier_model_with_its_pinned_checksum_and_licence() {
     let tiers = parse_model_tiers(TIER_FILE).unwrap();
     let manifest = parse_asset_manifest(MANIFEST_FILE, &tiers).unwrap();
-    for tier in &tiers.tiers {
+    for tier in &tiers.backend("vulkan").unwrap().tiers {
         for id in [&tier.generation, &tier.embedding] {
             let model = tiers.models.iter().find(|m| &m.id == id).unwrap();
             let file = manifest
@@ -131,4 +131,60 @@ fn paths_stay_inside_the_model_folder() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn an_engine_file_must_name_a_backend_the_tier_file_lists() {
+    let f = Fixture::new();
+    let mut manifest = f.manifest("");
+    manifest.files[0].backend = Some("cuda".into());
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &f.tiers())),
+        "backend"
+    );
+    manifest.files[0].backend = None;
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &f.tiers())),
+        "backend"
+    );
+}
+
+#[test]
+fn a_model_file_must_not_name_a_backend() {
+    let f = Fixture::new();
+    let mut manifest = f.manifest("");
+    manifest.files[1].backend = Some("vulkan".into());
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &f.tiers())),
+        "backend"
+    );
+}
+
+#[test]
+fn every_backend_in_the_tier_file_needs_its_own_llama_server() {
+    let f = Fixture::new();
+    let mut tiers = f.tiers();
+    let mut cuda = tiers.backends[0].clone();
+    cuda.id = "cuda".into();
+    tiers.backends.push(cuda);
+    assert_eq!(
+        rule(validate_asset_manifest(&f.manifest(""), &tiers)),
+        "engine"
+    );
+}
+
+#[test]
+fn a_second_backend_with_its_own_engine_files_validates() {
+    let f = Fixture::new();
+    let mut tiers = f.tiers();
+    let mut cuda = tiers.backends[0].clone();
+    cuda.id = "cuda".into();
+    tiers.backends.push(cuda);
+    let mut manifest = f.manifest("");
+    let mut engine = manifest.files[0].clone();
+    engine.path = "bin/llama-server-cuda.exe".into();
+    engine.backend = Some("cuda".into());
+    engine.parts[0].name = "cuda-server.bin".into();
+    manifest.files.push(engine);
+    validate_asset_manifest(&manifest, &tiers).expect("both backends are deliverable");
 }

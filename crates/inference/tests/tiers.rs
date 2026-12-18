@@ -24,7 +24,7 @@ fn the_developer_override_only_ever_lowers_the_budget() {
 fn the_largest_tier_that_fits_comes_first() {
     let t = tiers();
     let ids = |free: u64| -> Vec<String> {
-        tiers_that_fit(&t, budget_bytes(&t, free, None))
+        tiers_that_fit(t.backend("vulkan").unwrap(), budget_bytes(&t, free, None))
             .iter()
             .map(|tier| tier.id.clone())
             .collect()
@@ -39,9 +39,15 @@ fn the_largest_tier_that_fits_comes_first() {
 #[test]
 fn a_tier_fits_exactly_at_its_minimum_free_memory() {
     let t = tiers();
-    let small = &t.tiers[0];
-    let fit = tiers_that_fit(&t, budget_bytes(&t, small.min_free_vram_bytes, None));
+    let small = &t.backend("vulkan").unwrap().tiers[0];
+    let fit = tiers_that_fit(
+        t.backend("vulkan").unwrap(),
+        budget_bytes(&t, small.min_free_vram_bytes, None),
+    );
     assert_eq!(fit.len(), 1);
-    let none = tiers_that_fit(&t, budget_bytes(&t, small.min_free_vram_bytes - 2, None));
+    let none = tiers_that_fit(
+        t.backend("vulkan").unwrap(),
+        budget_bytes(&t, small.min_free_vram_bytes - 2, None),
+    );
     assert!(none.is_empty());
 }

@@ -123,7 +123,7 @@ fn when_nothing_fits_ai_is_unavailable_naming_the_device_and_nothing_is_loaded()
             assert_eq!(free_bytes, 1800 * MIB);
             assert_eq!(
                 needed_free_bytes,
-                support::tiers().tiers[0].min_free_vram_bytes
+                support::tiers().backend("vulkan").unwrap().tiers[0].min_free_vram_bytes
             );
         }
         other => panic!("expected NothingFits, got {other:?}"),

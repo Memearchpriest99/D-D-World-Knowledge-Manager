@@ -38,7 +38,13 @@ fn downloads_log_their_steps_and_failures() {
 
     server.fault("gen-small.gguf.part2", Fault::DropAfter(10_000));
     server.fault("embed.gguf.part1", Fault::Status(404));
-    let plan = plan_delivery(&manifest, &tiers.tiers[0], &folder, &cache);
+    let plan = plan_delivery(
+        &manifest,
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &cache,
+    );
     downloader
         .fetch(&plan, &mut |_| {}, &Cancel::new())
         .unwrap_err();

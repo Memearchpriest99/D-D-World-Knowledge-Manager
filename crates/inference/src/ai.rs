@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use diagnostics::{ai_text, log, Level, Origin};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use world_engine::{ModelTier, ModelTiers};
+use world_engine::{BackendTiers, ModelTier, ModelTiers};
 
 use crate::backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply,
@@ -81,6 +81,8 @@ fn summary(tier: &ModelTier) -> TierSummary {
 pub struct Ai {
     backend: Arc<dyn Backend>,
     tiers: ModelTiers,
+    /// The tier file's entry for the backend in use: its tiers and footprints (ticket 07).
+    spec: BackendTiers,
     settings_file: PathBuf,
     status: Mutex<AiStatus>,
     /// Serialises start, recheck and choose_gpu: one load decision at a time.
@@ -97,15 +99,27 @@ struct Chosen {
 impl Ai {
     /// A supervisor over a backend, the validated tier file, and this machine's AI settings file. Nothing
     /// is loaded until `start`.
+    /// Panics when the tier file has no entry for the backend's id: the file is part of the build, and a test
+    /// checks that every backend the app ships is listed.
     pub fn new(backend: Arc<dyn Backend>, tiers: ModelTiers, settings_file: PathBuf) -> Ai {
+        let spec = tiers
+            .backend(backend.id())
+            .cloned()
+            .unwrap_or_else(|| panic!("the tier file has no backend {}", backend.id()));
         Ai {
             backend,
             tiers,
+            spec,
             settings_file,
             status: Mutex::new(AiStatus::starting()),
             loading: Mutex::new(()),
             scheduler: Scheduler::default(),
         }
+    }
+
+    /// The inference backend in use, such as `vulkan` (ticket 07). The log and the diagnostic bundle name it.
+    pub fn backend_id(&self) -> &str {
+        self.backend.id()
     }
 
     fn status_lock(&self) -> MutexGuard<'_, AiStatus> {
@@ -137,6 +151,11 @@ impl Ai {
     /// Blocks until done; call it off the UI thread.
     pub fn start(&self) -> AiStatus {
         let _loading = self.loading_lock();
+        ai_log(
+            Level::Info,
+            "ai_backend",
+            json!({ "backend": self.backend.id(), "label": self.spec.label }),
+        );
         self.bring_up()
     }
 
@@ -168,11 +187,10 @@ impl Ai {
         let devices = self.backend.devices();
         let settings = AiSettings::load(&self.settings_file);
         let status = self.status();
-        let selected = status
-            .device
-            .as_ref()
-            .map(|g| g.key.clone())
-            .or_else(|| choose(&devices, &settings, &self.tiers).map(|c| c.gpu.key));
+        let selected =
+            status.device.as_ref().map(|g| g.key.clone()).or_else(|| {
+                choose(&devices, &settings, &self.tiers, &self.spec).map(|c| c.gpu.key)
+            });
         devices
             .into_iter()
             .map(|gpu| {
@@ -184,7 +202,7 @@ impl Ai {
                 } else {
                     let budget =
                         budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-                    tiers_that_fit(&self.tiers, budget)
+                    tiers_that_fit(&self.spec, budget)
                         .first()
                         .map(|t| summary(t))
                 };
@@ -223,9 +241,10 @@ impl Ai {
     /// (ADR 0011). None when there is no GPU or nothing fits.
     pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
         let settings = AiSettings::load(&self.settings_file);
-        let Chosen { gpu, .. } = choose(&self.backend.devices(), &settings, &self.tiers)?;
+        let Chosen { gpu, .. } =
+            choose(&self.backend.devices(), &settings, &self.tiers, &self.spec)?;
         let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-        let tier = tiers_that_fit(&self.tiers, budget)
+        let tier = tiers_that_fit(&self.spec, budget)
             .first()
             .map(|t| (*t).clone())?;
         Some((gpu, tier))
@@ -271,7 +290,8 @@ impl Ai {
             "ai_devices",
             json!({ "count": devices.len(), "devices": devices }),
         );
-        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &self.tiers) else {
+        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &self.tiers, &self.spec)
+        else {
             return self.unavailable(Unavailable::NoGpu, None, Vec::new());
         };
         let mut notices: Vec<Notice> = notice.into_iter().collect();
@@ -284,7 +304,7 @@ impl Ai {
         }
 
         let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
-        let fits: Vec<ModelTier> = tiers_that_fit(&self.tiers, budget)
+        let fits: Vec<ModelTier> = tiers_that_fit(&self.spec, budget)
             .into_iter()
             .cloned()
             .collect();
@@ -303,9 +323,9 @@ impl Ai {
         let nothing_fits = |gpu: &Gpu| Unavailable::NothingFits {
             device: gpu.name.clone(),
             free_bytes: gpu.free_bytes,
-            needed_free_bytes: smallest_need(&self.tiers),
+            needed_free_bytes: smallest_need(&self.spec),
         };
-        let largest = largest_tier(&self.tiers).map(|t| t.id.clone());
+        let largest = largest_tier(&self.spec).map(|t| t.id.clone());
         let mut forced_smaller = fits.first().map(|t| &t.id) != largest.as_ref();
         let mut missing: Option<Unavailable> = None;
 
@@ -325,7 +345,7 @@ impl Ai {
                 Ok(loaded) => {
                     settings.load_attempts.remove(&gpu.key);
                     self.save(&settings);
-                    log_load(&plan, &loaded, started.elapsed());
+                    log_load(self.backend.id(), &plan, &loaded, started.elapsed());
                     if let Some(used) = loaded.device_bytes_used.filter(|used| *used > budget) {
                         ai_log(
                             Level::Warn,
@@ -610,11 +630,16 @@ impl Ai {
 /// The saved GPU when it is present. Otherwise the default, with a notice when a saved GPU has gone: a GPU
 /// that fits a tier before one that does not, a discrete GPU before an integrated one (which shares system
 /// memory and reports it as free), then the most free memory.
-fn choose(devices: &[Gpu], settings: &AiSettings, tiers: &ModelTiers) -> Option<Chosen> {
+fn choose(
+    devices: &[Gpu],
+    settings: &AiSettings,
+    tiers: &ModelTiers,
+    spec: &BackendTiers,
+) -> Option<Chosen> {
     let best = devices.iter().max_by_key(|g| {
         let budget = budget_bytes(tiers, g.free_bytes, settings.budget_override_bytes);
         (
-            !tiers_that_fit(tiers, budget).is_empty(),
+            !tiers_that_fit(spec, budget).is_empty(),
             !g.integrated,
             g.free_bytes,
         )
@@ -640,12 +665,13 @@ fn choose(devices: &[Gpu], settings: &AiSettings, tiers: &ModelTiers) -> Option<
     }
 }
 
-fn log_load(plan: &LoadPlan, loaded: &Loaded, took: Duration) {
+fn log_load(backend: &str, plan: &LoadPlan, loaded: &Loaded, took: Duration) {
     for model in &loaded.models {
         ai_log(
             Level::Info,
             "model_load",
             json!({
+                "backend": backend,
                 "tier": plan.tier.id,
                 "device": plan.gpu.key,
                 "role": model.role,
@@ -660,6 +686,7 @@ fn log_load(plan: &LoadPlan, loaded: &Loaded, took: Duration) {
         Level::Info,
         "ai_loaded",
         json!({
+            "backend": backend,
             "tier": plan.tier.id,
             "device": plan.gpu.key,
             "load_ms": millis(took),

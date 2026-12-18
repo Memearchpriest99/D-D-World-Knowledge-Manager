@@ -26,10 +26,14 @@ fn the_real_sidecar_loads_answers_streams_cancels_and_embeds() {
         diagnostics::Logger::open(diagnostics::LogConfig::new(dir.path().join("logs"))).unwrap();
     diagnostics::install_global(logger.clone());
     let folder = ModelFolder::resolve(dir.path(), std::env::var_os(MODEL_FOLDER_ENV));
-    let backend = Arc::new(SidecarBackend::new(
-        folder,
-        dir.path().join("checksums.json"),
-    ));
+    let backend = Arc::new(
+        SidecarBackend::new(
+            folder,
+            dir.path().join("checksums.json"),
+            support::tiers().backend("vulkan").unwrap(),
+        )
+        .unwrap(),
+    );
     let ai = Ai::new(
         backend,
         support::tiers(),

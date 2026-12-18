@@ -75,7 +75,13 @@ impl DeliveryShell {
     fn plan(&self, ai: &Ai) -> Option<DeliveryPlan> {
         let manifest = self.manifest.as_ref()?;
         let (gpu, tier) = ai.tier_to_install()?;
-        let mut plan = plan_delivery(manifest, &tier, &self.folder, &self.checksum_cache);
+        let mut plan = plan_delivery(
+            manifest,
+            &tier,
+            ai.backend_id(),
+            &self.folder,
+            &self.checksum_cache,
+        );
         plan.device = Some(gpu.name);
         (!plan.is_empty()).then_some(plan)
     }

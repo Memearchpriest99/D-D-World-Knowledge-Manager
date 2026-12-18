@@ -195,6 +195,8 @@ impl std::fmt::Display for BackendError {
 /// Runs models. One implementation per way of running them; the supervisor (`Ai`) owns the rules
 /// (budget, tiers, queueing, crash protection) and calls these one at a time.
 pub trait Backend: Send + Sync {
+    /// The backend's id in the tier file, such as `vulkan`. The tiers and footprints used are that entry's.
+    fn id(&self) -> &str;
     /// Every GPU that could run a model, with its free memory now.
     fn devices(&self) -> Vec<Gpu>;
     /// Loads both models of the plan. Replaces anything loaded before.
