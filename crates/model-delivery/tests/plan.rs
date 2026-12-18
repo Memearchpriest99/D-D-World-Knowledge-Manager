@@ -248,8 +248,8 @@ fn a_development_engine_is_given_no_licence_texts() {
 /// model, and the offer names the embedding model with its licence (ticket 23).
 #[test]
 fn a_fresh_install_fetches_the_embedding_licence_text_and_names_the_model_with_it() {
-    let tiers = world_engine::parse_model_tiers(include_str!("../../../data/ai/model-tiers.json"))
-        .unwrap();
+    let tiers =
+        world_engine::parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();
     let manifest = model_delivery::parse_asset_manifest(
         include_str!("../../../data/ai/model-assets.json"),
         &tiers,

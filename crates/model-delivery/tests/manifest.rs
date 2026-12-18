@@ -278,10 +278,7 @@ fn the_embedding_model_has_its_licence_text_pinned_beside_it() {
         .collect();
     assert_eq!(notices.len(), 1, "{id} has no licence text pinned");
     assert_eq!(notices[0].licence, "Apache-2.0", "{id}");
-    assert_eq!(
-        notices[0].path,
-        "models/LICENSE-Qwen3-Embedding-0.6B.txt"
-    );
+    assert_eq!(notices[0].path, "models/LICENSE-Qwen3-Embedding-0.6B.txt");
     assert_eq!(notices[0].size_bytes, 11358);
     assert_eq!(
         notices[0].sha256,
@@ -337,7 +334,10 @@ fn each_shipped_licence_text_records_its_upstream_source() {
         .iter()
         .filter(|f| f.is_notice() && f.model.is_some())
         .collect();
-    assert!(texts.len() >= 3, "the Qwen and embedding licence texts are pinned");
+    assert!(
+        texts.len() >= 3,
+        "the Qwen and embedding licence texts are pinned"
+    );
     for text in texts {
         let source = text.source.as_deref().unwrap_or_default();
         // The embedding model's publisher ships no licence text, so its text comes from the Apache Software
