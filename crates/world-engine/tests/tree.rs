@@ -529,7 +529,7 @@ fn a_damaged_containment_loop_still_answers_without_looping() {
 }
 
 #[test]
-fn parent_id_prefers_a_container_that_is_in_the_result_over_an_earlier_one_outside_it() {
+fn parent_id_is_the_first_container_even_when_that_container_is_not_in_the_result() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let outside = create_node(&path, "The Outer Court").unwrap().id;
@@ -551,8 +551,8 @@ fn parent_id_prefers_a_container_that_is_in_the_result_over_an_earlier_one_outsi
     let clerk = view.nodes.iter().find(|n| n.node.id == shared).unwrap();
     assert_eq!(
         clerk.parent_id,
-        Some(focus),
-        "the container in the result is preferred"
+        Some(outside),
+        "the first container is the parent (ADR 0015), whether or not it is shown"
     );
     assert!(
         !view.nodes.iter().any(|n| n.node.id == outside),
