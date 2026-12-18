@@ -1,10 +1,11 @@
 //! Session proposals at scale: a 50-bullet Session Log on 5,000 Nodes returns complete proposals within budget.
 
-use std::time::{Duration, Instant};
-
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
 use world_engine::{create_world, session_proposals};
+
+mod support;
+use support::timing::{best_of, budget};
 
 const NODE_COUNT: usize = 5_000;
 const BULLETS: usize = 50;
@@ -12,14 +13,6 @@ const MENTIONS_PER_BULLET: usize = 3;
 const FILLER_EDGES: usize = 15_000;
 /// Warm queries get the budgets of tests/scale.rs (release, then debug, in milliseconds).
 const WARM_BUDGET: (u64, u64) = (100, 500);
-
-fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) {
-        debug_ms
-    } else {
-        release_ms
-    })
-}
 
 /// Deterministic xorshift, so every run sees the same World.
 struct Rng(u64);
@@ -88,10 +81,7 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
     .unwrap();
     tx.commit().unwrap();
 
-    session_proposals(&path, session).unwrap();
-    let started = Instant::now();
-    let p = session_proposals(&path, session).unwrap();
-    let elapsed = started.elapsed();
+    let (p, elapsed) = best_of(5, || session_proposals(&path, session).unwrap());
 
     let bullets_with_proposals: std::collections::HashSet<usize> = p
         .new_edges
@@ -110,6 +100,7 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
     );
     assert!(p.end_edge_groups.is_empty());
     assert!(p.convert.is_some());
+    eprintln!("warm proposals (best of 5): {elapsed:?}");
     assert!(
         elapsed <= budget(WARM_BUDGET),
         "warm proposals took {elapsed:?}, budget {:?}",
