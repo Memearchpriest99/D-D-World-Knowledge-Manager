@@ -10,12 +10,14 @@
     "check:versions": "node scripts/check-tauri-versions.mjs",
     "check:network": "node scripts/check-network.mjs",
     "test:e2e-lib": "node --test \"tests/e2e/lib/*.test.ts\"",
+    "test:installer": "node --test \"tests/installer/*.test.mjs\"",
     "e2e:build": "node scripts/e2e-build.mjs",
     "e2e": "node scripts/e2e.mjs",
     "e2e:bundle": "node scripts/e2e-bundle.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "inspect:installer": "node scripts/inspect-installer.mjs",
     "model-spike": "node scripts/model-spike/run.mjs"
   },
   "dependencies": {
