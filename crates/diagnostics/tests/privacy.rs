@@ -132,8 +132,13 @@ fn engine_events_keep_short_ids_and_summarise_their_text_and_paths() {
         assert!(!text.contains(leak), "the log contains {leak:?}:\n{text}");
     }
     assert!(text.contains("\"level\":\"warn\""), "{text}");
-    assert!(text.contains("\"0c1d2e3f\""), "the id is cut to 8 characters: {text}");
-    assert!(text.contains(&diagnostics::hash_text(&format!("checkpoint before write failed for {path}: {TITLE}"))));
+    assert!(
+        text.contains("\"0c1d2e3f\""),
+        "the id is cut to 8 characters: {text}"
+    );
+    assert!(text.contains(&diagnostics::hash_text(&format!(
+        "checkpoint before write failed for {path}: {TITLE}"
+    ))));
 }
 
 #[test]
@@ -168,7 +173,12 @@ fn a_copied_worlds_identity_change_reaches_the_log_with_8_character_ids_and_no_p
     for id in ids {
         assert_eq!(id.as_str().unwrap().chars().count(), 8, "{text}");
     }
-    for leak in ["Velmora", TITLE, "Crypt", root.path().file_name().unwrap().to_str().unwrap()] {
+    for leak in [
+        "Velmora",
+        TITLE,
+        "Crypt",
+        root.path().file_name().unwrap().to_str().unwrap(),
+    ] {
         assert!(!text.contains(leak), "the log contains {leak:?}:\n{text}");
     }
 }
