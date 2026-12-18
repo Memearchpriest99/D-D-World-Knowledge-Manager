@@ -11,10 +11,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use diagnostics::{log, Level, Origin};
-use inference::{Ai, AiError, Cancel, GenerateRequest, Message};
+use inference::{with_pinned_rules, Ai, AiError, Cancel, GenerateRequest, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use world_engine::{edges_of_node, get_node, visible_text, Certainty, EngineError, TimeState};
+use world_engine::{
+    edges_of_node, get_node, visible_text, Certainty, EngineError, PinnedContext, TimeState,
+};
 
 use crate::search::{retrieve, FallbackReason, LoreHit, SearchMode};
 
@@ -36,7 +38,8 @@ const HISTORY_TURNS: usize = 3;
 const MAX_TOKENS: u32 = 512;
 
 const SYSTEM_PROMPT: &str = "You answer a Dungeon Master's questions about their own campaign world. \
-Use only the lore entries given with the question; never add names, places or facts that are not in them. \
+Use only the World Rules and the lore entries given with the question; never add names, places or facts that \
+are not in them. \
 Each entry starts with its number in square brackets. Cite every entry you use with that number in square \
 brackets, for example [12]. Lines under Edges are relationships; (past) means it is no longer true and \
 (rumor) means it is unconfirmed. If the entries do not answer the question, reply exactly: \
@@ -304,11 +307,19 @@ pub fn ask(
         if relevant.is_empty() {
             not_in_world(include_secrets)
         } else {
-            let ids: Vec<i64> = relevant.iter().map(|h| h.id).collect();
+            // The World Rules are pinned at the start of the prompt (ADR 0027). A rule that retrieval also found
+            // is not sent again in the lore entries, nor listed as a retrieved source.
+            let pinned = inference::pinned_rules(ai, world, include_secrets)?;
+            let pinned_ids = pinned.ids();
+            let ids: Vec<i64> = relevant
+                .iter()
+                .map(|h| h.id)
+                .filter(|id| !pinned_ids.contains(id))
+                .collect();
             let context = lore_context(world, &ids, include_secrets)?;
             let request = GenerateRequest::chat(
                 ASSISTANT_KIND,
-                messages(conversation, &context, question),
+                messages(conversation, &pinned.text, &context, question),
                 MAX_TOKENS,
             );
             let reply = ai
@@ -316,6 +327,7 @@ pub fn ask(
                 .map_err(AskError::Ai)?;
             let sources: Vec<Citation> = relevant
                 .iter()
+                .filter(|h| !pinned_ids.contains(&h.id))
                 .map(|h| Citation {
                     id: h.id,
                     title: h.title.clone(),
@@ -326,7 +338,7 @@ pub fn ask(
             } else {
                 Answer {
                     kind: AnswerKind::Answer,
-                    citations: citations(&reply.text, &context.citable()),
+                    citations: citations(&reply.text, &citable(&context, &pinned)),
                     text: reply.text,
                     sources,
                     include_secrets,
@@ -367,16 +379,35 @@ fn not_in_world(include_secrets: bool) -> Answer {
     }
 }
 
-/// The system prompt, the last few turns (a turn that read secrets only while secrets are on), then the
-/// context and the question.
-fn messages(conversation: &Conversation, context: &LoreContext, question: &str) -> Vec<Message> {
+/// Every Node the answer may cite: the context's, then the pinned rules' (which the prompt also names).
+fn citable(context: &LoreContext, pinned: &PinnedContext) -> Vec<Citation> {
+    let mut citable = context.citable();
+    for rule in &pinned.included {
+        if !citable.iter().any(|c| c.id == rule.id) {
+            citable.push(Citation {
+                id: rule.id,
+                title: rule.title.clone(),
+            });
+        }
+    }
+    citable
+}
+
+/// The system prompt, with the pinned World Rules in front, then the last few turns (a turn that read secrets
+/// only while secrets are on), then the context and the question.
+fn messages(
+    conversation: &Conversation,
+    rules: &str,
+    context: &LoreContext,
+    question: &str,
+) -> Vec<Message> {
     let earlier: Vec<&ChatTurn> = conversation
         .turns
         .iter()
         .filter(|t| t.answer.kind != AnswerKind::Keyword && !t.answer.cancelled)
         .filter(|t| conversation.include_secrets || !t.answer.include_secrets)
         .collect();
-    let mut messages = vec![Message::system(SYSTEM_PROMPT)];
+    let mut messages = vec![Message::system(with_pinned_rules(rules, SYSTEM_PROMPT))];
     for turn in &earlier[earlier.len().saturating_sub(HISTORY_TURNS)..] {
         messages.push(Message::user(turn.question.clone()));
         messages.push(Message {

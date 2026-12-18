@@ -497,3 +497,57 @@ fn khazan_assistant() {
     }
     ai.shutdown();
 }
+
+/// A World Rules Node: its public hook is pinned at the start of every answer's system message (ADR 0027).
+fn world_rule(rig: &Rig, title: &str, hook: &str) -> i64 {
+    let id = rig.node(title, hook, "");
+    let label = world_engine::list_labels(&rig.world)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == world_engine::WORLD_RULES_LABEL)
+        .expect("the built-in World Rules Label")
+        .id;
+    world_engine::set_node_labels(&rig.world, id, &[label]).unwrap();
+    id
+}
+
+#[test]
+fn the_pinned_rules_open_the_answer_s_system_message_before_the_assistant_instructions() {
+    let rig = rig(vec![rtx()]);
+    world_rule(&rig, "No spellcasting", "Magic is not cast by anyone.");
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+
+    rig.ask(&public(), "What is Harasia?");
+
+    let request = rig.fake.requests().pop().unwrap();
+    let system = &request.messages[0].content;
+    assert!(
+        system.starts_with("World Rules. These hold in this World"),
+        "the rules come first: {system}"
+    );
+    assert!(system.contains("No spellcasting"));
+    assert!(system.contains("You answer a Dungeon Master"));
+}
+
+#[test]
+fn a_rule_that_retrieval_also_finds_is_sent_once() {
+    let rig = rig(vec![rtx()]);
+    let rule = world_rule(&rig, "No spellcasting", "Magic is not cast by anyone.");
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+
+    let answer = rig.ask(&public(), "What is No spellcasting?");
+
+    assert!(
+        !answer.sources.iter().any(|s| s.id == rule),
+        "a pinned rule is not listed again as a retrieved source"
+    );
+    let request = rig.fake.requests().pop().unwrap();
+    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
+    assert_eq!(
+        sent.matches("Magic is not cast by anyone.").count(),
+        1,
+        "the rule's text reaches the model once"
+    );
+}

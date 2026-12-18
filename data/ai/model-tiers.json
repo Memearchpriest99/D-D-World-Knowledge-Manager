@@ -186,6 +186,7 @@
           "generation": "qwen3.5-2b-q4_k_m",
           "embedding": "qwen3-embedding-0.6b-q5_k_m",
           "contextLength": 4096,
+          "pinnedRulesTokens": 384,
           "footprintBytes": 1943158129,
           "minFreeVramBytes": 3886316258
         },
@@ -195,6 +196,7 @@
           "generation": "qwen3.5-4b-q4_k_m",
           "embedding": "qwen3-embedding-0.6b-q5_k_m",
           "contextLength": 4096,
+          "pinnedRulesTokens": 512,
           "footprintBytes": 3622274335,
           "minFreeVramBytes": 7244548670
         }
@@ -256,6 +258,7 @@
           "generation": "qwen3.5-2b-q4_k_m",
           "embedding": "qwen3-embedding-0.6b-q5_k_m",
           "contextLength": 4096,
+          "pinnedRulesTokens": 384,
           "footprintBytes": 1945255281,
           "minFreeVramBytes": 3890510562
         },
@@ -265,6 +268,7 @@
           "generation": "qwen3.5-4b-q4_k_m",
           "embedding": "qwen3-embedding-0.6b-q5_k_m",
           "contextLength": 4096,
+          "pinnedRulesTokens": 512,
           "footprintBytes": 3626468639,
           "minFreeVramBytes": 7252937278
         }

@@ -21,6 +21,7 @@ use crate::benchmark::{
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::other_programs;
+use crate::pinned::NO_TIER_BUDGET_TOKENS;
 use crate::scheduler::{Priority, Scheduler};
 use crate::settings::{AiSettings, FailureStage, SelfTestFailure};
 use crate::status::{
@@ -257,6 +258,18 @@ impl Ai {
     /// The backend the GPU in use runs on (the first one before any choice).
     fn backend(&self) -> Arc<dyn Backend> {
         self.slots[self.active_slot()].backend.clone()
+    }
+
+    /// The World Rules budget in tokens for the tier in use (ADR 0027): the tier file's figure for the loaded
+    /// tier, or the smallest tier's when none is loaded, so a prompt is never sent without a budget.
+    pub fn pinned_rules_budget(&self) -> usize {
+        let spec = self.spec();
+        let loaded = self.status().tier.map(|t| t.id);
+        spec.tiers
+            .iter()
+            .find(|t| Some(&t.id) == loaded.as_ref())
+            .or_else(|| spec.tiers.iter().min_by_key(|t| t.footprint_bytes))
+            .map_or(NO_TIER_BUDGET_TOKENS, |t| t.pinned_rules_tokens as usize)
     }
 
     /// The tier file's entry for the backend in use: its tiers and footprints (ticket 07).

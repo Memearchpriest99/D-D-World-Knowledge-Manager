@@ -35,10 +35,16 @@ pub struct MessageDto {
     content: String,
 }
 
-/// What the harness needs from the World: the accepted-content summary, every title and the Labels.
-fn world_context(world_path: &str) -> Result<(GraphSummary, Vec<String>, Vec<String>), String> {
+/// What the harness needs from the World: the accepted-content summary, every title and the Labels. The
+/// summary leaves out the World Rules the pinned text already holds (`pinned_ids`), so each is sent once (ADR
+/// 0027). The World Rules Label is not offered to the model, as the Session Log Label is not.
+fn world_context(
+    world_path: &str,
+    pinned_ids: &[i64],
+) -> Result<(GraphSummary, Vec<String>, Vec<String>), String> {
     let path = Path::new(world_path);
-    let summary = world_engine::graph_summary(path, None).map_err(crate::to_message)?;
+    let mut summary = world_engine::graph_summary(path, None).map_err(crate::to_message)?;
+    summary.nodes.retain(|n| !pinned_ids.contains(&n.id));
     let titles = world_engine::list_nodes(path)
         .map_err(crate::to_message)?
         .into_iter()
@@ -48,7 +54,9 @@ fn world_context(world_path: &str) -> Result<(GraphSummary, Vec<String>, Vec<Str
         .map_err(crate::to_message)?
         .into_iter()
         .map(|l| l.name)
-        .filter(|name| name != world_engine::SESSION_LOG_LABEL)
+        .filter(|name| {
+            name != world_engine::SESSION_LOG_LABEL && name != world_engine::WORLD_RULES_LABEL
+        })
         .collect();
     Ok((summary, titles, labels))
 }
@@ -73,7 +81,9 @@ pub async fn onboarding_turn(
         let ai = state.ai();
         tauri::async_runtime::spawn_blocking(move || {
             let data = onboarding()?;
-            let (summary, known_titles, labels) = world_context(&world_path)?;
+            let rules = inference::pinned_rules(&ai, Path::new(&world_path), false)
+                .map_err(crate::to_message)?;
+            let (summary, known_titles, labels) = world_context(&world_path, &rules.ids())?;
             let turn = Turn {
                 mode,
                 stage,
@@ -88,6 +98,7 @@ pub async fn onboarding_turn(
                     })
                     .collect(),
                 text,
+                rules,
             };
             data.turn(&ai, &turn).map_err(|e| e.to_string())
         })
@@ -111,7 +122,9 @@ pub async fn onboarding_redo(
         let ai = state.ai();
         tauri::async_runtime::spawn_blocking(move || {
             let data = onboarding()?;
-            let (summary, known_titles, labels) = world_context(&world_path)?;
+            let rules = inference::pinned_rules(&ai, Path::new(&world_path), false)
+                .map_err(crate::to_message)?;
+            let (summary, known_titles, labels) = world_context(&world_path, &rules.ids())?;
             let redo = Redo {
                 mode,
                 stage,
@@ -120,6 +133,7 @@ pub async fn onboarding_redo(
                 labels,
                 proposal,
                 note,
+                rules,
             };
             data.redo(&ai, &redo).map_err(|e| e.to_string())
         })

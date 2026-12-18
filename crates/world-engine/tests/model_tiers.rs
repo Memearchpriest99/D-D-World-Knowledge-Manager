@@ -269,6 +269,14 @@ fn a_tier_using_an_embedding_model_as_its_generation_model_is_rejected() {
 }
 
 #[test]
+fn a_tier_pinned_rules_budget_must_fit_inside_its_context() {
+    let json = edited(|v| {
+        tier_mut(v, "small")["pinnedRulesTokens"] = Value::from(4096);
+    });
+    assert_eq!(rejected_by(&json), "pinned-rules");
+}
+
+#[test]
 fn a_tier_context_length_must_match_its_generation_model() {
     let json = edited(|v| {
         tier_mut(v, "small")["contextLength"] = Value::from(8192);

@@ -25,6 +25,7 @@ fn turn(text: &str) -> Turn {
         labels: vec!["City".into(), "Person".into()],
         history: vec![],
         text: text.into(),
+        rules: Default::default(),
     }
 }
 
@@ -278,6 +279,7 @@ fn sending_a_proposal_back_with_a_note_redoes_just_that_item() {
                 labels: vec!["Faction".into()],
                 proposal: original,
                 note: "make this a Faction".into(),
+                rules: Default::default(),
             },
         )
         .unwrap();

@@ -106,7 +106,8 @@ test.describe("on the World screen", () => {
     await page.keyboard.press("Escape");
     await expect(dialog(app)).toBeHidden();
     await gear(app).click();
-    await expect.poll(async () => tiers.getByLabel(`Tier for ${label}`).evaluate(optionText)).toBe(to);
+    // Exact: the built-in World Rules Label has a select too, and "Tier for World" is a prefix of its name.
+    await expect.poll(async () => tiers.getByLabel(`Tier for ${label}`, { exact: true }).evaluate(optionText)).toBe(to);
   });
 
   test("after a keyboard move the moved Label's select keeps focus, and a second ArrowDown moves the same Label again", async ({ app }) => {

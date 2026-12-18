@@ -5,6 +5,7 @@ mod delivery;
 mod diag;
 mod lore;
 mod onboarding;
+mod world_rules;
 
 #[cfg(test)]
 mod golden_tests;
@@ -712,6 +713,7 @@ fn main() {
             delivery::cancel_model_download,
             onboarding::onboarding_modes,
             onboarding::onboarding_turn,
+            world_rules::world_rules_status,
             onboarding::onboarding_redo,
             onboarding::accept_node_proposal,
             onboarding::onboarding_created_nodes,
