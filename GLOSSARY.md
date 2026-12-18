@@ -48,16 +48,16 @@ _Avoid_: Recap, journal entry
 An Edge flagged as hierarchy: its source Node is located in or part of its target, the container (ADR 0018). Used to group Nodes under a parent hub when zoomed out. Only a current, canon Containment Edge is structural: it places Nodes and takes part in the loop rule. A past or rumored one is drawn as a ghosted link and places nothing (ADRs 0015, 0016).
 _Avoid_: Parent link, hierarchy edge
 
-**Onboarding Mode**:
-One of three AI-guided ways to seed a new World: Top-Down, Bottom-Up or Conversational.
-_Avoid_: Wizard, template
+**Guide** (planned, ADR 0031; today the **Onboarding Modes**):
+A packaged task the DM starts in the World Agent, such as Top-Down, Bottom-Up, Conversational, or an interview about one Node. It sets the agent's instructions, its stages and which actions it may use. The DM can start one any time, optionally on a Node.
+_Avoid_: Skill (a character's skill in play), mode, onboarding mode, playbook, wizard, template
 
 **Onboarding Summary**:
-A short note of what an onboarding established and which Nodes it created, kept in the World file in place of the onboarding chat, which is never saved. The model drafts it from the accepted Nodes, or the DM writes it without AI; it is saved only when the DM saves it, and can be read or deleted for good later (ADR 0023).
+A short note of what an onboarding (a Guide, once ADR 0031 lands, whose chat is then saved too) established and which Nodes it created, kept in the World file; today the onboarding chat itself is never saved. The model drafts it from the accepted Nodes, or the DM writes it without AI; it is saved only when the DM saves it, and can be read or deleted for good later (ADR 0023).
 _Avoid_: Transcript, onboarding log
 
 **World Agent** (planned, ADR 0031; today the read-only **Lore Assistant**):
-The panel beside the canvas where the DM talks to the AI about their World in plain language, both to ask and to build. Answers come only from the Nodes retrieved for the message and cite them; when nothing relevant is found it says "I don't have that in your world". Changes it wants to make arrive as Proposals. Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
+The panel beside the canvas where the DM talks to the AI about their World in plain language, both to ask and to build, and where Guides run. It replaces both the Lore Assistant and the onboarding panel. Answers come only from the Nodes retrieved for the message and cite them; when nothing relevant is found it says "I don't have that in your world". Changes it wants to make arrive as Proposals. Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
 _Avoid_: Lore Assistant (the old, read-only name), chatbot, AI chat, copilot
 
 **Proposal**:
@@ -69,7 +69,7 @@ A switch the DM turns on for one World Agent chat or one MCP connection, so its 
 _Avoid_: Trusted mode, direct edits
 
 **Ask** (planned, ADR 0031):
-A World Agent action that asks the DM a question with two to four options and changes nothing.
+A World Agent action that asks the DM one question with two to four options, one of which may be marked recommended. The DM may type their own answer instead. It changes nothing.
 _Avoid_: Prompt, clarification
 
 **Stub**:
