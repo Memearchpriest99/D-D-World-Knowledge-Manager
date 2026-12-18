@@ -93,6 +93,15 @@ pub enum MemorySource {
     Unavailable,
 }
 
+/// A device's memory in use, as the driver's management library reports it (ticket 31). Only NVML does, for CUDA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryUse {
+    /// The device's memory in all, in bytes.
+    pub total: u64,
+    /// The memory in use on the device, in bytes: this app's and other programs'.
+    pub used: u64,
+}
+
 /// What to load: the tier's two models on one GPU, within a budget.
 #[derive(Clone, Debug)]
 pub struct LoadPlan {
@@ -280,6 +289,11 @@ pub trait Backend: Send + Sync {
     /// Where this backend's free memory for the GPU comes from (ticket 25). None for a backend that has no such
     /// choice, which is every backend but CUDA.
     fn memory_source(&self, _gpu: &Gpu) -> Option<MemorySource> {
+        None
+    }
+    /// The device's memory in use, when the backend's driver reports it (ticket 31). None for a backend that has
+    /// no such reading.
+    fn memory_use(&self, _gpu: &Gpu) -> Option<MemoryUse> {
         None
     }
     /// Loads both models of the plan. Replaces anything loaded before.

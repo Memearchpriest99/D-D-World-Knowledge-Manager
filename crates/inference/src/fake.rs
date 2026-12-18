@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Placement,
-    Reply, Unusable,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, MemoryUse,
+    Placement, Reply, Unusable,
 };
 use crate::benchmark::RunTiming;
 
@@ -72,6 +72,8 @@ struct State {
     run_delay: Duration,
     /// Whether the engine and model files are installed (ticket 11).
     installed: bool,
+    /// The memory in use by device key, as NVML would report it (ticket 31). None for a device not listed.
+    memory_use: HashMap<String, MemoryUse>,
 }
 
 /// The timing a fake reports when none was scripted: 127 tokens in a second, a 100 ms first token and a
@@ -148,6 +150,7 @@ impl FakeBackend {
                 timings: VecDeque::new(),
                 run_delay: Duration::ZERO,
                 installed: true,
+                memory_use: HashMap::new(),
             }),
         }
     }
@@ -248,6 +251,11 @@ impl FakeBackend {
     /// Whether the engine and model files are installed (ticket 11). Installed by default.
     pub fn set_installed(&self, installed: bool) {
         self.lock().installed = installed;
+    }
+
+    /// The memory in use on the device with this key, as NVML would report it (ticket 31).
+    pub fn set_memory_use(&self, key: &str, memory: MemoryUse) {
+        self.lock().memory_use.insert(key.to_string(), memory);
     }
 
     pub fn set_devices(&self, devices: Vec<Gpu>) {
@@ -413,6 +421,10 @@ impl Backend for FakeBackend {
                 gpu: g,
             })
             .ok_or(Unusable::NotListed)
+    }
+
+    fn memory_use(&self, gpu: &Gpu) -> Option<MemoryUse> {
+        self.lock().memory_use.get(&gpu.key).copied()
     }
 
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {

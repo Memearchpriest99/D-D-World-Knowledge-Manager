@@ -287,6 +287,10 @@ impl Backend for SidecarBackend {
         self.probe.memory_source(gpu)
     }
 
+    fn memory_use(&self, gpu: &Gpu) -> Option<crate::backend::MemoryUse> {
+        self.probe.memory_use(gpu)
+    }
+
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {
         self.unload();
         let exe = self

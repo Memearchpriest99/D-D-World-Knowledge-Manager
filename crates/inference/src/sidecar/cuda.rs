@@ -6,7 +6,7 @@
 use std::fmt;
 
 use super::probe::GpuProbe;
-use crate::backend::{Gpu, MemorySource, Placement, Unusable};
+use crate::backend::{Gpu, MemorySource, MemoryUse, Placement, Unusable};
 
 /// NVIDIA's PCI vendor id (what Vulkan reports).
 pub const NVIDIA_VENDOR_ID: u32 = 0x10DE;
@@ -558,6 +558,16 @@ impl GpuProbe for CudaProbe {
             MemorySource::Nvml
         } else {
             MemorySource::Unavailable
+        })
+    }
+
+    /// NVML's total and used memory for this GPU's CUDA device (ticket 31). None without NVML.
+    fn memory_use(&self, gpu: &Gpu) -> Option<MemoryUse> {
+        let device = matched_device(self.driver.as_ref(), self.required, gpu).ok()?;
+        let memory = self.memory_of(&device)?;
+        Some(MemoryUse {
+            total: memory.total,
+            used: memory.used,
         })
     }
 }
