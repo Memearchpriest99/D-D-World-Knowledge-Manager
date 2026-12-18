@@ -2,7 +2,7 @@
 
 status: pending
 
-What is missing: the licence screen and the end-user terms it shows (condition 4), and a named owner for reports to NVIDIA (condition 5). Both need the DM's wording and choice, so they are not written. Also open: the legal reading of the CUDA set and its upload (see Status after ticket 20). The Qwen generation models' licence texts are pinned and placed beside them (ticket 17). The embedding model has no pinned licence text, because its official repository publishes none. Model licence checks are built (`crates/world-engine/src/model_tiers.rs`, `crates/model-delivery/src/manifest.rs`).
+What is missing: the licence screen and the end-user terms it shows (condition 4), and a named owner for reports to NVIDIA (condition 5). Both need the DM's wording and choice, so they are not written. Also open: the legal reading of the CUDA set and its upload (see Status after ticket 20). The Qwen generation models' licence texts are pinned and placed beside them (ticket 17). Model licence checks are built (`crates/world-engine/src/model_tiers.rs`, `crates/model-delivery/src/manifest.rs`).
 
 We host the model files as release assets of a public Apache-2.0 project and our installer redistributes them, so the model list may only contain Apache-2.0 or MIT licensed models, with the licence recorded beside each entry. Models with custom licences that restrict redistribution or demand attribution UI are excluded, even if stronger.
 

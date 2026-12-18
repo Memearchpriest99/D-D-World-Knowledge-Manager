@@ -44,6 +44,10 @@ pub struct AssetFile {
     /// pins (ADR 0013). Recorded for reviewers; the download does not read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// How a licence text was obtained when its upstream publisher does not ship one: what the publisher
+    /// states, and where the text came from instead (ADR 0013). Recorded for reviewers only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
     /// In order; concatenated they are the file.
     pub parts: Vec<Part>,
 }

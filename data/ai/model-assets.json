@@ -850,6 +850,22 @@
       ]
     },
     {
+      "path": "models/LICENSE-Qwen3-Embedding-0.6B.txt",
+      "sizeBytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "licence": "Apache-2.0",
+      "model": "qwen3-embedding-0.6b-q5_k_m",
+      "source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "provenance": "The publisher, Qwen/Qwen3-Embedding-0.6B on Hugging Face, ships no LICENSE file and states Apache-2.0 only as a metadata tag. This is the standard Apache License 2.0 text from the Apache Software Foundation, fetched 2026-12-18 and checked byte for byte against the official URL. It is not a file from the publisher.",
+      "parts": [
+        {
+          "name": "LICENSE-Qwen3-Embedding-0.6B.txt",
+          "sizeBytes": 11358,
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    {
       "path": "models/Qwen_Qwen3.5-4B-Q4_K_M.gguf",
       "sizeBytes": 3013027808,
       "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983",

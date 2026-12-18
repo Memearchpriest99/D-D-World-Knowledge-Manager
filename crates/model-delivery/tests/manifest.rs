@@ -247,7 +247,7 @@ fn nvidias_driver_library_is_refused_in_the_cuda_engine() {
 }
 
 /// The release pins the Apache-2.0 licence text beside each Qwen generation model (ADR 0013). The embedding
-/// model's official repository publishes no licence file, so it has none pinned.
+/// model has its own test below.
 #[test]
 fn each_generation_model_has_its_licence_text_pinned_beside_it() {
     let tiers = parse_model_tiers(TIER_FILE).unwrap();
@@ -261,6 +261,37 @@ fn each_generation_model_has_its_licence_text_pinned_beside_it() {
         assert_eq!(notices.len(), 1, "{id} has no licence text pinned");
         assert_eq!(notices[0].licence, "Apache-2.0", "{id}");
     }
+}
+
+/// The embedding model's licence text is the standard Apache-2.0 text from the Apache Software Foundation,
+/// because its publisher states Apache-2.0 only as a metadata tag (ticket 23). It sits beside the model like
+/// the generation models' texts.
+#[test]
+fn the_embedding_model_has_its_licence_text_pinned_beside_it() {
+    let tiers = parse_model_tiers(TIER_FILE).unwrap();
+    let manifest = parse_asset_manifest(MANIFEST_FILE, &tiers).unwrap();
+    let id = "qwen3-embedding-0.6b-q5_k_m";
+    let notices: Vec<&AssetFile> = manifest
+        .files
+        .iter()
+        .filter(|f| f.model.as_deref() == Some(id) && f.path.starts_with("models/LICENSE"))
+        .collect();
+    assert_eq!(notices.len(), 1, "{id} has no licence text pinned");
+    assert_eq!(notices[0].licence, "Apache-2.0", "{id}");
+    assert_eq!(notices[0].path, "models/LICENSE-Qwen3-Embedding-0.6B.txt");
+    assert_eq!(notices[0].size_bytes, 11358);
+    assert_eq!(
+        notices[0].sha256,
+        "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    );
+    assert!(notices[0]
+        .provenance
+        .as_deref()
+        .is_some_and(|p| p.contains("metadata tag")));
+    assert_eq!(
+        notices[0].source.as_deref(),
+        Some("https://www.apache.org/licenses/LICENSE-2.0.txt")
+    );
 }
 
 #[test]
@@ -303,9 +334,19 @@ fn each_shipped_licence_text_records_its_upstream_source() {
         .iter()
         .filter(|f| f.is_notice() && f.model.is_some())
         .collect();
-    assert!(texts.len() >= 2, "the Qwen licence texts are pinned");
+    assert!(
+        texts.len() >= 3,
+        "the Qwen and embedding licence texts are pinned"
+    );
     for text in texts {
         let source = text.source.as_deref().unwrap_or_default();
+        // The embedding model's publisher ships no licence text, so its text comes from the Apache Software
+        // Foundation and records why (ticket 23).
+        if text.model.as_deref() == Some("qwen3-embedding-0.6b-q5_k_m") {
+            assert_eq!(source, "https://www.apache.org/licenses/LICENSE-2.0.txt");
+            assert!(text.provenance.is_some(), "{} has no provenance", text.path);
+            continue;
+        }
         assert!(
             source.starts_with("https://huggingface.co/Qwen/") && source.ends_with("/LICENSE"),
             "{} has no upstream source: {source:?}",
