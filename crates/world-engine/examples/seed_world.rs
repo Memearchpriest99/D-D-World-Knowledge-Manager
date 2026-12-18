@@ -61,13 +61,14 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "hierarchy" => Some(hierarchy(&out)?),
         "small" => Some(small(&out)?),
         "large" => Some(large(&out)?),
+        "rules" => Some(rules(&out)?),
         "frozen" => {
             frozen(&out)?;
             None
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules or frozen"
             ))
         }
     };
@@ -241,6 +242,26 @@ fn small(out: &Path) -> Seeded<WorldInfo> {
     let gamma = node(p, "Gamma", &[])?;
     edge(p, alpha, beta, "allied with", false)?;
     edge(p, beta, gamma, "trades with", false)?;
+    Ok(info)
+}
+
+/// Eight World Rules with full 200-character hooks: more than either tier's budget holds (ADR 0027), so the Label
+/// catalogue names the rules left out. Plus one ordinary Node, which is not pinned.
+fn rules(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Rules World"))?;
+    let p = out;
+    let hook: String =
+        "Every rule is stated plainly so the model can follow it without guessing at the setting. "
+            .repeat(3)
+            .chars()
+            .take(200)
+            .collect();
+    for i in 1..=8 {
+        let title = format!("Rule {i}");
+        let id = node(p, &title, &["World Rules"])?;
+        describe(p, id, &title, &hook, &[])?;
+    }
+    node(p, "Harasia", &["City"])?;
     Ok(info)
 }
 

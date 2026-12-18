@@ -5,6 +5,7 @@ import { useLabelHighlight } from "./LabelHighlight";
 import { blockedFromRefusal, filterForRefusal, refusalText } from "./labelBlock";
 import type { LabelData } from "./Nodes";
 import type { LabelFilterRequest } from "./settingsSections";
+import { leftOutWarning, type WorldRulesStatus } from "./worldRules";
 
 const BUILTIN_REASON = "Built-in Labels cannot be renamed or deleted.";
 
@@ -27,6 +28,8 @@ export function LabelCatalogue({
   const [status, setStatus] = useState("");
   // The red alert. glow is true when the refusal marked Nodes, so a World revision change that clears the glow clears it too.
   const [alert, setAlert] = useState<{ text: string; glow: boolean } | null>(null);
+  // The World Rules budget warning (ADR 0027): names the rules the pinned text leaves out. Null when all fit.
+  const [rulesWarning, setRulesWarning] = useState<string | null>(null);
 
   // A World revision change clears the glow, so the alert that came with it goes too. Other messages stay.
   useEffect(() => {
@@ -70,6 +73,14 @@ export function LabelCatalogue({
       })
       .catch((e) => {
         if (live) setAlert({ text: String(e), glow: false });
+      });
+    // The World Rules budget, read with the Labels: a rule edit or a tier change shows at once.
+    invoke<WorldRulesStatus>("world_rules_status", { worldPath })
+      .then((status) => {
+        if (live) setRulesWarning(leftOutWarning(status));
+      })
+      .catch(() => {
+        if (live) setRulesWarning(null);
       });
     return () => {
       live = false;
@@ -133,6 +144,7 @@ export function LabelCatalogue({
           </li>
         ))}
       </ul>
+      {rulesWarning && <p role="note">{rulesWarning}</p>}
       {status && <p role="status">{status}</p>}
       {alert && (
         <p role="alert">
