@@ -53,6 +53,46 @@ export interface Gpu {
   freeMeasured: boolean;
 }
 
+/** The rule's margin for switching off CUDA, in percent (crates/inference benchmark, ticket 11). */
+const BENCHMARK_MARGIN_PERCENT = 15;
+
+/** The machine's load when the benchmark looked at it; null where it could not be read. */
+export interface BusyLoad {
+  cpuPercent: number | null;
+  gpuPercent: number | null;
+}
+
+/** Why the benchmark did not decide, or what it decided (crates/inference `BenchOutcome`, ticket 11). */
+export type BenchOutcome =
+  | { kind: "ran" }
+  | { kind: "cached" }
+  | { kind: "off" }
+  | { kind: "skippedBusy"; load: BusyLoad }
+  | { kind: "abortedBusy"; load: BusyLoad }
+  | { kind: "timedOut" }
+  | { kind: "failed"; detail: string }
+  | { kind: "needsDownload"; backends: string[] };
+
+/** One backend's median of its timed runs. */
+export interface BenchmarkSummary {
+  backend: string;
+  label: string;
+  runs: number;
+  firstTokenMs: number;
+  genTps: number;
+  embedBatchMs: number;
+}
+
+/** The benchmark's result for the GPU in use (crates/inference `BenchmarkReport`, ticket 11). */
+export interface BenchmarkReport {
+  outcome: BenchOutcome;
+  ruleChoice: string;
+  chosen: string;
+  results: BenchmarkSummary[];
+  combined: Record<string, number>;
+  measuredAt: number | null;
+}
+
 export interface AiStatus {
   state: AiState;
   unavailable: Unavailable | null;
@@ -64,6 +104,8 @@ export interface AiStatus {
   backend: string | null;
   /** Every backend in preference order, with its answer for the GPU in use. */
   backends: BackendChoice[];
+  /** The backend benchmark for the GPU in use, or null when the GPU has one usable backend (ticket 11). */
+  benchmark: BenchmarkReport | null;
 }
 
 export interface PickerDevice extends Gpu {
@@ -149,6 +191,72 @@ export function backendRows(status: AiStatus): string[] {
   return rows;
 }
 
+function backendLabel(status: AiStatus, id: string): string {
+  return status.backends.find((b) => b.id === id)?.label ?? id;
+}
+
+function loadText(load: BusyLoad): string {
+  const cpu = load.cpuPercent === null ? "CPU unknown" : `CPU ${Math.round(load.cpuPercent)}%`;
+  const gpu = load.gpuPercent === null ? "GPU unknown" : `GPU ${Math.round(load.gpuPercent)}%`;
+  return `(${cpu}, ${gpu})`;
+}
+
+function summaryText(summary: BenchmarkSummary): string {
+  return `${summary.label}: ${summary.genTps.toFixed(1)} tokens a second, first token ${Math.round(summary.firstTokenMs)} ms, 24-text embedding batch ${Math.round(summary.embedBatchMs)} ms.`;
+}
+
+/** Why the timed result kept the rule's backend or switched to another, in one sentence. */
+function decisionText(report: BenchmarkReport, rule: string, chosen: string): string {
+  if (report.chosen !== report.ruleChoice) {
+    const ratio = (report.combined[report.chosen] ?? 0).toFixed(2);
+    return `Switched to ${chosen}: it is ${ratio} times ${rule} on the combined result, past the ${BENCHMARK_MARGIN_PERCENT}% margin.`;
+  }
+  const others = report.results.filter((r) => r.backend !== report.ruleChoice);
+  const best = others.reduce<BenchmarkSummary | null>(
+    (top, r) => (top === null || (report.combined[r.backend] ?? 0) > (report.combined[top.backend] ?? 0) ? r : top),
+    null,
+  );
+  if (best === null) return `Kept ${rule}: no other backend was timed.`;
+  const ratio = (report.combined[best.backend] ?? 0).toFixed(2);
+  return `Kept ${rule}: ${best.label} is ${ratio} times ${rule} on the combined result, short of the ${BENCHMARK_MARGIN_PERCENT}% margin.`;
+}
+
+/**
+ * The benchmark's rows for the AI panel: each backend's median and whether the rule's choice stood (ticket 11).
+ * Every row that says a backend is used names the rule's choice, so a fallback is never silent.
+ */
+export function benchmarkRows(status: AiStatus): string[] {
+  const report = status.benchmark;
+  if (!report) return [];
+  const rule = backendLabel(status, report.ruleChoice);
+  switch (report.outcome.kind) {
+    case "ran":
+      return [...report.results.map(summaryText), decisionText(report, rule, backendLabel(status, report.chosen))];
+    case "cached":
+      return [
+        "Benchmark result cached for this GPU, driver and engine builds.",
+        ...report.results.map(summaryText),
+        decisionText(report, rule, backendLabel(status, report.chosen)),
+      ];
+    case "off":
+      return [`Benchmark is off (developer setting). ${rule} is used.`];
+    case "skippedBusy":
+      return [
+        `Benchmark skipped: the machine is busy ${loadText(report.outcome.load)}. ${rule} is used; it is timed on a quiet start.`,
+      ];
+    case "abortedBusy":
+      return [`Benchmark stopped: the machine became busy ${loadText(report.outcome.load)}. ${rule} is used.`];
+    case "timedOut":
+      return [`Benchmark stopped at its time limit. ${rule} is used.`];
+    case "failed":
+      return [`Benchmark failed: ${report.outcome.detail}. ${rule} is used.`];
+    case "needsDownload":
+      return [
+        `Benchmark waits for the ${report.outcome.backends.map((id) => backendLabel(status, id)).join(" and ")} engine to download.`,
+      ];
+  }
+}
+
 /** The persistent banner's text, or null when there is no banner (AI is on or still starting). */
 export function bannerText(status: AiStatus): string | null {
   if (status.state !== "unavailable" || !status.unavailable) return null;
@@ -190,6 +298,8 @@ export interface DownloadOffer {
     files: { path: string; sizeBytes: number }[];
     totalBytes: number;
   };
+  /** The extra files only the backend benchmark needs, when it is waiting for them (ticket 11). */
+  benchmark: { backends: string[]; labels: string[]; bytes: number } | null;
 }
 
 export interface DownloadProgress {
@@ -201,6 +311,8 @@ export interface DownloadProgress {
 
 /** AI is off because a model or the engine is missing or damaged: a download can fix it. */
 export function needsDownload(status: AiStatus): boolean {
+  // The benchmark waits for another engine: the offer names it, and AI works meanwhile on the rule's backend.
+  if (status.benchmark?.outcome.kind === "needsDownload") return true;
   if (status.state !== "unavailable" || !status.unavailable) return false;
   return ["modelMissing", "checksumMismatch", "engineMissing"].includes(status.unavailable.kind);
 }
@@ -210,7 +322,10 @@ export function offerText(offer: DownloadOffer): string {
   if (!offer.configured) {
     return `${what}. Downloads are not set up in this build: put the model files in the AI folder, then press Check Again.`;
   }
-  return `${what}: ${gigabytes(offer.plan.totalBytes)} to download.`;
+  const benchmark = offer.benchmark
+    ? ` ${gigabytes(offer.benchmark.bytes)} of that is for the backend benchmark, which times ${offer.benchmark.labels.join(" and ")} on this GPU.`
+    : "";
+  return `${what}: ${gigabytes(offer.plan.totalBytes)} to download.${benchmark}`;
 }
 
 /** Whole percent done, rounded down so 100% means finished. */

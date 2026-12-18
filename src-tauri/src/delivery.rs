@@ -31,12 +31,26 @@ pub struct DeliveryShell {
     running: Mutex<Option<Cancel>>,
 }
 
-/// What the AI panel offers: the plan, and whether this build knows where to download from.
+/// What the AI panel offers: the plan, whether this build knows where to download from, and the part of the
+/// plan that only the backend benchmark needs (ticket 11).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadOffer {
     configured: bool,
     plan: DeliveryPlan,
+    benchmark: Option<BenchmarkOffer>,
+}
+
+/// The extra download the backend benchmark needs: the other backend's engine and the smallest model, which the
+/// offer shows before anything is fetched (ticket 11). The DM can see it, then decide.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkOffer {
+    /// The backends the benchmark times that are not yet installed.
+    backends: Vec<String>,
+    labels: Vec<String>,
+    /// The bytes those files add to the plan.
+    bytes: u64,
 }
 
 pub fn init(app: &AppHandle, data_dir: &Path) {
@@ -70,9 +84,9 @@ pub fn init(app: &AppHandle, data_dir: &Path) {
 }
 
 impl DeliveryShell {
-    /// The files the tier the supervisor would load still needs, or None when nothing is missing (or no
-    /// tier fits, which the AI banner already explains).
-    fn plan(&self, ai: &Ai) -> Option<DeliveryPlan> {
+    /// The files the tier the supervisor would load still needs, plus what the backend benchmark needs (ticket
+    /// 11), or None when nothing is missing (or no tier fits, which the AI banner already explains).
+    fn plan(&self, ai: &Ai) -> Option<(DeliveryPlan, Option<BenchmarkOffer>)> {
         let manifest = self.manifest.as_ref()?;
         let install = ai.install_choice()?;
         let mut plan = plan_delivery(
@@ -82,8 +96,51 @@ impl DeliveryShell {
             &self.folder,
             &self.checksum_cache,
         );
+        let benchmark = self.benchmark_extra(ai, manifest, &mut plan);
         plan.device = Some(install.gpu.name);
-        (!plan.is_empty()).then_some(plan)
+        (!plan.is_empty()).then_some((plan, benchmark))
+    }
+
+    /// Adds to the plan the engine and smallest model of each backend the benchmark still needs (ticket 11).
+    /// Files already in the plan are not added twice.
+    fn benchmark_extra(
+        &self,
+        ai: &Ai,
+        manifest: &AssetManifest,
+        plan: &mut DeliveryPlan,
+    ) -> Option<BenchmarkOffer> {
+        let backends = ai.benchmark_downloads();
+        if backends.is_empty() {
+            return None;
+        }
+        let tiers = world_engine::parse_model_tiers(TIER_FILE).ok()?;
+        let mut offer = BenchmarkOffer {
+            backends: Vec::new(),
+            labels: Vec::new(),
+            bytes: 0,
+        };
+        for backend in backends {
+            let spec = tiers.backend(&backend)?;
+            let smallest = spec.tiers.first()?;
+            let extra = plan_delivery(
+                manifest,
+                smallest,
+                &backend,
+                &self.folder,
+                &self.checksum_cache,
+            );
+            for file in extra.files {
+                if plan.files.iter().any(|f| f.path == file.path) {
+                    continue;
+                }
+                offer.bytes += file.size_bytes;
+                plan.files.push(file);
+            }
+            offer.backends.push(backend);
+            offer.labels.push(spec.label.clone());
+        }
+        plan.total_bytes = plan.files.iter().map(|f| f.size_bytes).sum();
+        Some(offer)
     }
 
     fn configured(&self, plan: &DeliveryPlan) -> bool {
@@ -111,9 +168,10 @@ pub async fn model_download_plan(app: AppHandle) -> Result<Option<DownloadOffer>
         blocking(move || {
             let shell = app.state::<DeliveryShell>();
             let ai = app.state::<AiShell>().ai();
-            shell.plan(&ai).map(|plan| DownloadOffer {
+            shell.plan(&ai).map(|(plan, benchmark)| DownloadOffer {
                 configured: shell.configured(&plan),
                 plan,
+                benchmark,
             })
         })
         .await
@@ -164,7 +222,7 @@ pub async fn download_models(
 fn fetch(app: &AppHandle, on_progress: &Channel<Progress>, cancel: &Cancel) -> Result<(), String> {
     let shell = app.state::<DeliveryShell>();
     let ai = app.state::<AiShell>().ai();
-    let Some(plan) = shell.plan(&ai) else {
+    let Some((plan, _)) = shell.plan(&ai) else {
         return Ok(());
     };
     let downloader = Downloader::new(

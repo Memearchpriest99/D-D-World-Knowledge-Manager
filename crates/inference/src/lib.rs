@@ -9,6 +9,7 @@
 
 mod ai;
 mod backend;
+pub mod benchmark;
 mod budget;
 mod fake;
 mod models;

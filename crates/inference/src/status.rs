@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::backend::{Gpu, Unusable};
+use crate::benchmark::BenchmarkReport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,7 +130,7 @@ pub struct BackendChoice {
 }
 
 /// The supervisor's state as the UI shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiStatus {
     pub state: AiState,
@@ -143,6 +144,8 @@ pub struct AiStatus {
     pub backend: Option<String>,
     /// Every backend, in preference order, with whether it can run the GPU and why not (ticket 08).
     pub backends: Vec<BackendChoice>,
+    /// The backend benchmark for the GPU in use (ticket 11). None when the GPU has one usable backend.
+    pub benchmark: Option<BenchmarkReport>,
 }
 
 impl AiStatus {
@@ -156,6 +159,7 @@ impl AiStatus {
             notices: Vec::new(),
             backend: None,
             backends: Vec::new(),
+            benchmark: None,
         }
     }
 }

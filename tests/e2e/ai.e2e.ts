@@ -36,6 +36,8 @@ test.describe("with an integrated and a discrete GPU", () => {
     // The fake build lists Vulkan only, so Vulkan is the backend in use and the panel says why (ticket 08).
     await expect(app.page.locator(".ai-backends")).toContainText(`GPU: ${RTX.name}`);
     await expect(app.page.locator(".ai-backends")).toContainText("Vulkan: in use.");
+    // Only one backend is listed, so there is nothing to benchmark and no benchmark row (ticket 11).
+    await expect(app.page.locator(".ai-backends")).not.toContainText("Benchmark");
 
     // The radio follows the supervisor: it shows checked once the GPU has loaded.
     await radioFor(app, INTEL.name).click();

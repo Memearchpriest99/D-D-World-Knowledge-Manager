@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   backendRows,
   bannerText,
+  benchmarkRows,
   deviceLabel,
   deviceNotes,
   needsDownload,
@@ -203,7 +204,7 @@ export function AiSettings() {
       <p role="status">{status ? statusLine(status) : "AI is starting…"}</p>
       {status && backendRows(status).length > 0 && (
         <ul className="ai-backends">
-          {backendRows(status).map((row) => (
+          {[...backendRows(status), ...benchmarkRows(status)].map((row) => (
             <li key={row} className="muted">
               {row}
             </li>

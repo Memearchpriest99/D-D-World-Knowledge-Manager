@@ -309,6 +309,12 @@ impl Backend for SidecarBackend {
         drop(running);
     }
 
+    fn installed(&self, plan: &LoadPlan) -> bool {
+        self.folder.llama_server_for(&self.launch.backend).is_some()
+            && self.folder.model_path(&plan.generation.file).is_file()
+            && self.folder.model_path(&plan.embedding.file).is_file()
+    }
+
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError> {
         let port = self.port("embedding")?;
         let body = json!({ "input": text }).to_string();
