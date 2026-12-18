@@ -379,6 +379,7 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
         loads + 1,
         "the flip forces exactly one rebuild"
     );
+    eprintln!("rebuild after a flip: {rebuild_time:?}");
     assert!(
         rebuild_time <= budget(FIRST_QUERY_BUDGET),
         "rebuild after a flip took {rebuild_time:?}"

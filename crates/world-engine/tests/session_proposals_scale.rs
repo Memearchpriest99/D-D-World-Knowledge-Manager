@@ -110,6 +110,7 @@ fn a_fifty_bullet_session_log_on_a_five_thousand_node_world_is_complete_and_with
     );
     assert!(p.end_edge_groups.is_empty());
     assert!(p.convert.is_some());
+    eprintln!("warm proposals: {elapsed:?}");
     assert!(
         elapsed <= budget(WARM_BUDGET),
         "warm proposals took {elapsed:?}, budget {:?}",

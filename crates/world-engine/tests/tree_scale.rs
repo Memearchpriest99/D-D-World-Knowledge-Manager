@@ -217,6 +217,7 @@ fn a_five_thousand_node_chain_is_walked_without_overflowing_the_stack() {
         NODE_CAP - 1,
         "one containment Edge per step inside the batch"
     );
+    eprintln!("All-levels chain: {elapsed:?}");
     assert!(
         elapsed < budget(TREE_BUDGET),
         "All-levels chain took {elapsed:?}, budget {:?}",
@@ -358,6 +359,7 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
         "All levels from a root is its whole tree"
     );
     assert_eq!(got.iter().copied().collect::<BTreeSet<i64>>(), subtree);
+    eprintln!("a whole tree: {elapsed:?}");
     assert!(
         elapsed < budget(TREE_BUDGET),
         "a whole tree took {elapsed:?}, budget {:?}",
