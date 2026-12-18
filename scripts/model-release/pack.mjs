@@ -3,10 +3,12 @@
 // release assets to upload. Nothing is uploaded: hosting the assets is a manual step (see ADR 0011).
 //
 // Usage:
-//   node scripts/model-release/pack.mjs --models <dir> [--engine <dir>] [--out <dir>] [--part-size <bytes>]
+//   node scripts/model-release/pack.mjs --models <dir> [--engine <dir> --backend <id>] [--out <dir>] [--part-size <bytes>]
 //
 //   --models     folder holding the tier file's .gguf files (checked against their pinned sha256)
 //   --engine     llama.cpp release folder: llama-server and its DLLs and licence files become bin/ entries
+//   --backend    the tier file's backend id that the engine folder is for (default vulkan); each engine entry
+//                names it, so a delivery fetches only its own backend's engine
 //   --out        write every part here, named as the manifest names it (the release assets)
 //   --part-size  bytes per part, default 1 GiB; must stay under GitHub Releases' 2 GiB limit
 //
@@ -23,13 +25,14 @@ const GIB = 1024 ** 3;
 const MAX_PART = 2 * GIB - 1;
 
 function args() {
-  const out = { partSize: GIB };
+  const out = { partSize: GIB, backend: "vulkan" };
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     const value = argv[i + 1];
     switch (argv[i]) {
       case "--models": out.models = value; i++; break;
       case "--engine": out.engine = value; i++; break;
+      case "--backend": out.backend = value; i++; break;
       case "--out": out.out = value; i++; break;
       case "--part-size": out.partSize = Number(value); i++; break;
       default: throw new Error(`unknown argument ${argv[i]}`);
@@ -84,13 +87,15 @@ if (opts.engine) {
       sizeBytes: r.size,
       sha256: r.sha256,
       licence: llvm ? "Apache-2.0 WITH LLVM-exception" : "MIT",
+      backend: opts.backend,
       parts: r.parts,
     });
     console.log(`engine  ${name}  ${r.parts.length} part(s)`);
   }
 }
 
-const wanted = [...new Set(tiers.tiers.flatMap((t) => [t.generation, t.embedding]))];
+if (!tiers.backends.some((b) => b.id === opts.backend)) throw new Error(`the tier file has no backend ${opts.backend}`);
+const wanted = [...new Set(tiers.backends.flatMap((b) => b.tiers.flatMap((t) => [t.generation, t.embedding])))];
 for (const id of wanted) {
   const model = tiers.models.find((m) => m.id === id);
   const path = join(opts.models, model.file);
@@ -110,7 +115,7 @@ for (const id of wanted) {
 }
 
 const manifest = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   note:
     "Pinned release assets for model delivery (ADR 0011), built by scripts/model-release/pack.mjs. Each part is a release asset named as listed; its URL is baseUrl/name unless the part has its own url. Validated against data/ai/model-tiers.json by crates/model-delivery.",
   baseUrl: previous.baseUrl ?? "",
