@@ -1,9 +1,15 @@
 //! Schema version 8 (ticket 26): the dismissed-proposal table, the upgrades into version 8, and a frozen fixture matching a new World.
 mod support;
 
-use support::{add_node, frozen_world, has_table, meta, use_temp_checkpoints};
+use support::{
+    add_edge, add_label, add_node, frozen_world, has_table, label_id, label_node, meta,
+    use_temp_checkpoints,
+};
 use tempfile::tempdir;
-use world_engine::{create_world, list_checkpoints, open_world, CURRENT_SCHEMA_VERSION};
+use world_engine::{
+    create_world, get_edge, get_node, list_checkpoints, list_labels, open_world,
+    CURRENT_SCHEMA_VERSION,
+};
 
 #[test]
 fn a_new_world_is_written_at_the_current_schema_with_a_dismissal_table() {
@@ -56,6 +62,49 @@ fn a_version_seven_world_is_checkpointed_before_it_becomes_the_current_schema() 
         "7",
         "the Checkpoint holds the file as it was before the upgrade"
     );
+}
+
+#[test]
+fn a_version_seven_world_keeps_its_nodes_edges_and_labels_through_the_upgrade() {
+    use_temp_checkpoints();
+    let dir = tempdir().unwrap();
+    let path = frozen_world(dir.path(), "campaign", 7);
+    let aldric = add_node(&path, "King Aldric");
+    let harasia = add_node(&path, "Harasia");
+    let city = label_id(&path, "City");
+    let faction = add_label(&path, "Guild");
+    label_node(&path, aldric, faction);
+    label_node(&path, harasia, city);
+    let edge = add_edge(&path, aldric, harasia, "rules", false);
+
+    let info = open_world(&path).unwrap();
+
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
+    let king = get_node(&path, aldric).unwrap();
+    assert_eq!(king.title, "King Aldric");
+    let king_labels: Vec<&str> = king.labels.iter().map(|l| l.name.as_str()).collect();
+    assert!(
+        king_labels.contains(&"Guild"),
+        "the Node keeps its custom Label, got {king_labels:?}"
+    );
+    let land = get_node(&path, harasia).unwrap();
+    assert_eq!(land.title, "Harasia");
+    let land_labels: Vec<&str> = land.labels.iter().map(|l| l.name.as_str()).collect();
+    assert!(
+        land_labels.contains(&"City"),
+        "the Node keeps its built-in Label, got {land_labels:?}"
+    );
+    let kept = get_edge(&path, edge).unwrap();
+    assert_eq!((kept.source, kept.target), (aldric, harasia));
+    assert_eq!(kept.predicate, "rules");
+    assert!(!kept.containment);
+    let names: Vec<String> = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .map(|l| l.name)
+        .collect();
+    assert!(names.contains(&"Guild".to_string()), "labels: {names:?}");
+    assert!(names.contains(&"City".to_string()), "labels: {names:?}");
 }
 
 #[test]
