@@ -59,6 +59,33 @@ test.describe("on the World screen", () => {
     expect(text).toContain("Labels in no Tier");
   });
 
+  test("a Label moves to another Tier from its select by keyboard, the status names the move, and it stays moved", { annotation: { type: "source", description: "src/TierSettings.tsx" } }, async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await gear(app).click();
+    const tiers = dialog(app).getByRole("region", { name: "Tiers", exact: true });
+    await expect(tiers).toContainText("Dungeon/POI");
+    const select = tiers.getByLabel(/^Tier for /).first();
+    const label = ((await select.getAttribute("aria-label")) ?? "").replace("Tier for ", "");
+    const optionText = (el: HTMLSelectElement) => el.selectedOptions[0]?.text ?? "";
+    const from = await select.evaluate(optionText);
+    await select.focus();
+    // On a closed select ArrowDown moves to the next option (Tiers top to bottom, then No Tier), and the change saves.
+    await page.keyboard.press("ArrowDown");
+    await expect(select).toBeEnabled();
+    const to = await select.evaluate(optionText);
+    expect(to, "the key moved the select to another option").not.toBe(from);
+    const expected =
+      to === "No Tier" ? `Removed ${label} from ${from}` : from === "No Tier" ? `Assigned ${label} to ${to}` : `Moved ${label} to ${to}`;
+    await expect(dialog(app).getByRole("status").filter({ hasText: expected })).toBeVisible();
+
+    // The move is written to the World: after the dialog closes and reopens, the Label is still in its new Tier.
+    await page.keyboard.press("Escape");
+    await expect(dialog(app)).toBeHidden();
+    await gear(app).click();
+    await expect.poll(async () => tiers.getByLabel(`Tier for ${label}`).evaluate(optionText)).toBe(to);
+  });
+
   test("the Labels section refuses to rename or delete a built-in Label, and a custom Label in use", async ({ app }) => {
     await openSeededWorld(app);
     const page = app.page;
