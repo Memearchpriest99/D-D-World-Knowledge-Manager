@@ -11,10 +11,25 @@ What is proven by tests, and what only a person on a clean machine can prove. Ru
 
 ## Not proven yet
 
-- **The Windows installer itself.** `tauri.conf.json` bundles with `targets: "all"`; this has not been built or installed in this effort. Building it makes Tauri fetch NSIS and WiX tooling, so it needs the DM's go-ahead.
+- **The Windows installer on a clean machine.** The installer builds (`npx tauri build`) and its contents are inspected (see below), but it has not been installed or run on a machine. Building makes Tauri fetch NSIS and WiX tooling, so it needs the DM's go-ahead.
 - **A real download from the hosted `models-v1` release.** The opt-in test `crates/model-delivery/tests/real_release.rs` (`DM_REAL_DOWNLOAD=1`) installs the small tier (several GB). Not run.
 - **Hardware.** The model spike and every benchmark ran on one machine: an NVIDIA RTX 5060 Laptop GPU with 8 GB. The large tier on larger cards, small-tier-only cards (4 to 6 GB), AMD and Intel GPUs on the Vulkan backend, and machines with no usable GPU are untested.
 - **The engine fetch.** The llama.cpp engine is fetched only when the model folder has none; this path has been tested with fakes, not with a clean folder and the real release.
+
+## Opt-in: build the installer and inspect its contents
+
+Not part of `scripts/check.sh`. Run it when the installer changes or before a release.
+
+1. Build (needs the DM's go-ahead the first time: Tauri downloads NSIS and WiX tooling; NSIS is then cached):
+   `npx tauri build` from the repo root, with `CARGO_TARGET_DIR` set as usual. It writes
+   `target/release/bundle/nsis/DM World Knowledge Graph_<version>_x64-setup.exe` (and an `.msi` under `bundle/msi`).
+2. Inspect the NSIS installer: `npm run inspect:installer -- "<path to the -setup.exe>"`. It lists every entry with its size, using 7-Zip's listing (`7z l -slt`), and extracts or runs nothing. It fails (exit 1) when a required entry is missing or empty. The required entries are `REQUIRED_ENTRIES` in `scripts/lib/installer-contents.mjs`: the app executable and the Apache-2.0 `LICENSE` text (added to the bundle through `bundle.resources` in `src-tauri/tauri.conf.json`). 7-Zip is found from `SEVEN_ZIP`, then `C:/Program Files/7-Zip/7z.exe`, then PATH.
+3. The `.msi` cannot be listed by 7-Zip (it shows one entry), so the script refuses it with exit 2. A folder can be inspected too, but the NSIS staging folder (`target/release/nsis/x64`) holds only the installer scripts and the payload is inside the `.exe`, so inspect the `.exe`.
+4. Tests for the helpers: `npm run test:installer` (pure, no build needed).
+
+Do not install or run the built installer for this check. Installing it is step 1 of the clean-machine steps below.
+
+Findings from the first inspection (2026-12-18): the first NSIS build held only `dm-world-app.exe` and the uninstaller; the Apache-2.0 `LICENSE` text was missing and is now bundled. The fonts' licence texts (OFL and CC BY-SA, see `docs/third-party-fonts.md`) are not in the installer: the fonts are embedded in the app and their licence texts are not shipped. This is open.
 
 ## Steps for a clean Windows machine (about an hour, mostly download time)
 
