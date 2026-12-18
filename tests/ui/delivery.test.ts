@@ -5,6 +5,7 @@ import {
   licenceLines,
   needsDownload,
   offerText,
+  offerWanted,
   progressPercent,
   progressText,
   type AiStatus,
@@ -35,6 +36,7 @@ const offer: DownloadOffer = {
       { path: "models/Qwen3-Embedding-0.6B-Q5_K_M.gguf", sizeBytes: 424 * MIB },
     ],
     totalBytes: 1755 * MIB,
+    licencesOnly: false,
     components: [
       { name: "Qwen_Qwen3.5-2B-Q4_K_M.gguf", licences: ["Apache-2.0"] },
       { name: "Qwen3-Embedding-0.6B-Q5_K_M.gguf", licences: ["Apache-2.0"] },
@@ -87,4 +89,36 @@ test("the offer names each model and the engine with its licence names", () => {
     },
   };
   assert.deepEqual(licenceLines(withEngine)[0], "llama.cpp engine (vulkan): MIT, Apache-2.0 WITH LLVM-exception");
+});
+
+test("the offer is shown while AI is on or off, and not while AI is still starting", () => {
+  assert.equal(offerWanted(null), false);
+  assert.equal(offerWanted({ ...unavailable("modelMissing"), state: "starting", unavailable: null }), false);
+  assert.equal(offerWanted({ ...unavailable("modelMissing"), state: "ready", unavailable: null }), true);
+  assert.equal(offerWanted(unavailable("modelMissing")), true);
+});
+
+test("when only licence texts are missing the offer says so, and AI keeps working while they download", () => {
+  const licencesOnly: DownloadOffer = {
+    ...offer,
+    plan: {
+      ...offer.plan,
+      licencesOnly: true,
+      files: [{ path: "models/LICENSE-Qwen3.5-2B.txt", sizeBytes: 11544 }],
+      totalBytes: 11544,
+    },
+  };
+  assert.equal(offerText(licencesOnly, true), "Only licence texts are missing from the AI folder. AI keeps working while they download.");
+  assert.equal(offerText(licencesOnly, false), "Only licence texts are missing from the AI folder.");
+  assert.equal(
+    offerText({ ...licencesOnly, configured: false }, true),
+    "Only licence texts are missing from the AI folder. Downloads are not set up in this build: put the texts in the AI folder, then press Check Again.",
+  );
+});
+
+test("a model download offered while AI is on says AI keeps working until Check Again", () => {
+  assert.equal(
+    offerText(offer, true),
+    "AI needs the Small model for NVIDIA GeForce RTX 5060 Laptop GPU: 1.7 GB to download. AI keeps working until you press Check Again.",
+  );
 });

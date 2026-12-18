@@ -23,12 +23,21 @@ pub struct DeliveryPlan {
     pub files: Vec<AssetFile>,
     /// What the plan fetches, each model and engine with its licence names (ticket 17).
     pub components: Vec<Component>,
+    /// True when every missing file is a licence or notice text (ticket 27): AI works while they download.
+    pub licences_only: bool,
     pub total_bytes: u64,
 }
 
 impl DeliveryPlan {
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+
+    /// Recomputes the totals, the components and `licences_only` after `files` changed.
+    pub fn refresh(&mut self, manifest: &AssetManifest) {
+        self.components = components(manifest, &self.files);
+        self.licences_only = !self.files.is_empty() && self.files.iter().all(AssetFile::is_notice);
+        self.total_bytes = self.files.iter().map(|f| f.size_bytes).sum();
     }
 }
 
@@ -90,7 +99,7 @@ fn model_name(manifest: &AssetManifest, id: &str) -> String {
 /// The files `tier` needs on `backend` that `folder` does not hold with the pinned checksum. The engine's
 /// files of that backend are needed when the folder has no engine at all (a development folder keeps its own
 /// release folder), and again when the folder's llama-server is the pinned one, so its licence texts are
-/// checked too (ADR 0013).
+/// checked too (ADR 0013). A development folder is not damaged for want of a licence text (ticket 27).
 pub fn plan_delivery(
     manifest: &AssetManifest,
     tier: &ModelTier,
@@ -109,8 +118,11 @@ pub fn plan_delivery(
             && installed(f, folder, checksum_cache)
     });
     let engine_wanted = needs_engine || pinned_engine_installed;
+    let development = !needs_engine && !pinned_engine_installed;
     let wanted = |file: &AssetFile| {
-        if file.is_engine() {
+        if file.is_notice() && development {
+            false
+        } else if file.is_engine() {
             engine_wanted && file.backend.as_deref() == Some(backend)
         } else {
             file.model.as_deref() == Some(tier.generation.as_str())
@@ -132,15 +144,18 @@ pub fn plan_delivery(
         .cloned()
         .collect();
     files.sort_by_key(order);
-    DeliveryPlan {
+    let mut plan = DeliveryPlan {
         tier_id: tier.id.clone(),
         tier_label: tier.label.clone(),
         backend: backend.to_string(),
         device: None,
-        components: components(manifest, &files),
-        total_bytes: files.iter().map(|f| f.size_bytes).sum(),
+        components: Vec::new(),
+        licences_only: false,
+        total_bytes: 0,
         files,
-    }
+    };
+    plan.refresh(manifest);
+    plan
 }
 
 /// The file is in the folder with its pinned checksum.

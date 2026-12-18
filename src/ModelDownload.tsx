@@ -3,8 +3,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   LICENCE_TEXT_NOTE,
   licenceLines,
-  needsDownload,
   offerText,
+  offerWanted,
   progressText,
   type AiStatus,
   type DownloadOffer,
@@ -12,14 +12,14 @@ import {
 } from "./ai";
 import { logUi } from "./diagnostics";
 
-// Offers the chosen tier's download when AI is off for want of a model (ADR 0011), with a progress bar and
-// Cancel. A stopped download continues where it stopped the next time.
+// Offers the chosen tier's download whenever files are missing or damaged (ADR 0011), while AI is on or off
+// (ticket 27), with a progress bar and Cancel. A stopped download continues where it stopped the next time.
 export function ModelDownload({ status, onStatus }: { status: AiStatus | null; onStatus: (s: AiStatus) => void }) {
   const [offer, setOffer] = useState<DownloadOffer | null>(null);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  const wanted = status !== null && needsDownload(status);
+  const wanted = offerWanted(status);
 
   useEffect(() => {
     if (!wanted) {
@@ -59,7 +59,7 @@ export function ModelDownload({ status, onStatus }: { status: AiStatus | null; o
   if (!offer && !running) return error ? <p role="alert">{error}</p> : null;
   return (
     <section className="ai-download" aria-label="Model download">
-      {offer && <p>{offerText(offer)}</p>}
+      {offer && <p>{offerText(offer, status?.state === "ready")}</p>}
       {offer && (
         <div className="ai-licences">
           <p className="muted">Licences:</p>

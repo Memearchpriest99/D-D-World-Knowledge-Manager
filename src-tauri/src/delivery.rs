@@ -7,10 +7,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use diagnostics::{log, Level, Origin};
-use inference::{Ai, AiStatus, Cancel, ModelFolder, MODEL_FOLDER_ENV};
+use inference::{Ai, AiState, AiStatus, Cancel, ModelFolder, MODEL_FOLDER_ENV};
 use model_delivery::{
-    components, parse_asset_manifest, plan_delivery, AssetManifest, DeliveryPlan, Downloader,
-    Progress, BASE_URL_ENV,
+    parse_asset_manifest, plan_delivery, AssetManifest, DeliveryPlan, Downloader, Progress,
+    BASE_URL_ENV,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -148,8 +148,7 @@ impl DeliveryShell {
             offer.labels.push(spec.label.clone());
         }
         plan.files.extend(extra_files);
-        plan.total_bytes = plan.files.iter().map(|f| f.size_bytes).sum();
-        plan.components = components(manifest, &plan.files);
+        plan.refresh(manifest);
         Some(offer)
     }
 
@@ -190,13 +189,16 @@ pub async fn model_download_plan(app: AppHandle) -> Result<Option<DownloadOffer>
 }
 
 /// Downloads the missing files, streaming progress, then re-checks AI so the model loads. Parts already
-/// fetched are kept when it stops, so pressing Download again continues.
+/// fetched are kept when it stops, so pressing Download again continues. AI that is on keeps running: nothing
+/// is reloaded, and the new files take effect at Check Again (ticket 27).
 #[tauri::command]
 pub async fn download_models(
     app: AppHandle,
     on_progress: Channel<Progress>,
 ) -> Result<AiStatus, String> {
     crate::diag::tracked("download_models", async move {
+        let ai = app.state::<AiShell>().ai();
+        let was_on = ai.status().state == AiState::Ready;
         let cancel = {
             let shell = app.state::<DeliveryShell>();
             let mut running = shell.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -221,7 +223,9 @@ pub async fn download_models(
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
         result?;
-        let ai = app.state::<AiShell>().ai();
+        if was_on {
+            return Ok(ai.status());
+        }
         let status = blocking(move || ai.recheck()).await?;
         let _ = app.emit(STATUS_EVENT, status.clone());
         Ok(status)
