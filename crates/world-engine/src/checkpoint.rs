@@ -20,6 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::{backup::Backup, params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
+use super::events::report;
 use super::{
     classify, open_world, read_meta, revision_on, EngineError, WorldInfo, CURRENT_SCHEMA_VERSION,
 };
@@ -310,9 +311,14 @@ fn resolve_locked(
                 if writes == Writes::Required {
                     return Err(e);
                 }
-                eprintln!(
-                    "checkpoint: a copy of a World could not take a new identity, so it keeps {}: {e}",
-                    short(&id)
+                report(
+                    "checkpoint.identity_kept",
+                    vec![short(&id).to_string()],
+                    true,
+                    format!(
+                        "checkpoint: a copy of a World could not take a new identity, so it keeps {}: {e}",
+                        short(&id)
+                    ),
                 );
                 return Ok(Some((id, true)));
             }
@@ -328,12 +334,22 @@ fn resolve_locked(
                 if writes == Writes::Required {
                     return Err(e);
                 }
-                eprintln!("checkpoint: could not record the copy's owner: {e}");
+                report(
+                    "checkpoint.copy_owner_not_recorded",
+                    Vec::new(),
+                    true,
+                    format!("checkpoint: could not record the copy's owner: {e}"),
+                );
             }
-            eprintln!(
-                "checkpoint: a copy of a World was opened; it takes a new identity ({} -> {})",
-                short(&id),
-                short(&new_id)
+            report(
+                "checkpoint.identity_copy",
+                vec![short(&id).to_string(), short(&new_id).to_string()],
+                false,
+                format!(
+                    "checkpoint: a copy of a World was opened; it takes a new identity ({} -> {})",
+                    short(&id),
+                    short(&new_id)
+                ),
             );
             Ok(Some((new_id, false)))
         }
@@ -341,7 +357,12 @@ fn resolve_locked(
             // Claiming the folder is best effort: a read-only World keeps its identity and its Checkpoints.
             let claimed = fs::create_dir_all(&folder).and_then(|_| fs::write(&owner_file, &here));
             if let Err(e) = claimed {
-                eprintln!("checkpoint: could not record the World's owner: {e}");
+                report(
+                    "checkpoint.owner_not_recorded",
+                    Vec::new(),
+                    true,
+                    format!("checkpoint: could not record the World's owner: {e}"),
+                );
             }
             Ok(Some((id, false)))
         }
@@ -483,7 +504,12 @@ fn take(path: &Path, dir: &Path, taken_ms: u64) -> Result<Checkpoint, EngineErro
 fn prune(folder: &Path) {
     for (_, _, stem) in scan(folder).into_iter().skip(CHECKPOINT_LIMIT) {
         if let Err(e) = fs::remove_file(folder.join(format!("{stem}.{EXTENSION}"))) {
-            eprintln!("checkpoint: could not prune {stem}: {e}");
+            report(
+                "checkpoint.prune_failed",
+                Vec::new(),
+                true,
+                format!("checkpoint: could not prune {stem}: {e}"),
+            );
         }
     }
 }
@@ -587,9 +613,14 @@ pub(crate) fn before_write(path: &Path) {
         None => CheckpointOutcome::Disabled,
     };
     if let CheckpointOutcome::Failed(reason) = outcome {
-        eprintln!(
-            "checkpoint before write failed for {}: {reason}",
-            path.display()
+        report(
+            "checkpoint.before_write_failed",
+            Vec::new(),
+            true,
+            format!(
+                "checkpoint before write failed for {}: {reason}",
+                path.display()
+            ),
         );
     }
 }

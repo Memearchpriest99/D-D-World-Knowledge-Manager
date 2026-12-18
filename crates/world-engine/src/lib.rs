@@ -36,6 +36,8 @@ pub use edge_states::{
 pub use undo::{
     clear_undo_history, close_world, history_labels, redo, set_undo_clock, undo, History,
 };
+mod events;
+pub use events::{clear_event_sink, event_sink_is_set, set_event_sink, EngineEvent, EventSink};
 mod checkpoint;
 pub use checkpoint::{
     checkpoint_on_open, clear_checkpoint_dir, list_checkpoints, restore_checkpoint,
