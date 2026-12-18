@@ -13,6 +13,10 @@ pub(crate) trait GpuProbe: Send + Sync {
     fn memory_source(&self, _gpu: &Gpu) -> Option<crate::backend::MemorySource> {
         None
     }
+    /// The device's memory in use, when the driver reports it (ticket 31). None by default.
+    fn memory_use(&self, _gpu: &Gpu) -> Option<crate::backend::MemoryUse> {
+        None
+    }
     /// Whether the backend can run a model on this GPU, and where. The default is the GPUs `devices` lists.
     fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
         self.devices()

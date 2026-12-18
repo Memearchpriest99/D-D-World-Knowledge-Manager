@@ -10,14 +10,14 @@ use world_engine::{
 };
 
 #[test]
-fn a_new_world_is_written_at_schema_twelve_with_a_conversation_kind() {
+fn a_new_world_is_written_at_the_current_schema_with_a_conversation_kind() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("fresh.world");
 
     let info = create_world(&path, "Eldermarch").unwrap();
 
-    assert_eq!(info.schema_version, 12);
-    assert_eq!(CURRENT_SCHEMA_VERSION, 12);
+    // Version 12 added the kind; later versions (13: World Rules, ADR 0027) build on it.
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
     assert!(columns(&path)
         .iter()
         .any(|c| c.starts_with("conversations.kind TEXT")));

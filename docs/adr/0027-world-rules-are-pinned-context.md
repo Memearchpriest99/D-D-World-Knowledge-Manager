@@ -1,8 +1,6 @@
 # World Rules are Nodes that are always in the AI's context
 
-status: pending
-
-Not built yet; lands with the local AI work (Phase 3).
+status: built (post-v1 ticket 18). The budget and its measure are decided below; the provisional mark (ADR 0030) is a seam only.
 
 Retrieval (vector search, then a 2-hop expansion) reaches only Nodes near the question, so setting-wide premises such as "there is no spellcasting", "opposite elements never combine" or "one attuner per relic" would never reach the model, which would fill the gap with defaults from its training. A built-in Label `World Rules`, recognised by name like `Session Log` (ADR 0003), marks Nodes whose hook and traits are sent on every AI turn: each onboarding turn (ADR 0014), each lore assistant answer and each model-assisted session proposal (ADR 0009). Only the public text is sent; DM Secrets keep their opt-in (ADR 0012).
 
@@ -17,6 +15,23 @@ The engine does not enforce a rule. A rule is text for the DM and the model, and
 - With the Secrets tickbox ticked (ADR 0012), a rule's DM Secrets are included like any other Node's. A rule marked `Needs detail` (ADR 0030) is marked provisional in the pinned text.
 - On upgrading a World that already has a custom Label named `World Rules`, that Label becomes the built-in one and keeps its Nodes.
 
+## Decided at implementation
+
+- **Budget, per class, in the tier file.** Each tier in `data/ai/model-tiers.json` has `pinnedRulesTokens`: Small 384, Large 512 (both backends). Both classes run at the same 4096-token context (`contextLength`), so the difference is the model: the 2B Small model degrades more with a long prompt, so it takes the smaller share. The budget is about 9% (Small) and 12.5% (Large) of the context. The onboarding turn reserves 1536 tokens for its reply and the lore assistant 512, and the onboarding harness prompt and mode take about 1,400 characters, so the pinned text fits beside them with room for the summary and the last messages. The tier file validator refuses a budget of 0 or one at or above the context.
+- **Measure.** The engine builds the pinned text without a running model, so the count is `ceil(characters / 3)`, a conservative estimate (about four characters per token is typical for English). The sidecar's tokenizer is not called yet; a measured count is a follow-up.
+- **Order and cut.** Rules are taken in Node id order, which is the order the DM created them: the World has no reorder control for Nodes. The first rule that does not fit ends the text, and it and every later rule are named as left out.
+- **Where the text goes.** It opens the system message of each prompt, before the prompt's own instructions, so it is the same at the start of every turn. The lore assistant's system prompt now says "the World Rules and the lore entries".
+- **No duplicate.** The lore assistant drops a pinned rule from the retrieved lore entries and from its sources, and it can still cite the rule by its number. Onboarding leaves the pinned rules out of the accepted-content summary. The session proposal prompt has no retrieved Nodes, so it needs no check.
+- **Secrets.** The lore assistant includes DM Secrets of rules only while its Secrets tickbox is on. Onboarding and session proposals have no tickbox and send public text only.
+- **Warning.** Settings, Labels: a note under the Label list names the rules left out and the budget. It counts the public text against the budget of the tier in use (the smallest tier's when none is loaded).
+- **Onboarding offers the model no World Rules Label**, as it offers no Session Log Label.
+- **Provisional mark.** `world_rules::is_provisional` is the seam for `Needs detail` (ADR 0030). It returns false until that Label exists.
+- **Schema 13** adds the built-in Label in the upgrade chain, so a new World and an upgraded World get it the same way. Golden fixtures list it.
+
 ## Known gaps
 
-- The per-class budget numbers depend on the context length ADR 0010 has not yet chosen.
+- The count is an estimate. A measured count with the active model's tokenizer, and a per-model check of the rules against real answers, are not done; the fake backend tests check what is sent, not what a model answers.
+- A DM cannot reorder rules; the order is creation order (see above).
+- The provisional mark waits for ADR 0030.
+- The onboarding summary (ADR 0023) does not get pinned rules: it summarises accepted Nodes only, by design.
+- The World Agent (ADR 0031) should call `inference::pinned_rules` for its turns.

@@ -9,7 +9,7 @@
 import { existsSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { checkContents, listDirectory, parseSevenZipList, REQUIRED_ENTRIES } from "./lib/installer-contents.mjs";
+import { checkContents, checkForbidden, listDirectory, parseSevenZipList, REQUIRED_ENTRIES } from "./lib/installer-contents.mjs";
 
 export function findSevenZip(env = process.env, exists = existsSync) {
   if (env.SEVEN_ZIP) return env.SEVEN_ZIP;
@@ -56,6 +56,12 @@ function main(argv) {
   if (missing.length > 0) {
     for (const m of missing) console.error(`MISSING: ${m.label} (${m.path})`);
     console.error(`inspect-installer: ${missing.length} required entr${missing.length === 1 ? "y" : "ies"} missing`);
+    return 1;
+  }
+  const { present } = checkForbidden(entries);
+  if (present.length > 0) {
+    for (const p of present) console.error(`PACKAGED: ${p.label} (${p.path})`);
+    console.error(`inspect-installer: ${present.length} entr${present.length === 1 ? "y" : "ies"} that must not ship ${present.length === 1 ? "is" : "are"} packaged`);
     return 1;
   }
   console.log(`inspect-installer ok: ${REQUIRED_ENTRIES.length} required entries present`);

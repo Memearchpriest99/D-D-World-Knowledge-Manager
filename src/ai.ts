@@ -24,6 +24,7 @@ export type BackendRefusal =
   | { kind: "driverTooOld"; driverCuda: string; required: string }
   | { kind: "noMatchingDevice" }
   | { kind: "selfTestFailed"; detail: string }
+  | { kind: "loadFailed"; detail: string }
   | { kind: "loadCrashed"; attempts: number }
   | { kind: "overridden"; backend: string };
 
@@ -39,7 +40,9 @@ export interface BackendChoice {
 
 export type Notice =
   | { kind: "smallerTier"; tier: string; device: string; freeBytes: number }
-  | { kind: "deviceGone"; saved: string; using: string };
+  | { kind: "deviceGone"; saved: string; using: string }
+  /** Other programs hold this much of the GPU's memory (ticket 31). Only a total: no process is named. */
+  | { kind: "otherPrograms"; bytes: number; changedTier: boolean };
 
 export interface TierSummary {
   id: string;
@@ -65,11 +68,13 @@ export interface BusyLoad {
   gpuPercent: number | null;
 }
 
-/** Why the benchmark did not decide, or what it decided (crates/inference `BenchOutcome`, ticket 11). */
+/** Why the benchmark did not decide, or what it decided (crates/inference `BenchOutcome`, tickets 11 and 28). */
 export type BenchOutcome =
   | { kind: "ran" }
   | { kind: "cached" }
   | { kind: "off" }
+  | { kind: "running" }
+  | { kind: "stoppedAiInUse" }
   | { kind: "skippedBusy"; load: BusyLoad }
   | { kind: "abortedBusy"; load: BusyLoad }
   | { kind: "timedOut" }
@@ -128,6 +133,10 @@ export function noticeText(notice: Notice): string {
       return `Using ${notice.tier} model: ${notice.device} has ${gigabytes(notice.freeBytes)} available.`;
     case "deviceGone":
       return `${notice.saved} is not present, so AI is using ${notice.using}.`;
+    case "otherPrograms": {
+      const held = `About ${gigabytes(notice.bytes)} of this GPU is in use by other programs`;
+      return notice.changedTier ? `${held}, so a smaller model is used.` : `${held}.`;
+    }
   }
 }
 
@@ -179,6 +188,8 @@ export function backendReasonText(choice: BackendChoice): string {
       return "CUDA does not list this GPU.";
     case "selfTestFailed":
       return `Its first-run self-test failed with this driver, so it is skipped until the driver changes. ${refusal.detail}`;
+    case "loadFailed":
+      return `It did not load a model on this GPU with this driver, so it is skipped until the driver changes. ${refusal.detail}`;
     case "loadCrashed":
       return `It stopped while loading a model on this GPU ${refusal.attempts} times in a row, so it is skipped until you retry the GPU from the picker.`;
     case "overridden":
@@ -231,6 +242,12 @@ function decisionText(report: BenchmarkReport, rule: string, chosen: string): st
   return `Kept ${rule}: ${best.label} is ${ratio} times ${rule} on the combined result, short of the ${BENCHMARK_MARGIN_PERCENT}% margin.`;
 }
 
+/** When the verdict names another backend, the row that says it applies from the next start (ticket 28). */
+function nextStartRows(status: AiStatus, report: BenchmarkReport, inUse: string): string[] {
+  if (report.chosen === status.backend) return [];
+  return [`${backendLabel(status, report.chosen)} is used from the next start; ${inUse} serves AI until then.`];
+}
+
 /**
  * The benchmark's rows for the AI panel: each backend's median and whether the rule's choice stood (ticket 11).
  * Every row that says a backend is used names the rule's choice, so a fallback is never silent.
@@ -239,15 +256,26 @@ export function benchmarkRows(status: AiStatus): string[] {
   const report = status.benchmark;
   if (!report) return [];
   const rule = backendLabel(status, report.ruleChoice);
+  // The backend serving AI now; a verdict that differs applies only from the next start (ticket 28).
+  const inUse = backendLabel(status, status.backend ?? report.ruleChoice);
   switch (report.outcome.kind) {
     case "ran":
-      return [...report.results.map(summaryText), decisionText(report, rule, backendLabel(status, report.chosen))];
+      return [
+        ...report.results.map(summaryText),
+        decisionText(report, rule, backendLabel(status, report.chosen)),
+        ...nextStartRows(status, report, inUse),
+      ];
     case "cached":
       return [
         "Benchmark result cached for this GPU, driver and engine builds.",
         ...report.results.map(summaryText),
         decisionText(report, rule, backendLabel(status, report.chosen)),
+        ...nextStartRows(status, report, inUse),
       ];
+    case "running":
+      return [`Benchmark running in the background. ${inUse} serves AI meanwhile.`];
+    case "stoppedAiInUse":
+      return [`Benchmark stopped, AI was in use. ${inUse} is used; it is timed again on a quiet start.`];
     case "off":
       return [`Benchmark is off (developer setting). ${rule} is used.`];
     case "skippedBusy":
@@ -308,6 +336,8 @@ export interface DownloadOffer {
     files: { path: string; sizeBytes: number }[];
     /** Each model and the engine in the download, with the licence names its files carry (ticket 17). */
     components: { name: string; licences: string[] }[];
+    /** Every missing file is a licence or notice text (ticket 27): AI works while they download. */
+    licencesOnly: boolean;
     totalBytes: number;
   };
   /** The extra files only the backend benchmark needs, when it is waiting for them (ticket 11). */
@@ -337,7 +367,12 @@ export function needsDownload(status: AiStatus): boolean {
   return ["modelMissing", "checksumMismatch", "engineMissing"].includes(status.unavailable.kind);
 }
 
-export function offerText(offer: DownloadOffer): string {
+/**
+ * The offer's sentence. `aiOn` says AI is running now: a download then never stops it, and the new files take
+ * effect at Check Again (ticket 27).
+ */
+export function offerText(offer: DownloadOffer, aiOn = false): string {
+  if (offer.plan.licencesOnly) return licenceOfferText(offer, aiOn);
   const what = `AI needs the ${offer.plan.tierLabel} model${offer.plan.device ? ` for ${offer.plan.device}` : ""}`;
   if (!offer.configured) {
     return `${what}. Downloads are not set up in this build: put the model files in the AI folder, then press Check Again.`;
@@ -345,7 +380,22 @@ export function offerText(offer: DownloadOffer): string {
   const benchmark = offer.benchmark
     ? ` ${gigabytes(offer.benchmark.bytes)} of that is for the backend benchmark, which times ${offer.benchmark.labels.join(" and ")} on this GPU.`
     : "";
-  return `${what}: ${gigabytes(offer.plan.totalBytes)} to download.${benchmark}`;
+  const text = `${what}: ${gigabytes(offer.plan.totalBytes)} to download.${benchmark}`;
+  return aiOn ? `${text} AI keeps working until you press Check Again.` : text;
+}
+
+/** Only licence texts are missing: every model and the engine are in place, so AI is not affected (ticket 27). */
+function licenceOfferText(offer: DownloadOffer, aiOn: boolean): string {
+  const lead = "Only licence texts are missing from the AI folder.";
+  if (!offer.configured) {
+    return `${lead} Downloads are not set up in this build: put the texts in the AI folder, then press Check Again.`;
+  }
+  return aiOn ? `${lead} AI keeps working while they download.` : lead;
+}
+
+/** The download is offered whenever AI has a status, on or off, and not while AI is still starting (ticket 27). */
+export function offerWanted(status: AiStatus | null): boolean {
+  return status !== null && status.state !== "starting";
 }
 
 /** Whole percent done, rounded down so 100% means finished. */

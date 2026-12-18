@@ -9,10 +9,11 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use world_engine::{visible_hook_length, GraphSummary, NodeProposal, HOOK_LIMIT};
+use world_engine::{visible_hook_length, GraphSummary, NodeProposal, PinnedContext, HOOK_LIMIT};
 
 use crate::ai::{Ai, ProposeError};
 use crate::backend::{GenerateRequest, Message};
+use crate::pinned::with_pinned_rules;
 
 /// The data file versions this build reads.
 const SUPPORTED_SCHEMA_VERSION: u32 = 1;
@@ -163,6 +164,8 @@ pub struct Turn {
     /// The conversation so far, oldest first; only the last few are sent.
     pub history: Vec<Message>,
     pub text: String,
+    /// The World Rules pinned text (ADR 0027), sent at the start of the system message.
+    pub rules: PinnedContext,
 }
 
 /// Sending one proposal back with a note.
@@ -175,6 +178,8 @@ pub struct Redo {
     pub labels: Vec<String>,
     pub proposal: NodeProposal,
     pub note: String,
+    /// The World Rules pinned text (ADR 0027), sent at the start of the system message.
+    pub rules: PinnedContext,
 }
 
 /// The model's answer to a turn.
@@ -237,12 +242,15 @@ impl Onboarding {
     /// The system prompt: the harness's instructions, the mode's, the stage, the Labels and the summary.
     fn system(
         &self,
+        rules: &PinnedContext,
         mode: &OnboardingMode,
         stage: &OnboardingStage,
         labels: &[String],
         summary: &GraphSummary,
     ) -> Message {
-        Message::system(format!(
+        Message::system(with_pinned_rules(
+            &rules.text,
+            &format!(
             "{}\n\n{}\n\nCurrent stage ({} of {}): {}. {}\n\nLabels: {}\n\nAccepted so far:\n{}",
             self.harness_prompt.trim(),
             mode.system_prompt.trim(),
@@ -256,6 +264,7 @@ impl Onboarding {
             stage.guidance.trim(),
             labels.join(", "),
             summary.to_text(),
+            ),
         ))
     }
 
@@ -263,7 +272,7 @@ impl Onboarding {
     /// is not in the World or in the same reply, is retried once (ADR 0022). Writes nothing.
     pub fn turn(&self, ai: &Ai, turn: &Turn) -> Result<TurnReply, OnboardingError> {
         let (mode, stage) = self.stage(&turn.mode, turn.stage)?;
-        let mut messages = vec![self.system(mode, stage, &turn.labels, &turn.summary)];
+        let mut messages = vec![self.system(&turn.rules, mode, stage, &turn.labels, &turn.summary)];
         let skip = turn.history.len().saturating_sub(self.recent_messages);
         messages.extend(turn.history.iter().skip(skip).cloned());
         messages.push(Message::user(turn.text.clone()));
@@ -302,7 +311,7 @@ impl Onboarding {
         let request = GenerateRequest {
             kind: "onboarding.redo".into(),
             messages: vec![
-                self.system(mode, stage, &redo.labels, &redo.summary),
+                self.system(&redo.rules, mode, stage, &redo.labels, &redo.summary),
                 Message::user(format!(
                     "{}\n\nProposal: {previous}\n\nNote: {}",
                     self.redo_prompt.trim(),

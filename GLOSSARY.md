@@ -13,7 +13,7 @@ Any entity in a World, shown as an index card. Has a title, at least one Label (
 _Avoid_: Entity, page, note, article
 
 **Label**:
-A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create, rename and delete their own (a Label still on any Node cannot be deleted). Built-in Labels such as `Session Log`, `World` and `Unsorted` are recognised by name and cannot be renamed or deleted (ADR 0003).
+A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create, rename and delete their own (a Label still on any Node cannot be deleted). Built-in Labels such as `Session Log`, `World`, `Unsorted` and `World Rules` are recognised by name and cannot be renamed or deleted (ADR 0003).
 _Avoid_: Class, type, category
 
 **Edge**:
@@ -100,8 +100,8 @@ _Avoid_: Backup, snapshot, save point
 A reviewable suggestion derived from a Session Log's mentions (a new Edge, ending current Edges, or a Historical Event) that changes nothing until the DM accepts it.
 _Avoid_: Auto-update, suggestion
 
-**World Rules** (planned, ADR 0027):
-Nodes carrying the built-in Label `World Rules`, whose short text is always in the AI's context. Prose for the DM and the model; the engine does not enforce them.
+**World Rules** (ADR 0027):
+Nodes carrying the built-in Label `World Rules`, whose public hook and traits are pinned at the start of every AI prompt within a token budget (the rules left out are named to the DM). Prose for the DM and the model; the engine does not enforce them.
 _Avoid_: Constraints, validation
 
 **Audience** (planned, ADR 0028):

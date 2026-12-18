@@ -61,7 +61,8 @@ fn a_new_world_has_the_fifteen_built_in_core_labels_and_the_built_in_world_label
             .unwrap_or_else(|| panic!("missing {name}"));
         assert!(found.builtin, "{name} should be built in");
     }
-    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 17);
+    // Fifteen core Labels, World and Unsorted, and World Rules (ADR 0027).
+    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 18);
 }
 
 #[test]
@@ -80,7 +81,7 @@ fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_
             .iter()
             .filter(|l| l.builtin)
             .count(),
-        CORE_LABELS.len() + 2
+        CORE_LABELS.len() + 3
     );
     assert_eq!(get_node(&path, node_id).unwrap().title, "The Old Inn");
 }

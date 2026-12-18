@@ -103,6 +103,8 @@ pub struct SidecarBackend {
     launch: Launch,
     /// This backend's GPU inventory and free-memory reading.
     probe: Box<dyn GpuProbe>,
+    /// How long a server may take to become ready. READY_LIMIT in the app; tests shorten it.
+    ready_limit: Duration,
 }
 
 impl SidecarBackend {
@@ -167,6 +169,28 @@ impl SidecarBackend {
         ))
     }
 
+    /// A Vulkan sidecar that lists these GPUs instead of Vulkan's own devices (ticket 30). The GPU and its
+    /// free memory are then the same on every machine, so the end-to-end tests can run anywhere.
+    pub fn with_listed_gpus(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+        gpus: Vec<Gpu>,
+    ) -> SidecarBackend {
+        SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            Box::new(vulkan::ListedGpus(gpus)),
+        )
+    }
+
+    /// The same sidecar, with a shorter limit for a server to become ready (ticket 30). The app keeps READY_LIMIT.
+    pub fn with_ready_limit(mut self, limit: Duration) -> SidecarBackend {
+        self.ready_limit = limit;
+        self
+    }
+
     fn with_probe(
         folder: ModelFolder,
         checksum_cache: PathBuf,
@@ -183,6 +207,7 @@ impl SidecarBackend {
                 visible_env: spec.visible_devices_env.clone(),
             },
             probe,
+            ready_limit: READY_LIMIT,
         }
     }
 
@@ -243,7 +268,8 @@ fn crashed(running: &mut Option<Running>) -> Option<Option<i32>> {
 }
 
 impl SidecarBackend {
-    /// Starts one model's server on the plan's GPU and waits until it answers.
+    /// Starts one model's server on the plan's GPU and waits until it answers, or until `cancel` fires.
+    #[allow(clippy::too_many_arguments)]
     fn load_one(
         &self,
         role: &'static str,
@@ -252,11 +278,12 @@ impl SidecarBackend {
         plan: &LoadPlan,
         model: &Model,
         checked: (&std::path::Path, String),
+        cancel: &Cancel,
     ) -> Result<(Server, LoadedModel), BackendError> {
         let (path, sha) = checked;
         let started = Instant::now();
         let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
-        server.wait_ready(READY_LIMIT)?;
+        server.wait_ready(self.ready_limit, cancel)?;
         Ok((
             server,
             LoadedModel {
@@ -287,7 +314,11 @@ impl Backend for SidecarBackend {
         self.probe.memory_source(gpu)
     }
 
-    fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {
+    fn memory_use(&self, gpu: &Gpu) -> Option<crate::backend::MemoryUse> {
+        self.probe.memory_use(gpu)
+    }
+
+    fn load(&self, plan: &LoadPlan, cancel: &Cancel) -> Result<Loaded, BackendError> {
         self.unload();
         let exe = self
             .folder
@@ -305,6 +336,7 @@ impl Backend for SidecarBackend {
             plan,
             &plan.embedding,
             (&emb_path, emb_sha),
+            cancel,
         )?;
         let (generation, gen_model) = self.load_one(
             "generation",
@@ -317,6 +349,7 @@ impl Backend for SidecarBackend {
             plan,
             &plan.generation,
             (&gen_path, gen_sha),
+            cancel,
         )?;
         // The budget extension's free figure already counts other processes' use, so what the sidecar took
         // is the drop in free memory across the load.

@@ -338,6 +338,7 @@ impl Fixture {
                 generation: gen.model.id.clone(),
                 embedding: self.embedding.model.id.clone(),
                 context_length: 4096,
+                pinned_rules_tokens: 384,
                 footprint_bytes: footprint,
                 min_free_vram_bytes: footprint * 2,
             }

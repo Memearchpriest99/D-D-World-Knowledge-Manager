@@ -106,6 +106,9 @@ pub enum Notice {
     },
     /// The saved GPU is not present; the default is used instead.
     DeviceGone { saved: String, using: String },
+    /// Other programs hold `bytes` of the GPU's memory, more than a quarter of it or enough to make the tier
+    /// smaller (ticket 31). `changed_tier` says it made the tier smaller. Carries no process name, path or id.
+    OtherPrograms { bytes: u64, changed_tier: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

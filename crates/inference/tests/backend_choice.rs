@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use inference::{
     Ai, AiState, Backend, CudaDevice, CudaProbe, CudaVersion, DeviceMemory, FakeBackend,
-    FakeCudaDriver, FakeLoad, FakeNvml, Gpu, MemorySource, ModelFolder, Nvml, Scripted,
+    FakeCudaDriver, FakeLoad, FakeNvml, Gpu, MemorySource, MemoryUse, ModelFolder, Nvml, Scripted,
     SidecarBackend, Unusable,
 };
 use support::{rtx, MIB};
@@ -564,7 +564,7 @@ fn a_load_crash_on_cuda_falls_back_to_vulkan_and_is_remembered_for_the_driver() 
     assert!(
         matches!(
             &choice(&status, "cuda").unusable,
-            Some(Unusable::SelfTestFailed { detail }) if detail.contains("stopped")
+            Some(Unusable::LoadFailed { detail }) if detail.contains("stopped")
         ),
         "the panel says why CUDA was skipped: {:?}",
         choice(&status, "cuda").unusable
@@ -581,6 +581,14 @@ fn a_load_crash_on_cuda_falls_back_to_vulkan_and_is_remembered_for_the_driver() 
     .start();
     assert_eq!(status.backend.as_deref(), Some("vulkan"));
     assert!(cuda.loads().is_empty());
+    assert!(
+        matches!(
+            &choice(&status, "cuda").unusable,
+            Some(Unusable::LoadFailed { .. })
+        ),
+        "a crash while loading is not a self-test failure: {:?}",
+        choice(&status, "cuda").unusable
+    );
 }
 
 #[test]
@@ -597,10 +605,14 @@ fn a_failed_load_on_cuda_without_a_crash_falls_back_to_vulkan() {
     let status = ai.start();
     assert_eq!(status.state, AiState::Ready, "{status:?}");
     assert_eq!(status.backend.as_deref(), Some("vulkan"));
-    assert!(matches!(
-        choice(&status, "cuda").unusable,
-        Some(Unusable::SelfTestFailed { .. })
-    ));
+    assert!(
+        matches!(
+            &choice(&status, "cuda").unusable,
+            Some(Unusable::LoadFailed { detail }) if detail.contains("refused the model")
+        ),
+        "a failed load is not a self-test failure: {:?}",
+        choice(&status, "cuda").unusable
+    );
 }
 
 #[test]
@@ -844,4 +856,43 @@ fn the_ai_status_names_when_cuda_memory_is_not_from_nvml() {
         Some(MemorySource::Unavailable)
     );
     assert_eq!(choice(&status, "vulkan").memory_source, None);
+}
+
+// Ticket 31: the device's memory in use, from NVML, matched to the CUDA device by UUID.
+
+#[test]
+fn the_cuda_memory_in_use_is_nvmls_for_the_device_matched_by_uuid() {
+    let dir = TempDir::new().unwrap();
+    let nvml = FakeNvml::new(vec![
+        (UUID_OTHER, nvml_memory(1000)),
+        (UUID_RTX, nvml_memory(5000)),
+    ]);
+    let backend = cuda_sidecar_with_nvml(
+        &dir,
+        vec![
+            cuda_device_with_uuid(0, "Other", OTHER_LUID, UUID_OTHER),
+            cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX),
+        ],
+        Some(nvml),
+    );
+    let gpu = vulkan_rtx(1, UUID_RTX);
+    // 8151 MiB in all, 5000 MiB free, so 3151 MiB in use (the RTX's figures, not the other device's).
+    assert_eq!(
+        backend.memory_use(&gpu),
+        Some(MemoryUse {
+            total: 8151 * MIB,
+            used: 3151 * MIB,
+        })
+    );
+}
+
+#[test]
+fn without_nvml_there_is_no_memory_in_use_to_report() {
+    let dir = TempDir::new().unwrap();
+    let backend = cuda_sidecar_with_nvml(
+        &dir,
+        vec![cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX)],
+        None,
+    );
+    assert_eq!(backend.memory_use(&vulkan_rtx(1, UUID_RTX)), None);
 }

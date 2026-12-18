@@ -88,7 +88,11 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 31] = [
+const TAURI_ONLY: [(&str, &str); 32] = [
+    (
+        "world_rules_status",
+        "returns the pinned World Rules text and its budget for the Label catalogue (world_rules.rs); reads the World only, through the AI supervisor's budget",
+    ),
     (
         "embedding_status",
         "reports the open World's search index counts (lore.rs); reads no World data itself",

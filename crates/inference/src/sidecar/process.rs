@@ -14,7 +14,7 @@ use diagnostics::{ai_text, log, Level, Origin};
 use serde_json::json;
 
 use super::http;
-use crate::backend::BackendError;
+use crate::backend::{BackendError, Cancel};
 
 /// Lines of output kept for the log line written when a server exits.
 const TAIL_LINES: usize = 40;
@@ -178,12 +178,16 @@ impl Server {
         }
     }
 
-    /// Waits for /health to answer 200, failing with `Crashed` if the process dies first.
-    pub fn wait_ready(&mut self, limit: Duration) -> Result<(), BackendError> {
+    /// Waits for /health to answer 200, failing with `Crashed` if the process dies first and with `Cancelled`
+    /// when `cancel` fires while it waits (ticket 28). Each health probe is itself capped at two seconds.
+    pub fn wait_ready(&mut self, limit: Duration, cancel: &Cancel) -> Result<(), BackendError> {
         let started = Instant::now();
         loop {
             if let Some(exit) = self.exited() {
                 return Err(BackendError::Crashed { exit });
+            }
+            if cancel.is_cancelled() {
+                return Err(BackendError::Cancelled);
             }
             if let Ok((200, _)) =
                 http::request(self.port, "GET", "/health", None, Duration::from_secs(2))

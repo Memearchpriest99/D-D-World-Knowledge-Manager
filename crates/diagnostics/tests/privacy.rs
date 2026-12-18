@@ -126,6 +126,7 @@ fn engine_events_keep_short_ids_and_summarise_their_text_and_paths() {
         &["0c1d2e3f-4a5b".to_string()],
         &format!("checkpoint before write failed for {path}: {TITLE}"),
         true,
+        Some("read_only"),
     );
     let text = fs::read_to_string(logger.current_path()).unwrap();
     for leak in [path, "Velmora", "Ashen", TITLE, "C:/Worlds"] {
@@ -142,13 +143,54 @@ fn engine_events_keep_short_ids_and_summarise_their_text_and_paths() {
 }
 
 #[test]
+fn failure_events_log_a_reason_code_and_no_os_text_or_path() {
+    let dir = tempdir().unwrap();
+    let logger = Logger::open(LogConfig::new(dir.path().join("logs"))).unwrap();
+    let path = "C:/Worlds/Ashen/Velmora the Ashen Queen.world";
+    let os_text = "Access is denied. (os error 5)";
+    log_engine_event(
+        &logger,
+        "checkpoint.owner_not_recorded",
+        &[],
+        &format!("checkpoint: could not record the World's owner: {os_text} ({path})"),
+        true,
+        Some("read_only"),
+    );
+    // A reason that is not a code identifier is text, so it is not kept.
+    log_engine_event(
+        &logger,
+        "checkpoint.prune_failed",
+        &[],
+        "checkpoint: could not prune",
+        true,
+        Some(path),
+    );
+    let text = fs::read_to_string(logger.current_path()).unwrap();
+    assert!(
+        text.contains("\"reason\":\"read_only\""),
+        "the code is logged: {text}"
+    );
+    for leak in [path, "Velmora", "Access is denied", "os error", "C:/Worlds"] {
+        assert!(!text.contains(leak), "the log contains {leak:?}:\n{text}");
+    }
+    assert_eq!(text.lines().count(), 2, "{text}");
+}
+
+#[test]
 fn a_copied_worlds_identity_change_reaches_the_log_with_8_character_ids_and_no_paths() {
     let root = tempdir().unwrap();
     set_checkpoint_dir(&root.path().join("checkpoints"));
     let logger = Logger::open(LogConfig::new(root.path().join("logs"))).unwrap();
     let sink_logger = logger.clone();
     set_event_sink(Box::new(move |e| {
-        log_engine_event(&sink_logger, e.event, &e.ids, &e.text, e.failure)
+        log_engine_event(
+            &sink_logger,
+            e.event,
+            &e.ids,
+            &e.text,
+            e.failure,
+            e.reason.map(|r| r.as_str()),
+        )
     }));
 
     let original = root.path().join("Velmora the Ashen Queen.world");

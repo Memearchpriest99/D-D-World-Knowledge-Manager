@@ -66,6 +66,10 @@ pub struct ModelTier {
     pub generation: String,
     pub embedding: String,
     pub context_length: u32,
+    /// The most tokens of World Rules pinned context (ADR 0027) this tier sends on each AI turn. Set per
+    /// class: a smaller model loses more to a long prompt, and the reply and the rest of the prompt need
+    /// the remainder of the context.
+    pub pinned_rules_tokens: u32,
     pub footprint_bytes: u64,
     /// The free VRAM needed before this tier is offered: footprint divided by the budget share.
     pub min_free_vram_bytes: u64,
@@ -245,6 +249,15 @@ fn validate(file: &ModelTiers) -> Result<(), TierFileError> {
                 return Err(invalid(
                     "context",
                     format!("tier {} context differs from its generation model", tier.id),
+                ));
+            }
+            if tier.pinned_rules_tokens == 0 || tier.pinned_rules_tokens >= tier.context_length {
+                return Err(invalid(
+                    "pinned-rules",
+                    format!(
+                        "tier {} pinned rules budget must be above 0 and below its context length",
+                        tier.id
+                    ),
                 ));
             }
         }

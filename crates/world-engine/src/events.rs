@@ -6,7 +6,12 @@
 //! concerns. The sink decides what reaches the log; the diagnostics crate keeps only ids and a summary
 //! of the text, so paths and World content never enter the log.
 
+use std::io;
 use std::sync::Mutex;
+
+use rusqlite::ErrorCode;
+
+use crate::EngineError;
 
 /// One event the engine reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +25,65 @@ pub struct EngineEvent {
     pub ids: Vec<String>,
     /// Whether the event is a failure (a warning) rather than a normal change.
     pub failure: bool,
+    /// For a failure, why it happened (a closed code, see `FailureReason`).
+    pub reason: Option<FailureReason>,
+}
+
+/// Why a failure happened, as a closed list of codes that is safe to log (ADR 0021). It is derived from the
+/// kind of the error (an I/O kind, a SQLite result code), never from its message, which can quote a path, a
+/// title or the operating system's text. Anything else is `Other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureReason {
+    /// The file or database refused a write: a read-only file, or a read-only database.
+    ReadOnly,
+    /// The disk or quota is full.
+    DiskFull,
+    /// Another connection or process holds the file.
+    Locked,
+    /// The file is not there.
+    NotFound,
+    /// Any other error kind.
+    Other,
+}
+
+impl FailureReason {
+    /// The code the log writes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FailureReason::ReadOnly => "read_only",
+            FailureReason::DiskFull => "disk_full",
+            FailureReason::Locked => "locked",
+            FailureReason::NotFound => "not_found",
+            FailureReason::Other => "other",
+        }
+    }
+
+    /// The code for an engine error: its I/O kind or SQLite result code. Other errors are `Other`.
+    pub fn for_error(error: &EngineError) -> FailureReason {
+        match error {
+            EngineError::Io(e) => FailureReason::for_io(e),
+            EngineError::Sqlite(e) => match e.sqlite_error_code() {
+                Some(ErrorCode::ReadOnly) => FailureReason::ReadOnly,
+                Some(ErrorCode::DiskFull) => FailureReason::DiskFull,
+                Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => FailureReason::Locked,
+                _ => FailureReason::Other,
+            },
+            EngineError::NotFound(_) => FailureReason::NotFound,
+            _ => FailureReason::Other,
+        }
+    }
+
+    /// The code for an I/O error, from its kind.
+    pub fn for_io(error: &io::Error) -> FailureReason {
+        match error.kind() {
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                FailureReason::ReadOnly
+            }
+            io::ErrorKind::StorageFull => FailureReason::DiskFull,
+            io::ErrorKind::NotFound => FailureReason::NotFound,
+            _ => FailureReason::Other,
+        }
+    }
 }
 
 /// Receives every engine event while it is set.
@@ -48,11 +112,32 @@ pub fn event_sink_is_set() -> bool {
 
 /// Reports one event: to the sink when one is set, else as its text on stderr.
 pub(crate) fn report(event: &'static str, ids: Vec<String>, failure: bool, text: String) {
+    emit(event, ids, failure, None, text);
+}
+
+/// Reports a failure with its reason code.
+pub(crate) fn report_failure(
+    event: &'static str,
+    ids: Vec<String>,
+    reason: FailureReason,
+    text: String,
+) {
+    emit(event, ids, true, Some(reason), text);
+}
+
+fn emit(
+    event: &'static str,
+    ids: Vec<String>,
+    failure: bool,
+    reason: Option<FailureReason>,
+    text: String,
+) {
     let event = EngineEvent {
         event,
         text,
         ids,
         failure,
+        reason,
     };
     match lock().as_ref() {
         Some(sink) => sink(&event),

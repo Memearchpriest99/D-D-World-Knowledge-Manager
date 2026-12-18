@@ -60,7 +60,7 @@ fn is_logging_command(name: &str) -> bool {
 
 /// The async commands. The handler only starts them, so `logged` would see each end at once and well;
 /// instead each logs its own line through `tracked`. A test checks this list against the sources.
-const ASYNC_COMMANDS: [&str; 20] = [
+const ASYNC_COMMANDS: [&str; 21] = [
     "gpu_picker",
     "choose_gpu",
     "recheck_ai",
@@ -81,6 +81,7 @@ const ASYNC_COMMANDS: [&str; 20] = [
     "list_onboarding_summaries",
     "load_onboarding_summary",
     "delete_onboarding_summary",
+    "world_rules_status",
 ];
 
 /// Runs an async command's body and logs its line when it ends: name, the whole duration across every
@@ -163,7 +164,14 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     // The engine's events (Checkpoints, World identity changes) go to the same log (ADR 0021).
     if let Some(logger) = diagnostics::global() {
         world_engine::set_event_sink(Box::new(move |e| {
-            log_engine_event(&logger, e.event, &e.ids, &e.text, e.failure)
+            log_engine_event(
+                &logger,
+                e.event,
+                &e.ids,
+                &e.text,
+                e.failure,
+                e.reason.map(|r| r.as_str()),
+            )
         }));
     }
     install_panic_hook(data_dir.join("logs"));

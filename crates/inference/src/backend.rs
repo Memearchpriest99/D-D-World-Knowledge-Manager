@@ -64,6 +64,9 @@ pub enum Unusable {
     NoMatchingDevice,
     /// The first-run self-test failed on this GPU with this driver, so the backend is skipped.
     SelfTestFailed { detail: String },
+    /// A model load failed (not a self-test) or the backend stopped while loading, on this GPU with this driver,
+    /// so the backend is skipped until the driver changes (ticket 27).
+    LoadFailed { detail: String },
     /// The backend stopped while loading a model on this GPU this many times in a row, so it is skipped until
     /// Retry from the picker (ticket 08).
     LoadCrashed { attempts: u32 },
@@ -88,6 +91,15 @@ pub enum MemorySource {
     /// NVML is not available for this GPU, so the free memory is Vulkan's reading and a load is measured by
     /// the CUDA driver, which can miss memory other programs hold.
     Unavailable,
+}
+
+/// A device's memory in use, as the driver's management library reports it (ticket 31). Only NVML does, for CUDA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryUse {
+    /// The device's memory in all, in bytes.
+    pub total: u64,
+    /// The memory in use on the device, in bytes: this app's and other programs'.
+    pub used: u64,
 }
 
 /// What to load: the tier's two models on one GPU, within a budget.
@@ -182,20 +194,53 @@ pub struct Reply {
     pub cancelled: bool,
 }
 
-/// Cancels a generation from another thread. Cheap to clone.
+/// Cancels a generation or a load from another thread, or when its deadline passes (ticket 28: the benchmark's
+/// limit is a deadline, so a slow load or reply is abandoned while it waits). Cheap to clone; clones share the flag.
 #[derive(Clone, Debug, Default)]
-pub struct Cancel(Arc<AtomicBool>);
+pub struct Cancel {
+    flag: Arc<AtomicBool>,
+    deadline: Option<Instant>,
+}
 
 impl Cancel {
     pub fn new() -> Self {
         Cancel::default()
     }
+    /// Cancelled once `deadline` has passed, or when `cancel` is called.
+    pub fn with_deadline(deadline: Instant) -> Self {
+        Cancel {
+            flag: Arc::new(AtomicBool::new(false)),
+            deadline: Some(deadline),
+        }
+    }
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.flag.store(true, Ordering::SeqCst);
     }
+    /// Cancelled by `cancel`, or past the deadline.
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.is_requested() || self.is_expired()
     }
+    /// Cancelled by a call to `cancel`, not by the clock.
+    pub fn is_requested(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+    /// Past the deadline, if there is one.
+    pub fn is_expired(&self) -> bool {
+        self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+}
+
+/// Waits up to `total`, checking `cancel` as it goes. True when the time ran out, false when cancelled first.
+/// A fake's stand-in for a load or a reply that takes time.
+pub(crate) fn wait_cancellable(total: Duration, cancel: &Cancel) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < total {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5).min(total));
+    }
+    !cancel.is_cancelled()
 }
 
 /// Why a backend call failed.
@@ -215,6 +260,8 @@ pub enum BackendError {
     Crashed { exit: Option<i32> },
     /// The sidecar answered with something unreadable.
     Protocol { detail: String },
+    /// The load or the run was stopped by its `Cancel` (ticket 28): a request came, or the benchmark's limit passed.
+    Cancelled,
 }
 
 impl BackendError {
@@ -228,6 +275,7 @@ impl BackendError {
             BackendError::LoadFailed { .. } => "LoadFailed",
             BackendError::Crashed { .. } => "Crashed",
             BackendError::Protocol { .. } => "Protocol",
+            BackendError::Cancelled => "Cancelled",
         }
     }
 }
@@ -252,6 +300,7 @@ impl std::fmt::Display for BackendError {
                     "the inference engine gave an unreadable answer: {detail}"
                 )
             }
+            BackendError::Cancelled => write!(f, "the inference engine was stopped"),
         }
     }
 }
@@ -279,8 +328,14 @@ pub trait Backend: Send + Sync {
     fn memory_source(&self, _gpu: &Gpu) -> Option<MemorySource> {
         None
     }
-    /// Loads both models of the plan. Replaces anything loaded before.
-    fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError>;
+    /// The device's memory in use, when the backend's driver reports it (ticket 31). None for a backend that has
+    /// no such reading.
+    fn memory_use(&self, _gpu: &Gpu) -> Option<MemoryUse> {
+        None
+    }
+    /// Loads both models of the plan. Replaces anything loaded before. Stops with `Cancelled` when `cancel`
+    /// fires while it waits (ticket 28); a load that nothing cancels passes `Cancel::new()`.
+    fn load(&self, plan: &LoadPlan, cancel: &Cancel) -> Result<Loaded, BackendError>;
     /// Frees the GPU. Safe to call when nothing is loaded.
     fn unload(&self);
     /// Whether this backend's engine and both model files of the plan are installed (ticket 11). The benchmark
@@ -289,14 +344,21 @@ pub trait Backend: Send + Sync {
         true
     }
     /// One timed run on the loaded models (ticket 11): a fixed prompt's first token and generation, then an
-    /// embedding batch. The default times the real calls; a fake returns the timings it was given.
-    fn time_run(&self) -> Result<RunTiming, BackendError> {
+    /// embedding batch. The default times the real calls; a fake returns the timings it was given. Stops with
+    /// `Cancelled` when `cancel` fires (ticket 28): the generation between tokens, the embeddings between texts.
+    fn time_run(&self, cancel: &Cancel) -> Result<RunTiming, BackendError> {
         let request =
             GenerateRequest::chat("benchmark", vec![Message::user(PROMPT)], GENERATION_TOKENS);
-        let reply = self.generate(&request, &mut |_| {}, &Cancel::new())?;
+        let reply = self.generate(&request, &mut |_| {}, cancel)?;
+        if reply.cancelled {
+            return Err(BackendError::Cancelled);
+        }
         let first = reply.first_token.unwrap_or(reply.total);
         let started = Instant::now();
         for text in benchmark_texts() {
+            if cancel.is_cancelled() {
+                return Err(BackendError::Cancelled);
+            }
             self.embed(&text)?;
         }
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;

@@ -5,6 +5,7 @@ mod delivery;
 mod diag;
 mod lore;
 mod onboarding;
+mod world_rules;
 
 #[cfg(test)]
 mod golden_tests;
@@ -17,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
+use diagnostics::{log, Level, Origin};
 use serde::Serialize;
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
     ChildNode, Edge, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodePage,
@@ -87,9 +90,17 @@ fn clear_open_world(app: &AppHandle) {
         .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// The close-time Checkpoint's failure: the text goes to stderr, and the app log keeps the reason code
+/// only (ADR 0021), never the text, which can quote a path.
 fn log_close_checkpoint(outcome: world_engine::CheckpointOutcome) {
-    if let world_engine::CheckpointOutcome::Failed(reason) = outcome {
-        eprintln!("Checkpoint at close failed: {reason}");
+    if let world_engine::CheckpointOutcome::Failed(failure) = outcome {
+        eprintln!("Checkpoint at close failed: {}", failure.reason);
+        log(
+            Level::Warn,
+            Origin::Engine,
+            "close.checkpoint_failed",
+            json!({ "reason": failure.code.as_str() }),
+        );
     }
 }
 
@@ -105,6 +116,12 @@ fn finish_close(app: AppHandle, window: tauri::Window, path: String) {
             "Pending edits were not confirmed saved within {} seconds; closing anyway.",
             FLUSH_WAIT.as_secs()
         );
+        log(
+            Level::Warn,
+            Origin::Engine,
+            "close.flush_timeout",
+            json!({ "seconds": FLUSH_WAIT.as_secs() }),
+        );
     }
     *app.state::<FlushAck>()
         .0
@@ -117,10 +134,18 @@ fn finish_close(app: AppHandle, window: tauri::Window, path: String) {
     });
     match done_rx.recv_timeout(CHECKPOINT_WAIT) {
         Ok(outcome) => log_close_checkpoint(outcome),
-        Err(_) => eprintln!(
-            "Checkpoint at close did not finish within {} seconds; closing anyway.",
-            CHECKPOINT_WAIT.as_secs()
-        ),
+        Err(_) => {
+            eprintln!(
+                "Checkpoint at close did not finish within {} seconds; closing anyway.",
+                CHECKPOINT_WAIT.as_secs()
+            );
+            log(
+                Level::Warn,
+                Origin::Engine,
+                "close.checkpoint_timeout",
+                json!({ "seconds": CHECKPOINT_WAIT.as_secs() }),
+            );
+        }
     }
     clear_open_world(&app);
     let _ = window.destroy();
@@ -688,6 +713,7 @@ fn main() {
             delivery::cancel_model_download,
             onboarding::onboarding_modes,
             onboarding::onboarding_turn,
+            world_rules::world_rules_status,
             onboarding::onboarding_redo,
             onboarding::accept_node_proposal,
             onboarding::onboarding_created_nodes,

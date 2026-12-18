@@ -2,7 +2,7 @@
 
 A free, local-first worldbuilding and session-logging tool for Dungeon Masters. Instead of a sprawling wiki, your world is a **knowledge graph**: small, structured cards connected by named relationships, shown as a clutter-free mind map. Everything runs on your own machine, including the optional AI assistant, which uses a small local model on your GPU. No accounts, no subscriptions, no API keys.
 
-> **Status:** v1 release candidate. All three roadmap phases are built except pinned World Rules (ADR 0027), which is not built yet, and the full automated check passes. Before v1 is declared done: a clean-machine test of the installer and model download (see [docs/clean-machine-checklist.md](docs/clean-machine-checklist.md)), and a human UI/UX evaluation.
+> **Status:** v1 release candidate. All three roadmap phases are built, pinned World Rules (ADR 0027) included, and the full automated check passes. Before v1 is declared done: a clean-machine test of the installer and model download (see [docs/clean-machine-checklist.md](docs/clean-machine-checklist.md)), and a human UI/UX evaluation.
 
 ## Why
 
@@ -84,7 +84,7 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 
 1. **Core data and canvas.** SQLite schema, open/save, index cards, `Tab` creation, `@mentions`, the 2-hop ego-graph.
 2. **Time and sessions.** Time state and certainty filtering, rule-based session log proposals, checkpoints and restore, undo.
-3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, the lore assistant, and pinned World Rules the model always sees (ADR 0027, not built yet).
+3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, the lore assistant, and pinned World Rules the model always sees (ADR 0027).
 
 ## License
 

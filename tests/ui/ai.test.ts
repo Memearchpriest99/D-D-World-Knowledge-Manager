@@ -140,6 +140,10 @@ test("a refused backend says why in one sentence", () => {
     "Its first-run self-test failed with this driver, so it is skipped until the driver changes. no text",
   );
   assert.equal(
+    backendReasonText({ ...cudaRefused, unusable: { kind: "loadFailed", detail: "no text" } }),
+    "It did not load a model on this GPU with this driver, so it is skipped until the driver changes. no text",
+  );
+  assert.equal(
     backendReasonText({ ...cudaRefused, unusable: { kind: "loadCrashed", attempts: 2 } }),
     "It stopped while loading a model on this GPU 2 times in a row, so it is skipped until you retry the GPU from the picker.",
   );
@@ -199,5 +203,16 @@ test("when every backend refuses the GPU the reason names the device", () => {
   assert.equal(
     unavailableText({ kind: "noUsableBackend", device: "Intel UHD" }),
     "No AI backend can run on Intel UHD. The rows below say why each one cannot.",
+  );
+});
+
+test("other programs' memory is named with its total, and the smaller model when it made the tier smaller (ticket 31)", () => {
+  assert.equal(
+    noticeText({ kind: "otherPrograms", bytes: 2899 * MIB, changedTier: true }),
+    "About 2.8 GB of this GPU is in use by other programs, so a smaller model is used.",
+  );
+  assert.equal(
+    noticeText({ kind: "otherPrograms", bytes: 7000 * MIB, changedTier: false }),
+    "About 6.8 GB of this GPU is in use by other programs.",
   );
 });
