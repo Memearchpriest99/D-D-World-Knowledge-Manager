@@ -1,6 +1,6 @@
 # Models are delivered by our installer, not chosen or downloaded by the user
 
-status: pending
+status: completed
 
 Most DMs are not technical, so the app must work without the user finding or installing models from Hugging Face. A small installer detects the GPU and fetches what the GPU needs (the inference backend, the shared embedding model and the matching tier's generation model) from our own pinned, checksummed release assets, with a progress bar. Model files are split to stay under GitHub Releases' 2 GiB per-file limit. An all-in-one offline installer was rejected as unneeded.
 

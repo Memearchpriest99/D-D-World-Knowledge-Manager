@@ -50,8 +50,8 @@ pub use embeddings::{
 };
 mod model_tiers;
 pub use model_tiers::{
-    parse_model_tiers, Measured, Model, ModelTier, ModelTiers, TierFileError, ALLOWED_LICENCES,
-    SUPPORTED_SCHEMA_VERSION,
+    parse_model_tiers, BackendTiers, Measured, Model, ModelTier, ModelTiers, TierFileError,
+    ALLOWED_LICENCES, SUPPORTED_SCHEMA_VERSION,
 };
 mod proposals;
 pub use proposals::{

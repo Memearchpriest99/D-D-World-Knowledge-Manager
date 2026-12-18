@@ -31,7 +31,11 @@ fn loads_and_generations_are_logged_without_ai_text_unless_verbose() {
 
     let all = lines(&logger);
     let loads: Vec<&Value> = all.iter().filter(|l| l["event"] == "model_load").collect();
-    let large = tiers().tiers[1].clone();
+    let large = tiers().backend("vulkan").unwrap().tiers[1].clone();
+    assert!(all
+        .iter()
+        .any(|l| l["event"] == "ai_backend" && l["backend"] == "vulkan"));
+    assert!(loads.iter().all(|l| l["backend"] == "vulkan"));
     let generation_file = tiers()
         .models
         .iter()

@@ -9,12 +9,14 @@ use world_engine::ModelTier;
 
 use crate::manifest::{AssetFile, AssetManifest};
 
-/// The files to fetch for one tier.
+/// The files to fetch for one tier on one backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryPlan {
     pub tier_id: String,
     pub tier_label: String,
+    /// The inference backend whose engine the plan fetches (ticket 07).
+    pub backend: String,
     /// The GPU the tier was chosen for.
     pub device: Option<String>,
     /// Missing or damaged files only; empty when the tier is installed.
@@ -28,18 +30,20 @@ impl DeliveryPlan {
     }
 }
 
-/// The files `tier` needs that `folder` does not hold with the pinned checksum. The engine's files are
-/// needed only when the folder has no engine at all (a development folder keeps its own release folder).
+/// The files `tier` needs on `backend` that `folder` does not hold with the pinned checksum. The engine's
+/// files of that backend are needed only when the folder has no engine at all (a development folder keeps
+/// its own release folder).
 pub fn plan_delivery(
     manifest: &AssetManifest,
     tier: &ModelTier,
+    backend: &str,
     folder: &ModelFolder,
     checksum_cache: &Path,
 ) -> DeliveryPlan {
     let needs_engine = folder.llama_server().is_none();
     let wanted = |file: &AssetFile| {
         if file.is_engine() {
-            needs_engine
+            needs_engine && file.backend.as_deref() == Some(backend)
         } else {
             file.model.as_deref() == Some(tier.generation.as_str())
                 || file.model.as_deref() == Some(tier.embedding.as_str())
@@ -63,6 +67,7 @@ pub fn plan_delivery(
     DeliveryPlan {
         tier_id: tier.id.clone(),
         tier_label: tier.label.clone(),
+        backend: backend.to_string(),
         device: None,
         total_bytes: files.iter().map(|f| f.size_bytes).sum(),
         files,

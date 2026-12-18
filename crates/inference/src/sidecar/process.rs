@@ -81,12 +81,21 @@ fn capture(
     });
 }
 
+/// How a backend's server is started: the backend's id (for the log), and the environment variable that
+/// restricts the server to one GPU (ticket 07).
+pub(crate) struct Launch {
+    pub backend: String,
+    pub server_device: String,
+    pub visible_env: String,
+}
+
 impl Server {
-    /// Starts llama-server with these arguments on the Vulkan device `gpu_index`.
+    /// Starts llama-server with these arguments on the GPU `gpu_index` of the launch's backend.
     pub fn spawn(
         role: &'static str,
         exe: &Path,
         args: &[String],
+        launch: &Launch,
         gpu_index: u32,
     ) -> Result<Server, BackendError> {
         let port = free_port().map_err(|e| BackendError::LoadFailed {
@@ -96,8 +105,8 @@ impl Server {
         command
             .args(args)
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-            // Only the chosen GPU is visible, so it is always Vulkan0 to llama.cpp.
-            .env("GGML_VK_VISIBLE_DEVICES", gpu_index.to_string())
+            // Only the chosen GPU is visible, so it is always the backend's first device to llama.cpp.
+            .env(&launch.visible_env, gpu_index.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -123,7 +132,13 @@ impl Server {
             Level::Info,
             Origin::Sidecar,
             "sidecar_start",
-            json!({ "role": role, "pid": child.id(), "port": port, "gpu_index": gpu_index }),
+            json!({
+                "role": role,
+                "backend": launch.backend,
+                "pid": child.id(),
+                "port": port,
+                "gpu_index": gpu_index
+            }),
         );
         Ok(Server {
             role,

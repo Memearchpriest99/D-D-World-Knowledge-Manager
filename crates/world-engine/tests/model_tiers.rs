@@ -1,5 +1,6 @@
-//! The model tier data file (ADR 0010, ticket 02). The shipped file must validate, and each rule
-//! the file promises must reject a broken copy with the rule's name.
+//! The model tier data file (ADR 0010, ticket 02, ticket 07). The shipped file must validate, and each rule
+//! the file promises must reject a broken copy with the rule's name. Tiers and measured footprints are per
+//! backend; the models, their licences and checksums are shared.
 
 use serde_json::Value;
 use world_engine::{parse_model_tiers, TierFileError};
@@ -28,13 +29,28 @@ fn model_mut<'a>(value: &'a mut Value, id: &str) -> &'a mut Value {
         .expect("model present")
 }
 
+fn backend_mut<'a>(value: &'a mut Value, id: &str) -> &'a mut Value {
+    value["backends"]
+        .as_array_mut()
+        .expect("backends array")
+        .iter_mut()
+        .find(|b| b["id"] == id)
+        .expect("backend present")
+}
+
+/// A tier of the Vulkan backend.
 fn tier_mut<'a>(value: &'a mut Value, id: &str) -> &'a mut Value {
-    value["tiers"]
+    value["backends"][0]["tiers"]
         .as_array_mut()
         .expect("tiers array")
         .iter_mut()
         .find(|t| t["id"] == id)
         .expect("tier present")
+}
+
+/// A model's measurement under the Vulkan backend.
+fn measured_mut<'a>(value: &'a mut Value, model: &str) -> &'a mut Value {
+    &mut value["backends"][0]["measured"][model]
 }
 
 fn rejected_by(json: &str) -> &'static str {
@@ -48,17 +64,108 @@ fn rejected_by(json: &str) -> &'static str {
 #[test]
 fn the_shipped_tier_file_validates_and_lists_two_tiers_smallest_first() {
     let tiers = parse_model_tiers(&shipped()).expect("shipped file validates");
-    let ids: Vec<&str> = tiers.tiers.iter().map(|t| t.id.as_str()).collect();
+    let vulkan = tiers
+        .backend("vulkan")
+        .expect("the Vulkan backend is listed");
+    let ids: Vec<&str> = vulkan.tiers.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["small", "large"]);
-    assert!(tiers.tiers[0].footprint_bytes < tiers.tiers[1].footprint_bytes);
+    assert!(vulkan.tiers[0].footprint_bytes < vulkan.tiers[1].footprint_bytes);
 }
 
 #[test]
-fn every_tier_uses_the_same_embedding_model() {
+fn the_vulkan_backend_keeps_its_measured_footprints_and_device_argument() {
+    // The numbers ADR 0007 and docs/ai/model-tier-spike.md record: moving them under a backend changes none.
+    let tiers = parse_model_tiers(&shipped()).unwrap();
+    let vulkan = tiers.backend("vulkan").unwrap();
+    assert_eq!(vulkan.server_device, "Vulkan0");
+    assert_eq!(vulkan.visible_devices_env, "GGML_VK_VISIBLE_DEVICES");
+    let small = &vulkan.tiers[0];
+    let large = &vulkan.tiers[1];
+    assert_eq!(small.footprint_bytes, 1_943_158_129);
+    assert_eq!(small.min_free_vram_bytes, 3_886_316_258);
+    assert_eq!(large.footprint_bytes, 3_622_274_335);
+    assert_eq!(large.min_free_vram_bytes, 7_244_548_670);
+    assert_eq!(
+        vulkan.measured["qwen3.5-2b-q4_k_m"].footprint_bytes,
+        1_422_582_088
+    );
+}
+
+#[test]
+fn a_second_backend_with_its_own_footprints_is_kept_apart_from_vulkan() {
+    // Adding a backend is adding data: this copy of Vulkan has the 2B model 1 MiB heavier.
+    let json = edited(|v| {
+        let mut cuda = v["backends"][0].clone();
+        cuda["id"] = Value::from("cuda");
+        cuda["label"] = Value::from("CUDA");
+        let m = &mut cuda["measured"]["qwen3.5-2b-q4_k_m"];
+        m["weightsBytes"] = Value::from(1_320_576_614u64 + 1_048_576);
+        m["footprintBytes"] = Value::from(1_422_582_088u64 + 1_048_576);
+        cuda["tiers"][0]["footprintBytes"] = Value::from(1_943_158_129u64 + 1_048_576);
+        cuda["tiers"][0]["minFreeVramBytes"] = Value::from(2 * (1_943_158_129u64 + 1_048_576));
+        v["backends"].as_array_mut().unwrap().push(cuda);
+    });
+    let tiers = parse_model_tiers(&json).expect("two backends validate");
+    let cuda = tiers.backend("cuda").unwrap();
+    let vulkan = tiers.backend("vulkan").unwrap();
+    assert_eq!(
+        cuda.tiers[0].footprint_bytes,
+        vulkan.tiers[0].footprint_bytes + 1_048_576
+    );
+    assert_eq!(vulkan.tiers[0].footprint_bytes, 1_943_158_129);
+    assert!(tiers.backend("metal").is_none());
+}
+
+#[test]
+fn every_tier_of_every_backend_uses_the_same_embedding_model() {
     let json = edited(|v| {
         tier_mut(v, "large")["embedding"] = Value::from("qwen3-embedding-0.6b-q8_0");
     });
     assert_eq!(rejected_by(&json), "one-embedding-model");
+    let json = edited(|v| {
+        let mut cuda = v["backends"][0].clone();
+        cuda["id"] = Value::from("cuda");
+        cuda["tiers"][0]["embedding"] = Value::from("qwen3-embedding-0.6b-q8_0");
+        v["backends"].as_array_mut().unwrap().push(cuda);
+    });
+    assert_eq!(rejected_by(&json), "one-embedding-model");
+}
+
+#[test]
+fn backend_ids_must_be_unique() {
+    let json = edited(|v| {
+        let copy = v["backends"][0].clone();
+        v["backends"].as_array_mut().unwrap().push(copy);
+    });
+    assert_eq!(rejected_by(&json), "duplicate-backend");
+}
+
+#[test]
+fn the_file_must_name_at_least_one_backend() {
+    let json = edited(|v| {
+        v["backends"] = Value::Array(vec![]);
+    });
+    assert_eq!(rejected_by(&json), "backends");
+}
+
+#[test]
+fn a_backend_must_measure_every_model_its_tiers_use() {
+    let json = edited(|v| {
+        backend_mut(v, "vulkan")["measured"]
+            .as_object_mut()
+            .unwrap()
+            .remove("qwen3-embedding-0.6b-q5_k_m");
+    });
+    assert_eq!(rejected_by(&json), "unmeasured-model");
+}
+
+#[test]
+fn a_measurement_of_an_unknown_model_is_rejected() {
+    let json = edited(|v| {
+        let copy = v["backends"][0]["measured"]["qwen3.5-2b-q4_k_m"].clone();
+        v["backends"][0]["measured"]["qwen9-imaginary"] = copy;
+    });
+    assert_eq!(rejected_by(&json), "unknown-model");
 }
 
 #[test]
@@ -97,10 +204,10 @@ fn a_tier_footprint_that_does_not_add_up_is_rejected() {
 #[test]
 fn a_model_whose_measured_parts_do_not_sum_is_rejected() {
     let json = edited(|v| {
-        let w = model_mut(v, "qwen3.5-4b-q4_k_m")["measured"]["weightsBytes"]
+        let w = measured_mut(v, "qwen3.5-4b-q4_k_m")["weightsBytes"]
             .as_u64()
             .unwrap();
-        model_mut(v, "qwen3.5-4b-q4_k_m")["measured"]["weightsBytes"] = Value::from(w + 4096);
+        measured_mut(v, "qwen3.5-4b-q4_k_m")["weightsBytes"] = Value::from(w + 4096);
     });
     assert_eq!(rejected_by(&json), "measured-footprint");
 }
@@ -149,7 +256,7 @@ fn a_checksum_that_is_not_a_sha256_is_rejected() {
 #[test]
 fn an_unknown_schema_version_is_rejected() {
     let json = edited(|v| {
-        v["schemaVersion"] = Value::from(2);
+        v["schemaVersion"] = Value::from(3);
     });
     assert_eq!(rejected_by(&json), "schema-version");
 }

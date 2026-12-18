@@ -62,7 +62,7 @@ fn a_checksum_is_computed_once_and_recomputed_when_the_file_changes() {
 fn the_sidecar_loads_with_the_parameters_the_footprints_were_measured_with() {
     let data: serde_json::Value =
         serde_json::from_str(include_str!("../../../data/ai/model-tiers.json")).unwrap();
-    let measured = &data["measuredWith"];
+    let measured = &data["backends"][0]["measuredWith"];
     let value_after = |args: &[String], flag: &str| -> String {
         let i = args
             .iter()
@@ -70,7 +70,8 @@ fn the_sidecar_loads_with_the_parameters_the_footprints_were_measured_with() {
             .unwrap_or_else(|| panic!("{flag} missing"));
         args[i + 1].clone()
     };
-    let generation = generation_args("gen.gguf", 4096);
+    let generation = generation_args("gen.gguf", 4096, "Vulkan0");
+    assert_eq!(value_after(&generation, "--device"), "Vulkan0");
     let g = &measured["generationLoad"];
     assert_eq!(value_after(&generation, "-b"), g["batchSize"].to_string());
     assert_eq!(value_after(&generation, "-ub"), g["ubatchSize"].to_string());
@@ -82,7 +83,7 @@ fn the_sidecar_loads_with_the_parameters_the_footprints_were_measured_with() {
     assert_eq!(value_after(&generation, "-c"), "4096");
     assert_eq!(value_after(&generation, "-ngl"), "99");
 
-    let embedding = embedding_args("emb.gguf", 512);
+    let embedding = embedding_args("emb.gguf", 512, "Vulkan0");
     let e = &measured["embeddingLoad"];
     assert_eq!(value_after(&embedding, "-b"), e["batchSize"].to_string());
     assert_eq!(value_after(&embedding, "-ub"), e["ubatchSize"].to_string());
@@ -95,5 +96,21 @@ fn the_sidecar_loads_with_the_parameters_the_footprints_were_measured_with() {
         e["pooling"].as_str().unwrap()
     );
     assert!(embedding.contains(&"--embeddings".to_string()));
-    assert_eq!(data["measuredWith"]["backend"], "vulkan");
+    assert_eq!(data["backends"][0]["id"], "vulkan");
+    assert_eq!(data["backends"][0]["serverDevice"], "Vulkan0");
+}
+
+#[test]
+fn a_backend_without_a_gpu_probe_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let data: world_engine::ModelTiers =
+        world_engine::parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();
+    let mut spec = data.backend("vulkan").unwrap().clone();
+    spec.id = "cuda".into();
+    let refused = inference::SidecarBackend::new(
+        ModelFolder::new(dir.path()),
+        dir.path().join("checksums.json"),
+        &spec,
+    );
+    assert!(refused.is_err(), "a backend with no probe must not start");
 }

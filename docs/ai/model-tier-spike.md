@@ -87,31 +87,37 @@ Recommendation: keep 1024 dimensions (ADR 0012) with Q5_K_M. The truncated vecto
 
 ## Tier data file schema (`data/ai/model-tiers.json`)
 
-Read by `world_engine::parse_model_tiers`, which returns `ModelTiers` or `TierFileError`. Errors are `Invalid { rule, detail }`, where `rule` is one of the names below.
+Read by `world_engine::parse_model_tiers`, which returns `ModelTiers` or `TierFileError`. Errors are `Invalid { rule, detail }`, where `rule` is one of the names below. Schema version 2 (ticket 07) moved tiers and measurements under a backend; the footprints are the same numbers as before.
 
-- Top level: `schemaVersion` (1), `budgetPercent` (50), `hardCapBytes` (4294967296), `tiers` (smallest footprint first), `models`, plus `measuredWith` and `note` for information.
-- `models[]`: `id`, `role` (`generation` or `embedding`), `family`, `parameters`, `quantisation`, `file`, `sizeBytes`, `sha256`, `licence`, `source`, `dimensions` (embedding), `contextLength`, `measured` (`weightsBytes`, `kvBytes`, `computeBytes`, `footprintBytes`, `hostBytes`), `evaluation`, `note`.
-- `tiers[]`: `id`, `label`, `generation`, `embedding`, `contextLength`, `footprintBytes`, `minFreeVramBytes`.
+- Top level: `schemaVersion` (2), `budgetPercent` (50), `hardCapBytes` (4294967296), `models`, `backends`, plus `note` for information.
+- `models[]` (shared by every backend): `id`, `role` (`generation` or `embedding`), `family`, `parameters`, `quantisation`, `file`, `sizeBytes`, `sha256`, `licence`, `source`, `dimensions` (embedding), `contextLength`, `evaluation`, `note`.
+- `backends[]`: `id` (the backend's name, such as `vulkan`), `label`, `serverDevice` (the `--device` the server is given, `Vulkan0`), `visibleDevicesEnv` (the variable that restricts the server to the chosen GPU, `GGML_VK_VISIBLE_DEVICES`), `measuredWith` (the load parameters the numbers were measured with, for information), `measured` (by model id: `weightsBytes`, `kvBytes`, `computeBytes`, `footprintBytes`, `hostBytes`), and `tiers` (smallest first).
+- `backends[].tiers[]`: `id`, `label`, `generation`, `embedding`, `contextLength`, `footprintBytes`, `minFreeVramBytes`.
+
+A new backend (CUDA, for example) is a new entry in `backends` with its own measurements and tiers, plus its engine files in the asset manifest tagged with its id, plus a GPU probe in the inference crate (`crates/inference/src/sidecar/probe.rs`).
 
 Rules and their names:
 
 | Rule | Checks |
 | --- | --- |
-| `schema-version` | version is 1 |
-| `budget` | budgetPercent in 1..=100; minFreeVramBytes × budgetPercent covers footprint × 100 |
-| `duplicate-model`, `duplicate-tier` | ids are unique |
+| `schema-version` | version is 2 |
+| `budget` | budgetPercent in 1..=100; each tier's minFreeVramBytes × budgetPercent covers its footprint × 100 |
+| `duplicate-model`, `duplicate-backend`, `duplicate-tier` | ids are unique (tiers within their backend) |
+| `backends` | at least one backend; each backend has at least one tier (`tiers`) |
 | `role` | models are generation or embedding; tiers use each in the right role |
 | `licence` | every model, including rejected candidates, is Apache-2.0 or MIT |
 | `checksum` | sha256 is 64 hex characters |
-| `measured-footprint` | weights + KV + compute equals the model footprint |
-| `tiers` | at least one tier |
-| `unknown-model` | every tier reference resolves |
+| `measured-footprint` | a backend's weights + KV + compute equals the model's footprint |
+| `unknown-model` | every tier reference and every measurement resolves to a model |
+| `unmeasured-model` | every model a backend's tier uses has a measurement on that backend |
 | `context` | tier contextLength equals its generation model's |
-| `one-embedding-model` | every tier uses the same embedding model |
-| `footprint-sum` | tier footprint equals generation plus embedding |
+| `one-embedding-model` | every tier of every backend uses the same embedding model |
+| `footprint-sum` | a tier's footprint equals the generation plus embedding measurements of its backend |
 | `hard-cap` | tier footprint is within hardCapBytes |
 
-Ticket 03 picks the largest tier whose `minFreeVramBytes` is met by the chosen device's free VRAM at load, and whose footprint is also within the hard cap.
+The asset manifest (`data/ai/model-assets.json`, schema 2) tags every `bin/` engine file with its backend id (`backend`); model files carry none. Its rules are in `crates/model-delivery/src/manifest.rs`: an engine file names a backend the tier file lists, and every backend has a `llama-server` in the manifest.
+
+Ticket 03 picks the largest tier whose `minFreeVramBytes` is met by the chosen device's free VRAM at load, and whose footprint is also within the hard cap. The supervisor reads the tiers of the backend in use.
 
 ## Judgement calls and gaps
 

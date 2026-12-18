@@ -2,6 +2,8 @@
 
 status: pending
 
+What is missing: the CUDA runtime exception is not built (tickets 08 to 11). No licence screen and no placement of licence and notice texts beside installed models exist (none in `src/` or `crates/model-delivery/src/`). Conditions 4 and 5 (user terms, NVIDIA reporting owner) are not written. Model licence checks are built (`crates/world-engine/src/model_tiers.rs`, `crates/model-delivery/src/manifest.rs`).
+
 We host the model files as release assets of a public Apache-2.0 project and our installer redistributes them, so the model list may only contain Apache-2.0 or MIT licensed models, with the licence recorded beside each entry. Models with custom licences that restrict redistribution or demand attribution UI are excluded, even if stronger.
 
 **Which licence counts.** Many GGUF files are quantised and published by a third party. Both the upstream model's licence and the repackager's stated licence must be Apache-2.0 or MIT, and both are recorded when a file is pinned.

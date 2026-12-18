@@ -256,7 +256,7 @@ pub fn previous_exit(state: State<DiagState>) -> PreviousExit {
 
 /// Writes the bundle and returns the full path of the zip.
 #[tauri::command]
-pub fn export_diagnostic_bundle(state: State<DiagState>) -> Result<String, String> {
+pub fn export_diagnostic_bundle(app: AppHandle, state: State<DiagState>) -> Result<String, String> {
     let Some(logger) = diagnostics::global() else {
         return Err("The log is not running, so there is nothing to export.".to_string());
     };
@@ -266,6 +266,7 @@ pub fn export_diagnostic_bundle(state: State<DiagState>) -> Result<String, Strin
             "app_version": env!("CARGO_PKG_VERSION"),
             "os": os_info(),
             "vulkan_devices": vulkan_devices(),
+            "ai_backend": app.try_state::<crate::ai::AiShell>().map(|ai| ai.backend_id()),
         }),
         settings: settings_snapshot(&state.settings_file),
     };
