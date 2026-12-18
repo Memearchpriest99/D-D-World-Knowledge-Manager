@@ -151,7 +151,7 @@ fn cuda_matches_the_gpu_by_luid_not_by_index() {
     // CUDA lists another GPU first; the RTX is its ordinal 1 and shares the LUID of the Vulkan entry.
     let cuda = cuda_sidecar(
         &dir,
-        Some("12.6"),
+        Some("13.6"),
         vec![
             cuda_device(0, "Other", OTHER_LUID),
             cuda_device(1, "RTX", RTX_LUID),
@@ -178,7 +178,7 @@ fn an_nvidia_gpu_that_cuda_does_not_list_by_luid_is_refused_even_when_an_index_e
     // CUDA has two devices, so ordinal 0 and 1 both exist, but neither is this GPU.
     let cuda = cuda_sidecar(
         &dir,
-        Some("12.6"),
+        Some("13.6"),
         vec![
             cuda_device(0, "Other", OTHER_LUID),
             cuda_device(1, "Second", SECOND_LUID),
@@ -219,8 +219,45 @@ fn an_old_driver_library_is_refused_with_both_versions() {
         choice(&status, "cuda").unusable,
         Some(Unusable::DriverTooOld {
             driver_cuda: "11.8".into(),
-            required: "12.4".into(),
+            required: "13.5".into(),
         })
+    );
+}
+
+#[test]
+fn a_cuda_13_0_driver_is_too_old_for_the_13_5_build_and_vulkan_takes_over() {
+    // Ticket 20: the driver branch R580 reports CUDA 13.0, which the CUDA 13.5 build does not run on.
+    let dir = TempDir::new().unwrap();
+    let cuda = cuda_sidecar(&dir, Some("13.0"), vec![cuda_device(0, "RTX", RTX_LUID)]);
+    let ai = Ai::with_backends(
+        vec![
+            cuda,
+            vulkan_fake(vec![vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert!(choice(&status, "vulkan").chosen);
+    assert!(!choice(&status, "cuda").chosen);
+    assert_eq!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::DriverTooOld {
+            driver_cuda: "13.0".into(),
+            required: "13.5".into(),
+        })
+    );
+}
+
+#[test]
+fn the_shipped_cuda_build_requires_cuda_13_5() {
+    assert_eq!(
+        tiers_with_cuda()
+            .backend("cuda")
+            .unwrap()
+            .cuda_version
+            .as_deref(),
+        Some("13.5")
     );
 }
 
@@ -248,7 +285,7 @@ fn a_missing_driver_library_is_refused() {
 fn an_intel_or_amd_gpu_never_uses_cuda() {
     let dir = TempDir::new().unwrap();
     // Even a CUDA device with the same LUID does not make a non-NVIDIA GPU CUDA-usable.
-    let cuda = cuda_sidecar(&dir, Some("12.6"), vec![cuda_device(0, "Intel", RTX_LUID)]);
+    let cuda = cuda_sidecar(&dir, Some("13.6"), vec![cuda_device(0, "Intel", RTX_LUID)]);
     let ai = Ai::with_backends(
         vec![
             cuda,
@@ -427,7 +464,7 @@ fn cuda_matches_the_gpu_by_uuid_when_there_is_no_luid() {
     rtx_gpu.uuid = Some(uuid.to_string());
     let cuda = cuda_sidecar(
         &dir,
-        Some("12.6"),
+        Some("13.6"),
         vec![
             CudaDevice {
                 ordinal: 0,
@@ -487,14 +524,14 @@ fn when_every_backend_refuses_the_gpu_ai_is_unavailable_with_each_reason() {
 #[test]
 fn the_cuda_probe_reads_the_free_memory_of_the_device_by_its_cuda_ordinal() {
     let driver = FakeCudaDriver::new(
-        Some("12.6"),
+        Some("13.6"),
         vec![
             cuda_device(0, "Other", OTHER_LUID),
             cuda_device(1, "RTX", RTX_LUID),
         ],
     )
     .with_free_memory(vec![(0, 2 * 1024 * MIB), (1, 7 * 1024 * MIB)]);
-    let probe = CudaProbe::new(Box::new(driver), CudaVersion::parse("12.4").unwrap());
+    let probe = CudaProbe::new(Box::new(driver), CudaVersion::parse("13.5").unwrap());
     assert_eq!(probe.free_memory(1), Some(7 * 1024 * MIB));
     assert_eq!(probe.free_memory(0), Some(2 * 1024 * MIB));
     assert_eq!(probe.free_memory(5), None);

@@ -113,7 +113,7 @@ const cudaRefused: BackendChoice = {
   id: "cuda",
   label: "CUDA",
   chosen: false,
-  unusable: { kind: "driverTooOld", driverCuda: "11.8", required: "12.4" },
+  unusable: { kind: "driverTooOld", driverCuda: "11.8", required: "13.5" },
   deviceIndex: null,
 };
 const vulkanUsed: BackendChoice = {
@@ -127,7 +127,7 @@ const vulkanUsed: BackendChoice = {
 test("a refused backend says why in one sentence", () => {
   assert.equal(
     backendReasonText(cudaRefused),
-    "The driver supports CUDA 11.8; this build needs 12.4 or newer.",
+    "The NVIDIA driver supports CUDA 11.8, but this build needs CUDA 13.5 or newer. Update the NVIDIA driver to use CUDA.",
   );
   assert.equal(
     backendReasonText({ ...cudaRefused, unusable: { kind: "libraryMissing" } }),
@@ -152,7 +152,7 @@ test("the panel rows name the GPU and each backend's state", () => {
     backendRows(status({ device: rtx, backend: "vulkan", backends: [cudaRefused, vulkanUsed] })),
     [
       "GPU: NVIDIA GeForce RTX 5060 Laptop GPU",
-      "CUDA: not used. The driver supports CUDA 11.8; this build needs 12.4 or newer.",
+      "CUDA: not used. The NVIDIA driver supports CUDA 11.8, but this build needs CUDA 13.5 or newer. Update the NVIDIA driver to use CUDA.",
       "Vulkan: in use. It is the first backend that can run this GPU.",
     ],
   );

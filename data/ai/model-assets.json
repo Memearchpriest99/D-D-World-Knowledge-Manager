@@ -396,44 +396,72 @@
       ]
     },
     {
-      "path": "bin/cuda/cublas64_12.dll",
-      "sizeBytes": 100033536,
-      "sha256": "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c",
+      "path": "bin/cuda/LICENSE-NVIDIA-ATTACHMENT-B.txt",
+      "sizeBytes": 49458,
+      "sha256": "80e376114008d7ccd8e9428ac1022096a628fe90a3ae4ac7720ab835a898cca6",
       "licence": "NVIDIA CUDA EULA",
       "backend": "cuda",
       "parts": [
         {
-          "name": "cuda-cublas64_12.dll",
-          "sizeBytes": 100033536,
-          "sha256": "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c"
+          "name": "cuda-LICENSE-NVIDIA-ATTACHMENT-B.txt",
+          "sizeBytes": 49458,
+          "sha256": "80e376114008d7ccd8e9428ac1022096a628fe90a3ae4ac7720ab835a898cca6"
         }
       ]
     },
     {
-      "path": "bin/cuda/cublasLt64_12.dll",
-      "sizeBytes": 473551360,
-      "sha256": "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f",
+      "path": "bin/cuda/LICENSE-NVIDIA-CUDA-EULA.txt",
+      "sizeBytes": 26255,
+      "sha256": "5c8fc16022b9ffd456b49ff682916cfe2e73d19248b8e09c9363ac35c047249d",
       "licence": "NVIDIA CUDA EULA",
       "backend": "cuda",
       "parts": [
         {
-          "name": "cuda-cublasLt64_12.dll",
-          "sizeBytes": 473551360,
-          "sha256": "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f"
+          "name": "cuda-LICENSE-NVIDIA-CUDA-EULA.txt",
+          "sizeBytes": 26255,
+          "sha256": "5c8fc16022b9ffd456b49ff682916cfe2e73d19248b8e09c9363ac35c047249d"
         }
       ]
     },
     {
-      "path": "bin/cuda/cudart64_12.dll",
-      "sizeBytes": 553984,
-      "sha256": "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc",
+      "path": "bin/cuda/cublas64_13.dll",
+      "sizeBytes": 55212656,
+      "sha256": "db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da",
       "licence": "NVIDIA CUDA EULA",
       "backend": "cuda",
       "parts": [
         {
-          "name": "cuda-cudart64_12.dll",
-          "sizeBytes": 553984,
-          "sha256": "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc"
+          "name": "cuda-cublas64_13.dll",
+          "sizeBytes": 55212656,
+          "sha256": "db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/cublasLt64_13.dll",
+      "sizeBytes": 499102832,
+      "sha256": "ca478e1ea932f883ef4fc284f8f33d910079df4e77f9a2ec38d9b4387795f96f",
+      "licence": "NVIDIA CUDA EULA",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-cublasLt64_13.dll",
+          "sizeBytes": 499102832,
+          "sha256": "ca478e1ea932f883ef4fc284f8f33d910079df4e77f9a2ec38d9b4387795f96f"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/cudart64_13.dll",
+      "sizeBytes": 551024,
+      "sha256": "16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008",
+      "licence": "NVIDIA CUDA EULA",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-cudart64_13.dll",
+          "sizeBytes": 551024,
+          "sha256": "16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008"
         }
       ]
     },
@@ -649,15 +677,15 @@
     },
     {
       "path": "bin/cuda/ggml-cuda.dll",
-      "sizeBytes": 807860736,
-      "sha256": "9d710d35acc61210ecaac9878aacf3178940d9749a2ea83b07e1ed5caea563fb",
+      "sizeBytes": 224927232,
+      "sha256": "e12cdc4e596d126af0f40328b87432f4b79e082aebd90625cd33d05dd801a279",
       "licence": "MIT",
       "backend": "cuda",
       "parts": [
         {
           "name": "cuda-ggml-cuda.dll",
-          "sizeBytes": 807860736,
-          "sha256": "9d710d35acc61210ecaac9878aacf3178940d9749a2ea83b07e1ed5caea563fb"
+          "sizeBytes": 224927232,
+          "sha256": "e12cdc4e596d126af0f40328b87432f4b79e082aebd90625cd33d05dd801a279"
         }
       ]
     },
