@@ -19,15 +19,50 @@ pub(crate) struct AiSettings {
     /// that takes the whole app down still counts. Two mark the GPU failed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub load_attempts: BTreeMap<String, u32>,
-    /// GPU key to the tier ids whose self-test passed on it.
+    /// Backend and GPU key (`backend/gpu key`) to the tier ids whose self-test passed on it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub self_tests: BTreeMap<String, Vec<String>>,
+    /// GPU key to backend id to the first-run self-test that failed there (ticket 08). Forgotten when the
+    /// driver version changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub self_test_failures: BTreeMap<String, BTreeMap<String, SelfTestFailure>>,
+    /// Hidden developer override: this backend id is used whatever the rules say (ticket 08). Edited by hand only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_override: Option<String>,
     /// Hidden developer override: the budget never exceeds this many bytes. Edited by hand only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_override_bytes: Option<u64>,
 }
 
+/// A first-run self-test that failed on one backend for one GPU, with the driver it failed on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SelfTestFailure {
+    pub driver_version: String,
+    pub detail: String,
+}
+
 impl AiSettings {
+    /// The key of a backend's self-tests on one GPU.
+    pub fn self_test_key(backend: &str, gpu_key: &str) -> String {
+        format!("{backend}/{gpu_key}")
+    }
+
+    /// Forgets the self-test failures of this GPU that were recorded with another driver version. Returns
+    /// whether anything was forgotten, so the caller saves the file.
+    pub fn forget_changed_drivers(&mut self, gpu_key: &str, driver_version: &str) -> bool {
+        let Some(failures) = self.self_test_failures.get_mut(gpu_key) else {
+            return false;
+        };
+        let before = failures.len();
+        failures.retain(|_, failure| failure.driver_version == driver_version);
+        let changed = failures.len() != before;
+        if failures.is_empty() {
+            self.self_test_failures.remove(gpu_key);
+        }
+        changed
+    }
+
     /// The settings, or defaults when the file is missing or unreadable.
     pub fn load(path: &Path) -> AiSettings {
         fs::read_to_string(path)

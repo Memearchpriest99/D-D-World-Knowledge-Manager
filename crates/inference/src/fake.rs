@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Reply,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Placement,
+    Reply, Unusable,
 };
 
 /// The reply when no canned reply was set for a request's kind.
@@ -61,10 +62,13 @@ struct State {
     reply_delay: Duration,
     /// The wait before every embedding (the e2e build sets it so a backfill can be watched).
     embed_delay: Duration,
+    /// GPUs this fake refuses, with the reason (ticket 08).
+    unusable: HashMap<String, Unusable>,
 }
 
 /// The fake backend. All methods take `&self`, so a test can script it while the supervisor holds it.
 pub struct FakeBackend {
+    id: String,
     state: Mutex<State>,
 }
 
@@ -105,7 +109,13 @@ const MIB: u64 = 1024 * 1024;
 
 impl FakeBackend {
     pub fn new(devices: Vec<Gpu>) -> FakeBackend {
+        FakeBackend::with_id("vulkan", devices)
+    }
+
+    /// A fake standing for the backend with this id in the tier file (for example `cuda`).
+    pub fn with_id(id: &str, devices: Vec<Gpu>) -> FakeBackend {
         FakeBackend {
+            id: id.to_string(),
             state: Mutex::new(State {
                 devices,
                 replies: HashMap::new(),
@@ -117,6 +127,7 @@ impl FakeBackend {
                 requests: Vec::new(),
                 reply_delay: Duration::ZERO,
                 embed_delay: Duration::ZERO,
+                unusable: HashMap::new(),
             }),
         }
     }
@@ -164,6 +175,10 @@ impl FakeBackend {
             name: name.to_string(),
             integrated,
             device_local_bytes: total_bytes,
+            vendor_id: 0,
+            luid: None,
+            uuid: None,
+            driver_version: String::new(),
             free_bytes,
             free_measured: true,
         }
@@ -193,6 +208,11 @@ impl FakeBackend {
     /// Every embedding takes this long, as a real model's would.
     pub fn set_embed_delay(&self, delay: Duration) {
         self.lock().embed_delay = delay;
+    }
+
+    /// This backend refuses the GPU with this key, for the given reason.
+    pub fn set_unusable(&self, key: &str, reason: Unusable) {
+        self.lock().unusable.insert(key.to_string(), reason);
     }
 
     pub fn set_devices(&self, devices: Vec<Gpu>) {
@@ -339,11 +359,25 @@ fn seeded_unit_vector(text: &str, dimensions: usize) -> Vec<f32> {
 
 impl Backend for FakeBackend {
     fn id(&self) -> &str {
-        "vulkan"
+        &self.id
     }
 
     fn devices(&self) -> Vec<Gpu> {
         self.lock().devices.clone()
+    }
+
+    fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
+        if let Some(reason) = self.lock().unusable.get(&gpu.key).cloned() {
+            return Err(reason);
+        }
+        self.devices()
+            .into_iter()
+            .find(|g| g.key == gpu.key)
+            .map(|g| Placement {
+                device_index: g.index,
+                gpu: g,
+            })
+            .ok_or(Unusable::NotListed)
     }
 
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {

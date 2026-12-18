@@ -22,8 +22,6 @@ pub(crate) const FAKE_AI_ENV: &str = "DM_WORLD_FAKE_AI";
 pub(crate) const STATUS_EVENT: &str = "ai-status";
 /// The tier data file, validated by the engine (ADR 0010); a test in world-engine checks it parses.
 pub(crate) const TIER_FILE: &str = include_str!("../../data/ai/model-tiers.json");
-/// The inference backend the app runs (ticket 07). Vulkan is the only one until CUDA is added as data.
-pub(crate) const BACKEND: &str = "vulkan";
 
 pub struct AiShell {
     ai: Arc<Ai>,
@@ -51,20 +49,27 @@ fn fake_backend() -> Option<FakeBackend> {
 /// seconds, and a broken driver must not stop the window from opening.
 pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     let tiers = world_engine::parse_model_tiers(TIER_FILE).map_err(|e| e.to_string())?;
-    let backend: Arc<dyn Backend> = match fake_backend() {
-        Some(fake) => Arc::new(fake),
+    // One backend per entry in the tier file (ticket 08). The shipped data lists Vulkan only, so the
+    // choice is Vulkan until CUDA's assets are added as data (ticket 09).
+    let backends: Vec<Arc<dyn Backend>> = match fake_backend() {
+        Some(fake) => vec![Arc::new(fake)],
         None => {
-            let spec = tiers
-                .backend(BACKEND)
-                .ok_or_else(|| format!("the tier file has no {BACKEND} backend"))?;
-            Arc::new(SidecarBackend::new(
-                ModelFolder::resolve(data_dir, std::env::var_os(MODEL_FOLDER_ENV)),
-                data_dir.join("ai-checksums.json"),
-                spec,
-            )?)
+            let mut backends: Vec<Arc<dyn Backend>> = Vec::new();
+            for spec in &tiers.backends {
+                backends.push(Arc::new(SidecarBackend::new(
+                    ModelFolder::resolve(data_dir, std::env::var_os(MODEL_FOLDER_ENV)),
+                    data_dir.join("ai-checksums.json"),
+                    spec,
+                )?));
+            }
+            backends
         }
     };
-    let ai = Arc::new(Ai::new(backend, tiers, data_dir.join("ai-settings.json")));
+    let ai = Arc::new(Ai::with_backends(
+        backends,
+        tiers,
+        data_dir.join("ai-settings.json"),
+    ));
     app.manage(AiShell {
         ai: ai.clone(),
         cancels: Mutex::new(HashMap::new()),

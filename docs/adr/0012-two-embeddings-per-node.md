@@ -2,6 +2,8 @@
 
 status: pending
 
+What is missing: a changed Node's stale vectors stay searchable until re-embedded. `semantic_search` (`crates/world-engine/src/embeddings.rs`, ~L252) reads every vector for the model and ignores staleness, so text moved into DM Secrets can still match through its old public vector. The intended rule (leave a stale Node out of retrieval) is not built.
+
 Node vectors are built twice: a public one from title + hook + traits, and a full one that also includes DM Secrets. Retrieval searches the public index unless the user ticks "include secrets" for that call, so secrets cannot surface through semantic search by accident. Both are regenerated in the background after a short idle debounce when a Node's content changes. The cost is double the embedding work and storage.
 
 ## Amendment (Phase 3 ticket 04)

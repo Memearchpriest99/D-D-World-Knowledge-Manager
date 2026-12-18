@@ -41,7 +41,16 @@ const topDown: OnboardingMode = {
 };
 
 function status(state: AiStatus["state"]): AiStatus {
-  return { state, unavailable: state === "unavailable" ? { kind: "noGpu" } : null, tier: null, device: null, budgetBytes: null, notices: [] };
+  return {
+    state,
+    unavailable: state === "unavailable" ? { kind: "noGpu" } : null,
+    tier: null,
+    device: null,
+    budgetBytes: null,
+    notices: [],
+    backend: null,
+    backends: [],
+  };
 }
 
 const harasia: NodeProposal = {

@@ -22,16 +22,61 @@ pub struct Gpu {
     pub integrated: bool,
     /// The size of the device-local heap.
     pub device_local_bytes: u64,
+    /// The vendor's PCI id (NVIDIA is 0x10DE). CUDA runs only on NVIDIA GPUs (ticket 08).
+    pub vendor_id: u32,
+    /// The adapter LUID as Windows names it, and the device UUID, both from Vulkan. CUDA matches its device
+    /// to this GPU by them, never by index (ticket 08).
+    pub luid: Option<String>,
+    pub uuid: Option<String>,
+    /// The driver's version text. A self-test failure is remembered only for this driver (ticket 08).
+    pub driver_version: String,
     /// Free device-local memory now. Measured with VK_EXT_memory_budget when `free_measured`; else the heap
     /// size, which overstates it.
     pub free_bytes: u64,
     pub free_measured: bool,
 }
 
+/// Why a backend cannot run a model on a GPU (ticket 08). The AI panel shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Unusable {
+    /// The backend does not list this GPU.
+    NotListed,
+    /// CUDA runs only on NVIDIA GPUs.
+    NotNvidia,
+    /// The NVIDIA driver library (nvcuda.dll) did not load.
+    LibraryMissing,
+    /// The driver supports an older CUDA version than the backend's pinned build.
+    DriverTooOld {
+        driver_cuda: String,
+        required: String,
+    },
+    /// CUDA lists no device with this GPU's LUID or UUID.
+    NoMatchingDevice,
+    /// The first-run self-test failed on this GPU with this driver, so the backend is skipped.
+    SelfTestFailed { detail: String },
+    /// The hidden developer setting names another backend, so this one is not used.
+    Overridden { backend: String },
+}
+
+/// Where a usable backend runs a GPU: the index its server is given, and the GPU as that backend measures
+/// it (its own free memory, ticket 08).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub device_index: u32,
+    pub gpu: Gpu,
+}
+
 /// What to load: the tier's two models on one GPU, within a budget.
 #[derive(Clone, Debug)]
 pub struct LoadPlan {
     pub gpu: Gpu,
+    /// The GPU's index in the backend's own numbering (Vulkan's, or CUDA's ordinal), which the server is given.
+    pub device_index: u32,
     pub tier: ModelTier,
     pub generation: Model,
     pub embedding: Model,
@@ -199,6 +244,17 @@ pub trait Backend: Send + Sync {
     fn id(&self) -> &str;
     /// Every GPU that could run a model, with its free memory now.
     fn devices(&self) -> Vec<Gpu>;
+    /// Whether this backend can run a model on the GPU, and where. The default is the GPUs `devices` lists.
+    fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
+        self.devices()
+            .into_iter()
+            .find(|g| g.key == gpu.key)
+            .map(|g| Placement {
+                device_index: g.index,
+                gpu: g,
+            })
+            .ok_or(Unusable::NotListed)
+    }
     /// Loads both models of the plan. Replaces anything loaded before.
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError>;
     /// Frees the GPU. Safe to call when nothing is loaded.

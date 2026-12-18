@@ -74,15 +74,15 @@ impl DeliveryShell {
     /// tier fits, which the AI banner already explains).
     fn plan(&self, ai: &Ai) -> Option<DeliveryPlan> {
         let manifest = self.manifest.as_ref()?;
-        let (gpu, tier) = ai.tier_to_install()?;
+        let install = ai.install_choice()?;
         let mut plan = plan_delivery(
             manifest,
-            &tier,
-            ai.backend_id(),
+            &install.tier,
+            &install.backend,
             &self.folder,
             &self.checksum_cache,
         );
-        plan.device = Some(gpu.name);
+        plan.device = Some(install.gpu.name);
         (!plan.is_empty()).then_some(plan)
     }
 

@@ -71,6 +71,9 @@ pub struct GpuDevice {
     /// The adapter's LUID as Windows names it in performance counters (`0x00000000_0x00013676`), from
     /// Vulkan 1.1 ID properties. None when the driver does not report one.
     pub luid: Option<String>,
+    /// The device UUID from Vulkan 1.1 ID properties, as 32 hex digits in five dash-separated groups. CUDA
+    /// matches its device by this when there is no LUID (ticket 08).
+    pub uuid: Option<String>,
     /// Memory in use on the adapter by every process, from the Windows "GPU Adapter Memory" counters. The
     /// memory-budget extension only sees this process, so this is how other programs' use is known.
     pub adapter_usage: Option<AdapterUsage>,
@@ -188,6 +191,7 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
             }
             let luid =
                 (has_ids && ids.device_luid_valid == vk::TRUE).then(|| luid_text(ids.device_luid));
+            let uuid = has_ids.then(|| uuid_text(ids.device_uuid));
             let memory = instance.get_physical_device_memory_properties(device);
             let budget = memory_budget(&instance, device, props.api_version);
             let heaps = memory.memory_heaps[..memory.memory_heap_count as usize]
@@ -214,6 +218,7 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
                 heaps,
                 adapter_usage: None,
                 luid,
+                uuid,
             });
         }
         instance.destroy_instance(None);
@@ -223,6 +228,19 @@ pub fn vulkan_devices() -> Vec<GpuDevice> {
         }
         out
     }
+}
+
+/// A device UUID as 8-4-4-4-12 hex digits.
+pub fn uuid_text(uuid: [u8; vk::UUID_SIZE]) -> String {
+    let h: String = uuid.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
 }
 
 /// A LUID (low part then high part, little-endian) as the performance counters write it.

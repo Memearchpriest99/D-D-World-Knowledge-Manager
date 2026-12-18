@@ -3,10 +3,13 @@
 //! reads its free memory, come from the tier file and `probe` (ticket 07). A crash in either ends only that
 //! process; the app and the open World carry on.
 
+mod cuda;
 mod http;
 mod probe;
 mod process;
 mod vulkan;
+
+pub use cuda::{CudaDevice, CudaDriver, CudaVersion, FakeCudaDriver};
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -16,7 +19,8 @@ use serde_json::{json, Value};
 use world_engine::{BackendTiers, Model};
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Reply,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Placement,
+    Reply, Unusable,
 };
 use crate::models::{file_sha256, ModelFolder};
 use probe::{probe_for, GpuProbe};
@@ -109,7 +113,38 @@ impl SidecarBackend {
     ) -> Result<SidecarBackend, String> {
         let probe = probe_for(&spec.id)
             .ok_or_else(|| format!("no GPU probe is built for the {} backend", spec.id))?;
-        Ok(SidecarBackend {
+        Ok(SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            probe,
+        ))
+    }
+
+    /// The CUDA sidecar over a driver library (ticket 08). The app uses the real `nvcuda.dll` driver; tests
+    /// pass a `FakeCudaDriver`. The pinned CUDA build's version is `PINNED_CUDA_VERSION`.
+    pub fn with_cuda_driver(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+        driver: Box<dyn CudaDriver>,
+    ) -> Result<SidecarBackend, String> {
+        let probe = Box::new(cuda::CudaProbe::new(driver, cuda::PINNED_CUDA_VERSION));
+        Ok(SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            probe,
+        ))
+    }
+
+    fn with_probe(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+        probe: Box<dyn GpuProbe>,
+    ) -> SidecarBackend {
+        SidecarBackend {
             folder,
             checksum_cache,
             running: Mutex::new(None),
@@ -119,7 +154,7 @@ impl SidecarBackend {
                 visible_env: spec.visible_devices_env.clone(),
             },
             probe,
-        })
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Running>> {
@@ -191,7 +226,7 @@ impl SidecarBackend {
     ) -> Result<(Server, LoadedModel), BackendError> {
         let (path, sha) = checked;
         let started = Instant::now();
-        let mut server = Server::spawn(role, exe, &args, &self.launch, plan.gpu.index)?;
+        let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
         server.wait_ready(READY_LIMIT)?;
         Ok((
             server,
@@ -215,6 +250,10 @@ impl Backend for SidecarBackend {
         self.probe.devices()
     }
 
+    fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
+        self.probe.usable(gpu)
+    }
+
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {
         self.unload();
         let exe = self
@@ -223,7 +262,7 @@ impl Backend for SidecarBackend {
             .ok_or(BackendError::EngineMissing)?;
         let (gen_path, gen_sha) = self.checked_model(&plan.generation)?;
         let (emb_path, emb_sha) = self.checked_model(&plan.embedding)?;
-        let before = self.probe.free_now(plan.gpu.index);
+        let before = self.probe.free_now(plan.device_index);
         let device = self.launch.server_device.as_str();
         let embedding_context = plan.embedding.context_length;
         let (embedding, emb_model) = self.load_one(
@@ -248,7 +287,7 @@ impl Backend for SidecarBackend {
         )?;
         // The budget extension's free figure already counts other processes' use, so what the sidecar took
         // is the drop in free memory across the load.
-        let after = self.probe.free_now(plan.gpu.index);
+        let after = self.probe.free_now(plan.device_index);
         let used = before.zip(after).map(|(b, a)| b.saturating_sub(a));
         *self.lock() = Some(Running {
             generation,

@@ -13,7 +13,26 @@ export type Unavailable =
   | { kind: "modelMissing"; file: string }
   | { kind: "checksumMismatch"; file: string }
   | { kind: "selfTestFailed"; device: string; detail: string }
+  | { kind: "noUsableBackend"; device: string }
   | { kind: "crashed"; exit: number | null };
+
+/** Why a backend cannot run on the GPU (crates/inference `Unusable`, ticket 08). */
+export type BackendRefusal =
+  | { kind: "notListed" }
+  | { kind: "notNvidia" }
+  | { kind: "libraryMissing" }
+  | { kind: "driverTooOld"; driverCuda: string; required: string }
+  | { kind: "noMatchingDevice" }
+  | { kind: "selfTestFailed"; detail: string }
+  | { kind: "overridden"; backend: string };
+
+export interface BackendChoice {
+  id: string;
+  label: string;
+  chosen: boolean;
+  unusable: BackendRefusal | null;
+  deviceIndex: number | null;
+}
 
 export type Notice =
   | { kind: "smallerTier"; tier: string; device: string; freeBytes: number }
@@ -41,6 +60,10 @@ export interface AiStatus {
   device: Gpu | null;
   budgetBytes: number | null;
   notices: Notice[];
+  /** The backend the GPU runs on, such as `cuda` or `vulkan`. */
+  backend: string | null;
+  /** Every backend in preference order, with its answer for the GPU in use. */
+  backends: BackendChoice[];
 }
 
 export interface PickerDevice extends Gpu {
@@ -83,9 +106,47 @@ export function unavailableText(reason: Unavailable): string {
       return `The model file ${reason.file} is damaged.`;
     case "selfTestFailed":
       return `The AI self-test failed on ${reason.device}.`;
+    case "noUsableBackend":
+      return `No AI backend can run on ${reason.device}. The rows below say why each one cannot.`;
     case "crashed":
       return "The AI engine stopped.";
   }
+}
+
+/** Why a backend is or is not used for the GPU, as one sentence (ticket 08). */
+export function backendReasonText(choice: BackendChoice): string {
+  const refusal = choice.unusable;
+  if (!refusal) {
+    return choice.chosen
+      ? "It is the first backend that can run this GPU."
+      : "It can run this GPU, but another backend comes first.";
+  }
+  switch (refusal.kind) {
+    case "notListed":
+      return "It does not list this GPU.";
+    case "notNvidia":
+      return "CUDA runs only on NVIDIA GPUs.";
+    case "libraryMissing":
+      return "The NVIDIA driver library (nvcuda.dll) did not load.";
+    case "driverTooOld":
+      return `The driver supports CUDA ${refusal.driverCuda}; this build needs ${refusal.required} or newer.`;
+    case "noMatchingDevice":
+      return "CUDA does not list this GPU.";
+    case "selfTestFailed":
+      return `Its first-run self-test failed with this driver, so it is skipped until the driver changes. ${refusal.detail}`;
+    case "overridden":
+      return `The developer setting selects the ${refusal.backend} backend.`;
+  }
+}
+
+/** The AI panel's rows for the GPU in use and each backend, or none when there is no GPU. */
+export function backendRows(status: AiStatus): string[] {
+  if (!status.device) return [];
+  const rows = [`GPU: ${status.device.name}`];
+  for (const choice of status.backends) {
+    rows.push(`${choice.label}: ${choice.chosen ? "in use" : "not used"}. ${backendReasonText(choice)}`);
+  }
+  return rows;
 }
 
 /** The persistent banner's text, or null when there is no banner (AI is on or still starting). */

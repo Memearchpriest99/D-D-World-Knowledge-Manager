@@ -8,6 +8,9 @@ import path from "node:path";
 export const REQUIRED_ENTRIES = [
   { id: "app", label: "app executable", path: "dm-world-app.exe" },
   { id: "licence", label: "app licence text (Apache-2.0)", path: "LICENSE" },
+  { id: "font-notices", label: "third-party font notices", path: "licences/THIRD-PARTY-NOTICES.txt" },
+  { id: "ofl", label: "SIL OFL 1.1 text (Alegreya)", path: "licences/OFL-1.1.txt" },
+  { id: "cc-by-sa", label: "CC BY-SA 4.0 legal text (Nodesto Caps Condensed)", path: "licences/CC-BY-SA-4.0-legalcode.txt" },
 ];
 
 const normalise = (p) => p.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
