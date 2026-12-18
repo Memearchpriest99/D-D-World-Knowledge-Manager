@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  licenceLines,
   needsDownload,
   offerText,
   progressPercent,
@@ -34,6 +35,10 @@ const offer: DownloadOffer = {
       { path: "models/Qwen3-Embedding-0.6B-Q5_K_M.gguf", sizeBytes: 424 * MIB },
     ],
     totalBytes: 1755 * MIB,
+    components: [
+      { name: "Qwen_Qwen3.5-2B-Q4_K_M.gguf", licences: ["Apache-2.0"] },
+      { name: "Qwen3-Embedding-0.6B-Q5_K_M.gguf", licences: ["Apache-2.0"] },
+    ],
   },
 };
 
@@ -64,4 +69,22 @@ test("progress reads as done of total with a whole percentage and the file name"
   assert.equal(progressPercent(p), 68);
   assert.equal(progressText(p), "1.2 GB of 1.7 GB (68%) · Qwen_Qwen3.5-2B-Q4_K_M.gguf");
   assert.equal(progressPercent({ ...p, doneBytes: 0, totalBytes: 0 }), 0);
+});
+
+test("the offer names each model and the engine with its licence names", () => {
+  assert.deepEqual(licenceLines(offer), [
+    "Qwen_Qwen3.5-2B-Q4_K_M.gguf: Apache-2.0",
+    "Qwen3-Embedding-0.6B-Q5_K_M.gguf: Apache-2.0",
+  ]);
+  const withEngine = {
+    ...offer,
+    plan: {
+      ...offer.plan,
+      components: [
+        { name: "llama.cpp engine (vulkan)", licences: ["MIT", "Apache-2.0 WITH LLVM-exception"] },
+        ...offer.plan.components,
+      ],
+    },
+  };
+  assert.deepEqual(licenceLines(withEngine)[0], "llama.cpp engine (vulkan): MIT, Apache-2.0 WITH LLVM-exception");
 });
