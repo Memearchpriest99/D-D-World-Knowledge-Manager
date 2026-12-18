@@ -17,7 +17,9 @@ use crate::backend::{
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::scheduler::{Priority, Scheduler};
 use crate::settings::AiSettings;
-use crate::status::{AiState, AiStatus, Notice, PickerDevice, TierSummary, Unavailable};
+use crate::status::{
+    AiState, AiStatus, BackendChoice, Notice, PickerDevice, TierSummary, Unavailable,
+};
 
 /// Load crashes in a row that mark a GPU failed.
 const FAILED_AFTER_CRASHES: u32 = 2;
@@ -83,6 +85,8 @@ pub struct Ai {
     slots: Vec<Slot>,
     /// Which slot the GPU in use runs on; set when a bring-up chooses a backend.
     active: Mutex<usize>,
+    /// Every backend's answer for the GPU in use, shown in the AI panel (ticket 08).
+    choices: Mutex<Vec<BackendChoice>>,
     tiers: ModelTiers,
     settings_file: PathBuf,
     status: Mutex<AiStatus>,
@@ -143,6 +147,7 @@ impl Ai {
         Ai {
             slots,
             active: Mutex::new(0),
+            choices: Mutex::new(Vec::new()),
             tiers,
             settings_file,
             status: Mutex::new(AiStatus::starting()),
@@ -165,11 +170,29 @@ impl Ai {
         *self.active.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The first backend, in preference order, that lists this GPU; its slot index.
+    /// The first backend, in preference order, that can run on this GPU; its slot index.
     fn slot_for(&self, gpu: &Gpu) -> Option<usize> {
         self.slots
             .iter()
-            .position(|slot| slot.backend.devices().iter().any(|g| g.key == gpu.key))
+            .position(|slot| slot.backend.usable(gpu).is_ok())
+    }
+
+    /// Every backend in preference order, with whether it can run the GPU and why not (ticket 08).
+    fn backend_choices(&self, gpu: &Gpu, chosen: usize) -> Vec<BackendChoice> {
+        self.slots
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| BackendChoice {
+                id: slot.backend.id().to_string(),
+                label: slot.spec.label.clone(),
+                chosen: i == chosen,
+                unusable: slot.backend.usable(gpu).err(),
+            })
+            .collect()
+    }
+
+    fn choices_lock(&self) -> MutexGuard<'_, Vec<BackendChoice>> {
+        self.choices.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The GPUs AI is choosing from: Vulkan's inventory (the common one, ticket 08), or the first backend's
@@ -360,11 +383,13 @@ impl Ai {
             budget_bytes: None,
             notices,
             backend: None,
+            backends: self.choices_lock().clone(),
         })
     }
 
     fn bring_up(&self) -> AiStatus {
         self.set_status(AiStatus::starting());
+        self.choices_lock().clear();
         let mut settings = AiSettings::load(&self.settings_file);
         let devices = self.inventory();
         ai_log(
@@ -381,6 +406,7 @@ impl Ai {
             return self.unavailable(Unavailable::NoGpu, None, Vec::new());
         };
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
+        *self.choices_lock() = self.backend_choices(&gpu, index);
         let mut notices: Vec<Notice> = notice.into_iter().collect();
         let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
         if attempts >= FAILED_AFTER_CRASHES {
@@ -471,6 +497,7 @@ impl Ai {
                         budget_bytes: Some(budget),
                         notices,
                         backend: Some(self.backend().id().to_string()),
+                        backends: self.choices_lock().clone(),
                     });
                 }
                 Err(BackendError::Crashed { exit }) => {

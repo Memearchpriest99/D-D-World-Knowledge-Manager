@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::backend::Gpu;
+use crate::backend::{Gpu, Unusable};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +109,18 @@ pub struct TierSummary {
     pub label: String,
 }
 
+/// One inference backend as the AI panel shows the choice for the GPU in use (ticket 08).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendChoice {
+    pub id: String,
+    pub label: String,
+    /// This is the backend the GPU runs on.
+    pub chosen: bool,
+    /// Why this backend cannot run on the GPU; None when it can.
+    pub unusable: Option<Unusable>,
+}
+
 /// The supervisor's state as the UI shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,6 +134,8 @@ pub struct AiStatus {
     pub notices: Vec<Notice>,
     /// The backend the GPU runs on, such as `cuda` or `vulkan` (ticket 08).
     pub backend: Option<String>,
+    /// Every backend, in preference order, with whether it can run the GPU and why not (ticket 08).
+    pub backends: Vec<BackendChoice>,
 }
 
 impl AiStatus {
@@ -134,6 +148,7 @@ impl AiStatus {
             budget_bytes: None,
             notices: Vec::new(),
             backend: None,
+            backends: Vec::new(),
         }
     }
 }

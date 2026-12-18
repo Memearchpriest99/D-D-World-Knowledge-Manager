@@ -23,7 +23,7 @@ mod status;
 pub use ai::{Ai, AiError, ProposeError};
 pub use backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Message,
-    Reply,
+    Placement, Reply, Unusable,
 };
 pub use budget::{budget_bytes, tiers_that_fit};
 pub use fake::{FakeBackend, FakeLoad, Scripted, DEFAULT_FAKE_PROPOSAL_TEXT, DEFAULT_FAKE_REPLY};

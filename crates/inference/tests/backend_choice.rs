@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::Arc;
 
-use inference::{Ai, AiState, FakeBackend};
+use inference::{Ai, AiState, FakeBackend, Unusable};
 use support::rtx;
 use tempfile::TempDir;
 
@@ -48,4 +48,23 @@ fn an_nvidia_gpu_with_a_usable_cuda_picks_cuda() {
     assert_eq!(status.state, AiState::Ready);
     assert_eq!(status.backend.as_deref(), Some("cuda"));
     assert_eq!(status.device.unwrap().key, rtx(0).key);
+}
+
+#[test]
+fn an_nvidia_gpu_without_the_cuda_driver_library_picks_vulkan_and_says_why() {
+    let dir = TempDir::new().unwrap();
+    let devices = vec![rtx(7131)];
+    let cuda = cuda_fake(devices.clone());
+    cuda.set_unusable(&rtx(0).key, Unusable::LibraryMissing);
+    let ai = Ai::with_backends(
+        vec![cuda, vulkan_fake(devices)],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Ready);
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    let cuda_choice = status.backends.iter().find(|b| b.id == "cuda").unwrap();
+    assert!(!cuda_choice.chosen);
+    assert_eq!(cuda_choice.unusable, Some(Unusable::LibraryMissing));
 }
