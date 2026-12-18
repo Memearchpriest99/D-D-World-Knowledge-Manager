@@ -37,12 +37,14 @@ pub use undo::{
     clear_undo_history, close_world, history_labels, redo, set_undo_clock, undo, History,
 };
 mod events;
-pub use events::{clear_event_sink, event_sink_is_set, set_event_sink, EngineEvent, EventSink};
+pub use events::{
+    clear_event_sink, event_sink_is_set, set_event_sink, EngineEvent, EventSink, FailureReason,
+};
 mod checkpoint;
 pub use checkpoint::{
     checkpoint_on_open, clear_checkpoint_dir, list_checkpoints, restore_checkpoint,
-    set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointOutcome, RestoreChats,
-    CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
+    set_checkpoint_clock, set_checkpoint_dir, Checkpoint, CheckpointFailure, CheckpointOutcome,
+    RestoreChats, CHECKPOINT_INTERVAL_MS, CHECKPOINT_LIMIT,
 };
 mod embeddings;
 pub use embeddings::{

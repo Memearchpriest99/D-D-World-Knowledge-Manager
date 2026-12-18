@@ -14,7 +14,7 @@ use world_engine::{
     checkpoint_on_open, clear_event_sink, close_world, create_edge, create_node, create_world,
     event_sink_is_set, history_labels, list_checkpoints, list_nodes, open_world,
     restore_checkpoint, set_checkpoint_clock, set_checkpoint_dir, set_event_sink, undo,
-    world_revision, CheckpointOutcome, EngineError, EngineEvent, RestoreChats,
+    world_revision, CheckpointOutcome, EngineError, EngineEvent, FailureReason, RestoreChats,
 };
 
 /// 2027-01-15T08:00:00Z in milliseconds.
@@ -1036,4 +1036,57 @@ fn with_no_sink_set_the_engine_still_takes_checkpoints_and_identities() {
     let (w, copy, original_id) = copied_world();
     assert_ne!(identity_of(&copy), original_id);
     assert_eq!(identity_of(&w.path), original_id);
+}
+
+#[test]
+fn a_checkpoint_refused_by_a_held_world_fails_with_the_locked_code() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    // Another connection holds the World exclusively, so its meta cannot be read.
+    let holder = Connection::open(&w.path).unwrap();
+    holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+
+    let outcome = checkpoint_on_open(&w.path);
+
+    holder.execute_batch("ROLLBACK;").unwrap();
+    drop(holder);
+    match outcome {
+        CheckpointOutcome::Failed(failure) => {
+            assert_eq!(failure.code, FailureReason::Locked, "{failure:?}");
+            assert!(!failure.reason.is_empty());
+        }
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_owner_record_that_cannot_be_written_reports_read_only_as_its_reason() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let id = identity_of(&w.path);
+    // The folder now names another owner, and the owner file is read-only: the claim cannot be recorded.
+    let owner = root().join(&id).join("owner");
+    let original = std::fs::metadata(&owner).unwrap().permissions();
+    std::fs::write(&owner, "somewhere else.world").unwrap();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&owner, read_only).unwrap();
+    create_node(&w.path, "Crypt").unwrap();
+
+    let events = capture_events();
+    let _ = checkpoint_on_open(&w.path);
+    clear_event_sink();
+
+    std::fs::set_permissions(&owner, original).unwrap();
+    let events = events.lock().unwrap();
+    let not_recorded: Vec<&EngineEvent> = events
+        .iter()
+        .filter(|e| e.event == "checkpoint.owner_not_recorded")
+        .collect();
+    assert_eq!(not_recorded.len(), 1, "{events:?}");
+    assert!(not_recorded[0].failure);
+    assert_eq!(not_recorded[0].reason, Some(FailureReason::ReadOnly));
 }
