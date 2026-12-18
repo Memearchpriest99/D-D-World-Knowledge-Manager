@@ -25,6 +25,10 @@ pub enum AiState {
 pub enum Unavailable {
     /// No Vulkan GPU was found.
     NoGpu,
+    /// Every inference backend refuses this GPU (ticket 08); the panel shows each reason.
+    NoUsableBackend {
+        device: String,
+    },
     /// No tier fits the budget on this device.
     NothingFits {
         device: String,
@@ -71,6 +75,7 @@ impl Unavailable {
     pub fn kind(&self) -> &'static str {
         match self {
             Unavailable::NoGpu => "NoGpu",
+            Unavailable::NoUsableBackend { .. } => "NoUsableBackend",
             Unavailable::NothingFits { .. } => "NothingFits",
             Unavailable::DeviceFailed { .. } => "DeviceFailed",
             Unavailable::LoadCrashed { .. } => "LoadCrashed",

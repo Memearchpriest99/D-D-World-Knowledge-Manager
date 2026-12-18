@@ -28,6 +28,8 @@ pub struct Gpu {
     /// to this GPU by them, never by index (ticket 08).
     pub luid: Option<String>,
     pub uuid: Option<String>,
+    /// The driver's version text. A self-test failure is remembered only for this driver (ticket 08).
+    pub driver_version: String,
     /// Free device-local memory now. Measured with VK_EXT_memory_budget when `free_measured`; else the heap
     /// size, which overstates it.
     pub free_bytes: u64,

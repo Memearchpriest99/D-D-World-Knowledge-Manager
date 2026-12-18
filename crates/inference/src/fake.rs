@@ -178,6 +178,7 @@ impl FakeBackend {
             vendor_id: 0,
             luid: None,
             uuid: None,
+            driver_version: String::new(),
             free_bytes,
             free_measured: true,
         }

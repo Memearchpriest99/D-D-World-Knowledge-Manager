@@ -12,11 +12,11 @@ use serde_json::{json, Value};
 use world_engine::{BackendTiers, ModelTier, ModelTiers};
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply, Unusable,
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::scheduler::{Priority, Scheduler};
-use crate::settings::AiSettings;
+use crate::settings::{AiSettings, SelfTestFailure};
 use crate::status::{
     AiState, AiStatus, BackendChoice, Notice, PickerDevice, TierSummary, Unavailable,
 };
@@ -170,15 +170,30 @@ impl Ai {
         *self.active.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The first backend, in preference order, that can run on this GPU; its slot index.
-    fn slot_for(&self, gpu: &Gpu) -> Option<usize> {
-        self.slots
-            .iter()
-            .position(|slot| slot.backend.usable(gpu).is_ok())
+    /// Why slot `index` cannot run this GPU now: the backend refuses it, or its first-run self-test failed
+    /// on this GPU with this driver (ticket 08). None when it can.
+    fn refusal(&self, index: usize, gpu: &Gpu, settings: &AiSettings) -> Option<Unusable> {
+        let backend = self.slots[index].backend.id();
+        if let Err(reason) = self.slots[index].backend.usable(gpu) {
+            return Some(reason);
+        }
+        settings
+            .self_test_failures
+            .get(&gpu.key)
+            .and_then(|failures| failures.get(backend))
+            .filter(|failure| failure.driver_version == gpu.driver_version)
+            .map(|failure| Unusable::SelfTestFailed {
+                detail: failure.detail.clone(),
+            })
+    }
+
+    /// The first backend, in preference order, that can run this GPU now; its slot index.
+    fn slot_for(&self, gpu: &Gpu, settings: &AiSettings) -> Option<usize> {
+        (0..self.slots.len()).find(|&i| self.refusal(i, gpu, settings).is_none())
     }
 
     /// Every backend in preference order, with whether it can run the GPU and why not (ticket 08).
-    fn backend_choices(&self, gpu: &Gpu, chosen: usize) -> Vec<BackendChoice> {
+    fn backend_choices(&self, gpu: &Gpu, chosen: usize, settings: &AiSettings) -> Vec<BackendChoice> {
         self.slots
             .iter()
             .enumerate()
@@ -187,7 +202,7 @@ impl Ai {
                 label: slot.spec.label.clone(),
                 chosen: i == chosen,
                 device_index: slot.backend.usable(gpu).ok().map(|p| p.device_index),
-                unusable: slot.backend.usable(gpu).err(),
+                unusable: self.refusal(i, gpu, settings),
             })
             .collect()
     }
@@ -209,7 +224,7 @@ impl Ai {
 
     /// Whether some backend can run a model on this GPU within its budget.
     fn fits_some_tier(&self, gpu: &Gpu, settings: &AiSettings) -> bool {
-        self.slot_for(gpu).is_some_and(|i| {
+        self.slot_for(gpu, settings).is_some_and(|i| {
             let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
             !tiers_that_fit(&self.slots[i].spec, budget).is_empty()
         })
@@ -302,7 +317,7 @@ impl Ai {
                 let fits = if in_use {
                     status.tier.clone()
                 } else {
-                    self.slot_for(&gpu).and_then(|i| {
+                    self.slot_for(&gpu, &settings).and_then(|i| {
                         let budget =
                             budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
                         tiers_that_fit(&self.slots[i].spec, budget)
@@ -347,7 +362,7 @@ impl Ai {
         let Chosen { gpu, .. } = choose(&self.inventory(), &settings, &|g| {
             self.fits_some_tier(g, &settings)
         })?;
-        let index = self.slot_for(&gpu)?;
+        let index = self.slot_for(&gpu, &settings)?;
         let budget = budget_bytes(&self.tiers, gpu.free_bytes, settings.budget_override_bytes);
         let tier = tiers_that_fit(&self.slots[index].spec, budget)
             .first()
@@ -403,11 +418,18 @@ impl Ai {
         }) else {
             return self.unavailable(Unavailable::NoGpu, None, Vec::new());
         };
-        let Some(index) = self.slot_for(&gpu) else {
-            return self.unavailable(Unavailable::NoGpu, None, Vec::new());
+        if settings.forget_changed_drivers(&gpu.key, &gpu.driver_version) {
+            self.save(&settings);
+        }
+        let Some(index) = self.slot_for(&gpu, &settings) else {
+            let reason = Unavailable::NoUsableBackend {
+                device: gpu.name.clone(),
+            };
+            *self.choices_lock() = self.backend_choices(&gpu, self.slots.len(), &settings);
+            return self.unavailable(reason, Some(gpu), notice.into_iter().collect());
         };
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
-        *self.choices_lock() = self.backend_choices(&gpu, index);
+        *self.choices_lock() = self.backend_choices(&gpu, index, &settings);
         let mut notices: Vec<Notice> = notice.into_iter().collect();
         let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
         if attempts >= FAILED_AFTER_CRASHES {
@@ -472,6 +494,29 @@ impl Ai {
                     }
                     if let Err(detail) = self.self_test_once(&mut settings, &gpu, tier) {
                         self.backend().unload();
+                        // Remember the failure for this backend and driver, then try the next usable
+                        // backend on this GPU (ticket 08). Nothing is retried with the same driver.
+                        let backend = self.backend().id().to_string();
+                        ai_log(
+                            Level::Warn,
+                            "ai_backend_fallback",
+                            json!({ "backend": backend, "device": gpu.key, "detail": detail }),
+                        );
+                        settings
+                            .self_test_failures
+                            .entry(gpu.key.clone())
+                            .or_default()
+                            .insert(
+                                backend,
+                                SelfTestFailure {
+                                    driver_version: gpu.driver_version.clone(),
+                                    detail: detail.clone(),
+                                },
+                            );
+                        self.save(&settings);
+                        if self.slot_for(&gpu, &settings).is_some() {
+                            return self.bring_up();
+                        }
                         let reason = Unavailable::SelfTestFailed {
                             device: gpu.name.clone(),
                             detail,
@@ -581,9 +626,10 @@ impl Ai {
         gpu: &Gpu,
         tier: &ModelTier,
     ) -> Result<(), String> {
+        let key = AiSettings::self_test_key(self.backend().id(), &gpu.key);
         let passed = settings
             .self_tests
-            .get(&gpu.key)
+            .get(&key)
             .is_some_and(|tiers| tiers.contains(&tier.id));
         if passed {
             return Ok(());
@@ -610,7 +656,7 @@ impl Ai {
         if outcome.is_ok() {
             settings
                 .self_tests
-                .entry(gpu.key.clone())
+                .entry(key)
                 .or_default()
                 .push(tier.id.clone());
             self.save(settings);

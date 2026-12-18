@@ -6,7 +6,7 @@ mod support;
 use std::sync::Arc;
 
 use inference::{
-    Ai, AiState, Backend, CudaDevice, FakeBackend, FakeCudaDriver, Gpu, ModelFolder,
+    Ai, AiState, Backend, CudaDevice, FakeBackend, FakeCudaDriver, Gpu, ModelFolder, Scripted,
     SidecarBackend, Unusable,
 };
 use support::rtx;
@@ -25,6 +25,13 @@ fn vulkan_gpu(index: u32, name: &str, vendor: u32, luid: &str) -> Gpu {
     gpu.name = name.to_string();
     gpu.vendor_id = vendor;
     gpu.luid = Some(luid.to_string());
+    gpu.driver_version = "581.42".to_string();
+    gpu
+}
+
+/// The same GPU after a driver update.
+fn updated_driver(mut gpu: Gpu) -> Gpu {
+    gpu.driver_version = "582.00".to_string();
     gpu
 }
 
@@ -232,4 +239,68 @@ fn an_intel_or_amd_gpu_never_uses_cuda() {
     let status = ai.start();
     assert_eq!(choice(&status, "cuda").unusable, Some(Unusable::NotNvidia));
     assert!(choice(&status, "vulkan").chosen);
+}
+
+#[test]
+fn a_failed_first_load_self_test_falls_back_to_vulkan_and_is_remembered_for_the_driver() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    // The CUDA self-test's generation is empty, so the self-test fails.
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.push_reply(Scripted::Reply(String::new()));
+    let ai = Ai::with_backends(
+        vec![cuda, vulkan_fake(vec![rtx_gpu.clone()])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Ready);
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    assert!(matches!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::SelfTestFailed { .. })
+    ));
+    drop(ai);
+
+    // The next launch, same driver: CUDA is skipped without a load, even though it would now pass.
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    let status = Ai::with_backends(
+        vec![cuda.clone(), vulkan_fake(vec![rtx_gpu])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    )
+    .start();
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    assert!(cuda.loads().is_empty());
+}
+
+#[test]
+fn a_remembered_self_test_failure_is_forgotten_when_the_driver_changes() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.push_reply(Scripted::Reply(String::new()));
+    let _ = Ai::with_backends(
+        vec![cuda, vulkan_fake(vec![rtx_gpu.clone()])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    )
+    .start();
+
+    // A new driver: CUDA is tried again, its self-test passes, and it is chosen.
+    let newer = updated_driver(rtx_gpu);
+    let status = Ai::with_backends(
+        vec![cuda_fake(vec![newer.clone()]), vulkan_fake(vec![newer])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    )
+    .start();
+    assert_eq!(status.backend.as_deref(), Some("cuda"));
+    assert_eq!(choice(&status, "cuda").unusable, None);
+    // The remembered failure itself is gone from the settings file, not merely ignored.
+    let saved: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("ai-settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(saved.get("selfTestFailures").is_none(), "{saved}");
 }
