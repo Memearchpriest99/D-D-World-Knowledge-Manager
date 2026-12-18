@@ -22,6 +22,12 @@ pub struct Gpu {
     pub integrated: bool,
     /// The size of the device-local heap.
     pub device_local_bytes: u64,
+    /// The vendor's PCI id (NVIDIA is 0x10DE). CUDA runs only on NVIDIA GPUs (ticket 08).
+    pub vendor_id: u32,
+    /// The adapter LUID as Windows names it, and the device UUID, both from Vulkan. CUDA matches its device
+    /// to this GPU by them, never by index (ticket 08).
+    pub luid: Option<String>,
+    pub uuid: Option<String>,
     /// Free device-local memory now. Measured with VK_EXT_memory_budget when `free_measured`; else the heap
     /// size, which overstates it.
     pub free_bytes: u64,
@@ -62,6 +68,8 @@ pub struct Placement {
 #[derive(Clone, Debug)]
 pub struct LoadPlan {
     pub gpu: Gpu,
+    /// The GPU's index in the backend's own numbering (Vulkan's, or CUDA's ordinal), which the server is given.
+    pub device_index: u32,
     pub tier: ModelTier,
     pub generation: Model,
     pub embedding: Model,

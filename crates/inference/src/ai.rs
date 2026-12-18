@@ -186,6 +186,7 @@ impl Ai {
                 id: slot.backend.id().to_string(),
                 label: slot.spec.label.clone(),
                 chosen: i == chosen,
+                device_index: slot.backend.usable(gpu).ok().map(|p| p.device_index),
                 unusable: slot.backend.usable(gpu).err(),
             })
             .collect()
@@ -558,8 +559,14 @@ impl Ai {
 
     fn plan(&self, gpu: &Gpu, tier: &ModelTier, budget: u64) -> Option<LoadPlan> {
         let model = |id: &str| self.tiers.models.iter().find(|m| m.id == id).cloned();
+        let device_index = self.slots[self.active_slot()]
+            .backend
+            .usable(gpu)
+            .ok()?
+            .device_index;
         Some(LoadPlan {
             gpu: gpu.clone(),
+            device_index,
             tier: tier.clone(),
             generation: model(&tier.generation)?,
             embedding: model(&tier.embedding)?,

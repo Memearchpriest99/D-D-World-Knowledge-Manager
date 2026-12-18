@@ -1,7 +1,7 @@
 //! The GPU probe of one inference backend: which GPUs it can run on, and how much device memory each has
 //! free now. Adding a backend means adding a probe here and an entry in the tier file (ticket 07).
 
-use crate::backend::Gpu;
+use crate::backend::{Gpu, Placement, Unusable};
 
 /// Lists a backend's GPUs and reads their free memory.
 pub(crate) trait GpuProbe: Send + Sync {
@@ -9,6 +9,17 @@ pub(crate) trait GpuProbe: Send + Sync {
     fn devices(&self) -> Vec<Gpu>;
     /// Free device-local memory of the GPU at this index, when the driver reports it.
     fn free_now(&self, index: u32) -> Option<u64>;
+    /// Whether the backend can run a model on this GPU, and where. The default is the GPUs `devices` lists.
+    fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
+        self.devices()
+            .into_iter()
+            .find(|g| g.key == gpu.key)
+            .map(|g| Placement {
+                device_index: g.index,
+                gpu: g,
+            })
+            .ok_or(Unusable::NotListed)
+    }
 }
 
 /// The probe for a backend id from the tier file, or None when no probe is built for it.

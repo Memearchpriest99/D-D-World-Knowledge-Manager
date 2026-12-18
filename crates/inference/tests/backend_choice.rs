@@ -5,9 +5,57 @@ mod support;
 
 use std::sync::Arc;
 
-use inference::{Ai, AiState, FakeBackend, Unusable};
+use inference::{
+    Ai, AiState, Backend, CudaDevice, FakeBackend, FakeCudaDriver, Gpu, ModelFolder,
+    SidecarBackend, Unusable,
+};
 use support::rtx;
 use tempfile::TempDir;
+
+const NVIDIA: u32 = 0x10DE;
+const INTEL: u32 = 0x8086;
+const RTX_LUID: &str = "0x00000000_0x00013676";
+const OTHER_LUID: &str = "0x00000000_0x0000abcd";
+const SECOND_LUID: &str = "0x00000000_0x0000ef01";
+
+/// A GPU as Vulkan lists it: its index, LUID and vendor. Free memory is the RTX's.
+fn vulkan_gpu(index: u32, name: &str, vendor: u32, luid: &str) -> Gpu {
+    let mut gpu = rtx(7131);
+    gpu.index = index;
+    gpu.name = name.to_string();
+    gpu.vendor_id = vendor;
+    gpu.luid = Some(luid.to_string());
+    gpu
+}
+
+fn cuda_device(ordinal: u32, name: &str, luid: &str) -> CudaDevice {
+    CudaDevice {
+        ordinal,
+        name: name.to_string(),
+        luid: Some(luid.to_string()),
+        uuid: None,
+    }
+}
+
+/// The CUDA backend as the app builds it: the real sidecar with a CUDA probe over a fake driver library.
+/// `library` is the driver's CUDA version, or None when the library does not load.
+fn cuda_sidecar(dir: &TempDir, library: Option<&str>, devices: Vec<CudaDevice>) -> Arc<dyn Backend> {
+    let spec = tiers_with_cuda().backend("cuda").unwrap().clone();
+    let driver = FakeCudaDriver::new(library, devices);
+    Arc::new(
+        SidecarBackend::with_cuda_driver(
+            ModelFolder::resolve(dir.path(), None),
+            dir.path().join("ai-checksums.json"),
+            &spec,
+            Box::new(driver),
+        )
+        .unwrap(),
+    )
+}
+
+fn choice<'a>(status: &'a inference::AiStatus, id: &str) -> &'a inference::BackendChoice {
+    status.backends.iter().find(|b| b.id == id).unwrap()
+}
 
 /// The real tier file plus a `cuda` backend that copies the Vulkan footprints. Only tests use it: the
 /// shipped data has no CUDA backend yet (ticket 09).
@@ -22,7 +70,6 @@ fn tiers_with_cuda() -> world_engine::ModelTiers {
         .clone();
     cuda["id"] = "cuda".into();
     cuda["label"] = "CUDA (test)".into();
-    cuda["cudaVersion"] = "12.4".into();
     backends.insert(0, cuda);
     world_engine::parse_model_tiers(&json.to_string()).expect("tier file with a cuda test backend")
 }
@@ -67,4 +114,122 @@ fn an_nvidia_gpu_without_the_cuda_driver_library_picks_vulkan_and_says_why() {
     let cuda_choice = status.backends.iter().find(|b| b.id == "cuda").unwrap();
     assert!(!cuda_choice.chosen);
     assert_eq!(cuda_choice.unusable, Some(Unusable::LibraryMissing));
+}
+
+#[test]
+fn cuda_matches_the_gpu_by_luid_not_by_index() {
+    let dir = TempDir::new().unwrap();
+    // CUDA lists another GPU first; the RTX is its ordinal 1 and shares the LUID of the Vulkan entry.
+    let cuda = cuda_sidecar(
+        &dir,
+        Some("12.6"),
+        vec![
+            cuda_device(0, "Other", OTHER_LUID),
+            cuda_device(1, "RTX", RTX_LUID),
+        ],
+    );
+    let ai = Ai::with_backends(
+        vec![
+            cuda,
+            vulkan_fake(vec![vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert!(choice(&status, "cuda").chosen);
+    assert_eq!(choice(&status, "cuda").unusable, None);
+    // The RTX is CUDA's ordinal 1, not the index 0 Vulkan gives it.
+    assert_eq!(choice(&status, "cuda").device_index, Some(1));
+}
+
+#[test]
+fn an_nvidia_gpu_that_cuda_does_not_list_by_luid_is_refused_even_when_an_index_exists() {
+    let dir = TempDir::new().unwrap();
+    // CUDA has two devices, so ordinal 0 and 1 both exist, but neither is this GPU.
+    let cuda = cuda_sidecar(
+        &dir,
+        Some("12.6"),
+        vec![
+            cuda_device(0, "Other", OTHER_LUID),
+            cuda_device(1, "Second", SECOND_LUID),
+        ],
+    );
+    let ai = Ai::with_backends(
+        vec![
+            cuda,
+            vulkan_fake(vec![vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert!(!choice(&status, "cuda").chosen);
+    assert_eq!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::NoMatchingDevice)
+    );
+    assert!(choice(&status, "vulkan").chosen);
+}
+
+#[test]
+fn an_old_driver_library_is_refused_with_both_versions() {
+    let dir = TempDir::new().unwrap();
+    let cuda = cuda_sidecar(
+        &dir,
+        Some("11.8"),
+        vec![cuda_device(0, "RTX", RTX_LUID)],
+    );
+    let ai = Ai::with_backends(
+        vec![
+            cuda,
+            vulkan_fake(vec![vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert!(choice(&status, "vulkan").chosen);
+    assert_eq!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::DriverTooOld {
+            driver_cuda: "11.8".into(),
+            required: "12.4".into(),
+        })
+    );
+}
+
+#[test]
+fn a_missing_driver_library_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let cuda = cuda_sidecar(&dir, None, vec![cuda_device(0, "RTX", RTX_LUID)]);
+    let ai = Ai::with_backends(
+        vec![
+            cuda,
+            vulkan_fake(vec![vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(choice(&status, "cuda").unusable, Some(Unusable::LibraryMissing));
+    assert!(choice(&status, "vulkan").chosen);
+}
+
+#[test]
+fn an_intel_or_amd_gpu_never_uses_cuda() {
+    let dir = TempDir::new().unwrap();
+    // Even a CUDA device with the same LUID does not make a non-NVIDIA GPU CUDA-usable.
+    let cuda = cuda_sidecar(&dir, Some("12.6"), vec![cuda_device(0, "Intel", RTX_LUID)]);
+    let ai = Ai::with_backends(
+        vec![
+            cuda,
+            vulkan_fake(vec![vulkan_gpu(0, "Intel(R) Arc(TM) 140T GPU", INTEL, RTX_LUID)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(choice(&status, "cuda").unusable, Some(Unusable::NotNvidia));
+    assert!(choice(&status, "vulkan").chosen);
 }

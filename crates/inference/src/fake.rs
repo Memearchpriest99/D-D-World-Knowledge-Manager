@@ -175,6 +175,9 @@ impl FakeBackend {
             name: name.to_string(),
             integrated,
             device_local_bytes: total_bytes,
+            vendor_id: 0,
+            luid: None,
+            uuid: None,
             free_bytes,
             free_measured: true,
         }

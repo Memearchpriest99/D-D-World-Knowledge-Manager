@@ -26,6 +26,9 @@ pub fn gpu_from_device(device: &GpuDevice) -> Option<Gpu> {
         name: device.name.clone(),
         integrated: device.integrated,
         device_local_bytes: heap.size_bytes,
+        vendor_id: device.vendor_id,
+        luid: device.luid.clone(),
+        uuid: device.uuid.clone(),
         free_bytes: free.unwrap_or(heap.size_bytes),
         free_measured: free.is_some(),
     })

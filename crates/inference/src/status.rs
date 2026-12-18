@@ -119,6 +119,8 @@ pub struct BackendChoice {
     pub chosen: bool,
     /// Why this backend cannot run on the GPU; None when it can.
     pub unusable: Option<Unusable>,
+    /// The GPU's index in this backend's own numbering (Vulkan's index, or CUDA's ordinal); None when unusable.
+    pub device_index: Option<u32>,
 }
 
 /// The supervisor's state as the UI shows it.
