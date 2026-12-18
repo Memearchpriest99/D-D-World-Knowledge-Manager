@@ -104,6 +104,50 @@ pub struct Ai {
     benchmark_limit: Duration,
     /// The benchmark's result for the GPU in use, shown in the AI panel.
     benchmark: Mutex<Option<BenchmarkReport>>,
+    /// What the backend in use is doing for the benchmark (ticket 28).
+    hold: Mutex<Hold>,
+}
+
+/// What the backend in use is doing for the benchmark (ticket 28). One lock, so a request and the start of a timed
+/// run see each other: a request stops the run that is going on, and a run does not start while a request waits.
+#[derive(Default)]
+struct Hold {
+    /// The timed run going on. Any AI request stops it.
+    running: Option<Cancel>,
+    /// AI requests in flight or waiting for their turn, of either priority.
+    requests: usize,
+    /// A timed run loaded its own models over the backend in use, so the DM's plan must be loaded back before the
+    /// next request is answered.
+    displaced: bool,
+    /// The plan the backend in use runs for the DM. Loaded back after a timed run displaced it.
+    live: Option<LoadPlan>,
+}
+
+/// An AI request waiting for or in its turn. It stops a timed run that is going on and keeps a new one from
+/// starting until it ends.
+struct Request<'a>(&'a Ai);
+
+impl Drop for Request<'_> {
+    fn drop(&mut self) {
+        self.0.hold_lock().requests -= 1;
+    }
+}
+
+/// What the benchmark does for this start, decided without loading anything (ticket 28).
+enum Decision {
+    /// Settled before AI is ready: the backend to use, and the report to show (None when the benchmark does not
+    /// apply). Covers a cached verdict, the off setting, a pending download and a failed setup.
+    Settled {
+        index: usize,
+        report: Option<BenchmarkReport>,
+    },
+    /// Two backends can run this GPU and nothing settles it. The run happens after AI is ready.
+    Time {
+        candidates: Vec<usize>,
+        plans: Vec<(usize, LoadPlan)>,
+        key: String,
+        rerun: bool,
+    },
 }
 
 /// The GPU to use and any notice the choice raises.
@@ -185,6 +229,7 @@ impl Ai {
             monitor: Box::new(SystemMonitor),
             benchmark_limit: BENCH_LIMIT,
             benchmark: Mutex::new(None),
+            hold: Mutex::new(Hold::default()),
         }
     }
 
@@ -308,6 +353,10 @@ impl Ai {
         self.benchmark.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn hold_lock(&self) -> MutexGuard<'_, Hold> {
+        self.hold.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The GPUs AI is choosing from: Vulkan's inventory (the common one, ticket 08), or the first backend's
     /// when there is no Vulkan backend.
     fn inventory(&self) -> Vec<Gpu> {
@@ -363,14 +412,35 @@ impl Ai {
         status
     }
 
-    /// The state now. Never blocks on a load.
+    /// The state now. Never blocks on a load. The benchmark's part is read live, so a run shows as it goes (ticket 28).
     pub fn status(&self) -> AiStatus {
-        self.status_lock().clone()
+        let mut status = self.status_lock().clone();
+        status.benchmark = self.benchmark_lock().clone();
+        status
+    }
+
+    /// Asks a timed run going on to stop, so a bring-up does not wait for it (ticket 28). The run stops at its
+    /// next check, which a load or reply in progress also makes.
+    fn stop_benchmark(&self) {
+        if let Some(run) = self.hold_lock().running.as_ref() {
+            run.cancel();
+        }
+    }
+
+    /// Marks an AI request as waiting. It stops a timed run going on, and the run does not start while it waits.
+    fn request(&self) -> Request<'_> {
+        let mut hold = self.hold_lock();
+        hold.requests += 1;
+        if let Some(run) = hold.running.as_ref() {
+            run.cancel();
+        }
+        Request(self)
     }
 
     /// Chooses the GPU, loads the largest tier that fits its budget, and runs the first-run self-test.
-    /// Blocks until done; call it off the UI thread.
+    /// Blocks until done; call it off the UI thread. A timed run going on is stopped first (ticket 28).
     pub fn start(&self) -> AiStatus {
+        self.stop_benchmark();
         let _loading = self.loading_lock();
         self.bring_up()
     }
@@ -378,6 +448,7 @@ impl Ai {
     /// Checks VRAM again. A running model is kept whatever the memory now says (it is never evicted);
     /// otherwise this tries to load again, so memory freed in another program takes effect.
     pub fn recheck(&self) -> AiStatus {
+        self.stop_benchmark();
         let _loading = self.loading_lock();
         let current = self.status();
         // A benchmark waiting for its engine runs once the download is in, which needs a fresh bring-up.
@@ -441,6 +512,7 @@ impl Ai {
 
     /// Remembers the GPU, clears its failed mark (this is the picker's Retry), and loads on it.
     pub fn choose_gpu(&self, key: &str) -> AiStatus {
+        self.stop_benchmark();
         let _loading = self.loading_lock();
         let mut settings = AiSettings::load(&self.settings_file);
         let name = self
@@ -608,9 +680,17 @@ impl Ai {
             *self.choices_lock() = self.backend_choices(&gpu, self.slots.len(), &settings);
             return self.unavailable(reason, Some(gpu), notice.into_iter().collect());
         };
-        // The backend benchmark (ticket 11) may change the backend. It only considers backends that have not failed on
-        // this GPU, so a failed backend is never loaded here.
-        let index = self.benchmark_stage(&gpu, rule, &mut settings);
+        // The backend in use is the rule's, unless a cached verdict settles the choice now (ticket 11). A timed run
+        // happens after AI is ready, off this path (ticket 28), and its verdict applies from the next start.
+        let index = match self.benchmark_decide(&gpu, rule, &settings) {
+            Decision::Settled { index, report } => {
+                if let Some(report) = report {
+                    self.settle(report);
+                }
+                index
+            }
+            Decision::Time { .. } => rule,
+        };
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
         // Logged once the backend is chosen, so the event names the one that runs (ticket 09).
         ai_log(
@@ -662,9 +742,9 @@ impl Ai {
             *settings.load_attempts.entry(key.clone()).or_insert(0) += 1;
             self.save(&settings);
             let started = Instant::now();
-            let result = self
-                .scheduler
-                .run(Priority::Foreground, || self.backend().load(&plan));
+            let result = self.scheduler.run(Priority::Foreground, || {
+                self.backend().load(&plan, &Cancel::new())
+            });
             let attempts = settings.load_attempts.get(&key).copied().unwrap_or(0);
             match result {
                 Ok(loaded) => {
@@ -718,6 +798,7 @@ impl Ai {
                         "ai_ready",
                         json!({ "device": gpu.key, "tier": tier.id, "budget_bytes": budget }),
                     );
+                    self.keep_live(&plan);
                     return self.set_status(AiStatus {
                         state: AiState::Ready,
                         unavailable: None,
@@ -843,34 +924,33 @@ impl Ai {
         cache_key(gpu, &engines)
     }
 
-    /// Sets the benchmark's result for the panel and the log, and returns the backend to use: the report's choice
-    /// when it is one of the candidates, else the rule's.
-    fn settle(&self, mut report: BenchmarkReport, rule: usize, candidates: &[usize]) -> usize {
-        let index = candidates
-            .iter()
-            .copied()
-            .find(|&i| self.slots[i].backend.id() == report.chosen)
-            .unwrap_or(rule);
-        // The panel must name the backend that is used, even when a stored choice was not a candidate.
-        report.chosen = self.slots[index].backend.id().to_string();
+    /// Sets the benchmark's report for the panel and the log (ticket 11). The verdict it holds is the one the next start
+    /// uses; the backend in use never changes under a live request (ticket 28).
+    fn settle(&self, report: BenchmarkReport) {
         ai_log(
             Level::Info,
             "ai_benchmark",
             json!({ "outcome": report.outcome, "rule_choice": report.rule_choice, "chosen": report.chosen, "results": report.results, "combined": report.combined }),
         );
         *self.benchmark_lock() = Some(report);
-        index
     }
 
-    /// The backend benchmark (ticket 11). It runs only when two backends can run this GPU, both engines and the
-    /// smallest models are installed, no result is cached for this GPU, driver and engine builds (or the DM asked
-    /// for a rerun), and the machine is quiet. It times each backend three times, interleaved, and the median
-    /// decides by the rule's margin. Any other outcome leaves the rule's choice, which is returned.
-    fn benchmark_stage(&self, gpu: &Gpu, rule: usize, settings: &mut AiSettings) -> usize {
+    /// Shows a report while a timed run goes on, without logging it, and tells `notify` (ticket 28).
+    fn show(&self, report: BenchmarkReport, notify: &dyn Fn(&AiStatus)) {
+        *self.benchmark_lock() = Some(report);
+        notify(&self.status());
+    }
+
+    /// Decides the benchmark for this start, without loading anything (ticket 11, ticket 28). Settled when it does not
+    /// apply, the setting is off, a verdict is cached, a download is pending or the setup failed. Time when two
+    /// backends can run this GPU and nothing settles it. The backend it names is the one in use for this start.
+    fn benchmark_decide(&self, gpu: &Gpu, rule: usize, settings: &AiSettings) -> Decision {
         let candidates = self.benchmark_candidates(gpu, settings);
         if candidates.len() < 2 {
-            *self.benchmark_lock() = None;
-            return rule;
+            return Decision::Settled {
+                index: rule,
+                report: None,
+            };
         }
         let rule_id = self.slots[rule].backend.id().to_string();
         let not_run = |outcome: BenchOutcome| BenchmarkReport {
@@ -883,18 +963,30 @@ impl Ai {
         };
         let setting = settings.benchmark.clone();
         if setting.as_deref() == Some("off") {
-            return self.settle(not_run(BenchOutcome::Off), rule, &candidates);
+            return Decision::Settled {
+                index: rule,
+                report: Some(not_run(BenchOutcome::Off)),
+            };
         }
         let rerun = setting.as_deref() == Some("rerun");
         let key = self.benchmark_key(gpu, &candidates);
         if !rerun {
             if let Some(cached) = settings.benchmarks.get(&key).cloned() {
+                let index = candidates
+                    .iter()
+                    .copied()
+                    .find(|&i| self.slots[i].backend.id() == cached.chosen)
+                    .unwrap_or(rule);
                 let report = BenchmarkReport {
                     outcome: BenchOutcome::Cached,
                     rule_choice: rule_id,
+                    chosen: self.slots[index].backend.id().to_string(),
                     ..cached
                 };
-                return self.settle(report, rule, &candidates);
+                return Decision::Settled {
+                    index,
+                    report: Some(report),
+                };
             }
         }
         let plans: Vec<(usize, LoadPlan)> = candidates
@@ -902,13 +994,12 @@ impl Ai {
             .filter_map(|&i| self.benchmark_plan(i, gpu, settings).map(|plan| (i, plan)))
             .collect();
         if plans.len() != candidates.len() {
-            return self.settle(
-                not_run(BenchOutcome::Failed {
+            return Decision::Settled {
+                index: rule,
+                report: Some(not_run(BenchOutcome::Failed {
                     detail: "a backend has no tiers to time".into(),
-                }),
-                rule,
-                &candidates,
-            );
+                })),
+            };
         }
         let missing: Vec<String> = plans
             .iter()
@@ -916,27 +1007,97 @@ impl Ai {
             .map(|(i, _)| self.slots[*i].backend.id().to_string())
             .collect();
         if !missing.is_empty() {
-            return self.settle(
-                not_run(BenchOutcome::NeedsDownload { backends: missing }),
-                rule,
-                &candidates,
-            );
+            return Decision::Settled {
+                index: rule,
+                report: Some(not_run(BenchOutcome::NeedsDownload { backends: missing })),
+            };
         }
-        let load = self.monitor.sample();
-        if !is_quiet(load) {
-            return self.settle(
-                not_run(BenchOutcome::SkippedBusy { load }),
-                rule,
-                &candidates,
-            );
+        Decision::Time {
+            candidates,
+            plans,
+            key,
+            rerun,
         }
-        let deadline = Instant::now() + self.benchmark_limit;
-        let timed = self.time_backends(&plans, deadline);
-        for (i, _) in &plans {
-            self.slots[*i].backend.unload();
+    }
+
+    /// The backend benchmark (ticket 11), run after AI is ready (ticket 28). The app calls this on its own thread once
+    /// `start` or `recheck` has returned Ready; it does nothing when no timed run is due. Each candidate is timed three
+    /// times, interleaved, on the smallest model, and the verdict is cached for the next start. The backend in use does
+    /// not change: a timed run loads its own models, so the DM's plan is loaded back afterwards. Any AI request stops
+    /// the run, and the rule's choice stands; the next quiet start tries again. `notify` gets the report when the run
+    /// starts and when it ends.
+    pub fn run_benchmark(&self, notify: &dyn Fn(&AiStatus)) {
+        let _loading = self.loading_lock();
+        let status = self.status();
+        if status.state != AiState::Ready {
+            return;
         }
-        match timed {
-            Err(outcome) => self.settle(not_run(outcome), rule, &candidates),
+        let Some(gpu) = status.device.clone() else {
+            return;
+        };
+        let settings = AiSettings::load(&self.settings_file);
+        let Some(rule) = self.slot_for(&gpu, &settings) else {
+            return;
+        };
+        let Decision::Time {
+            candidates,
+            plans,
+            key,
+            rerun,
+        } = self.benchmark_decide(&gpu, rule, &settings)
+        else {
+            return;
+        };
+        let rule_id = self.slots[rule].backend.id().to_string();
+        let shown = |outcome: BenchOutcome| BenchmarkReport {
+            outcome,
+            rule_choice: rule_id.clone(),
+            chosen: rule_id.clone(),
+            results: Vec::new(),
+            combined: BTreeMap::new(),
+            measured_at: None,
+        };
+        let run = Cancel::with_deadline(Instant::now() + self.benchmark_limit);
+        let admitted = {
+            let mut hold = self.hold_lock();
+            let free = hold.requests == 0;
+            if free {
+                hold.running = Some(run.clone());
+            }
+            free
+        };
+        if !admitted {
+            self.settle(shown(BenchOutcome::StoppedAiInUse));
+            notify(&self.status());
+            return;
+        }
+        self.show(shown(BenchOutcome::Running), notify);
+
+        let timed = self.time_candidates(&plans, &run);
+        let active = self.active_slot();
+        // Frees the other candidates and puts the DM's plan back on the backend in use. One turn, at background priority:
+        // a request that is waiting goes first and puts the plan back itself.
+        let restored = self.scheduler.run(Priority::Background, || {
+            for (index, _) in &plans {
+                if *index != active {
+                    self.slots[*index].backend.unload();
+                }
+            }
+            self.restore()
+        });
+        self.hold_lock().running = None;
+        if let Err(error) = restored {
+            let reason = Unavailable::LoadFailed {
+                device: gpu.name.clone(),
+                detail: error.to_string(),
+            };
+            self.unavailable(reason, Some(gpu), Vec::new());
+            notify(&self.status());
+            return;
+        }
+
+        let report = match timed {
+            Err(outcome) => shown(outcome),
             Ok(runs) => {
                 let summaries: Vec<Summary> = candidates
                     .iter()
@@ -957,44 +1118,56 @@ impl Ai {
                         .ok()
                         .map(|d| d.as_secs()),
                 };
+                let mut settings = AiSettings::load(&self.settings_file);
                 settings.benchmarks.insert(key, report.clone());
                 if rerun {
                     settings.benchmark = None;
                 }
-                self.save(settings);
-                self.settle(report, rule, &candidates)
+                self.save(&settings);
+                report
             }
+        };
+        self.settle(report);
+        notify(&self.status());
+    }
+
+    /// Why a timed run must stop now, if it must: a request came, or its limit passed (ticket 28).
+    fn stop_reason(run: &Cancel) -> Option<BenchOutcome> {
+        if run.is_requested() {
+            Some(BenchOutcome::StoppedAiInUse)
+        } else if run.is_expired() {
+            Some(BenchOutcome::TimedOut)
+        } else {
+            None
         }
     }
 
-    /// The timed runs: RUNS rounds, each round loading and timing every candidate in turn, so the machine's
-    /// state is shared out between them. The machine is checked before each load and after each run, and the
-    /// limit before each step. Only one model is ever loaded at a time.
-    fn time_backends(
+    /// The timed runs (ticket 11): RUNS rounds, each timing every candidate in turn, so the machine's state is shared
+    /// out between them. The machine is read before the first step and around each one, outside the scheduler turn,
+    /// so a request never waits for a read. Each step is one turn at background priority and checks `run`.
+    fn time_candidates(
         &self,
         plans: &[(usize, LoadPlan)],
-        deadline: Instant,
+        run: &Cancel,
     ) -> Result<BTreeMap<usize, Vec<RunTiming>>, BenchOutcome> {
-        let failed = |e: BackendError| BenchOutcome::Failed {
-            detail: e.to_string(),
-        };
+        let load = self.monitor.sample();
+        if !is_quiet(load) {
+            return Err(BenchOutcome::SkippedBusy { load });
+        }
         let mut runs: BTreeMap<usize, Vec<RunTiming>> =
             plans.iter().map(|(i, _)| (*i, Vec::new())).collect();
         for _ in 0..RUNS {
             for (index, plan) in plans {
-                if Instant::now() >= deadline {
-                    return Err(BenchOutcome::TimedOut);
-                }
-                for (other, _) in plans {
-                    self.slots[*other].backend.unload();
+                if let Some(stop) = Self::stop_reason(run) {
+                    return Err(stop);
                 }
                 let before = self.monitor.sample();
                 if !is_quiet(before) {
                     return Err(BenchOutcome::AbortedBusy { load: before });
                 }
-                let backend = self.slots[*index].backend.clone();
-                backend.load(plan).map_err(failed)?;
-                let timing = backend.time_run().map_err(failed)?;
+                let timing = self.scheduler.run(Priority::Background, || {
+                    self.time_step(*index, plan, plans, run)
+                })?;
                 runs.entry(*index).or_default().push(timing);
                 let after = self.monitor.sample();
                 if !is_quiet(after) {
@@ -1002,7 +1175,69 @@ impl Ai {
                 }
             }
         }
-        Ok(runs)
+        // A request that came during the last step still stops the run, so its result is not used.
+        match Self::stop_reason(run) {
+            Some(stop) => Err(stop),
+            None => Ok(runs),
+        }
+    }
+
+    /// One turn of the timed runs: loads the candidate's smallest models and times one run. A request or the limit
+    /// stops a load or a reply in progress (ticket 28).
+    fn time_step(
+        &self,
+        index: usize,
+        plan: &LoadPlan,
+        plans: &[(usize, LoadPlan)],
+        run: &Cancel,
+    ) -> Result<RunTiming, BenchOutcome> {
+        if let Some(stop) = Self::stop_reason(run) {
+            return Err(stop);
+        }
+        // From here the backend in use may lose its model: the DM's plan is loaded back before the next request.
+        self.hold_lock().displaced = true;
+        for (other, _) in plans {
+            self.slots[*other].backend.unload();
+        }
+        let backend = self.slots[index].backend.clone();
+        backend
+            .load(plan, run)
+            .map_err(|e| Self::interrupted(e, run))?;
+        backend.time_run(run).map_err(|e| Self::interrupted(e, run))
+    }
+
+    /// Why a step failed: a request or the limit stopped it, or the backend failed.
+    fn interrupted(error: BackendError, run: &Cancel) -> BenchOutcome {
+        Self::stop_reason(run).unwrap_or_else(|| BenchOutcome::Failed {
+            detail: error.to_string(),
+        })
+    }
+
+    /// Loads the DM's plan back on the backend in use, when a timed run displaced it (ticket 28). Runs inside a
+    /// scheduler turn, so it never overlaps a request or a step of a timed run.
+    fn restore(&self) -> Result<(), AiError> {
+        let plan = {
+            let hold = self.hold_lock();
+            if !hold.displaced {
+                return Ok(());
+            }
+            hold.live.clone()
+        };
+        if let Some(plan) = plan {
+            self.backend()
+                .load(&plan, &Cancel::new())
+                .map_err(AiError::Backend)?;
+            ai_log(Level::Info, "ai_restored", json!({ "tier": plan.tier.id }));
+        }
+        self.hold_lock().displaced = false;
+        Ok(())
+    }
+
+    /// Remembers the plan the backend in use runs for the DM, so a timed run can put it back (ticket 28).
+    fn keep_live(&self, plan: &LoadPlan) {
+        let mut hold = self.hold_lock();
+        hold.live = Some(plan.clone());
+        hold.displaced = false;
     }
 
     /// The backends the benchmark still needs installed, for the download offer (ticket 11). Empty when the
@@ -1135,6 +1370,7 @@ impl Ai {
         cancel: &Cancel,
     ) -> Result<Reply, AiError> {
         self.ready()?;
+        let _request = self.request();
         let result = self.scheduler.run(Priority::Foreground, || {
             if cancel.is_cancelled() {
                 return Ok(Reply {
@@ -1143,6 +1379,7 @@ impl Ai {
                 });
             }
             self.ready()?;
+            self.restore()?;
             self.backend()
                 .generate(request, on_token, cancel)
                 .map_err(AiError::Backend)
@@ -1160,8 +1397,10 @@ impl Ai {
     /// One embedding vector. Background requests yield to every foreground request.
     pub fn embed(&self, text: &str, priority: Priority) -> Result<Vec<f32>, AiError> {
         self.ready()?;
+        let _request = self.request();
         let result = self.scheduler.run(priority, || {
             self.ready()?;
+            self.restore()?;
             self.backend().embed(text).map_err(AiError::Backend)
         });
         match result {

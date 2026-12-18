@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Placement,
-    Reply, Unusable,
+    wait_cancellable, Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded,
+    LoadedModel, Placement, Reply, Unusable,
 };
 use crate::benchmark::RunTiming;
 
@@ -70,6 +70,8 @@ struct State {
     timings: VecDeque<Result<RunTiming, BackendError>>,
     /// The wait before each timed run (ticket 11), so a limit can be tested.
     run_delay: Duration,
+    /// The wait before each model load (ticket 28), so a load that outlasts the benchmark's limit can be tested.
+    load_delay: Duration,
     /// Whether the engine and model files are installed (ticket 11).
     installed: bool,
 }
@@ -147,6 +149,7 @@ impl FakeBackend {
                 unusable: HashMap::new(),
                 timings: VecDeque::new(),
                 run_delay: Duration::ZERO,
+                load_delay: Duration::ZERO,
                 installed: true,
             }),
         }
@@ -243,6 +246,11 @@ impl FakeBackend {
     /// Every timed run waits this long first (ticket 11), as a real run takes time.
     pub fn set_run_delay(&self, delay: Duration) {
         self.lock().run_delay = delay;
+    }
+
+    /// Every model load waits this long first (ticket 28), and stops early when its `Cancel` fires.
+    pub fn set_load_delay(&self, delay: Duration) {
+        self.lock().load_delay = delay;
     }
 
     /// Whether the engine and model files are installed (ticket 11). Installed by default.
@@ -415,10 +423,17 @@ impl Backend for FakeBackend {
             .ok_or(Unusable::NotListed)
     }
 
-    fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {
+    fn load(&self, plan: &LoadPlan, cancel: &Cancel) -> Result<Loaded, BackendError> {
+        let delay = {
+            let mut state = self.lock();
+            state.loads.push(plan.tier.id.clone());
+            state.loaded = None;
+            state.load_delay
+        };
+        if !delay.is_zero() && !wait_cancellable(delay, cancel) {
+            return Err(BackendError::Cancelled);
+        }
         let mut state = self.lock();
-        state.loads.push(plan.tier.id.clone());
-        state.loaded = None;
         let outcome = state.loads_script.pop_front().unwrap_or(FakeLoad::Ok);
         let used = match outcome {
             FakeLoad::Ok => plan.tier.footprint_bytes,
@@ -446,7 +461,7 @@ impl Backend for FakeBackend {
         self.lock().installed
     }
 
-    fn time_run(&self) -> Result<RunTiming, BackendError> {
+    fn time_run(&self, cancel: &Cancel) -> Result<RunTiming, BackendError> {
         let delay = {
             let mut state = self.lock();
             state.calls.push("time_run".to_string());
@@ -455,8 +470,8 @@ impl Backend for FakeBackend {
             }
             state.run_delay
         };
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
+        if !delay.is_zero() && !wait_cancellable(delay, cancel) {
+            return Err(BackendError::Cancelled);
         }
         self.lock()
             .timings

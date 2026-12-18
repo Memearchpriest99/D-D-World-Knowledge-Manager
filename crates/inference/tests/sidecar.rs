@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use inference::{
-    file_sha256, Backend, BackendError, FakeBackend, LoadPlan, ModelFolder, SidecarBackend,
+    file_sha256, Backend, BackendError, Cancel, FakeBackend, LoadPlan, ModelFolder, SidecarBackend,
 };
 use support::tiers;
 use world_engine::Model;
@@ -72,7 +72,7 @@ fn system_exe(name: &str) -> std::path::PathBuf {
 fn without_the_engine_a_load_reports_engine_missing() {
     let folder = Folder::new();
     assert_eq!(
-        folder.backend().load(&plan()),
+        folder.backend().load(&plan(), &Cancel::new()),
         Err(BackendError::EngineMissing)
     );
 }
@@ -83,7 +83,7 @@ fn without_a_model_file_a_load_names_the_file() {
     folder.add_engine(&system_exe("cmd.exe"));
     let plan = plan();
     assert_eq!(
-        folder.backend().load(&plan),
+        folder.backend().load(&plan, &Cancel::new()),
         Err(BackendError::ModelMissing {
             file: plan.generation.file.clone()
         })
@@ -98,7 +98,7 @@ fn a_model_that_does_not_match_its_checksum_is_refused() {
     // The tier file's checksum is the real model's; this file is not that model.
     folder.add_model(plan.generation.clone(), b"not the model");
     assert_eq!(
-        folder.backend().load(&plan),
+        folder.backend().load(&plan, &Cancel::new()),
         Err(BackendError::ChecksumMismatch {
             file: plan.generation.file.clone()
         })
@@ -115,7 +115,7 @@ fn an_engine_that_dies_while_loading_is_reported_as_a_crash() {
     plan.embedding = folder.add_model(plan.embedding.clone(), b"embedding");
     let backend = folder.backend();
     assert!(matches!(
-        backend.load(&plan),
+        backend.load(&plan, &Cancel::new()),
         Err(BackendError::Crashed { .. })
     ));
     assert_eq!(backend.embed("x"), Err(BackendError::NotLoaded));
