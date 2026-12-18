@@ -268,6 +268,7 @@ impl FakeModel {
             sha256: self.model.sha256.clone(),
             licence: self.model.licence.clone(),
             source: None,
+            provenance: None,
             model: Some(self.model.id.clone()),
             backend: None,
             parts,
@@ -311,6 +312,7 @@ impl Fixture {
             model: None,
             backend: Some("vulkan".into()),
             source: None,
+            provenance: None,
             parts: vec![Part {
                 name: "engine-server.bin".into(),
                 url: None,
@@ -429,6 +431,7 @@ pub fn notice(
         model: model.map(Into::into),
         backend: backend.map(Into::into),
         source: None,
+        provenance: None,
         parts: vec![Part {
             name: path.rsplit('/').next().unwrap_or_default().into(),
             url: None,

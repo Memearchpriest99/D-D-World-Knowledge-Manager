@@ -244,6 +244,45 @@ fn a_development_engine_is_given_no_licence_texts() {
     assert!(plan.files.iter().all(|file| !file.is_engine()));
 }
 
+/// The shipped manifest's small tier, from empty: the embedding model's Apache-2.0 notice is fetched with the
+/// model, and the offer names the embedding model with its licence (ticket 23).
+#[test]
+fn a_fresh_install_fetches_the_embedding_licence_text_and_names_the_model_with_it() {
+    let tiers = world_engine::parse_model_tiers(include_str!("../../../data/ai/model-tiers.json"))
+        .unwrap();
+    let manifest = model_delivery::parse_asset_manifest(
+        include_str!("../../../data/ai/model-assets.json"),
+        &tiers,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ModelFolder::new(dir.path());
+    // Every tier of every backend uses the embedding model, so every tier fetches its notice.
+    for backend in &tiers.backends {
+        for tier in &backend.tiers {
+            let plan = plan_delivery(
+                &manifest,
+                tier,
+                &backend.id,
+                &folder,
+                &dir.path().join("c.json"),
+            );
+            assert!(
+                paths(&plan).contains(&"models/LICENSE-Qwen3-Embedding-0.6B.txt".to_string()),
+                "{}/{} does not fetch the embedding licence text",
+                backend.id,
+                tier.id
+            );
+            let embedding = plan
+                .components
+                .iter()
+                .find(|c| c.name == "Qwen3-Embedding-0.6B-Q5_K_M.gguf")
+                .expect("the offer names the embedding model");
+            assert_eq!(embedding.licences, ["Apache-2.0"]);
+        }
+    }
+}
+
 #[test]
 fn the_plan_names_each_model_and_the_engine_with_its_licence() {
     let f = Fixture::new();
