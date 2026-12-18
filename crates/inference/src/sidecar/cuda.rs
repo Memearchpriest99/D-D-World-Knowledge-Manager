@@ -6,7 +6,7 @@
 use std::fmt;
 
 use super::probe::GpuProbe;
-use crate::backend::{Gpu, Placement, Unusable};
+use crate::backend::{Gpu, MemorySource, Placement, Unusable};
 
 /// NVIDIA's PCI vendor id (what Vulkan reports).
 pub const NVIDIA_VENDOR_ID: u32 = 0x10DE;
@@ -98,13 +98,71 @@ impl CudaDriver for FakeCudaDriver {
     }
 }
 
-/// Whether CUDA can run on this GPU, and where: the rules of ticket 08, in order. The first failing rule is
-/// the reason.
-pub(crate) fn usable(
+/// One GPU's device memory as NVML reports it, in bytes (ticket 25).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceMemory {
+    pub total: u64,
+    pub free: u64,
+    pub used: u64,
+}
+
+/// NVIDIA's management library (NVML, ticket 25), read for a GPU's device memory by its UUID. It ships with the
+/// user's driver and is never bundled (ADR 0013). The real one loads `nvml.dll`; tests use `FakeNvml`.
+pub trait Nvml: Send + Sync {
+    /// The memory of the GPU with this UUID (the text `CudaDevice::uuid` uses), or None when NVML is not
+    /// available or does not list the GPU.
+    fn memory(&self, uuid: &str) -> Option<DeviceMemory>;
+}
+
+/// An NVML that answers from a table of UUIDs. Clones share the table, so a test can change a figure after the
+/// probe is built, as a load does.
+#[derive(Clone, Default)]
+pub struct FakeNvml {
+    devices: std::sync::Arc<std::sync::Mutex<Vec<(String, DeviceMemory)>>>,
+}
+
+impl FakeNvml {
+    pub fn new(devices: Vec<(&str, DeviceMemory)>) -> FakeNvml {
+        FakeNvml {
+            devices: std::sync::Arc::new(std::sync::Mutex::new(
+                devices
+                    .into_iter()
+                    .map(|(uuid, memory)| (uuid.to_string(), memory))
+                    .collect(),
+            )),
+        }
+    }
+
+    /// Sets the free memory of the GPU with this UUID; its used memory follows from the total.
+    pub fn set_free(&self, uuid: &str, free: u64) {
+        let mut devices = self.devices.lock().unwrap_or_else(|e| e.into_inner());
+        for (listed, memory) in devices.iter_mut() {
+            if listed == uuid {
+                memory.free = free;
+                memory.used = memory.total - free;
+            }
+        }
+    }
+}
+
+impl Nvml for FakeNvml {
+    fn memory(&self, uuid: &str) -> Option<DeviceMemory> {
+        self.devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(listed, _)| listed == uuid)
+            .map(|(_, memory)| *memory)
+    }
+}
+
+/// The CUDA device that is this GPU, when CUDA can run on it: the rules of ticket 08, in order. The first failing
+/// rule is the reason.
+fn matched_device(
     driver: &dyn CudaDriver,
     required: CudaVersion,
     gpu: &Gpu,
-) -> Result<Placement, Unusable> {
+) -> Result<CudaDevice, Unusable> {
     if gpu.vendor_id != NVIDIA_VENDOR_ID {
         return Err(Unusable::NotNvidia);
     }
@@ -115,15 +173,11 @@ pub(crate) fn usable(
             required: required.to_string(),
         });
     }
-    let device = driver
+    driver
         .devices()
         .into_iter()
         .find(|d| matches_gpu(d, gpu))
-        .ok_or(Unusable::NoMatchingDevice)?;
-    Ok(Placement {
-        device_index: device.ordinal,
-        gpu: gpu.clone(),
-    })
+        .ok_or(Unusable::NoMatchingDevice)
 }
 
 /// The CUDA device is this GPU when their LUIDs match; without a LUID on either side, their UUIDs.
@@ -151,15 +205,16 @@ mod library {
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
 
-    /// A loaded `nvcuda.dll`, released on drop.
-    pub(super) struct Nvcuda {
+    /// A DLL loaded from the system folder, released on drop.
+    pub(super) struct SystemLibrary {
         module: *mut c_void,
     }
 
-    impl Nvcuda {
-        pub(super) fn load() -> Option<Nvcuda> {
-            let name: Vec<u16> = "nvcuda.dll\0".encode_utf16().collect();
-            // Only the system folder is searched, so a planted nvcuda.dll beside the app is never loaded.
+    impl SystemLibrary {
+        /// Loads `name` (such as `nvcuda.dll`) from the system folder only, so a planted copy beside the app is
+        /// never loaded.
+        pub(super) fn load(name: &str) -> Option<SystemLibrary> {
+            let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
             // SAFETY: the name is a NUL-terminated UTF-16 string that lives across the call; no file handle is passed.
             let module = unsafe {
                 LoadLibraryExW(
@@ -168,7 +223,7 @@ mod library {
                     LOAD_LIBRARY_SEARCH_SYSTEM32,
                 )
             };
-            (!module.is_null()).then_some(Nvcuda { module })
+            (!module.is_null()).then_some(SystemLibrary { module })
         }
 
         /// The exported function `name` (NUL-terminated), as the type `F` the caller names.
@@ -184,7 +239,7 @@ mod library {
         }
     }
 
-    impl Drop for Nvcuda {
+    impl Drop for SystemLibrary {
         fn drop(&mut self) {
             // SAFETY: the module was loaded by `load` and is released exactly once.
             unsafe {
@@ -206,13 +261,27 @@ mod library {
     pub(super) type CuCtxPushCurrent = unsafe extern "system" fn(*mut c_void) -> i32;
     pub(super) type CuCtxPopCurrent = unsafe extern "system" fn(*mut *mut c_void) -> i32;
     pub(super) type CuMemGetInfo = unsafe extern "system" fn(*mut usize, *mut usize) -> i32;
+
+    /// NVML's `nvmlMemory_t`: device memory in bytes.
+    #[repr(C)]
+    pub(super) struct NvmlMemory {
+        pub total: u64,
+        pub free: u64,
+        pub used: u64,
+    }
+    pub(super) type NvmlInit = unsafe extern "system" fn() -> u32;
+    pub(super) type NvmlShutdown = unsafe extern "system" fn() -> u32;
+    pub(super) type NvmlDeviceGetHandleByUuid =
+        unsafe extern "system" fn(*const u8, *mut *mut c_void) -> u32;
+    pub(super) type NvmlDeviceGetMemoryInfo =
+        unsafe extern "system" fn(*mut c_void, *mut NvmlMemory) -> u32;
 }
 
 #[cfg(windows)]
 impl CudaDriver for NvcudaDriver {
     fn supported_version(&self) -> Option<CudaVersion> {
         use library::*;
-        let nv = Nvcuda::load()?;
+        let nv = SystemLibrary::load("nvcuda.dll")?;
         let init: CuInit = nv.function(b"cuInit\0")?;
         let version: CuDriverGetVersion = nv.function(b"cuDriverGetVersion\0")?;
         let mut value = 0i32;
@@ -231,7 +300,7 @@ impl CudaDriver for NvcudaDriver {
 
     fn free_memory(&self, ordinal: u32) -> Option<u64> {
         use library::*;
-        let nv = Nvcuda::load()?;
+        let nv = SystemLibrary::load("nvcuda.dll")?;
         let init: CuInit = nv.function(b"cuInit\0")?;
         let get: CuDeviceGet = nv.function(b"cuDeviceGet\0")?;
         let retain: CuDevicePrimaryCtxRetain = nv.function(b"cuDevicePrimaryCtxRetain\0")?;
@@ -276,7 +345,7 @@ impl CudaDriver for NvcudaDriver {
 
     fn devices(&self) -> Vec<CudaDevice> {
         use library::*;
-        let Some(nv) = Nvcuda::load() else {
+        let Some(nv) = SystemLibrary::load("nvcuda.dll") else {
             return Vec::new();
         };
         let (Some(init), Some(count_fn), Some(get), Some(name_fn)) = (
@@ -357,23 +426,106 @@ impl CudaDriver for NvcudaDriver {
     }
 }
 
+/// NVIDIA's management library, `nvml.dll`, read for a GPU's device memory by its UUID (ticket 25). It comes with the
+/// user's driver and is loaded from the system folder only; like `nvcuda.dll` it is loaded and released for each
+/// read, so a missing library is only ever None (no NVML: the driver's and Vulkan's readings stand).
+pub(crate) struct NvmlLibrary;
+
+#[cfg(windows)]
+impl Nvml for NvmlLibrary {
+    fn memory(&self, uuid: &str) -> Option<DeviceMemory> {
+        use library::*;
+        let nv = SystemLibrary::load("nvml.dll")?;
+        let init: NvmlInit = nv.function(b"nvmlInit_v2\0")?;
+        let shutdown: NvmlShutdown = nv.function(b"nvmlShutdown\0")?;
+        let by_uuid: NvmlDeviceGetHandleByUuid = nv.function(b"nvmlDeviceGetHandleByUUID\0")?;
+        let memory_of: NvmlDeviceGetMemoryInfo = nv.function(b"nvmlDeviceGetMemoryInfo\0")?;
+        // NVML takes the `GPU-` form that nvidia-smi prints; the device list carries the bare form.
+        let text = if uuid.starts_with("GPU-") {
+            uuid.to_string()
+        } else {
+            format!("GPU-{uuid}")
+        };
+        let c_uuid = std::ffi::CString::new(text).ok()?;
+        let mut info = NvmlMemory {
+            total: 0,
+            free: 0,
+            used: 0,
+        };
+        // SAFETY: NVML's own functions. Each call passes a NUL-terminated UUID, a handle the previous call wrote, and
+        // a pointer to a local of the struct NVML writes. NVML is initialised and shut down around the reads (0 is NVML_SUCCESS).
+        let read = unsafe {
+            if init() != 0 {
+                return None;
+            }
+            let mut device: *mut std::ffi::c_void = std::ptr::null_mut();
+            let found = by_uuid(c_uuid.as_ptr().cast(), &mut device) == 0
+                && memory_of(device, &mut info) == 0;
+            shutdown();
+            found
+        };
+        read.then_some(DeviceMemory {
+            total: info.total,
+            free: info.free,
+            used: info.used,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+impl Nvml for NvmlLibrary {
+    fn memory(&self, _uuid: &str) -> Option<DeviceMemory> {
+        None
+    }
+}
+
 /// The CUDA probe: `usable` over a driver library. It lists no GPUs of its own; the supervisor's inventory
 /// is Vulkan's (ticket 08).
 pub struct CudaProbe {
     driver: Box<dyn CudaDriver>,
     required: CudaVersion,
+    /// NVML, when the app has it (ticket 25). None keeps the driver's and Vulkan's readings.
+    nvml: Option<Box<dyn Nvml>>,
 }
 
 impl CudaProbe {
     pub fn new(driver: Box<dyn CudaDriver>, required: CudaVersion) -> CudaProbe {
-        CudaProbe { driver, required }
+        CudaProbe::with_nvml(driver, required, None)
+    }
+
+    pub fn with_nvml(
+        driver: Box<dyn CudaDriver>,
+        required: CudaVersion,
+        nvml: Option<Box<dyn Nvml>>,
+    ) -> CudaProbe {
+        CudaProbe {
+            driver,
+            required,
+            nvml,
+        }
     }
 }
 
 impl CudaProbe {
-    /// The free device memory of the CUDA device with this ordinal, when the driver reports it (ticket 09).
+    /// The free device memory of the CUDA device with this ordinal (ticket 09). NVML's figure for the device
+    /// when NVML has it (ticket 25); else the driver's, which can read stale around a load.
     pub fn free_memory(&self, ordinal: u32) -> Option<u64> {
+        if self.nvml.is_some() {
+            let device = self
+                .driver
+                .devices()
+                .into_iter()
+                .find(|d| d.ordinal == ordinal);
+            if let Some(memory) = device.and_then(|d| self.memory_of(&d)) {
+                return Some(memory.free);
+            }
+        }
         self.driver.free_memory(ordinal)
+    }
+
+    /// NVML's memory for this CUDA device, matched by its UUID. None without NVML or without a UUID.
+    fn memory_of(&self, device: &CudaDevice) -> Option<DeviceMemory> {
+        self.nvml.as_ref()?.memory(device.uuid.as_deref()?)
     }
 }
 
@@ -387,6 +539,25 @@ impl GpuProbe for CudaProbe {
     }
 
     fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
-        usable(self.driver.as_ref(), self.required, gpu)
+        let device = matched_device(self.driver.as_ref(), self.required, gpu)?;
+        let mut gpu = gpu.clone();
+        // The budget's free figure is NVML's when NVML lists the device (ticket 25).
+        if let Some(memory) = self.memory_of(&device) {
+            gpu.free_bytes = memory.free;
+            gpu.free_measured = true;
+        }
+        Ok(Placement {
+            device_index: device.ordinal,
+            gpu,
+        })
+    }
+
+    fn memory_source(&self, gpu: &Gpu) -> Option<MemorySource> {
+        let device = matched_device(self.driver.as_ref(), self.required, gpu).ok()?;
+        Some(if self.memory_of(&device).is_some() {
+            MemorySource::Nvml
+        } else {
+            MemorySource::Unavailable
+        })
     }
 }
