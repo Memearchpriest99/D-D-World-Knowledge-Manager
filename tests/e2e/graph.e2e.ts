@@ -81,6 +81,24 @@ test.describe("graph mode", () => {
     await expect(page.getByRole("button", { name: "Remove the 4-hop button" })).toBeVisible();
     await expect(radio("4")).toHaveAttribute("aria-checked", "true");
   });
+
+  test("a saved custom hop button is still there after the World is closed and reopened", { annotation: SOURCE }, async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await selectNode(page, "King Aldric");
+    await page.getByRole("button", { name: "More depths", exact: true }).click();
+    await page.getByLabel("Hops (1 to 20)").fill("4");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Remove the 4-hop button" })).toBeVisible();
+
+    // Close World unloads the graph, so the reopened World reads its hop buttons from the World file.
+    await page.getByRole("button", { name: "Close World", exact: true }).click();
+    await expect(page.locator(".world")).toHaveCount(0);
+    await openSeededWorld(app);
+    await selectNode(page, "King Aldric");
+    await expect(page.getByRole("button", { name: "Remove the 4-hop button" })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "4", exact: true })).toBeVisible();
+  });
 });
 
 test.describe("graph mode with 600 Nodes", () => {
