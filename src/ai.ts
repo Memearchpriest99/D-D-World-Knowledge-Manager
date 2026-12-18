@@ -33,6 +33,8 @@ export interface BackendChoice {
   chosen: boolean;
   unusable: BackendRefusal | null;
   deviceIndex: number | null;
+  /** Where CUDA's free memory comes from (ticket 25); null for the other backends. */
+  memorySource: "nvml" | "unavailable" | null;
 }
 
 export type Notice =
@@ -184,12 +186,17 @@ export function backendReasonText(choice: BackendChoice): string {
   }
 }
 
+/** The CUDA row's note when NVML is not available for the GPU (ticket 25). */
+const NVML_UNAVAILABLE_TEXT =
+  "NVML is not available for this GPU, so the free memory is Vulkan's reading, and a load is measured by the CUDA driver, which can miss memory other programs hold.";
+
 /** The AI panel's rows for the GPU in use and each backend, or none when there is no GPU. */
 export function backendRows(status: AiStatus): string[] {
   if (!status.device) return [];
   const rows = [`GPU: ${status.device.name}`];
   for (const choice of status.backends) {
-    rows.push(`${choice.label}: ${choice.chosen ? "in use" : "not used"}. ${backendReasonText(choice)}`);
+    const note = choice.memorySource === "unavailable" ? ` ${NVML_UNAVAILABLE_TEXT}` : "";
+    rows.push(`${choice.label}: ${choice.chosen ? "in use" : "not used"}. ${backendReasonText(choice)}${note}`);
   }
   return rows;
 }

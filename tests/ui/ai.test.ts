@@ -115,6 +115,7 @@ const cudaRefused: BackendChoice = {
   chosen: false,
   unusable: { kind: "driverTooOld", driverCuda: "11.8", required: "13.5" },
   deviceIndex: null,
+  memorySource: null,
 };
 const vulkanUsed: BackendChoice = {
   id: "vulkan",
@@ -122,6 +123,7 @@ const vulkanUsed: BackendChoice = {
   chosen: true,
   unusable: null,
   deviceIndex: 1,
+  memorySource: null,
 };
 
 test("a refused backend says why in one sentence", () => {
@@ -161,6 +163,36 @@ test("the panel rows name the GPU and each backend's state", () => {
     ],
   );
   assert.deepEqual(backendRows(status({ device: null })), []);
+});
+
+test("a CUDA row says when NVML is missing, so the free memory is Vulkan's reading", () => {
+  const cudaWithoutNvml: BackendChoice = {
+    id: "cuda",
+    label: "CUDA",
+    chosen: true,
+    unusable: null,
+    deviceIndex: 1,
+    memorySource: "unavailable",
+  };
+  assert.equal(
+    backendRows(status({ device: rtx, backend: "cuda", backends: [cudaWithoutNvml, vulkanUsed] }))[1],
+    "CUDA: in use. It is the first backend that can run this GPU. NVML is not available for this GPU, so the free memory is Vulkan's reading, and a load is measured by the CUDA driver, which can miss memory other programs hold.",
+  );
+});
+
+test("a CUDA row says nothing extra when NVML reads the GPU's memory", () => {
+  const cudaWithNvml: BackendChoice = {
+    id: "cuda",
+    label: "CUDA",
+    chosen: true,
+    unusable: null,
+    deviceIndex: 1,
+    memorySource: "nvml",
+  };
+  assert.equal(
+    backendRows(status({ device: rtx, backend: "cuda", backends: [cudaWithNvml, vulkanUsed] }))[1],
+    "CUDA: in use. It is the first backend that can run this GPU.",
+  );
 });
 
 test("when every backend refuses the GPU the reason names the device", () => {

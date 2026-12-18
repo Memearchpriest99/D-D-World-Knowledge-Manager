@@ -293,6 +293,7 @@ impl Ai {
                 chosen: i == chosen,
                 device_index: slot.backend.usable(gpu).ok().map(|p| p.device_index),
                 unusable: self.refusal(i, gpu, settings),
+                memory_source: slot.backend.memory_source(gpu),
             })
             .collect()
     }

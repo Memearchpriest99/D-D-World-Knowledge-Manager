@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::backend::{Gpu, Unusable};
+use crate::backend::{Gpu, MemorySource, Unusable};
 use crate::benchmark::BenchmarkReport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -127,6 +127,9 @@ pub struct BackendChoice {
     pub unusable: Option<Unusable>,
     /// The GPU's index in this backend's own numbering (Vulkan's index, or CUDA's ordinal); None when unusable.
     pub device_index: Option<u32>,
+    /// Where the free memory for this GPU comes from, for a backend that reads it from more than one place (CUDA,
+    /// ticket 25). None for the others.
+    pub memory_source: Option<MemorySource>,
 }
 
 /// The supervisor's state as the UI shows it.

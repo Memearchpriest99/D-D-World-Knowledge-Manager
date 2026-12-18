@@ -79,6 +79,17 @@ pub struct Placement {
     pub gpu: Gpu,
 }
 
+/// Where a CUDA GPU's free memory and load measurement come from (ticket 25). Other backends have none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemorySource {
+    /// NVIDIA's management library, matched to the GPU by UUID.
+    Nvml,
+    /// NVML is not available for this GPU, so the free memory is Vulkan's reading and a load is measured by
+    /// the CUDA driver, which can miss memory other programs hold.
+    Unavailable,
+}
+
 /// What to load: the tier's two models on one GPU, within a budget.
 #[derive(Clone, Debug)]
 pub struct LoadPlan {
@@ -262,6 +273,11 @@ pub trait Backend: Send + Sync {
                 gpu: g,
             })
             .ok_or(Unusable::NotListed)
+    }
+    /// Where this backend's free memory for the GPU comes from (ticket 25). None for a backend that has no such
+    /// choice, which is every backend but CUDA.
+    fn memory_source(&self, _gpu: &Gpu) -> Option<MemorySource> {
+        None
     }
     /// Loads both models of the plan. Replaces anything loaded before.
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError>;
