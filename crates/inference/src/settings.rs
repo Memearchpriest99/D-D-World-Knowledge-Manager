@@ -7,7 +7,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+use crate::benchmark::BenchmarkReport;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AiSettings {
     /// The chosen GPU's key and, for the "device gone" notice, its name.
@@ -32,6 +34,13 @@ pub(crate) struct AiSettings {
     /// Hidden developer override: the budget never exceeds this many bytes. Edited by hand only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_override_bytes: Option<u64>,
+    /// Hidden setting for the backend benchmark (ticket 11): `off` never times the backends, `rerun` times them once
+    /// even when a result is cached, then clears itself. Edited by hand only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub benchmark: Option<String>,
+    /// The benchmark's result per cache key (GPU, driver and engine builds), so it runs again only when one changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub benchmarks: BTreeMap<String, BenchmarkReport>,
 }
 
 /// A first-run self-test that failed on one backend for one GPU, with the driver it failed on.

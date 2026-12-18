@@ -4,10 +4,12 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use world_engine::{Model, ModelTier};
+
+use crate::benchmark::{benchmark_texts, RunTiming, GENERATION_TOKENS, PROMPT};
 
 /// One GPU as the picker shows it and the budget reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -259,6 +261,33 @@ pub trait Backend: Send + Sync {
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError>;
     /// Frees the GPU. Safe to call when nothing is loaded.
     fn unload(&self);
+    /// Whether this backend's engine and both model files of the plan are installed (ticket 11). The benchmark
+    /// runs only when they all are; the download offer fetches the rest.
+    fn installed(&self, _plan: &LoadPlan) -> bool {
+        true
+    }
+    /// One timed run on the loaded models (ticket 11): a fixed prompt's first token and generation, then an
+    /// embedding batch. The default times the real calls; a fake returns the timings it was given.
+    fn time_run(&self) -> Result<RunTiming, BackendError> {
+        let request = GenerateRequest::chat(
+            "benchmark",
+            vec![Message::user(PROMPT)],
+            GENERATION_TOKENS,
+        );
+        let reply = self.generate(&request, &mut |_| {}, &Cancel::new())?;
+        let first = reply.first_token.unwrap_or(reply.total);
+        let started = Instant::now();
+        for text in benchmark_texts() {
+            self.embed(&text)?;
+        }
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        Ok(RunTiming {
+            first_token_ms: ms(first),
+            gen_tokens: reply.tokens.saturating_sub(1),
+            gen_ms: ms(reply.total.saturating_sub(first)),
+            embed_batch_ms: ms(started.elapsed()),
+        })
+    }
     /// One embedding vector for the text.
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError>;
     /// Generates a reply, passing each piece of text to `on_token` as it arrives. Stops early, with
