@@ -20,7 +20,7 @@ mod settings;
 mod sidecar;
 mod status;
 
-pub use ai::{Ai, AiError, ProposeError};
+pub use ai::{Ai, AiError, InstallChoice, ProposeError};
 pub use backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Message,
     Placement, Reply, Unusable,

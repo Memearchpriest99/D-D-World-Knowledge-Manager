@@ -323,3 +323,20 @@ fn the_budget_uses_the_free_memory_the_chosen_backend_measures() {
     assert_eq!(status.backend.as_deref(), Some("cuda"));
     assert_eq!(status.budget_bytes, Some(3000 * MIB));
 }
+
+#[test]
+fn the_install_names_the_backend_the_gpu_runs_on() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let ai = Ai::with_backends(
+        vec![
+            cuda_fake(vec![rtx_gpu.clone()]),
+            vulkan_fake(vec![rtx_gpu.clone()]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let install = ai.install_choice().unwrap();
+    assert_eq!(install.backend, "cuda");
+    assert_eq!(install.gpu.key, rtx_gpu.key);
+}

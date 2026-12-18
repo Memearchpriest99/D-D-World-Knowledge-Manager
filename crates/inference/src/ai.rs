@@ -101,6 +101,15 @@ struct Chosen {
     notice: Option<Notice>,
 }
 
+/// What the installer fetches for the GPU AI would use (ADR 0011).
+#[derive(Clone, Debug)]
+pub struct InstallChoice {
+    pub gpu: Gpu,
+    /// The backend whose engine and footprints the tier uses (ticket 08).
+    pub backend: String,
+    pub tier: ModelTier,
+}
+
 /// One inference backend and its tier-file entry.
 struct Slot {
     backend: Arc<dyn Backend>,
@@ -366,9 +375,9 @@ impl Ai {
         self.bring_up()
     }
 
-    /// The GPU AI would use and the largest tier that fits its budget now: what the installer fetches
-    /// (ADR 0011). None when there is no GPU or nothing fits.
-    pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
+    /// What the installer fetches (ADR 0011): the GPU AI would use, the backend it runs on and the largest tier
+    /// that fits its budget. None when there is no GPU or nothing fits.
+    pub fn install_choice(&self) -> Option<InstallChoice> {
         let settings = AiSettings::load(&self.settings_file);
         let Chosen { gpu, .. } = choose(&self.inventory(), &settings, &|g| {
             self.fits_some_tier(g, &settings)
@@ -379,7 +388,16 @@ impl Ai {
         let tier = tiers_that_fit(&self.slots[index].spec, budget)
             .first()
             .map(|t| (*t).clone())?;
-        Some((gpu, tier))
+        Some(InstallChoice {
+            gpu,
+            backend: self.slots[index].backend.id().to_string(),
+            tier,
+        })
+    }
+
+    /// The GPU and the largest tier the installer fetches (see `install_choice`).
+    pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
+        self.install_choice().map(|install| (install.gpu, install.tier))
     }
 
     /// Frees the GPU. The app calls it on exit.
