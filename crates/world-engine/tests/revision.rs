@@ -11,8 +11,8 @@ use world_engine::{
     dismiss_proposals, edges_of_node, get_edge, get_node, history_labels, list_checkpoints,
     list_hop_buttons, list_labels, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
     list_unplaced, neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_deletion_impact,
-    open_world, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
-    rename_label, resolve_tiers, restore_checkpoint, reverse_edge, search_nodes,
+    open_world, pinned_context, recent_worlds, record_recent_world, redo, remove_hop_button,
+    rename_edge, rename_label, resolve_tiers, restore_checkpoint, reverse_edge, search_nodes,
     session_ai_request, session_proposals, set_checkpoint_dir, set_edge_containment,
     set_node_labels, set_node_text, tree_view, unassign_label_from_tier, undo, update_node,
     world_revision, EngineError, HopLimit, NodeContent, RestoreChats, TextField,
@@ -127,6 +127,13 @@ struct Command {
 fn commands() -> Vec<Command> {
     use Kind::*;
     vec![
+        Command {
+            name: "pinned_context",
+            kind: Reads,
+            run: |f| {
+                pinned_context(&f.path, false, 384).unwrap();
+            },
+        },
         Command {
             name: "stale_embeddings",
             kind: Reads,
@@ -726,7 +733,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 14] = [
+const ENGINE_SOURCES: [&str; 15] = [
     include_str!("../src/hop_buttons.rs"),
     include_str!("../src/tiers.rs"),
     include_str!("../src/conversations.rs"),
@@ -741,6 +748,7 @@ const ENGINE_SOURCES: [&str; 14] = [
     include_str!("../src/proposals.rs"),
     include_str!("../src/onboarding.rs"),
     include_str!("../src/session_ai.rs"),
+    include_str!("../src/world_rules.rs"),
 ];
 
 /// The names of every `pub fn` in the engine whose parameter list takes a `&Path`.

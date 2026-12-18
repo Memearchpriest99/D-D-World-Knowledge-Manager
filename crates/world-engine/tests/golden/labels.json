@@ -66,7 +66,7 @@
   },
   {
     "builtin": false,
-    "id": 18,
+    "id": 19,
     "name": "Ruin"
   },
   {
@@ -88,5 +88,10 @@
     "builtin": true,
     "id": 16,
     "name": "World"
+  },
+  {
+    "builtin": true,
+    "id": 18,
+    "name": "World Rules"
   }
 ]

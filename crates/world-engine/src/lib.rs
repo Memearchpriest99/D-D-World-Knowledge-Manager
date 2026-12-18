@@ -69,6 +69,10 @@ pub use conversations::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
+mod world_rules;
+pub use world_rules::{
+    estimate_tokens, pinned_context, PinnedContext, PinnedRule, WORLD_RULES_LABEL,
+};
 mod session_ai;
 pub use session_ai::{
     session_ai_request, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion, AiPredicateSuggestion,
@@ -79,7 +83,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 12;
+pub const CURRENT_SCHEMA_VERSION: u32 = 13;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -653,6 +657,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             9 => upgrade_9_to_10(&tx, path)?,
             10 => upgrade_10_to_11(&tx, path)?,
             11 => upgrade_11_to_12(&tx, path)?,
+            12 => upgrade_12_to_13(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -975,6 +980,24 @@ fn upgrade_11_to_12(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
              DEFAULT 'assistant' CHECK (kind IN ('assistant', 'onboarding_summary'));",
     )
     .map_err(|e| classify(path, e))
+}
+
+/// Adds the built-in World Rules Label (ADR 0027). A custom Label of that name (ignoring case) is taken over
+/// with its id and Node assignments, as the Unsorted Label was in version 9. Used for both upgraded and new
+/// Worlds, so the Label is defined in one place.
+fn upgrade_12_to_13(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute(
+        "UPDATE labels SET name = ?1, builtin = 1 WHERE name = ?1 COLLATE NOCASE",
+        params![world_rules::WORLD_RULES_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "INSERT INTO labels (name, builtin)
+         SELECT ?1, 1 WHERE NOT EXISTS (SELECT 1 FROM labels WHERE name = ?1 COLLATE NOCASE)",
+        params![world_rules::WORLD_RULES_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
 }
 
 /// True when `to` is reached from `from` by following containers upwards (child to container).
