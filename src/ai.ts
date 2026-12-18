@@ -129,7 +129,7 @@ export function backendReasonText(choice: BackendChoice): string {
     case "libraryMissing":
       return "The NVIDIA driver library (nvcuda.dll) did not load.";
     case "driverTooOld":
-      return `The driver supports CUDA ${refusal.driverCuda}; this build needs ${refusal.required} or newer.`;
+      return `The NVIDIA driver supports CUDA ${refusal.driverCuda}, but this build needs CUDA ${refusal.required} or newer. Update the NVIDIA driver to use CUDA.`;
     case "noMatchingDevice":
       return "CUDA does not list this GPU.";
     case "selfTestFailed":
