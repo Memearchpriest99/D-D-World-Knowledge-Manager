@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -72,6 +72,31 @@ test("the default required list names the app executable and the app licence", (
   const ids = REQUIRED_ENTRIES.map((r) => r.id);
   assert.ok(ids.includes("app"));
   assert.ok(ids.includes("licence"));
+});
+
+test("the required list names the font notices, the OFL text and the CC BY-SA 4.0 text", () => {
+  const ids = REQUIRED_ENTRIES.map((r) => r.id);
+  for (const id of ["font-notices", "ofl", "cc-by-sa"]) assert.ok(ids.includes(id), `missing required id ${id}`);
+});
+
+test("checkContents reports a missing font licence text by its id", () => {
+  const present = REQUIRED_ENTRIES.filter((r) => r.id !== "cc-by-sa").map((r) => ({ path: r.path, size: 1 }));
+  const result = checkContents(present);
+  assert.deepEqual(result.missing.map((m) => m.id), ["cc-by-sa"]);
+});
+
+test("every font licence entry is bundled by tauri.conf.json from a non-empty repo file", () => {
+  const conf = JSON.parse(readFileSync(path.join(repo, "src-tauri", "tauri.conf.json"), "utf8"));
+  const resources = conf.bundle.resources;
+  const fontIds = ["font-notices", "ofl", "cc-by-sa"];
+  for (const id of fontIds) {
+    const entry = REQUIRED_ENTRIES.find((r) => r.id === id);
+    assert.ok(entry, `no required entry ${id}`);
+    const source = Object.keys(resources).find((src) => resources[src] === entry.path);
+    assert.ok(source, `tauri.conf.json bundle.resources does not ship ${entry.path}`);
+    const file = path.join(repo, "src-tauri", source);
+    assert.ok(existsSync(file) && statSync(file).size > 0, `${source} is missing or empty`);
+  }
 });
 
 test("listDirectory lists files recursively with forward slashes", () => {
