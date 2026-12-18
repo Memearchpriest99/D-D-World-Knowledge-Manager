@@ -15,6 +15,7 @@ mod fake;
 mod models;
 mod onboarding;
 mod onboarding_summary;
+mod pinned;
 mod scheduler;
 mod session;
 mod settings;
@@ -38,6 +39,7 @@ pub use onboarding_summary::{
     save_onboarding_summary, CreatedNode, OnboardingSummary, SavedOnboardingSummary,
     SummaryRequest, SUMMARY_KIND,
 };
+pub use pinned::{pinned_rules, with_pinned_rules};
 pub use scheduler::Priority;
 pub use session::{suggest_session_proposals, SessionSuggestError, SESSION_PROPOSAL_KIND};
 pub use sidecar::{embedding_args, generation_args, gpu_from_device, SidecarBackend};

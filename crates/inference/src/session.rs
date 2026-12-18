@@ -8,6 +8,7 @@ use world_engine::{session_ai_request, AiSessionReply, AiSessionSuggestions, SES
 
 use crate::ai::{Ai, ProposeError};
 use crate::backend::{GenerateRequest, Message};
+use crate::pinned::{pinned_rules, with_pinned_rules};
 
 /// The request kind of the call: logged, and the fake backend keys canned replies by it.
 pub const SESSION_PROPOSAL_KIND: &str = "proposal.session";
@@ -43,10 +44,12 @@ pub fn suggest_session_proposals(
     let Some(request) = request else {
         return Ok(AiSessionSuggestions::none(session_node_id));
     };
+    let rules =
+        pinned_rules(ai, path, false).map_err(|e| SessionSuggestError::Engine(e.to_string()))?;
     let call = GenerateRequest {
         kind: SESSION_PROPOSAL_KIND.to_string(),
         messages: vec![
-            Message::system(SESSION_AI_SYSTEM),
+            Message::system(with_pinned_rules(&rules.text, SESSION_AI_SYSTEM)),
             Message::user(request.prompt.clone()),
         ],
         max_tokens: MAX_TOKENS,
