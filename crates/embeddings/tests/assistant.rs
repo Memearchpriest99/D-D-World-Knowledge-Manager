@@ -265,7 +265,14 @@ fn a_stale_node_is_left_out_of_the_assistant_and_the_search_box_alike() {
     .unwrap();
 
     let answer = rig.ask(&public(), "Who poisoned queen Ysolde?");
-    let found = search(&rig.ai, &model(), &rig.world, "Who poisoned queen Ysolde?", false).unwrap();
+    let found = search(
+        &rig.ai,
+        &model(),
+        &rig.world,
+        "Who poisoned queen Ysolde?",
+        false,
+    )
+    .unwrap();
 
     assert!(
         answer.sources.iter().all(|s| s.id != duke),

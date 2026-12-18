@@ -624,7 +624,10 @@ fn a_restore_marks_every_vector_stale_until_refreshed() {
         5,
     )
     .unwrap();
-    assert!(before.is_empty(), "stale vectors stay out of search: {before:?}");
+    assert!(
+        before.is_empty(),
+        "stale vectors stay out of search: {before:?}"
+    );
 
     embed_all(&w.path, MODEL);
 
