@@ -212,10 +212,13 @@ fn the_shipped_manifest_pins_the_cuda_engine_and_its_runtime_under_nvidias_excep
             .any(|f| f.path.contains("_12.dll") || f.path.contains("-12.4")),
         "a CUDA 12 file is still pinned"
     );
-    // The driver library always comes from the user's driver (ADR 0013).
+    // The driver library always comes from the user's driver (ADR 0013), and so does NVML (ticket 25).
     assert!(!cuda
         .iter()
         .any(|f| f.path.to_ascii_lowercase().contains("nvcuda")));
+    assert!(!cuda
+        .iter()
+        .any(|f| f.path.to_ascii_lowercase().contains("nvml")));
     for f in cuda.iter().filter(|f| {
         f.path.contains("cudart") || f.path.contains("cublas") || f.path.contains("LICENSE-NVIDIA")
     }) {
@@ -240,6 +243,47 @@ fn nvidias_driver_library_is_refused_in_the_cuda_engine() {
     driver.path = "bin/cuda/nvcuda.dll".into();
     driver.parts[0].name = "cuda-nvcuda.dll".into();
     manifest.files.push(driver);
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &tiers)),
+        "cuda-runtime"
+    );
+}
+
+/// NVML ships with the user's NVIDIA driver, as nvcuda.dll does (ticket 25, ADR 0013), so it is refused in the
+/// CUDA engine and in every other engine folder too.
+#[test]
+fn nvidias_management_library_is_refused_in_the_cuda_engine() {
+    let f = Fixture::new();
+    let mut tiers = f.tiers();
+    let mut cuda = tiers.backends[0].clone();
+    cuda.id = "cuda".into();
+    tiers.backends.push(cuda);
+    let mut manifest = f.manifest("");
+    let mut server = manifest.files[0].clone();
+    server.path = "bin/cuda/llama-server.exe".into();
+    server.backend = Some("cuda".into());
+    server.parts[0].name = "cuda-server.bin".into();
+    manifest.files.push(server.clone());
+    let mut nvml = server;
+    nvml.path = "bin/cuda/nvml.dll".into();
+    nvml.parts[0].name = "cuda-nvml.dll".into();
+    manifest.files.push(nvml);
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &tiers)),
+        "cuda-runtime"
+    );
+}
+
+#[test]
+fn nvidias_management_library_is_refused_in_the_vulkan_engine_too() {
+    let f = Fixture::new();
+    let tiers = f.tiers();
+    let mut manifest = f.manifest("");
+    let mut nvml = manifest.files[0].clone();
+    nvml.path = "bin/nvml.dll".into();
+    nvml.backend = Some("vulkan".into());
+    nvml.parts[0].name = "vulkan-nvml.dll".into();
+    manifest.files.push(nvml);
     assert_eq!(
         rule(validate_asset_manifest(&manifest, &tiers)),
         "cuda-runtime"

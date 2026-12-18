@@ -16,8 +16,9 @@ mod zip;
 
 pub use bundle::{bundle_file_name, write_bundle, BundleContents};
 pub use log::{
-    current_log_path, global, install_global, log, log_command, log_ui, CommandFailure, Level,
-    LogConfig, Logger, Origin, UiEntry, UiError, DEFAULT_LOG_FILES, DEFAULT_MAX_LOG_BYTES,
+    current_log_path, global, install_global, log, log_command, log_engine_event, log_ui,
+    CommandFailure, Level, LogConfig, Logger, Origin, UiEntry, UiError, DEFAULT_LOG_FILES,
+    DEFAULT_MAX_LOG_BYTES,
 };
 pub use redact::{ai_text, hash_text, text_summary};
 pub use session::{begin_session, end_session, install_panic_hook, PreviousExit};

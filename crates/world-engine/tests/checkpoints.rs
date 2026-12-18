@@ -4,15 +4,17 @@ mod support;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::Connection;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    checkpoint_on_open, close_world, create_edge, create_node, create_world, history_labels,
-    list_checkpoints, list_nodes, open_world, restore_checkpoint, set_checkpoint_clock,
-    set_checkpoint_dir, undo, world_revision, CheckpointOutcome, EngineError, RestoreChats,
+    checkpoint_on_open, clear_event_sink, close_world, create_edge, create_node, create_world,
+    event_sink_is_set, history_labels, list_checkpoints, list_nodes, open_world,
+    restore_checkpoint, set_checkpoint_clock, set_checkpoint_dir, set_event_sink, undo,
+    world_revision, CheckpointOutcome, EngineError, EngineEvent, RestoreChats,
 };
 
 /// 2027-01-15T08:00:00Z in milliseconds.
@@ -945,4 +947,93 @@ fn two_threads_opening_the_same_copy_agree_on_one_identity() {
         );
         assert_eq!(list_checkpoints(&copy).unwrap().len(), 1);
     }
+}
+
+// ---- engine events (ADR 0021) -------------------------------------------------------------------
+
+/// Points the engine's event sink at a list the test can read; the test clears it when done.
+fn capture_events() -> Arc<Mutex<Vec<EngineEvent>>> {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    set_event_sink(Box::new(move |e| sink.lock().unwrap().push(e.clone())));
+    events
+}
+
+#[test]
+fn a_copy_opened_after_the_original_reports_its_identity_change_with_short_ids() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let original_id = identity_of(&w.path);
+    let copy = copy_of(&w, "campaign copy.world");
+
+    let events = capture_events();
+    assert!(taken(&checkpoint_on_open(&copy)));
+    clear_event_sink();
+    assert!(!event_sink_is_set());
+
+    let new_id = identity_of(&copy);
+    let events = events.lock().unwrap();
+    let identity: Vec<&EngineEvent> = events
+        .iter()
+        .filter(|e| e.event == "checkpoint.identity_copy")
+        .collect();
+    assert_eq!(identity.len(), 1, "one identity event: {events:?}");
+    assert_eq!(
+        identity[0].ids,
+        vec![original_id[..8].to_string(), new_id[..8].to_string()],
+        "the ids are the 8-character short forms"
+    );
+    assert!(
+        identity[0]
+            .text
+            .ends_with(&format!("({} -> {})", &original_id[..8], &new_id[..8])),
+        "the text keeps the line as it was: {}",
+        identity[0].text
+    );
+    assert!(!identity[0].failure, "an identity change is not a failure");
+}
+
+#[test]
+fn a_checkpoint_failure_line_reaches_the_sink_with_its_text_unchanged() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    // Make the owner record unwritable: a folder where the owner file should be.
+    let owner = root().join(identity_of(&w.path)).join("owner");
+    std::fs::remove_file(&owner).unwrap();
+    std::fs::create_dir(&owner).unwrap();
+    create_node(&w.path, "Written after").unwrap();
+
+    let events = capture_events();
+    checkpoint_on_open(&w.path);
+    clear_event_sink();
+
+    let events = events.lock().unwrap();
+    let failure = events
+        .iter()
+        .find(|e| e.event == "checkpoint.owner_not_recorded")
+        .unwrap_or_else(|| panic!("the owner failure reaches the sink: {events:?}"));
+    assert!(failure.failure);
+    assert!(failure.ids.is_empty());
+    assert!(
+        failure
+            .text
+            .starts_with("checkpoint: could not record the World's owner: "),
+        "{}",
+        failure.text
+    );
+    std::fs::remove_dir(&owner).unwrap();
+}
+
+#[test]
+fn with_no_sink_set_the_engine_still_takes_checkpoints_and_identities() {
+    let _guard = setup();
+    clear_event_sink();
+    assert!(!event_sink_is_set());
+    let (w, copy, original_id) = copied_world();
+    assert_ne!(identity_of(&copy), original_id);
+    assert_eq!(identity_of(&w.path), original_id);
 }

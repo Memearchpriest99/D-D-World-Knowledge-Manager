@@ -327,6 +327,24 @@ pub fn log_command(
     logger.write(level, Origin::Engine, "command", Value::Object(fields));
 }
 
+/// An event the engine reports (world-engine's event sink, ADR 0021). The name is kept when it is a code
+/// identifier, the World ids are kept cut to 8 characters, and the engine's text is only its length and
+/// hash: a Checkpoint failure can quote a path or a title.
+pub fn log_engine_event(logger: &Logger, event: &str, ids: &[String], text: &str, failure: bool) {
+    let mut fields = Map::new();
+    let short: Vec<String> = ids.iter().map(|id| id.chars().take(8).collect()).collect();
+    fields.insert("ids".into(), json!(short));
+    fields.insert("message".into(), text_summary(text));
+    let name = if is_code_identifier(event) {
+        event
+    } else {
+        fields.insert("event_text".into(), text_summary(event));
+        "engine.unnamed"
+    };
+    let level = if failure { Level::Warn } else { Level::Info };
+    logger.write(level, Origin::Engine, name, Value::Object(fields));
+}
+
 fn code_or_summary(text: &str) -> Value {
     if is_code_identifier(text) {
         json!(text)

@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use inference::{
-    Ai, AiState, Backend, CudaDevice, CudaProbe, CudaVersion, FakeBackend, FakeCudaDriver,
-    FakeLoad, Gpu, ModelFolder, Scripted, SidecarBackend, Unusable,
+    Ai, AiState, Backend, CudaDevice, CudaProbe, CudaVersion, DeviceMemory, FakeBackend,
+    FakeCudaDriver, FakeLoad, FakeNvml, Gpu, MemorySource, ModelFolder, Nvml, Scripted,
+    SidecarBackend, Unusable,
 };
 use support::{rtx, MIB};
 use tempfile::TempDir;
@@ -683,4 +684,164 @@ fn a_vulkan_uuid_is_kept_in_memory_and_never_serialised() {
         Some(uuid),
         "CUDA still matches by it"
     );
+}
+
+// Ticket 25: CUDA's free memory and load measurement come from NVML, matched by UUID.
+
+const UUID_RTX: &str = "830a5e29-9c69-61f9-9b66-9e25ded113da";
+const UUID_OTHER: &str = "11111111-2222-3333-4444-555555555555";
+
+/// An NVML reading of the 8151 MiB RTX with this much free.
+fn nvml_memory(free_mib: u64) -> DeviceMemory {
+    let total = 8151 * MIB;
+    let free = free_mib * MIB;
+    DeviceMemory {
+        total,
+        free,
+        used: total - free,
+    }
+}
+
+fn cuda_device_with_uuid(ordinal: u32, name: &str, luid: &str, uuid: &str) -> CudaDevice {
+    CudaDevice {
+        ordinal,
+        name: name.to_string(),
+        luid: Some(luid.to_string()),
+        uuid: Some(uuid.to_string()),
+    }
+}
+
+/// The RTX as Vulkan lists it, with its UUID. Vulkan's free memory is 7131 MiB.
+fn vulkan_rtx(index: u32, uuid: &str) -> Gpu {
+    let mut gpu = vulkan_gpu(index, "RTX", NVIDIA, RTX_LUID);
+    gpu.uuid = Some(uuid.to_string());
+    gpu
+}
+
+/// The CUDA sidecar over a fake driver library, with NVML when `nvml` is given (ticket 25).
+fn cuda_sidecar_with_nvml(
+    dir: &TempDir,
+    devices: Vec<CudaDevice>,
+    nvml: Option<FakeNvml>,
+) -> Arc<dyn Backend> {
+    let spec = tiers_with_cuda().backend("cuda").unwrap().clone();
+    let driver = FakeCudaDriver::new(Some("13.6"), devices);
+    Arc::new(
+        SidecarBackend::with_cuda_memory(
+            ModelFolder::resolve(dir.path(), None),
+            dir.path().join("ai-checksums.json"),
+            &spec,
+            Box::new(driver),
+            nvml.map(|n| Box::new(n) as Box<dyn Nvml>),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn the_cuda_budget_takes_its_free_memory_from_nvml_matched_by_uuid() {
+    let dir = TempDir::new().unwrap();
+    // The RTX is CUDA ordinal 1. NVML's figures are keyed by UUID, so the other device's figure must not be read.
+    let nvml = FakeNvml::new(vec![
+        (UUID_OTHER, nvml_memory(1000)),
+        (UUID_RTX, nvml_memory(5000)),
+    ]);
+    let backend = cuda_sidecar_with_nvml(
+        &dir,
+        vec![
+            cuda_device_with_uuid(0, "Other", OTHER_LUID, UUID_OTHER),
+            cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX),
+        ],
+        Some(nvml),
+    );
+    let gpu = vulkan_rtx(1, UUID_RTX);
+    let placement = backend.usable(&gpu).unwrap();
+    assert_eq!(placement.device_index, 1);
+    assert_eq!(placement.gpu.free_bytes, 5000 * MIB);
+    assert!(placement.gpu.free_measured);
+    assert_eq!(backend.memory_source(&gpu), Some(MemorySource::Nvml));
+}
+
+#[test]
+fn without_nvml_the_cuda_budget_keeps_vulkans_free_memory_and_says_so() {
+    let dir = TempDir::new().unwrap();
+    let backend = cuda_sidecar_with_nvml(
+        &dir,
+        vec![cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX)],
+        None,
+    );
+    let gpu = vulkan_rtx(1, UUID_RTX);
+    let placement = backend.usable(&gpu).unwrap();
+    assert_eq!(placement.gpu.free_bytes, 7131 * MIB);
+    assert_eq!(backend.memory_source(&gpu), Some(MemorySource::Unavailable));
+}
+
+#[test]
+fn nvml_that_does_not_list_the_cuda_device_leaves_vulkans_figure_and_says_so() {
+    let dir = TempDir::new().unwrap();
+    let nvml = FakeNvml::new(vec![(UUID_OTHER, nvml_memory(1000))]);
+    let backend = cuda_sidecar_with_nvml(
+        &dir,
+        vec![cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX)],
+        Some(nvml),
+    );
+    let gpu = vulkan_rtx(1, UUID_RTX);
+    let placement = backend.usable(&gpu).unwrap();
+    assert_eq!(placement.gpu.free_bytes, 7131 * MIB);
+    assert_eq!(backend.memory_source(&gpu), Some(MemorySource::Unavailable));
+}
+
+#[test]
+fn a_cuda_load_is_measured_as_the_drop_in_nvml_free_memory() {
+    let nvml = FakeNvml::new(vec![(UUID_RTX, nvml_memory(7000))]);
+    // cuMemGetInfo's figure stays at 7000 MiB around the load, as the ticket 10 measurement showed.
+    let driver = FakeCudaDriver::new(
+        Some("13.6"),
+        vec![cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX)],
+    )
+    .with_free_memory(vec![(1, 7000 * MIB)]);
+    let probe = CudaProbe::with_nvml(
+        Box::new(driver),
+        CudaVersion::parse("13.5").unwrap(),
+        Some(Box::new(nvml.clone())),
+    );
+    let before = probe.free_memory(1).unwrap();
+    // The load takes 3000 MiB; NVML sees it.
+    nvml.set_free(UUID_RTX, 4000 * MIB);
+    let after = probe.free_memory(1).unwrap();
+    assert_eq!(before.saturating_sub(after), 3000 * MIB);
+}
+
+#[test]
+fn without_nvml_the_cuda_probe_reads_the_driver_as_before() {
+    let driver = FakeCudaDriver::new(
+        Some("13.6"),
+        vec![cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX)],
+    )
+    .with_free_memory(vec![(1, 2000 * MIB)]);
+    let probe = CudaProbe::with_nvml(Box::new(driver), CudaVersion::parse("13.5").unwrap(), None);
+    assert_eq!(probe.free_memory(1), Some(2000 * MIB));
+}
+
+#[test]
+fn the_ai_status_names_when_cuda_memory_is_not_from_nvml() {
+    let dir = TempDir::new().unwrap();
+    let ai = Ai::with_backends(
+        vec![
+            cuda_sidecar_with_nvml(
+                &dir,
+                vec![cuda_device_with_uuid(1, "RTX", RTX_LUID, UUID_RTX)],
+                None,
+            ),
+            vulkan_fake(vec![vulkan_rtx(1, UUID_RTX)]),
+        ],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    );
+    let status = ai.start();
+    assert_eq!(
+        choice(&status, "cuda").memory_source,
+        Some(MemorySource::Unavailable)
+    );
+    assert_eq!(choice(&status, "vulkan").memory_source, None);
 }

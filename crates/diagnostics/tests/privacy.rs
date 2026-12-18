@@ -2,10 +2,15 @@
 use std::fs;
 use std::time::Duration;
 
-use diagnostics::{ai_text, log_command, log_ui, CommandFailure, LogConfig, Logger, UiEntry};
+use diagnostics::{
+    ai_text, log_command, log_engine_event, log_ui, CommandFailure, LogConfig, Logger, UiEntry,
+};
 use serde_json::json;
 use tempfile::tempdir;
-use world_engine::{create_edge, create_node, create_world, set_node_text, TextField};
+use world_engine::{
+    checkpoint_on_open, clear_checkpoint_dir, clear_event_sink, create_edge, create_node,
+    create_world, set_checkpoint_dir, set_event_sink, set_node_text, TextField,
+};
 
 const TITLE: &str = "Velmora the Ashen Queen";
 const SECRET: &str = "She poisoned the river at Dunmere";
@@ -108,4 +113,72 @@ fn a_vulkan_device_uuid_is_kept_in_memory_and_never_serialised_into_the_log_or_t
         Some(uuid),
         "CUDA still matches by it"
     );
+}
+
+#[test]
+fn engine_events_keep_short_ids_and_summarise_their_text_and_paths() {
+    let dir = tempdir().unwrap();
+    let logger = Logger::open(LogConfig::new(dir.path().join("logs"))).unwrap();
+    let path = "C:/Worlds/Ashen/Velmora the Ashen Queen.world";
+    log_engine_event(
+        &logger,
+        "checkpoint.before_write_failed",
+        &["0c1d2e3f-4a5b".to_string()],
+        &format!("checkpoint before write failed for {path}: {TITLE}"),
+        true,
+    );
+    let text = fs::read_to_string(logger.current_path()).unwrap();
+    for leak in [path, "Velmora", "Ashen", TITLE, "C:/Worlds"] {
+        assert!(!text.contains(leak), "the log contains {leak:?}:\n{text}");
+    }
+    assert!(text.contains("\"level\":\"warn\""), "{text}");
+    assert!(
+        text.contains("\"0c1d2e3f\""),
+        "the id is cut to 8 characters: {text}"
+    );
+    assert!(text.contains(&diagnostics::hash_text(&format!(
+        "checkpoint before write failed for {path}: {TITLE}"
+    ))));
+}
+
+#[test]
+fn a_copied_worlds_identity_change_reaches_the_log_with_8_character_ids_and_no_paths() {
+    let root = tempdir().unwrap();
+    set_checkpoint_dir(&root.path().join("checkpoints"));
+    let logger = Logger::open(LogConfig::new(root.path().join("logs"))).unwrap();
+    let sink_logger = logger.clone();
+    set_event_sink(Box::new(move |e| {
+        log_engine_event(&sink_logger, e.event, &e.ids, &e.text, e.failure)
+    }));
+
+    let original = root.path().join("Velmora the Ashen Queen.world");
+    create_world(&original, TITLE).unwrap();
+    create_node(&original, "Crypt").unwrap();
+    checkpoint_on_open(&original);
+    let copy = root.path().join("Velmora copy.world");
+    fs::copy(&original, &copy).unwrap();
+    checkpoint_on_open(&copy);
+
+    clear_event_sink();
+    clear_checkpoint_dir();
+    let text = fs::read_to_string(logger.current_path()).unwrap();
+    let identity: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .filter(|v| v["event"] == "checkpoint.identity_copy")
+        .collect();
+    assert_eq!(identity.len(), 1, "{text}");
+    let ids = identity[0]["ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 2, "{text}");
+    for id in ids {
+        assert_eq!(id.as_str().unwrap().chars().count(), 8, "{text}");
+    }
+    for leak in [
+        "Velmora",
+        TITLE,
+        "Crypt",
+        root.path().file_name().unwrap().to_str().unwrap(),
+    ] {
+        assert!(!text.contains(leak), "the log contains {leak:?}:\n{text}");
+    }
 }

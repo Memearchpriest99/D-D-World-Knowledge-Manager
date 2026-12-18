@@ -13,9 +13,9 @@ use std::time::Instant;
 
 use diagnostics::{
     begin_session, bundle_file_name, install_global, install_panic_hook, load_settings, log,
-    log_command, log_ui as write_ui, now_ms, os_info, save_settings, settings_snapshot,
-    vulkan_devices, write_bundle, BundleContents, CommandFailure, DiagnosticSettings, Level,
-    LogConfig, Logger, Origin, PreviousExit, UiEntry,
+    log_command, log_engine_event, log_ui as write_ui, now_ms, os_info, save_settings,
+    settings_snapshot, vulkan_devices, write_bundle, BundleContents, CommandFailure,
+    DiagnosticSettings, Level, LogConfig, Logger, Origin, PreviousExit, UiEntry,
 };
 use serde_json::json;
 use tauri::ipc::Invoke;
@@ -160,6 +160,12 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     logger.set_debug(settings.debug_logging);
     logger.set_verbose_ai(settings.verbose_ai_logging);
     install_global(logger);
+    // The engine's events (Checkpoints, World identity changes) go to the same log (ADR 0021).
+    if let Some(logger) = diagnostics::global() {
+        world_engine::set_event_sink(Box::new(move |e| {
+            log_engine_event(&logger, e.event, &e.ids, &e.text, e.failure)
+        }));
+    }
     install_panic_hook(data_dir.join("logs"));
     let previous = begin_session(&data_dir.join("logs")).unwrap_or_default();
 

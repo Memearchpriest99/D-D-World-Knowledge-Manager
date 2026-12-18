@@ -2,6 +2,8 @@
 
 The app writes a structured log (JSON lines, one origin tag per line: engine, ui or sidecar) so that a crash on a friend's machine can be diagnosed from afar. The log is local: it rotates through 5 files of about 10 MB in the app-data folder, is written at info level by default, and has a debug switch in settings. It records engine commands (name, duration, outcome), user actions, uncaught front-end errors, Rust panics, how the last run ended, and at every launch the app version, the OS and every Vulkan device with its driver version and memory heaps.
 
+**Engine events.** The engine has no logger of its own. It reports its events (Checkpoint failures, the identity change of a copied World) to a sink the shell sets at startup, and to stderr when none is set (engine tests). The shell's sink writes them as `engine` lines with the event name, the 8-character World ids and the text's length and hash, under the content rule below.
+
 **Default content rule.** The default log holds ids, counts, flags, lengths, hashes and durations only. Free text (Node titles, hooks, bullets, secrets, Label names, an engine error message that quotes a title) reaches the log only as its length and a hash. Event names, field names and error kinds are written by code and are kept as they are; anything that is not a plain code identifier is treated as text and summarised. A test builds a World with a known Node, drives the failure paths and asserts that none of its text is in the log.
 
 **Verbose AI logging** is a separate switch, off by default, that lets AI prompts, retrieved Node text and replies into the log whole. The UI warns that this may contain the World's secrets. It exists because model problems are hard to diagnose without the text.

@@ -9,7 +9,9 @@ mod probe;
 mod process;
 mod vulkan;
 
-pub use cuda::{CudaDevice, CudaDriver, CudaProbe, CudaVersion, FakeCudaDriver};
+pub use cuda::{
+    CudaDevice, CudaDriver, CudaProbe, CudaVersion, DeviceMemory, FakeCudaDriver, FakeNvml, Nvml,
+};
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -19,8 +21,8 @@ use serde_json::{json, Value};
 use world_engine::{BackendTiers, Model};
 
 use crate::backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Placement,
-    Reply, Unusable,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel,
+    MemorySource, Placement, Reply, Unusable,
 };
 use crate::models::{file_sha256, ModelFolder};
 use probe::{probe_for, GpuProbe};
@@ -143,6 +145,28 @@ impl SidecarBackend {
         ))
     }
 
+    /// The CUDA sidecar over a driver library and NVML (ticket 25). `nvml` is None where NVML is not available.
+    pub fn with_cuda_memory(
+        folder: ModelFolder,
+        checksum_cache: PathBuf,
+        spec: &BackendTiers,
+        driver: Box<dyn CudaDriver>,
+        nvml: Option<Box<dyn Nvml>>,
+    ) -> Result<SidecarBackend, String> {
+        let required = spec
+            .cuda_version
+            .as_deref()
+            .and_then(CudaVersion::parse)
+            .ok_or_else(|| "the cuda backend names no CUDA version".to_string())?;
+        let probe = Box::new(cuda::CudaProbe::with_nvml(driver, required, nvml));
+        Ok(SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            probe,
+        ))
+    }
+
     fn with_probe(
         folder: ModelFolder,
         checksum_cache: PathBuf,
@@ -257,6 +281,10 @@ impl Backend for SidecarBackend {
 
     fn usable(&self, gpu: &Gpu) -> Result<Placement, Unusable> {
         self.probe.usable(gpu)
+    }
+
+    fn memory_source(&self, gpu: &Gpu) -> Option<MemorySource> {
+        self.probe.memory_source(gpu)
     }
 
     fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {

@@ -24,8 +24,8 @@ mod status;
 
 pub use ai::{Ai, AiError, InstallChoice, ProposeError};
 pub use backend::{
-    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel, Message,
-    Placement, Reply, Unusable,
+    Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, LoadedModel,
+    MemorySource, Message, Placement, Reply, Unusable,
 };
 pub use budget::{budget_bytes, tiers_that_fit};
 pub use fake::{FakeBackend, FakeLoad, Scripted, DEFAULT_FAKE_PROPOSAL_TEXT, DEFAULT_FAKE_REPLY};
@@ -43,7 +43,9 @@ pub use pinned::{pinned_rules, with_pinned_rules};
 pub use scheduler::Priority;
 pub use session::{suggest_session_proposals, SessionSuggestError, SESSION_PROPOSAL_KIND};
 pub use sidecar::{embedding_args, generation_args, gpu_from_device, SidecarBackend};
-pub use sidecar::{CudaDevice, CudaDriver, CudaProbe, CudaVersion, FakeCudaDriver};
+pub use sidecar::{
+    CudaDevice, CudaDriver, CudaProbe, CudaVersion, DeviceMemory, FakeCudaDriver, FakeNvml, Nvml,
+};
 pub use status::{
     AiState, AiStatus, BackendChoice, Notice, PickerDevice, TierSummary, Unavailable,
 };
