@@ -61,8 +61,12 @@ pub enum CheckpointOutcome {
 
 static FOLDER: Mutex<Option<PathBuf>> = Mutex::new(None);
 static CLOCK: Mutex<Option<fn() -> u64>> = Mutex::new(None);
-/// Serialises copies, so two triggers never write the same folder at once.
+/// Serialises the decision to take a Checkpoint and the copy itself, so two triggers that see one change take one
+/// Checkpoint between them, and never write the same folder at once.
 static TAKING: Mutex<()> = Mutex::new(());
+/// Serialises the World identity decisions (`resolve_locked`), so two threads that open one copy agree on its new
+/// identity. Taken inside TAKING when a copy is taken; never the other way round.
+static IDENTITY: Mutex<()> = Mutex::new(());
 /// Per World path: the (second-truncated UTC ms, revision) of its newest Checkpoint, or None when it
 /// has none. Seeded from the folder the first time a World is seen in this process.
 type NewestMap = HashMap<PathBuf, Option<(u64, u64)>>;
@@ -226,7 +230,8 @@ fn read_world_id(path: &Path) -> Result<Option<String>, EngineError> {
 /// The World identity, created now if the World has none. A random version 4 UUID. The identity's
 /// Checkpoint folder records this file as its owner.
 fn ensure_world_id(dir: &Path, path: &Path) -> Result<String, EngineError> {
-    if let Some(id) = resolve_world_id(dir, path)? {
+    let _identity = lock(&IDENTITY);
+    if let Some((id, _)) = resolve_locked(dir, path, Writes::Required)? {
         return Ok(id);
     }
     let id = random_uuid()?;
@@ -249,6 +254,14 @@ fn set_world_id(path: &Path, id: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// Whether a resolve may write the identity. A take must write it or fail as a whole. A read keeps the identity
+/// it has when the write is refused, so a read-only copy still lists its Checkpoints.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Writes {
+    Required,
+    BestEffort,
+}
+
 /// The World identity after the duplicate rule (ADR 0019), or None when the World has never been
 /// checkpointed. Each identity's Checkpoint folder names the World file that owns it (`owner`, kept
 /// beside the Checkpoints rather than in the World, so no path travels with a shared file). When the
@@ -256,7 +269,32 @@ fn set_world_id(path: &Path, id: &str) -> Result<(), EngineError> {
 /// takes a new identity and a folder of its own, and the original's Checkpoints are left as they are.
 /// In every other case the identity is kept and this path becomes the owner (a moved World keeps
 /// its identity).
-fn resolve_world_id(dir: &Path, path: &Path) -> Result<Option<String>, EngineError> {
+fn resolve_world_id(
+    dir: &Path,
+    path: &Path,
+    writes: Writes,
+) -> Result<Option<String>, EngineError> {
+    Ok(resolve_identity(dir, path, writes)?.map(|(id, _)| id))
+}
+
+/// `resolve_world_id`, and whether the identity was kept although the duplicate rule wanted it changed. That
+/// result is not remembered, so a later write still resolves the copy.
+fn resolve_identity(
+    dir: &Path,
+    path: &Path,
+    writes: Writes,
+) -> Result<Option<(String, bool)>, EngineError> {
+    let _identity = lock(&IDENTITY);
+    resolve_locked(dir, path, writes)
+}
+
+/// The resolve itself. The caller holds the IDENTITY lock, and the identity is read again here, so a thread that
+/// waited for the lock sees what the thread before it wrote.
+fn resolve_locked(
+    dir: &Path,
+    path: &Path,
+    writes: Writes,
+) -> Result<Option<(String, bool)>, EngineError> {
     let Some(id) = read_world_id(path)? else {
         return Ok(None);
     };
@@ -265,19 +303,39 @@ fn resolve_world_id(dir: &Path, path: &Path) -> Result<Option<String>, EngineErr
     let owner_file = folder.join(OWNER_FILE);
     let owner = fs::read_to_string(&owner_file).ok();
     match owner {
-        Some(owner) if owner == here => Ok(Some(id)),
+        Some(owner) if owner == here => Ok(Some((id, false))),
         Some(owner) if holds_identity(Path::new(&owner), &id) => {
             let new_id = random_uuid()?;
-            set_world_id(path, &new_id)?;
-            let new_folder = dir.join(&new_id);
-            fs::create_dir_all(&new_folder)?;
-            fs::write(new_folder.join(OWNER_FILE), &here)?;
+            if let Err(e) = set_world_id(path, &new_id) {
+                if writes == Writes::Required {
+                    return Err(e);
+                }
+                eprintln!(
+                    "checkpoint: a copy of a World could not take a new identity, so it keeps {}: {e}",
+                    short(&id)
+                );
+                return Ok(Some((id, true)));
+            }
+            // The identity is written: from here a failure leaves the copy under its new identity, which the
+            // next take claims in full.
+            let claimed = (|| -> Result<(), EngineError> {
+                let new_folder = dir.join(&new_id);
+                fs::create_dir_all(&new_folder)?;
+                fs::write(new_folder.join(OWNER_FILE), &here)?;
+                Ok(())
+            })();
+            if let Err(e) = claimed {
+                if writes == Writes::Required {
+                    return Err(e);
+                }
+                eprintln!("checkpoint: could not record the copy's owner: {e}");
+            }
             eprintln!(
                 "checkpoint: a copy of a World was opened; it takes a new identity ({} -> {})",
                 short(&id),
                 short(&new_id)
             );
-            Ok(Some(new_id))
+            Ok(Some((new_id, false)))
         }
         _ => {
             // Claiming the folder is best effort: a read-only World keeps its identity and its Checkpoints.
@@ -285,7 +343,7 @@ fn resolve_world_id(dir: &Path, path: &Path) -> Result<Option<String>, EngineErr
             if let Err(e) = claimed {
                 eprintln!("checkpoint: could not record the World's owner: {e}");
             }
-            Ok(Some(id))
+            Ok(Some((id, false)))
         }
     }
 }
@@ -331,7 +389,7 @@ pub(crate) fn checkpoint_files(path: &Path) -> Result<Vec<PathBuf>, EngineError>
     let Some(dir) = folder() else {
         return Ok(Vec::new());
     };
-    let Some(world_id) = resolve_world_id(&dir, path)? else {
+    let Some(world_id) = resolve_world_id(&dir, path, Writes::BestEffort)? else {
         return Ok(Vec::new());
     };
     let world_dir = dir.join(world_id);
@@ -433,6 +491,11 @@ fn prune(folder: &Path) {
 /// Takes a Checkpoint and records it as the World's newest. The copy is serialised.
 fn take_and_record(path: &Path, dir: &Path, now: u64) -> Result<Checkpoint, EngineError> {
     let _taking = lock(&TAKING);
+    take_and_record_locked(path, dir, now)
+}
+
+/// `take_and_record` for a caller that already holds TAKING.
+fn take_and_record_locked(path: &Path, dir: &Path, now: u64) -> Result<Checkpoint, EngineError> {
     let checkpoint = take(path, dir, now)?;
     let taken_ms = whole_seconds(now);
     newest_map().insert(path.to_path_buf(), Some((taken_ms, checkpoint.revision)));
@@ -444,14 +507,19 @@ fn newest_known(path: &Path, dir: &Path) -> Result<Option<(u64, u64)>, EngineErr
     if let Some(known) = newest_map().get(path) {
         return Ok(*known);
     }
-    let newest = match resolve_world_id(dir, path)? {
-        Some(id) => scan(&dir.join(id))
-            .into_iter()
-            .next()
-            .map(|(ms, rev, _)| (ms, rev)),
-        None => None,
+    let (newest, remember) = match resolve_identity(dir, path, Writes::BestEffort)? {
+        Some((id, kept)) => (
+            scan(&dir.join(id))
+                .into_iter()
+                .next()
+                .map(|(ms, rev, _)| (ms, rev)),
+            !kept,
+        ),
+        None => (None, true),
     };
-    newest_map().insert(path.to_path_buf(), newest);
+    if remember {
+        newest_map().insert(path.to_path_buf(), newest);
+    }
     Ok(newest)
 }
 
@@ -463,6 +531,9 @@ fn checkpoint_if_changed(
     now: u64,
     respect_interval: bool,
 ) -> CheckpointOutcome {
+    // The decision is made under TAKING, so a trigger that waited for an earlier copy sees its Checkpoint and does
+    // not take a second one of the same revision.
+    let _taking = lock(&TAKING);
     let newest = match newest_known(path, dir) {
         Ok(newest) => newest,
         Err(e) => return CheckpointOutcome::Failed(e.to_string()),
@@ -485,7 +556,7 @@ fn checkpoint_if_changed(
     if !changed {
         return CheckpointOutcome::NotNeeded;
     }
-    match take_and_record(path, dir, now) {
+    match take_and_record_locked(path, dir, now) {
         Ok(checkpoint) => CheckpointOutcome::Taken(checkpoint.id),
         Err(e) => CheckpointOutcome::Failed(e.to_string()),
     }
@@ -543,7 +614,7 @@ pub(crate) fn before_upgrade(path: &Path) -> Result<(), EngineError> {
 /// Checkpoints of a World, newest first, with the change count of each.
 pub fn list_checkpoints(path: &Path) -> Result<Vec<Checkpoint>, EngineError> {
     let dir = folder().ok_or(EngineError::CheckpointFolderNotSet)?;
-    let Some(id) = resolve_world_id(&dir, path)? else {
+    let Some(id) = resolve_world_id(&dir, path, Writes::BestEffort)? else {
         return Ok(Vec::new());
     };
     let found = scan(&dir.join(id));
@@ -591,7 +662,7 @@ pub fn restore_checkpoint(
     if id.is_empty() || id.contains(['/', '\\', '.']) {
         return Err(not_found());
     }
-    let world_id = resolve_world_id(&dir, path)?.ok_or_else(not_found)?;
+    let world_id = resolve_world_id(&dir, path, Writes::Required)?.ok_or_else(not_found)?;
     let source = dir.join(&world_id).join(format!("{id}.{EXTENSION}"));
     if !source.is_file() {
         return Err(not_found());
