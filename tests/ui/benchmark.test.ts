@@ -148,6 +148,7 @@ test("the download offer says how much of it is for the benchmark", () => {
       files: [],
       components: [],
       totalBytes: 3.2 * 1024 ** 3,
+      licencesOnly: false,
     },
     benchmark: { backends: ["vulkan"], labels: ["Vulkan"], bytes: 0.8 * 1024 ** 3 },
   };

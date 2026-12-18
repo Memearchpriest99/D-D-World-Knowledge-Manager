@@ -24,6 +24,7 @@ export type BackendRefusal =
   | { kind: "driverTooOld"; driverCuda: string; required: string }
   | { kind: "noMatchingDevice" }
   | { kind: "selfTestFailed"; detail: string }
+  | { kind: "loadFailed"; detail: string }
   | { kind: "loadCrashed"; attempts: number }
   | { kind: "overridden"; backend: string };
 
@@ -179,6 +180,8 @@ export function backendReasonText(choice: BackendChoice): string {
       return "CUDA does not list this GPU.";
     case "selfTestFailed":
       return `Its first-run self-test failed with this driver, so it is skipped until the driver changes. ${refusal.detail}`;
+    case "loadFailed":
+      return `It did not load a model on this GPU with this driver, so it is skipped until the driver changes. ${refusal.detail}`;
     case "loadCrashed":
       return `It stopped while loading a model on this GPU ${refusal.attempts} times in a row, so it is skipped until you retry the GPU from the picker.`;
     case "overridden":
@@ -308,6 +311,8 @@ export interface DownloadOffer {
     files: { path: string; sizeBytes: number }[];
     /** Each model and the engine in the download, with the licence names its files carry (ticket 17). */
     components: { name: string; licences: string[] }[];
+    /** Every missing file is a licence or notice text (ticket 27): AI works while they download. */
+    licencesOnly: boolean;
     totalBytes: number;
   };
   /** The extra files only the backend benchmark needs, when it is waiting for them (ticket 11). */
@@ -337,7 +342,12 @@ export function needsDownload(status: AiStatus): boolean {
   return ["modelMissing", "checksumMismatch", "engineMissing"].includes(status.unavailable.kind);
 }
 
-export function offerText(offer: DownloadOffer): string {
+/**
+ * The offer's sentence. `aiOn` says AI is running now: a download then never stops it, and the new files take
+ * effect at Check Again (ticket 27).
+ */
+export function offerText(offer: DownloadOffer, aiOn = false): string {
+  if (offer.plan.licencesOnly) return licenceOfferText(offer, aiOn);
   const what = `AI needs the ${offer.plan.tierLabel} model${offer.plan.device ? ` for ${offer.plan.device}` : ""}`;
   if (!offer.configured) {
     return `${what}. Downloads are not set up in this build: put the model files in the AI folder, then press Check Again.`;
@@ -345,7 +355,22 @@ export function offerText(offer: DownloadOffer): string {
   const benchmark = offer.benchmark
     ? ` ${gigabytes(offer.benchmark.bytes)} of that is for the backend benchmark, which times ${offer.benchmark.labels.join(" and ")} on this GPU.`
     : "";
-  return `${what}: ${gigabytes(offer.plan.totalBytes)} to download.${benchmark}`;
+  const text = `${what}: ${gigabytes(offer.plan.totalBytes)} to download.${benchmark}`;
+  return aiOn ? `${text} AI keeps working until you press Check Again.` : text;
+}
+
+/** Only licence texts are missing: every model and the engine are in place, so AI is not affected (ticket 27). */
+function licenceOfferText(offer: DownloadOffer, aiOn: boolean): string {
+  const lead = "Only licence texts are missing from the AI folder.";
+  if (!offer.configured) {
+    return `${lead} Downloads are not set up in this build: put the texts in the AI folder, then press Check Again.`;
+  }
+  return aiOn ? `${lead} AI keeps working while they download.` : lead;
+}
+
+/** The download is offered whenever AI has a status, on or off, and not while AI is still starting (ticket 27). */
+export function offerWanted(status: AiStatus | null): boolean {
+  return status !== null && status.state !== "starting";
 }
 
 /** Whole percent done, rounded down so 100% means finished. */

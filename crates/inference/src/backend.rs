@@ -64,6 +64,9 @@ pub enum Unusable {
     NoMatchingDevice,
     /// The first-run self-test failed on this GPU with this driver, so the backend is skipped.
     SelfTestFailed { detail: String },
+    /// A model load failed (not a self-test) or the backend stopped while loading, on this GPU with this driver,
+    /// so the backend is skipped until the driver changes (ticket 27).
+    LoadFailed { detail: String },
     /// The backend stopped while loading a model on this GPU this many times in a row, so it is skipped until
     /// Retry from the picker (ticket 08).
     LoadCrashed { attempts: u32 },

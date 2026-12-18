@@ -208,6 +208,28 @@ fn a_missing_model_licence_text_makes_the_tier_damaged_and_only_the_text_is_fetc
         &dir.path().join("c.json"),
     );
     assert_eq!(paths(&plan), ["models/LICENSE-gen-small.txt"]);
+    assert!(
+        plan.licences_only,
+        "only a licence text is missing, so AI keeps working"
+    );
+}
+
+#[test]
+fn a_missing_model_file_is_not_a_licence_only_plan() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, dir.path(), &["engine"]);
+    std::fs::remove_file(folder.model_path("gen-small.gguf")).unwrap();
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert!(!plan.is_empty());
+    assert!(!plan.licences_only);
 }
 
 #[test]
@@ -224,6 +246,28 @@ fn a_missing_engine_licence_text_is_fetched_when_the_installed_engine_is_the_rel
         &dir.path().join("c.json"),
     );
     assert_eq!(paths(&plan), ["bin/LICENSE"]);
+}
+
+#[test]
+fn a_development_folder_with_its_own_engine_gets_no_licence_text_offer() {
+    let f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    // Every model file is in place, but the model's licence text is not, and the engine is another build's.
+    let folder = folder_with(&f, dir.path(), &[]);
+    std::fs::write(dir.path().join("bin").join(server_exe()), b"dev engine").unwrap();
+    let tiers = f.tiers();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        &tiers.backend("vulkan").unwrap().tiers[0],
+        "vulkan",
+        &folder,
+        &dir.path().join("c.json"),
+    );
+    assert!(
+        plan.is_empty(),
+        "a development folder is not damaged: {:?}",
+        paths(&plan)
+    );
 }
 
 #[test]

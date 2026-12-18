@@ -44,12 +44,24 @@ pub(crate) struct AiSettings {
     pub benchmarks: BTreeMap<String, BenchmarkReport>,
 }
 
-/// A first-run self-test that failed on one backend for one GPU, with the driver it failed on.
+/// A failure that set one backend aside on one GPU, with the driver it failed on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SelfTestFailure {
     pub driver_version: String,
     pub detail: String,
+    /// Which step failed. Files written before ticket 27 have none, and their failures were self-tests.
+    #[serde(default)]
+    pub stage: FailureStage,
+}
+
+/// The step that failed on a backend: its first-run self-test, or a model load (or a crash while loading).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum FailureStage {
+    #[default]
+    SelfTest,
+    Load,
 }
 
 impl AiSettings {
