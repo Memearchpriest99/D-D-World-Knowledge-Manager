@@ -389,9 +389,13 @@ impl Fixture {
             "Apache-2.0",
             MODEL_NOTICE,
         ));
-        manifest
-            .files
-            .push(notice("bin/LICENSE", None, Some("vulkan"), "MIT", ENGINE_NOTICE));
+        manifest.files.push(notice(
+            "bin/LICENSE",
+            None,
+            Some("vulkan"),
+            "MIT",
+            ENGINE_NOTICE,
+        ));
         manifest
     }
 

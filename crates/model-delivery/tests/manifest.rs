@@ -283,7 +283,9 @@ fn a_model_licence_text_must_record_the_models_licence() {
 fn a_licence_text_does_not_stand_in_for_the_model_it_covers() {
     let f = Fixture::new();
     let mut manifest = f.manifest_with_notices("");
-    manifest.files.retain(|file| file.path != "models/gen-small.gguf");
+    manifest
+        .files
+        .retain(|file| file.path != "models/gen-small.gguf");
     assert_eq!(
         rule(validate_asset_manifest(&manifest, &f.tiers())),
         "tier-model"
@@ -296,7 +298,11 @@ fn a_licence_text_does_not_stand_in_for_the_model_it_covers() {
 fn each_shipped_licence_text_records_its_upstream_source() {
     let tiers = parse_model_tiers(TIER_FILE).unwrap();
     let manifest = parse_asset_manifest(MANIFEST_FILE, &tiers).unwrap();
-    let texts: Vec<&AssetFile> = manifest.files.iter().filter(|f| f.is_notice() && f.model.is_some()).collect();
+    let texts: Vec<&AssetFile> = manifest
+        .files
+        .iter()
+        .filter(|f| f.is_notice() && f.model.is_some())
+        .collect();
     assert!(texts.len() >= 2, "the Qwen licence texts are pinned");
     for text in texts {
         let source = text.source.as_deref().unwrap_or_default();
@@ -305,6 +311,9 @@ fn each_shipped_licence_text_records_its_upstream_source() {
             "{} has no upstream source: {source:?}",
             text.path
         );
-        assert!(source.contains("/blob/"), "{source} is not pinned to a revision");
+        assert!(
+            source.contains("/blob/"),
+            "{source} is not pinned to a revision"
+        );
     }
 }

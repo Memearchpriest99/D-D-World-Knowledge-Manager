@@ -102,7 +102,10 @@ pub fn plan_delivery(
     let pinned_engine_installed = manifest.files.iter().any(|f| {
         f.is_engine()
             && f.backend.as_deref() == Some(backend)
-            && f.path.rsplit('/').next().is_some_and(|n| n.starts_with("llama-server"))
+            && f.path
+                .rsplit('/')
+                .next()
+                .is_some_and(|n| n.starts_with("llama-server"))
             && installed(f, folder, checksum_cache)
     });
     let engine_wanted = needs_engine || pinned_engine_installed;

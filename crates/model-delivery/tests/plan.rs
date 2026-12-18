@@ -184,7 +184,9 @@ fn folder_with(f: &Fixture, dir: &std::path::Path, texts: &[&str]) -> ModelFolde
     std::fs::write(dir.join("bin").join(server_exe()), &f.engine_bytes).unwrap();
     for text in texts {
         match *text {
-            "model" => std::fs::write(folder.model_path("LICENSE-gen-small.txt"), MODEL_NOTICE).unwrap(),
+            "model" => {
+                std::fs::write(folder.model_path("LICENSE-gen-small.txt"), MODEL_NOTICE).unwrap()
+            }
             "engine" => std::fs::write(dir.join("bin/LICENSE"), ENGINE_NOTICE).unwrap(),
             other => panic!("unknown text {other}"),
         }
@@ -263,7 +265,10 @@ fn the_plan_names_each_model_and_the_engine_with_its_licence() {
     assert_eq!(
         lines,
         [
-            ("llama.cpp engine (vulkan)".to_string(), vec!["MIT".to_string()]),
+            (
+                "llama.cpp engine (vulkan)".to_string(),
+                vec!["MIT".to_string()]
+            ),
             ("gen-small.gguf".to_string(), vec!["Apache-2.0".to_string()]),
             ("embed.gguf".to_string(), vec!["Apache-2.0".to_string()]),
         ]
