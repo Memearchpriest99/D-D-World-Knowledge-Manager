@@ -564,7 +564,7 @@ fn a_load_crash_on_cuda_falls_back_to_vulkan_and_is_remembered_for_the_driver() 
     assert!(
         matches!(
             &choice(&status, "cuda").unusable,
-            Some(Unusable::SelfTestFailed { detail }) if detail.contains("stopped")
+            Some(Unusable::LoadFailed { detail }) if detail.contains("stopped")
         ),
         "the panel says why CUDA was skipped: {:?}",
         choice(&status, "cuda").unusable
@@ -581,6 +581,14 @@ fn a_load_crash_on_cuda_falls_back_to_vulkan_and_is_remembered_for_the_driver() 
     .start();
     assert_eq!(status.backend.as_deref(), Some("vulkan"));
     assert!(cuda.loads().is_empty());
+    assert!(
+        matches!(
+            &choice(&status, "cuda").unusable,
+            Some(Unusable::LoadFailed { .. })
+        ),
+        "a crash while loading is not a self-test failure: {:?}",
+        choice(&status, "cuda").unusable
+    );
 }
 
 #[test]
@@ -597,10 +605,14 @@ fn a_failed_load_on_cuda_without_a_crash_falls_back_to_vulkan() {
     let status = ai.start();
     assert_eq!(status.state, AiState::Ready, "{status:?}");
     assert_eq!(status.backend.as_deref(), Some("vulkan"));
-    assert!(matches!(
-        choice(&status, "cuda").unusable,
-        Some(Unusable::SelfTestFailed { .. })
-    ));
+    assert!(
+        matches!(
+            &choice(&status, "cuda").unusable,
+            Some(Unusable::LoadFailed { detail }) if detail.contains("refused the model")
+        ),
+        "a failed load is not a self-test failure: {:?}",
+        choice(&status, "cuda").unusable
+    );
 }
 
 #[test]

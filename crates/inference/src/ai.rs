@@ -21,7 +21,7 @@ use crate::benchmark::{
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::scheduler::{Priority, Scheduler};
-use crate::settings::{AiSettings, SelfTestFailure};
+use crate::settings::{AiSettings, FailureStage, SelfTestFailure};
 use crate::status::{
     AiState, AiStatus, BackendChoice, Notice, PickerDevice, TierSummary, Unavailable,
 };
@@ -240,8 +240,10 @@ impl Ai {
             .and_then(|failures| failures.get(backend))
             .filter(|failure| failure.driver_version == gpu.driver_version)
         {
-            return Some(Unusable::SelfTestFailed {
-                detail: failure.detail.clone(),
+            let detail = failure.detail.clone();
+            return Some(match failure.stage {
+                FailureStage::SelfTest => Unusable::SelfTestFailed { detail },
+                FailureStage::Load => Unusable::LoadFailed { detail },
             });
         }
         let attempts = crashes(settings, backend, gpu);
@@ -513,6 +515,7 @@ impl Ai {
         settings: &mut AiSettings,
         gpu: &Gpu,
         backend: &str,
+        stage: FailureStage,
         detail: String,
     ) {
         settings
@@ -524,6 +527,7 @@ impl Ai {
                 SelfTestFailure {
                     driver_version: gpu.driver_version.clone(),
                     detail,
+                    stage,
                 },
             );
         self.save(settings);
@@ -543,7 +547,7 @@ impl Ai {
             "ai_backend_fallback",
             json!({ "backend": backend, "device": gpu.key, "detail": detail }),
         );
-        self.remember_failure(settings, gpu, backend, detail);
+        self.remember_failure(settings, gpu, backend, FailureStage::Load, detail);
         self.bring_up()
     }
 
@@ -686,7 +690,13 @@ impl Ai {
                             "ai_backend_fallback",
                             json!({ "backend": backend_id, "device": gpu.key, "detail": detail }),
                         );
-                        self.remember_failure(&mut settings, &gpu, &backend_id, detail.clone());
+                        self.remember_failure(
+                            &mut settings,
+                            &gpu,
+                            &backend_id,
+                            FailureStage::SelfTest,
+                            detail.clone(),
+                        );
                         if self.slot_for(&gpu, &settings).is_some() {
                             return self.bring_up();
                         }
