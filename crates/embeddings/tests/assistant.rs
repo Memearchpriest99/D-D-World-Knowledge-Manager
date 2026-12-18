@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use embeddings::{
-    ask, lore_context, shared_embedding_model, Answer, AnswerKind, ChatTurn, Conversation,
+    ask, lore_context, search, shared_embedding_model, Answer, AnswerKind, ChatTurn, Conversation,
     FallbackReason, ASSISTANT_KIND, CONTEXT_NODES, NOT_IN_WORLD,
 };
 use inference::{Ai, AiState, Cancel, FakeBackend, Gpu, Priority, Scripted};
@@ -238,6 +238,45 @@ fn weak_retrieval_says_so_without_asking_the_model() {
     assert_eq!(answer.text, NOT_IN_WORLD);
     assert!(answer.citations.is_empty() && answer.sources.is_empty());
     assert_eq!(rig.generations(), 0, "no lore is invented");
+}
+
+#[test]
+fn a_stale_node_is_left_out_of_the_assistant_and_the_search_box_alike() {
+    let rig = rig(vec![rtx()]);
+    let duke = rig.node(
+        "Duke Arvel",
+        "Lord of the river lands who poisoned queen Ysolde.",
+        "",
+    );
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+    // The DM moves the sentence into DM Secrets; the refresh has not run yet.
+    update_node(
+        &rig.world,
+        duke,
+        NodeContent {
+            title: "Duke Arvel".into(),
+            hook: "Lord of the river lands.".into(),
+            secrets: "He poisoned queen Ysolde.".into(),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+
+    let answer = rig.ask(&public(), "Who poisoned queen Ysolde?");
+    let found = search(&rig.ai, &model(), &rig.world, "Who poisoned queen Ysolde?", false).unwrap();
+
+    assert!(
+        answer.sources.iter().all(|s| s.id != duke),
+        "the assistant was given the stale Node: {:?}",
+        answer.sources
+    );
+    assert!(
+        found.hits.iter().all(|h| h.id != duke),
+        "the search box shows the stale Node: {:?}",
+        found.hits
+    );
 }
 
 #[test]
