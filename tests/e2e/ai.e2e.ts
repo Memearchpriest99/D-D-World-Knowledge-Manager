@@ -41,6 +41,20 @@ test.describe("with an integrated and a discrete GPU", () => {
     const saved = JSON.parse(readFileSync(path.join(app.dataDir, "ai-settings.json"), "utf8"));
     expect(saved.device).toContain(INTEL.name);
   });
+
+  test("the GPU the DM chose is still chosen after the app is relaunched", async ({ app }) => {
+    await openSeededWorld(app);
+    await openAiPanel(app);
+    await radioFor(app, INTEL.name).click();
+    await expect(radioFor(app, INTEL.name)).toBeChecked();
+
+    // Without the saved choice the discrete GPU would be preselected again, so this shows the file was read back.
+    await app.relaunch();
+    await openSeededWorld(app);
+    await openAiPanel(app);
+    await expect(radioFor(app, INTEL.name)).toBeChecked();
+    await expect(radioFor(app, RTX.name)).not.toBeChecked();
+  });
 });
 
 test.describe("on a GPU that only fits the small model", () => {
