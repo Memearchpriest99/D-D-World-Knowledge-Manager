@@ -125,3 +125,29 @@ fn an_unknown_error_is_other() {
         FailureReason::Other
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn a_sharing_or_lock_violation_is_locked_whatever_its_kind() {
+    // ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33): another process holds the file (ticket 34).
+    for code in [32, 33] {
+        let err = io::Error::from_raw_os_error(code);
+        assert_eq!(
+            FailureReason::for_error(&EngineError::Io(err)),
+            FailureReason::Locked,
+            "os error {code}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn an_access_denied_that_is_not_a_lock_is_still_read_only() {
+    // ERROR_ACCESS_DENIED (5): what a read-only file gives, so it stays read_only.
+    let err = io::Error::from_raw_os_error(5);
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    assert_eq!(
+        FailureReason::for_error(&EngineError::Io(err)),
+        FailureReason::ReadOnly
+    );
+}
