@@ -56,13 +56,21 @@ _Avoid_: Wizard, template
 A short note of what an onboarding established and which Nodes it created, kept in the World file in place of the onboarding chat, which is never saved. The model drafts it from the accepted Nodes, or the DM writes it without AI; it is saved only when the DM saves it, and can be read or deleted for good later (ADR 0023).
 _Avoid_: Transcript, onboarding log
 
-**Lore Assistant**:
-The panel where the DM asks questions about their World in plain language. Answers come only from the Nodes retrieved for the question and cite them; when nothing relevant is found it says "I don't have that in your world". Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
-_Avoid_: Chatbot, AI chat
+**World Agent** (planned, ADR 0031; today the read-only **Lore Assistant**):
+The panel beside the canvas where the DM talks to the AI about their World in plain language, both to ask and to build. Answers come only from the Nodes retrieved for the message and cite them; when nothing relevant is found it says "I don't have that in your world". Changes it wants to make arrive as Proposals. Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
+_Avoid_: Lore Assistant (the old, read-only name), chatbot, AI chat, copilot
 
 **Proposal**:
 A Node or Edge suggested by the AI or by Session Log processing that is not part of the World until the DM accepts it.
 _Avoid_: Suggestion, draft
+
+**Auto-accept** (planned, ADR 0031):
+A switch the DM turns on for one World Agent chat or one MCP connection, so its Proposals are accepted as soon as they are made. Off by default; turning it on warns the DM.
+_Avoid_: Trusted mode, direct edits
+
+**Ask** (planned, ADR 0031):
+A World Agent action that asks the DM a question with two to four options and changes nothing.
+_Avoid_: Prompt, clarification
 
 **Stub**:
 A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.
