@@ -121,8 +121,15 @@ fn a_gpu_with_one_usable_backend_never_benchmarks() {
         .with_benchmark(Box::new(Monitor(monitor.clone())), BENCH_LIMIT);
     let status = ai.start();
     assert_eq!(status.state, AiState::Ready);
-    assert!(status.benchmark.is_none(), "one backend has nothing to compare");
-    assert_eq!(monitor.samples.load(Ordering::SeqCst), 0, "the machine is not even read");
+    assert!(
+        status.benchmark.is_none(),
+        "one backend has nothing to compare"
+    );
+    assert_eq!(
+        monitor.samples.load(Ordering::SeqCst),
+        0,
+        "the machine is not even read"
+    );
     assert_eq!(time_runs(&vulkan), 0);
 }
 
@@ -150,8 +157,14 @@ fn both_backends_are_timed_three_times_on_the_smallest_model_and_a_tie_keeps_cud
     let status = ai.start();
 
     assert_eq!(status.state, AiState::Ready);
-    assert_eq!(status.backend.as_deref(), Some("cuda"), "the rule's choice stands on a tie");
-    let report = status.benchmark.expect("two usable backends are benchmarked");
+    assert_eq!(
+        status.backend.as_deref(),
+        Some("cuda"),
+        "the rule's choice stands on a tie"
+    );
+    let report = status
+        .benchmark
+        .expect("two usable backends are benchmarked");
     assert_eq!(report.outcome, BenchOutcome::Ran);
     assert_eq!(report.rule_choice, "cuda");
     assert_eq!(report.chosen, "cuda");
@@ -182,7 +195,10 @@ fn one_noisy_fast_run_does_not_flip_the_choice_to_vulkan() {
     let status = ai.start();
     assert_eq!(status.backend.as_deref(), Some("cuda"));
     let report = status.benchmark.unwrap();
-    assert!(report.chosen == "cuda", "the spike is the minority run and the median is level");
+    assert!(
+        report.chosen == "cuda",
+        "the spike is the minority run and the median is level"
+    );
 }
 
 #[test]
@@ -199,7 +215,11 @@ fn a_backend_clearly_faster_on_every_run_is_chosen_and_loaded_for_the_dm() {
     assert_eq!(status.backend.as_deref(), Some("vulkan"));
     let report = status.benchmark.unwrap();
     assert_eq!(report.chosen, "vulkan");
-    assert_eq!(vulkan.loads().last().map(String::as_str), Some("large"), "the DM's tier loads on the chosen backend");
+    assert_eq!(
+        vulkan.loads().last().map(String::as_str),
+        Some("large"),
+        "the DM's tier loads on the chosen backend"
+    );
 }
 
 #[test]
@@ -211,7 +231,11 @@ fn a_machine_that_is_busy_before_the_benchmark_skips_it_and_keeps_the_rule() {
     let status = ai.start();
     assert_eq!(status.state, AiState::Ready);
     assert_eq!(status.backend.as_deref(), Some("cuda"));
-    assert_eq!(time_runs(&cuda) + time_runs(&vulkan), 0, "a busy machine is not timed");
+    assert_eq!(
+        time_runs(&cuda) + time_runs(&vulkan),
+        0,
+        "a busy machine is not timed"
+    );
     assert!(matches!(
         status.benchmark.as_ref().map(|r| &r.outcome),
         Some(BenchOutcome::SkippedBusy { .. })
@@ -237,7 +261,10 @@ fn a_machine_that_becomes_busy_during_the_benchmark_aborts_and_keeps_the_rule() 
         status.benchmark.as_ref().map(|r| &r.outcome),
         Some(BenchOutcome::AbortedBusy { .. })
     ));
-    assert!(read_settings(&dir).get("benchmarks").is_none(), "an aborted run is not cached");
+    assert!(
+        read_settings(&dir).get("benchmarks").is_none(),
+        "an aborted run is not cached"
+    );
 }
 
 #[test]
@@ -263,7 +290,11 @@ fn a_crashing_benchmark_keeps_the_rule_and_the_app_ready() {
     let monitor = script(usize::MAX);
     let ai = ai_with(&dir, &cuda, &vulkan, &monitor, BENCH_LIMIT);
     let status = ai.start();
-    assert_eq!(status.state, AiState::Ready, "the rule's backend still serves AI");
+    assert_eq!(
+        status.state,
+        AiState::Ready,
+        "the rule's backend still serves AI"
+    );
     assert_eq!(status.backend.as_deref(), Some("cuda"));
     assert!(matches!(
         status.benchmark.as_ref().map(|r| &r.outcome),
@@ -281,7 +312,10 @@ fn the_result_is_cached_and_runs_again_only_when_the_driver_or_an_engine_build_c
 
     // The next start with the same GPU, driver and builds reads the cache.
     let cached = ai_with(&dir, &cuda, &vulkan, &monitor, BENCH_LIMIT).start();
-    assert_eq!(cached.benchmark.as_ref().unwrap().outcome, BenchOutcome::Cached);
+    assert_eq!(
+        cached.benchmark.as_ref().unwrap().outcome,
+        BenchOutcome::Cached
+    );
     assert_eq!(cached.backend.as_deref(), Some("cuda"));
     assert_eq!(time_runs(&cuda), 3, "no new timed runs");
 
@@ -292,7 +326,8 @@ fn the_result_is_cached_and_runs_again_only_when_the_driver_or_an_engine_build_c
     assert_eq!(time_runs(&cuda2), 3);
 
     // An engine build change (the tier file's CUDA build) runs it again too.
-    let mut json: serde_json::Value = serde_json::from_str(include_str!("../../../data/ai/model-tiers.json")).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_str(include_str!("../../../data/ai/model-tiers.json")).unwrap();
     let cuda_spec = json["backends"]
         .as_array_mut()
         .unwrap()
@@ -335,7 +370,10 @@ fn the_hidden_setting_rerun_times_a_cached_result_once_and_then_clears() {
     let rerun = ai_with(&dir, &cuda, &vulkan, &monitor, BENCH_LIMIT).start();
     assert_eq!(rerun.benchmark.unwrap().outcome, BenchOutcome::Ran);
     assert_eq!(time_runs(&cuda), 6);
-    assert!(read_settings(&dir).get("benchmark").is_none(), "the rerun clears itself");
+    assert!(
+        read_settings(&dir).get("benchmark").is_none(),
+        "the rerun clears itself"
+    );
 }
 
 #[test]
@@ -346,7 +384,11 @@ fn a_backend_whose_engine_is_missing_is_reported_and_nothing_is_timed() {
     let monitor = script(usize::MAX);
     let ai = ai_with(&dir, &cuda, &vulkan, &monitor, BENCH_LIMIT);
     let status = ai.start();
-    assert_eq!(status.state, AiState::Ready, "the rule's backend serves AI meanwhile");
+    assert_eq!(
+        status.state,
+        AiState::Ready,
+        "the rule's backend serves AI meanwhile"
+    );
     assert_eq!(status.backend.as_deref(), Some("cuda"));
     assert_eq!(
         status.benchmark.unwrap().outcome,

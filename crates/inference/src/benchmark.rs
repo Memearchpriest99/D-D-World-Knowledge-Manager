@@ -142,7 +142,8 @@ pub fn median(values: &[f64]) -> f64 {
 
 /// One backend's median result over its runs.
 pub fn summarise(backend: &str, label: &str, runs: &[RunTiming]) -> Summary {
-    let column = |f: fn(&RunTiming) -> f64| -> f64 { median(&runs.iter().map(f).collect::<Vec<_>>()) };
+    let column =
+        |f: fn(&RunTiming) -> f64| -> f64 { median(&runs.iter().map(f).collect::<Vec<_>>()) };
     let gen_tps = median(
         &runs
             .iter()
@@ -218,11 +219,16 @@ pub fn engine_build(spec: &BackendTiers) -> String {
             .unwrap_or("")
             .to_string()
     };
-    [text("llamaCpp"), text("commit"), text("cudaBuild"), text("cudaRuntime")]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    [
+        text("llamaCpp"),
+        text("commit"),
+        text("cudaBuild"),
+        text("cudaRuntime"),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// The cache key: the GPU, its driver and each usable backend's engine build.
@@ -292,7 +298,10 @@ fn gpu_percent() -> Option<f64> {
     let tools = ["nvidia-smi", r"C:\Windows\System32\nvidia-smi.exe"];
     for tool in tools {
         let mut command = std::process::Command::new(tool);
-        command.args(["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"]);
+        command.args([
+            "--query-gpu=utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

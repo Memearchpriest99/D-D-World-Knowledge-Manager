@@ -269,11 +269,8 @@ pub trait Backend: Send + Sync {
     /// One timed run on the loaded models (ticket 11): a fixed prompt's first token and generation, then an
     /// embedding batch. The default times the real calls; a fake returns the timings it was given.
     fn time_run(&self) -> Result<RunTiming, BackendError> {
-        let request = GenerateRequest::chat(
-            "benchmark",
-            vec![Message::user(PROMPT)],
-            GENERATION_TOKENS,
-        );
+        let request =
+            GenerateRequest::chat("benchmark", vec![Message::user(PROMPT)], GENERATION_TOKENS);
         let reply = self.generate(&request, &mut |_| {}, &Cancel::new())?;
         let first = reply.first_token.unwrap_or(reply.total);
         let started = Instant::now();

@@ -8,8 +8,8 @@
 //! command (ADR 0009, ADR 0020).
 
 mod ai;
-pub mod benchmark;
 mod backend;
+pub mod benchmark;
 mod budget;
 mod fake;
 mod models;

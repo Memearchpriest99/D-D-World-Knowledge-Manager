@@ -16,8 +16,8 @@ use crate::backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply, Unusable,
 };
 use crate::benchmark::{
-    cache_key, decide, engine_build, is_quiet, summarise, BenchOutcome, BenchmarkReport, LoadMonitor,
-    RunTiming, Summary, SystemMonitor, BENCH_LIMIT, RUNS,
+    cache_key, decide, engine_build, is_quiet, summarise, BenchOutcome, BenchmarkReport,
+    LoadMonitor, RunTiming, Summary, SystemMonitor, BENCH_LIMIT, RUNS,
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::scheduler::{Priority, Scheduler};
@@ -515,7 +515,8 @@ impl Ai {
         };
         // The backend benchmark (ticket 11) runs unless the device has already failed to load: it may change the
         // backend, and the failed-device path below must not then load anything.
-        let failed_device = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0) >= FAILED_AFTER_CRASHES;
+        let failed_device =
+            settings.load_attempts.get(&gpu.key).copied().unwrap_or(0) >= FAILED_AFTER_CRASHES;
         let index = if failed_device {
             rule
         } else {
@@ -834,7 +835,11 @@ impl Ai {
         }
         let load = self.monitor.sample();
         if !is_quiet(load) {
-            return self.settle(not_run(BenchOutcome::SkippedBusy { load }), rule, &candidates);
+            return self.settle(
+                not_run(BenchOutcome::SkippedBusy { load }),
+                rule,
+                &candidates,
+            );
         }
         let deadline = Instant::now() + self.benchmark_limit;
         let timed = self.time_backends(&plans, deadline);
@@ -922,7 +927,11 @@ impl Ai {
             return Vec::new();
         }
         let rerun = settings.benchmark.as_deref() == Some("rerun");
-        if !rerun && settings.benchmarks.contains_key(&self.benchmark_key(gpu, &candidates)) {
+        if !rerun
+            && settings
+                .benchmarks
+                .contains_key(&self.benchmark_key(gpu, &candidates))
+        {
             return Vec::new();
         }
         candidates
