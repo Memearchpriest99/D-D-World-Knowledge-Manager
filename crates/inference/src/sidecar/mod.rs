@@ -113,7 +113,12 @@ impl SidecarBackend {
     ) -> Result<SidecarBackend, String> {
         let probe = probe_for(&spec.id)
             .ok_or_else(|| format!("no GPU probe is built for the {} backend", spec.id))?;
-        Ok(SidecarBackend::with_probe(folder, checksum_cache, spec, probe))
+        Ok(SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            probe,
+        ))
     }
 
     /// The CUDA sidecar over a driver library (ticket 08). The app uses the real `nvcuda.dll` driver; tests
@@ -125,7 +130,12 @@ impl SidecarBackend {
         driver: Box<dyn CudaDriver>,
     ) -> Result<SidecarBackend, String> {
         let probe = Box::new(cuda::CudaProbe::new(driver, cuda::PINNED_CUDA_VERSION));
-        Ok(SidecarBackend::with_probe(folder, checksum_cache, spec, probe))
+        Ok(SidecarBackend::with_probe(
+            folder,
+            checksum_cache,
+            spec,
+            probe,
+        ))
     }
 
     fn with_probe(

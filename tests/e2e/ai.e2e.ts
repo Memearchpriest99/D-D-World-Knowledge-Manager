@@ -33,6 +33,9 @@ test.describe("with an integrated and a discrete GPU", () => {
     await expect(app.page.locator("#ai-settings").getByRole("status").first()).toContainText(
       `AI is on: Large model on ${RTX.name}.`,
     );
+    // The fake build lists Vulkan only, so Vulkan is the backend in use and the panel says why (ticket 08).
+    await expect(app.page.locator(".ai-backends")).toContainText(`GPU: ${RTX.name}`);
+    await expect(app.page.locator(".ai-backends")).toContainText("Vulkan: in use.");
 
     // The radio follows the supervisor: it shows checked once the GPU has loaded.
     await radioFor(app, INTEL.name).click();

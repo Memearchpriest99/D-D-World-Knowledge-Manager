@@ -215,7 +215,12 @@ impl Ai {
     }
 
     /// Every backend in preference order, with whether it can run the GPU and why not (ticket 08).
-    fn backend_choices(&self, gpu: &Gpu, chosen: usize, settings: &AiSettings) -> Vec<BackendChoice> {
+    fn backend_choices(
+        &self,
+        gpu: &Gpu,
+        chosen: usize,
+        settings: &AiSettings,
+    ) -> Vec<BackendChoice> {
         self.slots
             .iter()
             .enumerate()
@@ -333,14 +338,9 @@ impl Ai {
         let devices = self.inventory();
         let settings = AiSettings::load(&self.settings_file);
         let status = self.status();
-        let selected = status
-            .device
-            .as_ref()
-            .map(|g| g.key.clone())
-            .or_else(|| {
-                choose(&devices, &settings, &|g| self.fits_some_tier(g, &settings))
-                    .map(|c| c.gpu.key)
-            });
+        let selected = status.device.as_ref().map(|g| g.key.clone()).or_else(|| {
+            choose(&devices, &settings, &|g| self.fits_some_tier(g, &settings)).map(|c| c.gpu.key)
+        });
         devices
             .into_iter()
             .map(|gpu| {
@@ -352,7 +352,8 @@ impl Ai {
                 } else {
                     self.slot_for(&gpu, &settings).and_then(|i| {
                         let free = self.measured(i, &gpu).free_bytes;
-                        let budget = budget_bytes(&self.tiers, free, settings.budget_override_bytes);
+                        let budget =
+                            budget_bytes(&self.tiers, free, settings.budget_override_bytes);
                         tiers_that_fit(&self.slots[i].spec, budget)
                             .first()
                             .map(|t| summary(t))
@@ -410,7 +411,8 @@ impl Ai {
 
     /// The GPU and the largest tier the installer fetches (see `install_choice`).
     pub fn tier_to_install(&self) -> Option<(Gpu, ModelTier)> {
-        self.install_choice().map(|install| (install.gpu, install.tier))
+        self.install_choice()
+            .map(|install| (install.gpu, install.tier))
     }
 
     /// Frees the GPU. The app calls it on exit.
@@ -456,9 +458,9 @@ impl Ai {
             "ai_devices",
             json!({ "count": devices.len(), "devices": devices }),
         );
-        let Some(Chosen { gpu, notice }) = choose(&devices, &settings, &|g| {
-            self.fits_some_tier(g, &settings)
-        }) else {
+        let Some(Chosen { gpu, notice }) =
+            choose(&devices, &settings, &|g| self.fits_some_tier(g, &settings))
+        else {
             return self.unavailable(Unavailable::NoGpu, None, Vec::new());
         };
         if settings.forget_changed_drivers(&gpu.key, &gpu.driver_version) {
@@ -483,7 +485,11 @@ impl Ai {
             return self.unavailable(reason, Some(gpu), notices);
         }
 
-        let budget = budget_bytes(&self.tiers, measured.free_bytes, settings.budget_override_bytes);
+        let budget = budget_bytes(
+            &self.tiers,
+            measured.free_bytes,
+            settings.budget_override_bytes,
+        );
         let fits: Vec<ModelTier> = tiers_that_fit(&self.spec(), budget)
             .into_iter()
             .cloned()
@@ -843,13 +849,9 @@ impl Ai {
 /// that fits a tier before one that does not, a discrete GPU before an integrated one (which shares system
 /// memory and reports it as free), then the most free memory.
 fn choose(devices: &[Gpu], settings: &AiSettings, fits: &dyn Fn(&Gpu) -> bool) -> Option<Chosen> {
-    let best = devices.iter().max_by_key(|g| {
-        (
-            fits(g),
-            !g.integrated,
-            g.free_bytes,
-        )
-    })?;
+    let best = devices
+        .iter()
+        .max_by_key(|g| (fits(g), !g.integrated, g.free_bytes))?;
     match &settings.device {
         Some(key) => match devices.iter().find(|g| &g.key == key) {
             Some(saved) => Some(Chosen {

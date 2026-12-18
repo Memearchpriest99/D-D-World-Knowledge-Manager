@@ -46,7 +46,11 @@ fn cuda_device(ordinal: u32, name: &str, luid: &str) -> CudaDevice {
 
 /// The CUDA backend as the app builds it: the real sidecar with a CUDA probe over a fake driver library.
 /// `library` is the driver's CUDA version, or None when the library does not load.
-fn cuda_sidecar(dir: &TempDir, library: Option<&str>, devices: Vec<CudaDevice>) -> Arc<dyn Backend> {
+fn cuda_sidecar(
+    dir: &TempDir,
+    library: Option<&str>,
+    devices: Vec<CudaDevice>,
+) -> Arc<dyn Backend> {
     let spec = tiers_with_cuda().backend("cuda").unwrap().clone();
     let driver = FakeCudaDriver::new(library, devices);
     Arc::new(
@@ -182,11 +186,7 @@ fn an_nvidia_gpu_that_cuda_does_not_list_by_luid_is_refused_even_when_an_index_e
 #[test]
 fn an_old_driver_library_is_refused_with_both_versions() {
     let dir = TempDir::new().unwrap();
-    let cuda = cuda_sidecar(
-        &dir,
-        Some("11.8"),
-        vec![cuda_device(0, "RTX", RTX_LUID)],
-    );
+    let cuda = cuda_sidecar(&dir, Some("11.8"), vec![cuda_device(0, "RTX", RTX_LUID)]);
     let ai = Ai::with_backends(
         vec![
             cuda,
@@ -219,7 +219,10 @@ fn a_missing_driver_library_is_refused() {
         dir.path().join("ai-settings.json"),
     );
     let status = ai.start();
-    assert_eq!(choice(&status, "cuda").unusable, Some(Unusable::LibraryMissing));
+    assert_eq!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::LibraryMissing)
+    );
     assert!(choice(&status, "vulkan").chosen);
 }
 
@@ -231,7 +234,12 @@ fn an_intel_or_amd_gpu_never_uses_cuda() {
     let ai = Ai::with_backends(
         vec![
             cuda,
-            vulkan_fake(vec![vulkan_gpu(0, "Intel(R) Arc(TM) 140T GPU", INTEL, RTX_LUID)]),
+            vulkan_fake(vec![vulkan_gpu(
+                0,
+                "Intel(R) Arc(TM) 140T GPU",
+                INTEL,
+                RTX_LUID,
+            )]),
         ],
         tiers_with_cuda(),
         dir.path().join("ai-settings.json"),
@@ -351,10 +359,7 @@ fn the_hidden_developer_setting_forces_a_backend_even_when_cuda_is_usable() {
     .unwrap();
     let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
     let ai = Ai::with_backends(
-        vec![
-            cuda_fake(vec![rtx_gpu.clone()]),
-            vulkan_fake(vec![rtx_gpu]),
-        ],
+        vec![cuda_fake(vec![rtx_gpu.clone()]), vulkan_fake(vec![rtx_gpu])],
         tiers_with_cuda(),
         dir.path().join("ai-settings.json"),
     );
@@ -451,6 +456,12 @@ fn when_every_backend_refuses_the_gpu_ai_is_unavailable_with_each_reason() {
             device: rtx_gpu.name.clone()
         })
     );
-    assert_eq!(choice(&status, "cuda").unusable, Some(Unusable::LibraryMissing));
-    assert_eq!(choice(&status, "vulkan").unusable, Some(Unusable::NotListed));
+    assert_eq!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::LibraryMissing)
+    );
+    assert_eq!(
+        choice(&status, "vulkan").unusable,
+        Some(Unusable::NotListed)
+    );
 }

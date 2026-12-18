@@ -13,7 +13,10 @@ pub const NVIDIA_VENDOR_ID: u32 = 0x10DE;
 
 /// The CUDA version the pinned CUDA build is made with. A driver must support at least this. Ticket 09 ships
 /// the CUDA assets built against it; until then no CUDA backend is in the shipped data.
-pub const PINNED_CUDA_VERSION: CudaVersion = CudaVersion { major: 12, minor: 4 };
+pub const PINNED_CUDA_VERSION: CudaVersion = CudaVersion {
+    major: 12,
+    minor: 4,
+};
 
 /// A CUDA version as `major.minor`, ordered by major then minor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -150,7 +153,10 @@ mod library {
 
         /// The exported function `name` (NUL-terminated), as the type `F` the caller names.
         pub(super) fn function<F: Copy>(&self, name: &[u8]) -> Option<F> {
-            debug_assert_eq!(std::mem::size_of::<F>(), std::mem::size_of::<*const c_void>());
+            debug_assert_eq!(
+                std::mem::size_of::<F>(),
+                std::mem::size_of::<*const c_void>()
+            );
             // SAFETY: the module is loaded and the name is NUL-terminated; the caller names the signature.
             let proc = unsafe { GetProcAddress(self.module, name.as_ptr()) }?;
             // SAFETY: a function pointer has the size of `F`, a function pointer type the caller chose.

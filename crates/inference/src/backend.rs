@@ -51,7 +51,10 @@ pub enum Unusable {
     /// The NVIDIA driver library (nvcuda.dll) did not load.
     LibraryMissing,
     /// The driver supports an older CUDA version than the backend's pinned build.
-    DriverTooOld { driver_cuda: String, required: String },
+    DriverTooOld {
+        driver_cuda: String,
+        required: String,
+    },
     /// CUDA lists no device with this GPU's LUID or UUID.
     NoMatchingDevice,
     /// The first-run self-test failed on this GPU with this driver, so the backend is skipped.
