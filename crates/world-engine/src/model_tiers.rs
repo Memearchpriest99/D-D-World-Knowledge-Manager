@@ -49,6 +49,10 @@ pub struct BackendTiers {
     pub measured_with: serde_json::Value,
     /// Device-local bytes of each model at its measured context length, by model id.
     pub measured: BTreeMap<String, Measured>,
+    /// The CUDA version the backend's build was made with, as `major.minor` (CUDA backend only). A driver
+    /// must support at least this (ticket 09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuda_version: Option<String>,
     /// Smallest first.
     pub tiers: Vec<ModelTier>,
 }
@@ -122,6 +126,16 @@ impl fmt::Display for TierFileError {
 
 impl std::error::Error for TierFileError {}
 
+/// `12.4`: two numbers joined by a dot.
+fn is_major_minor(text: &str) -> bool {
+    let Some((major, minor)) = text.split_once('.') else {
+        return false;
+    };
+    [major, minor]
+        .iter()
+        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn invalid(rule: &'static str, detail: impl Into<String>) -> TierFileError {
     TierFileError::Invalid {
         rule,
@@ -186,6 +200,12 @@ fn validate(file: &ModelTiers) -> Result<(), TierFileError> {
             return Err(invalid(
                 "duplicate-backend",
                 format!("backend {} appears twice", backend.id),
+            ));
+        }
+        if backend.id == "cuda" && !backend.cuda_version.as_deref().is_some_and(is_major_minor) {
+            return Err(invalid(
+                "cuda-version",
+                "the cuda backend names no major.minor CUDA version",
             ));
         }
         if backend.tiers.is_empty() {

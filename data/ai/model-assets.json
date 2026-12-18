@@ -368,6 +368,412 @@
       ]
     },
     {
+      "path": "bin/cuda/LICENSE",
+      "sizeBytes": 1078,
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-LICENSE",
+          "sizeBytes": 1078,
+          "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/LICENSE-LLVM-OpenMP",
+      "sizeBytes": 19741,
+      "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+      "licence": "Apache-2.0 WITH LLVM-exception",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-LICENSE-LLVM-OpenMP",
+          "sizeBytes": 19741,
+          "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/cublas64_12.dll",
+      "sizeBytes": 100033536,
+      "sha256": "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c",
+      "licence": "NVIDIA CUDA EULA",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-cublas64_12.dll",
+          "sizeBytes": 100033536,
+          "sha256": "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/cublasLt64_12.dll",
+      "sizeBytes": 473551360,
+      "sha256": "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f",
+      "licence": "NVIDIA CUDA EULA",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-cublasLt64_12.dll",
+          "sizeBytes": 473551360,
+          "sha256": "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/cudart64_12.dll",
+      "sizeBytes": 553984,
+      "sha256": "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc",
+      "licence": "NVIDIA CUDA EULA",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-cudart64_12.dll",
+          "sizeBytes": 553984,
+          "sha256": "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-base.dll",
+      "sizeBytes": 856064,
+      "sha256": "87b92a8aa4888c48486ef54f37a1c2f1472ec425195977f46aec4d89881d721a",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-base.dll",
+          "sizeBytes": 856064,
+          "sha256": "87b92a8aa4888c48486ef54f37a1c2f1472ec425195977f46aec4d89881d721a"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-alderlake.dll",
+      "sizeBytes": 1508864,
+      "sha256": "25738804ddebbb6288fa76f182bf1e9d7d8f27d089334791b33282cd5c171f0a",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-alderlake.dll",
+          "sizeBytes": 1508864,
+          "sha256": "25738804ddebbb6288fa76f182bf1e9d7d8f27d089334791b33282cd5c171f0a"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-cannonlake.dll",
+      "sizeBytes": 1744384,
+      "sha256": "9d80ddca3aa1fef519ea39c07ebec5f0b7c3854c1a8ebbd75085ba2d544bda7e",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-cannonlake.dll",
+          "sizeBytes": 1744384,
+          "sha256": "9d80ddca3aa1fef519ea39c07ebec5f0b7c3854c1a8ebbd75085ba2d544bda7e"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-cascadelake.dll",
+      "sizeBytes": 1713664,
+      "sha256": "30945774526511cc7bbff84d222ca252c10328940fbf06e38c90f9a219c2469d",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-cascadelake.dll",
+          "sizeBytes": 1713664,
+          "sha256": "30945774526511cc7bbff84d222ca252c10328940fbf06e38c90f9a219c2469d"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-cooperlake.dll",
+      "sizeBytes": 1722880,
+      "sha256": "914d0e1041f2eb256a3f864359319e204f445f38a8f10253b3507956380db2de",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-cooperlake.dll",
+          "sizeBytes": 1722880,
+          "sha256": "914d0e1041f2eb256a3f864359319e204f445f38a8f10253b3507956380db2de"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-haswell.dll",
+      "sizeBytes": 1515008,
+      "sha256": "8315aeb1975ae30c5e9c6754bdb82902546bd7e8bc26f006bd84ac844f356713",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-haswell.dll",
+          "sizeBytes": 1515008,
+          "sha256": "8315aeb1975ae30c5e9c6754bdb82902546bd7e8bc26f006bd84ac844f356713"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-icelake.dll",
+      "sizeBytes": 1722368,
+      "sha256": "862d91b647668648b4ba9f57b52f0b671724eec5afbf969f2c320b6e69d3c934",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-icelake.dll",
+          "sizeBytes": 1722368,
+          "sha256": "862d91b647668648b4ba9f57b52f0b671724eec5afbf969f2c320b6e69d3c934"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-ivybridge.dll",
+      "sizeBytes": 1381888,
+      "sha256": "11183036ca331710ac37e07b48d61cc830dfbfb7c723470d9398550058e10f62",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-ivybridge.dll",
+          "sizeBytes": 1381888,
+          "sha256": "11183036ca331710ac37e07b48d61cc830dfbfb7c723470d9398550058e10f62"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-piledriver.dll",
+      "sizeBytes": 1376768,
+      "sha256": "ddf79020d5b6bc3c2f230ca584bf0dafe0952a48bf676fbd078d8288cbbf7f6c",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-piledriver.dll",
+          "sizeBytes": 1376768,
+          "sha256": "ddf79020d5b6bc3c2f230ca584bf0dafe0952a48bf676fbd078d8288cbbf7f6c"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-sandybridge.dll",
+      "sizeBytes": 1353216,
+      "sha256": "e68781250039f30c37a1f038c66d2c8904f86b5219793fe6f82b0af4629493e4",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-sandybridge.dll",
+          "sizeBytes": 1353216,
+          "sha256": "e68781250039f30c37a1f038c66d2c8904f86b5219793fe6f82b0af4629493e4"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-sapphirerapids.dll",
+      "sizeBytes": 2001920,
+      "sha256": "421c9bd3cbd62dffb0d33ed69b3f1b40640c48e1c92abe781f4cdc469355d2d5",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-sapphirerapids.dll",
+          "sizeBytes": 2001920,
+          "sha256": "421c9bd3cbd62dffb0d33ed69b3f1b40640c48e1c92abe781f4cdc469355d2d5"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-skylakex.dll",
+      "sizeBytes": 1735680,
+      "sha256": "091c0ef54fd8aba03b5f2fc93013cdef0824e86df90530831380e603d443a283",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-skylakex.dll",
+          "sizeBytes": 1735680,
+          "sha256": "091c0ef54fd8aba03b5f2fc93013cdef0824e86df90530831380e603d443a283"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-sse42.dll",
+      "sizeBytes": 975360,
+      "sha256": "c28de3b927dc99220ed7b65ec40b197596b44d1833e2e82ab17f4a87098af6ee",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-sse42.dll",
+          "sizeBytes": 975360,
+          "sha256": "c28de3b927dc99220ed7b65ec40b197596b44d1833e2e82ab17f4a87098af6ee"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-x64.dll",
+      "sizeBytes": 968192,
+      "sha256": "5f1ca4c4e27f211ebc9f0f0664585989cf6517bd079a9cdb2914ef8124dba738",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-x64.dll",
+          "sizeBytes": 968192,
+          "sha256": "5f1ca4c4e27f211ebc9f0f0664585989cf6517bd079a9cdb2914ef8124dba738"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cpu-zen4.dll",
+      "sizeBytes": 1731584,
+      "sha256": "5cbcf3ce518b1b72511cec0f80797609f3bbfabfdf7a4ae6aa97978f3581e999",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cpu-zen4.dll",
+          "sizeBytes": 1731584,
+          "sha256": "5cbcf3ce518b1b72511cec0f80797609f3bbfabfdf7a4ae6aa97978f3581e999"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-cuda.dll",
+      "sizeBytes": 807860736,
+      "sha256": "9d710d35acc61210ecaac9878aacf3178940d9749a2ea83b07e1ed5caea563fb",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-cuda.dll",
+          "sizeBytes": 807860736,
+          "sha256": "9d710d35acc61210ecaac9878aacf3178940d9749a2ea83b07e1ed5caea563fb"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml-rpc.dll",
+      "sizeBytes": 239104,
+      "sha256": "d6a7485039ed572cde5941f063a5b54896edea8604c90a601c727372379836a6",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml-rpc.dll",
+          "sizeBytes": 239104,
+          "sha256": "d6a7485039ed572cde5941f063a5b54896edea8604c90a601c727372379836a6"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/ggml.dll",
+      "sizeBytes": 78848,
+      "sha256": "7ae86f2a23a4b9dd1ca7f5dee6b4753448ee799ea40f19f2b57b703665750d7a",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-ggml.dll",
+          "sizeBytes": 78848,
+          "sha256": "7ae86f2a23a4b9dd1ca7f5dee6b4753448ee799ea40f19f2b57b703665750d7a"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/libomp.dll",
+      "sizeBytes": 856064,
+      "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
+      "licence": "Apache-2.0 WITH LLVM-exception",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-libomp.dll",
+          "sizeBytes": 856064,
+          "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/llama-common.dll",
+      "sizeBytes": 8830464,
+      "sha256": "09eb51ac1ac81cab7b73391292180469806c3e538c467daafeca9662b0a43404",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-llama-common.dll",
+          "sizeBytes": 8830464,
+          "sha256": "09eb51ac1ac81cab7b73391292180469806c3e538c467daafeca9662b0a43404"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/llama-server-impl.dll",
+      "sizeBytes": 10009600,
+      "sha256": "ce4cc5f87a58d23e029d7c87a1043a325acf7fd918b4c3cedfe9340878bffb36",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-llama-server-impl.dll",
+          "sizeBytes": 10009600,
+          "sha256": "ce4cc5f87a58d23e029d7c87a1043a325acf7fd918b4c3cedfe9340878bffb36"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/llama-server.exe",
+      "sizeBytes": 10240,
+      "sha256": "596d562e41cd7c407433a40ac1c3c1913110e63c80c627f99f62c86af395bfc6",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-llama-server.exe",
+          "sizeBytes": 10240,
+          "sha256": "596d562e41cd7c407433a40ac1c3c1913110e63c80c627f99f62c86af395bfc6"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/llama.dll",
+      "sizeBytes": 4282880,
+      "sha256": "8a2f7e673c54b95d5b08ebfd32c8f54bd649ab7fe5aba7da50c4fa284b983e8e",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-llama.dll",
+          "sizeBytes": 4282880,
+          "sha256": "8a2f7e673c54b95d5b08ebfd32c8f54bd649ab7fe5aba7da50c4fa284b983e8e"
+        }
+      ]
+    },
+    {
+      "path": "bin/cuda/mtmd.dll",
+      "sizeBytes": 3053056,
+      "sha256": "cfded490dff0db370e0322501beb692201269aa6b87e47407b423bc1fc58e492",
+      "licence": "MIT",
+      "backend": "cuda",
+      "parts": [
+        {
+          "name": "cuda-mtmd.dll",
+          "sizeBytes": 3053056,
+          "sha256": "cfded490dff0db370e0322501beb692201269aa6b87e47407b423bc1fc58e492"
+        }
+      ]
+    },
+    {
       "path": "models/Qwen_Qwen3.5-2B-Q4_K_M.gguf",
       "sizeBytes": 1396198496,
       "sha256": "57a1085840f497d764a7fc5d346922dbde961efb54cc792ea81d694fd846a1d8",

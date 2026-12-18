@@ -3,7 +3,7 @@
 mod support;
 
 use model_delivery::{
-    parse_asset_manifest, validate_asset_manifest, ManifestError, MAX_PART_BYTES,
+    parse_asset_manifest, validate_asset_manifest, AssetFile, ManifestError, MAX_PART_BYTES,
 };
 use support::Fixture;
 use world_engine::parse_model_tiers;
@@ -115,14 +115,7 @@ fn every_tier_model_must_be_delivered() {
 #[test]
 fn paths_stay_inside_the_model_folder() {
     let f = Fixture::new();
-    for bad in [
-        "models/../x.gguf",
-        "../x",
-        "bin/a/b.dll",
-        "other/x",
-        "models/",
-        "C:/x",
-    ] {
+    for bad in ["models/../x.gguf", "../x", "other/x", "models/", "C:/x"] {
         let mut manifest = f.manifest("");
         manifest.files[0].path = bad.into();
         assert_eq!(
@@ -182,9 +175,65 @@ fn a_second_backend_with_its_own_engine_files_validates() {
     tiers.backends.push(cuda);
     let mut manifest = f.manifest("");
     let mut engine = manifest.files[0].clone();
-    engine.path = "bin/llama-server-cuda.exe".into();
+    engine.path = "bin/cuda/llama-server.exe".into();
     engine.backend = Some("cuda".into());
     engine.parts[0].name = "cuda-server.bin".into();
     manifest.files.push(engine);
     validate_asset_manifest(&manifest, &tiers).expect("both backends are deliverable");
+}
+
+#[test]
+fn the_shipped_manifest_pins_the_cuda_engine_and_its_runtime_under_nvidias_exception() {
+    let tiers = parse_model_tiers(TIER_FILE).unwrap();
+    let manifest = parse_asset_manifest(MANIFEST_FILE, &tiers).unwrap();
+    let cuda: Vec<&AssetFile> = manifest
+        .files
+        .iter()
+        .filter(|f| f.backend.as_deref() == Some("cuda"))
+        .collect();
+    for name in [
+        "llama-server.exe",
+        "ggml-cuda.dll",
+        "cudart64_12.dll",
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+    ] {
+        assert!(
+            cuda.iter().any(|f| f.path == format!("bin/cuda/{name}")),
+            "{name} is not pinned for CUDA"
+        );
+    }
+    // The driver library always comes from the user's driver (ADR 0013).
+    assert!(!cuda
+        .iter()
+        .any(|f| f.path.to_ascii_lowercase().contains("nvcuda")));
+    for f in cuda
+        .iter()
+        .filter(|f| f.path.contains("cudart") || f.path.contains("cublas"))
+    {
+        assert_eq!(f.licence, "NVIDIA CUDA EULA", "{}", f.path);
+    }
+}
+
+#[test]
+fn nvidias_driver_library_is_refused_in_the_cuda_engine() {
+    let f = Fixture::new();
+    let mut tiers = f.tiers();
+    let mut cuda = tiers.backends[0].clone();
+    cuda.id = "cuda".into();
+    tiers.backends.push(cuda);
+    let mut manifest = f.manifest("");
+    let mut server = manifest.files[0].clone();
+    server.path = "bin/cuda/llama-server.exe".into();
+    server.backend = Some("cuda".into());
+    server.parts[0].name = "cuda-server.bin".into();
+    manifest.files.push(server.clone());
+    let mut driver = server;
+    driver.path = "bin/cuda/nvcuda.dll".into();
+    driver.parts[0].name = "cuda-nvcuda.dll".into();
+    manifest.files.push(driver);
+    assert_eq!(
+        rule(validate_asset_manifest(&manifest, &tiers)),
+        "cuda-runtime"
+    );
 }

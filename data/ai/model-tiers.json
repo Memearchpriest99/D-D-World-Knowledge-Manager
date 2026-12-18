@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "note": "Model tier data for Phase 3 (ADR 0010). Measured by scripts/model-spike with llama.cpp b12900 (Vulkan) on an NVIDIA GeForce RTX 5060 Laptop GPU. Footprints are device-local bytes: weights, KV and recurrent state, and the compute buffer. Host-side token tables are in measured.hostBytes and are not budgeted. Schema and rules: docs/ai/model-tier-spike.md; validated by crates/world-engine/src/model_tiers.rs.",
+  "note": "Model tier data for Phase 3 (ADR 0010). Measured by scripts/model-spike with llama.cpp b12900 (Vulkan) on an NVIDIA GeForce RTX 5060 Laptop GPU. Footprints are device-local bytes: weights, KV and recurrent state, and the compute buffer. Host-side token tables are in measured.hostBytes and are not budgeted. Schema and rules: docs/ai/model-tier-spike.md; validated by crates/world-engine/src/model_tiers.rs. The cuda backend (ticket 09) is PROVISIONAL: its measured footprints and tiers are copies of the Vulkan figures above, until ticket 10 measures CUDA on the same models. Its cudaVersion is the CUDA version of the pinned llama.cpp build (b12900, cuda-12.4).",
   "budgetPercent": 50,
   "hardCapBytes": 4294967296,
   "models": [
@@ -199,6 +199,97 @@
           "minFreeVramBytes": 7244548670
         }
       ]
+    },
+    {
+      "id": "cuda",
+      "label": "CUDA",
+      "serverDevice": "CUDA0",
+      "visibleDevicesEnv": "CUDA_VISIBLE_DEVICES",
+      "measuredWith": {
+        "llamaCpp": "b12900",
+        "commit": "441d04598",
+        "cudaBuild": "llama-b12900-bin-win-cuda-12.4-x64.zip",
+        "cudaRuntime": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+        "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+        "note": "PROVISIONAL: the footprints and tier figures below are copied from the Vulkan measurements. Ticket 10 measures CUDA on the same models and replaces them.",
+        "generationLoad": {
+          "batchSize": 512,
+          "ubatchSize": 256,
+          "parallelSlots": 1,
+          "fitOff": true
+        },
+        "embeddingLoad": {
+          "batchSize": 2048,
+          "ubatchSize": 512,
+          "parallelSlots": 1,
+          "pooling": "last"
+        }
+      },
+      "measured": {
+        "qwen3.5-0.8b-q4_k_m": {
+          "weightsBytes": 546905784,
+          "kvBytes": 70537708,
+          "computeBytes": 22030582,
+          "footprintBytes": 639474074,
+          "hostBytes": 208593224
+        },
+        "qwen3.5-2b-q4_k_m": {
+          "weightsBytes": 1320576614,
+          "kvBytes": 70537708,
+          "computeBytes": 31467766,
+          "footprintBytes": 1422582088,
+          "hostBytes": 417175962
+        },
+        "qwen3.5-4b-q4_k_m": {
+          "weightsBytes": 2873884672,
+          "kvBytes": 186908672,
+          "computeBytes": 40904950,
+          "footprintBytes": 3101698294,
+          "hostBytes": 521467331
+        },
+        "qwen3-embedding-0.6b-q5_k_m": {
+          "weightsBytes": 438241853,
+          "kvBytes": 58720256,
+          "computeBytes": 23613932,
+          "footprintBytes": 520576041,
+          "hostBytes": 127401984
+        },
+        "qwen3-embedding-0.6b-q8_0": {
+          "weightsBytes": 633203589,
+          "kvBytes": 58720256,
+          "computeBytes": 23613932,
+          "footprintBytes": 715537777,
+          "hostBytes": 165014405
+        },
+        "qwen3-embedding-0.6b-f16": {
+          "weightsBytes": 1191685652,
+          "kvBytes": 58720256,
+          "computeBytes": 23613932,
+          "footprintBytes": 1274019840,
+          "hostBytes": 310619668
+        }
+      },
+      "tiers": [
+        {
+          "id": "small",
+          "label": "Small",
+          "generation": "qwen3.5-2b-q4_k_m",
+          "embedding": "qwen3-embedding-0.6b-q5_k_m",
+          "contextLength": 4096,
+          "footprintBytes": 1943158129,
+          "minFreeVramBytes": 3886316258
+        },
+        {
+          "id": "large",
+          "label": "Large",
+          "generation": "qwen3.5-4b-q4_k_m",
+          "embedding": "qwen3-embedding-0.6b-q5_k_m",
+          "contextLength": 4096,
+          "footprintBytes": 3622274335,
+          "minFreeVramBytes": 7244548670
+        }
+      ],
+      "cudaVersion": "12.4"
     }
   ]
 }
