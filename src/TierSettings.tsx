@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useWorldRevision } from "./WorldRevision";
 import {
@@ -21,15 +21,21 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
+  const readGrouping = useCallback(
+    () =>
+      Promise.all([
+        invoke<TierInput[]>("list_tiers", { worldPath }),
+        invoke<LabelRef[]>("list_labels", { worldPath }),
+      ]).then(([tiers, labels]) => groupLabelsByTier(tiers, labels)),
+    [worldPath],
+  );
+
   // Reads the Tiers and Labels again after any World change.
   useEffect(() => {
     let live = true;
-    Promise.all([
-      invoke<TierInput[]>("list_tiers", { worldPath }),
-      invoke<LabelRef[]>("list_labels", { worldPath }),
-    ])
-      .then(([tiers, labels]) => {
-        if (live) setGrouping(groupLabelsByTier(tiers, labels));
+    readGrouping()
+      .then((next) => {
+        if (live) setGrouping(next);
       })
       .catch((e) => {
         if (live) setError(String(e));
@@ -37,7 +43,7 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
     return () => {
       live = false;
     };
-  }, [revision, worldPath]);
+  }, [revision, readGrouping]);
 
   // Moves a Label to a Tier, or out of its Tier when toTierId is null.
   async function moveLabel(label: LabelRef, toTierId: number | null) {
@@ -55,6 +61,9 @@ export function TierSettings({ worldPath }: { worldPath: string }) {
         await mutate("assign_label_to_tier", { labelId: label.id, tierId: toTierId });
       }
       setStatus(moveMessage({ label: label.name, from: tierName(fromTierId), to: tierName(toTierId) }));
+      // The select stays busy until the Tiers read after the write has landed. Enabling it on the write alone shows the old
+      // Tier until the list reloads, and a key pressed in that gap acts on the old Tier.
+      setGrouping(await readGrouping());
     } catch (e) {
       setError(String(e));
     } finally {

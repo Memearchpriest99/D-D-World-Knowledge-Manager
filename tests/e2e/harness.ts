@@ -258,7 +258,9 @@ async function relaunch(run: Run): Promise<void> {
 async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
   const plan = launchPlan("first");
   const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
-  if (plan.wipeRunDir) rmSync(runDir, { recursive: true, force: true });
+  // A repeat reuses the folder of the one before it. The app's WebView2 processes can still hold files in it for a moment
+  // after the app is stopped, so the wipe retries those lock errors (EPERM, ENOTEMPTY, EBUSY) for up to about 5 seconds.
+  if (plan.wipeRunDir) rmSync(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const dataDir = path.join(runDir, "data");
   const worldsDir = path.join(dataDir, "worlds");
   mkdirSync(worldsDir, { recursive: true });
