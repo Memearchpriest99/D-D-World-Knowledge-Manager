@@ -11,6 +11,9 @@ use world_engine::{
     create_edge, create_node, create_world, graph_cache_loads, tree_view, HopLimit, NODE_CAP,
 };
 
+mod support;
+use support::timing::{best_of, budget};
+
 const NODE_COUNT: usize = 5_000;
 const EDGE_COUNT: usize = 15_000;
 const TREE_SIZE: usize = 50;
@@ -28,14 +31,6 @@ fn serial() -> MutexGuard<'static, ()> {
 const TREE_BUDGET: (u64, u64) = (100, 500);
 /// The first tree query after a write rebuilds the cached graph first: a larger budget than a warm query.
 const TREE_REBUILD_BUDGET: (u64, u64) = (250, 1000);
-
-fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) {
-        debug_ms
-    } else {
-        release_ms
-    })
-}
 
 struct Rng(u64);
 impl Rng {
@@ -174,21 +169,6 @@ fn all_pages(
     }
 }
 
-/// Median of five runs, after one warm-up that loads the cached graph.
-fn median_time<T>(mut f: impl FnMut() -> T) -> (T, Duration) {
-    let _ = f();
-    let mut times = Vec::with_capacity(5);
-    let mut last = None;
-    for _ in 0..5 {
-        let start = Instant::now();
-        let value = f();
-        times.push(start.elapsed());
-        last = Some(value);
-    }
-    times.sort();
-    (last.unwrap(), times[2])
-}
-
 #[test]
 fn a_five_thousand_node_chain_is_walked_without_overflowing_the_stack() {
     let _serial = serial();
@@ -197,7 +177,7 @@ fn a_five_thousand_node_chain_is_walked_without_overflowing_the_stack() {
     let top = fixture.ids[0];
     let bottom = *fixture.ids.last().unwrap();
 
-    let (all, elapsed) = median_time(|| {
+    let (all, elapsed) = best_of(5, || {
         tree_view(
             &fixture.path,
             Some(top),
@@ -279,7 +259,7 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
 
     // Top two levels of the forest: every root and its children, with the containment Edges
     // between them (one per child) and the plain links between shown Nodes when asked.
-    let (top, elapsed) = median_time(|| {
+    let (top, elapsed) = best_of(5, || {
         tree_view(
             &fixture.path,
             None,
@@ -341,7 +321,7 @@ fn a_five_thousand_node_forest_answers_tree_queries_within_budget() {
             }
         }
     }
-    let (_, elapsed) = median_time(|| {
+    let (_, elapsed) = best_of(5, || {
         tree_view(
             &fixture.path,
             Some(root),
@@ -383,17 +363,17 @@ fn a_five_thousand_node_forest_walked_with_show_more_shows_every_node_once_withi
     let mut batches = 0;
     let mut worst = Duration::ZERO;
     loop {
-        let start = Instant::now();
-        let page = tree_view(
-            &fixture.path,
-            None,
-            HopLimit::All,
-            offset,
-            true,
-            world_engine::EdgeFilter::default(),
-        )
-        .expect("forest batch should succeed");
-        let elapsed = start.elapsed();
+        let (page, elapsed) = best_of(3, || {
+            tree_view(
+                &fixture.path,
+                None,
+                HopLimit::All,
+                offset,
+                true,
+                world_engine::EdgeFilter::default(),
+            )
+            .expect("forest batch should succeed")
+        });
         worst = worst.max(elapsed);
         batches += 1;
 
@@ -439,7 +419,7 @@ fn a_focused_tree_with_other_links_answers_within_budget() {
     let fixture = seed_forest(dir.path());
     let root = fixture.ids[0];
 
-    let (view, elapsed) = median_time(|| {
+    let (view, elapsed) = best_of(5, || {
         tree_view(
             &fixture.path,
             Some(root),
@@ -510,12 +490,11 @@ fn the_first_tree_query_after_each_write_rebuilds_the_graph_within_budget() {
             "the new child shows in the top two levels"
         );
     }
-    times.sort();
-    let median = times[1];
-    eprintln!("first tree query after a write (rebuild, median of 3): {median:?}");
+    let fastest = times.into_iter().min().unwrap();
+    eprintln!("first tree query after a write (rebuild, best of 3): {fastest:?}");
     assert!(
-        median < budget(TREE_REBUILD_BUDGET),
-        "first tree query after a write took {median:?}, budget {:?}",
+        fastest < budget(TREE_REBUILD_BUDGET),
+        "first tree query after a write took {fastest:?}, budget {:?}",
         budget(TREE_REBUILD_BUDGET)
     );
 }

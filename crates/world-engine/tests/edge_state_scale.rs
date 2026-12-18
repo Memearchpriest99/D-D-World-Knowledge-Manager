@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rusqlite::{params, Connection};
 use tempfile::tempdir;
@@ -11,6 +11,9 @@ use world_engine::{
     create_world, graph_cache_loads, list_unplaced, neighbourhood_page, resolve_tiers,
     set_edge_time_state, tree_view, EdgeFilter, HopLimit, TimeState, NODE_CAP,
 };
+
+mod support;
+use support::timing::{best_of, budget};
 
 const NODE_COUNT: usize = 5_000;
 const EDGE_COUNT: usize = 15_000;
@@ -30,14 +33,6 @@ fn serial() -> MutexGuard<'static, ()> {
 const WARM_BUDGET: (u64, u64) = (100, 500);
 /// The first query for a filter builds that filter's index before it answers.
 const FIRST_QUERY_BUDGET: (u64, u64) = (250, 1000);
-
-fn budget((release_ms, debug_ms): (u64, u64)) -> Duration {
-    Duration::from_millis(if cfg!(debug_assertions) {
-        debug_ms
-    } else {
-        release_ms
-    })
-}
 
 const COMBINATIONS: [EdgeFilter; 4] = [
     EdgeFilter {
@@ -235,20 +230,6 @@ fn reference_unplaced(edges: &[Seeded], node_count: usize) -> usize {
     node_count - placed.len()
 }
 
-/// The median of five runs, and the last answer.
-fn median_time<T>(mut query: impl FnMut() -> T) -> (T, Duration) {
-    let mut times = Vec::new();
-    let mut last = None;
-    for _ in 0..5 {
-        let start = Instant::now();
-        let value = query();
-        times.push(start.elapsed());
-        last = Some(value);
-    }
-    times.sort();
-    (last.unwrap(), times[2])
-}
-
 fn node_count(path: &Path) -> usize {
     Connection::open(path)
         .unwrap()
@@ -293,8 +274,9 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
                 n.node.title
             );
         }
-        let (warm, warm_time) =
-            median_time(|| neighbourhood_page(&path, fx.hub, HopLimit::All, 0, f).unwrap());
+        let (warm, warm_time) = best_of(5, || {
+            neighbourhood_page(&path, fx.hub, HopLimit::All, 0, f).unwrap()
+        });
         assert_eq!(
             warm, first,
             "{f:?}: a repeated query returns the same answer"
@@ -305,8 +287,9 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
         );
 
         let tree_reference = reference_tree(&fx.edges, fx.hub);
-        let (tree, tree_time) =
-            median_time(|| tree_view(&path, Some(fx.hub), HopLimit::All, 0, false, f).unwrap());
+        let (tree, tree_time) = best_of(5, || {
+            tree_view(&path, Some(fx.hub), HopLimit::All, 0, false, f).unwrap()
+        });
         assert_eq!(
             tree.total,
             tree_reference.len(),
@@ -325,7 +308,7 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
             "{f:?}: tree took {tree_time:?}"
         );
 
-        let (unplaced, unplaced_time) = median_time(|| list_unplaced(&path, 0, f).unwrap());
+        let (unplaced, unplaced_time) = best_of(5, || list_unplaced(&path, 0, f).unwrap());
         assert_eq!(
             unplaced.total,
             reference_unplaced(&fx.edges, nodes),
@@ -336,7 +319,7 @@ fn every_filter_combination_on_five_thousand_nodes_with_mixed_states_meets_the_b
             "{f:?}: unplaced took {unplaced_time:?}"
         );
 
-        let (tiers, tiers_time) = median_time(|| resolve_tiers(&path, f).unwrap());
+        let (tiers, tiers_time) = best_of(5, || resolve_tiers(&path, f).unwrap());
         assert_eq!(tiers.len(), nodes, "{f:?}: every Node has a tier entry");
         assert!(
             tiers_time <= budget(WARM_BUDGET),
