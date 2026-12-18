@@ -78,8 +78,23 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     std::thread::spawn(move || {
         let status = ai.start();
         let _ = app.emit(STATUS_EVENT, status);
+        // AI is ready on the rule's choice already; the backend benchmark runs after it, off the startup path (ticket 28).
+        ai.run_benchmark(&|status| {
+            let _ = app.emit(STATUS_EVENT, status.clone());
+        });
     });
     Ok(())
+}
+
+/// Runs the backend benchmark on its own thread once a start, recheck or GPU choice has brought AI up (ticket 28).
+/// Nothing waits for it: AI already answers on the rule's choice.
+pub(crate) fn spawn_benchmark(app: &AppHandle, ai: Arc<Ai>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        ai.run_benchmark(&|status| {
+            let _ = app.emit(STATUS_EVENT, status.clone());
+        });
+    });
 }
 
 impl AiShell {
@@ -130,8 +145,13 @@ pub async fn choose_gpu(
 ) -> Result<AiStatus, String> {
     crate::diag::tracked("choose_gpu", async move {
         let ai = state.ai.clone();
-        let status = blocking(move || ai.choose_gpu(&key)).await?;
+        let status = blocking({
+            let ai = ai.clone();
+            move || ai.choose_gpu(&key)
+        })
+        .await?;
         let _ = app.emit(STATUS_EVENT, status.clone());
+        spawn_benchmark(&app, ai);
         Ok(status)
     })
     .await
@@ -142,8 +162,13 @@ pub async fn choose_gpu(
 pub async fn recheck_ai(app: AppHandle, state: State<'_, AiShell>) -> Result<AiStatus, String> {
     crate::diag::tracked("recheck_ai", async move {
         let ai = state.ai.clone();
-        let status = blocking(move || ai.recheck()).await?;
+        let status = blocking({
+            let ai = ai.clone();
+            move || ai.recheck()
+        })
+        .await?;
         let _ = app.emit(STATUS_EVENT, status.clone());
+        spawn_benchmark(&app, ai);
         Ok(status)
     })
     .await
