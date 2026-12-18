@@ -1,6 +1,6 @@
 # Top-Down, Bottom-Up and Conversational onboarding share one AI harness
 
-status: pending
+status: pending, superseded in part by ADR 0031 (onboarding modes become World Agent Guides: the harness, stage rules and data file carry over; the separate panel, "only right after Create World" and the unstored chat do not)
 
 What is missing: the harness does not send pinned World Rules on each turn, because World Rules (ADR 0027) are not built. The three modes, stage lists in `data/onboarding/modes.json` and the one harness (`crates/inference/src/onboarding.rs`) are built.
 
