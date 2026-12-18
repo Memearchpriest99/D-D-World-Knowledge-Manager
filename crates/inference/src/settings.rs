@@ -17,15 +17,16 @@ pub(crate) struct AiSettings {
     pub device: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
-    /// Consecutive load attempts per GPU that did not finish. Counted before the load starts, so a load
-    /// that takes the whole app down still counts. Two mark the GPU failed.
+    /// Consecutive load attempts per backend and GPU (`backend/gpu key`) that did not finish. Counted before the
+    /// load starts, so a load that takes the whole app down still counts. Two mark that backend failed on the GPU
+    /// until Retry. Entries under a bare GPU key come from older builds and are dropped.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub load_attempts: BTreeMap<String, u32>,
     /// Backend and GPU key (`backend/gpu key`) to the tier ids whose self-test passed on it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub self_tests: BTreeMap<String, Vec<String>>,
-    /// GPU key to backend id to the first-run self-test that failed there (ticket 08). Forgotten when the
-    /// driver version changes.
+    /// GPU key to backend id to the first-run self-test, or load, that failed there (ticket 08). Forgotten when
+    /// the driver version changes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub self_test_failures: BTreeMap<String, BTreeMap<String, SelfTestFailure>>,
     /// Hidden developer override: this backend id is used whatever the rules say (ticket 08). Edited by hand only.
@@ -52,8 +53,8 @@ pub(crate) struct SelfTestFailure {
 }
 
 impl AiSettings {
-    /// The key of a backend's self-tests on one GPU.
-    pub fn self_test_key(backend: &str, gpu_key: &str) -> String {
+    /// The key of one backend on one GPU, used for its self-tests and its load-crash count.
+    pub fn backend_gpu_key(backend: &str, gpu_key: &str) -> String {
         format!("{backend}/{gpu_key}")
     }
 

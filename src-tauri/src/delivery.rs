@@ -119,6 +119,9 @@ impl DeliveryShell {
             labels: Vec::new(),
             bytes: 0,
         };
+        // The extra files are collected first and merged once every backend has resolved, so an early return
+        // leaves the plan exactly as it was.
+        let mut extra_files = Vec::new();
         for backend in backends {
             let spec = tiers.backend(&backend)?;
             let smallest = spec.tiers.first()?;
@@ -130,15 +133,21 @@ impl DeliveryShell {
                 &self.checksum_cache,
             );
             for file in extra.files {
-                if plan.files.iter().any(|f| f.path == file.path) {
+                let listed = plan
+                    .files
+                    .iter()
+                    .chain(&extra_files)
+                    .any(|f| f.path == file.path);
+                if listed {
                     continue;
                 }
                 offer.bytes += file.size_bytes;
-                plan.files.push(file);
+                extra_files.push(file);
             }
             offer.backends.push(backend);
             offer.labels.push(spec.label.clone());
         }
+        plan.files.extend(extra_files);
         plan.total_bytes = plan.files.iter().map(|f| f.size_bytes).sum();
         plan.components = components(manifest, &plan.files);
         Some(offer)

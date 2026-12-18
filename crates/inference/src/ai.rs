@@ -26,7 +26,7 @@ use crate::status::{
     AiState, AiStatus, BackendChoice, Notice, PickerDevice, TierSummary, Unavailable,
 };
 
-/// Load crashes in a row that mark a GPU failed.
+/// Load crashes in a row that mark a backend failed on a GPU.
 const FAILED_AFTER_CRASHES: u32 = 2;
 /// What the self-test embeds.
 const SELF_TEST_TEXT: &str = "Self-test: the app checks that the embedding model answers.";
@@ -136,6 +136,15 @@ fn preference_rank(id: &str) -> u8 {
     }
 }
 
+/// The load crashes this backend has had on this GPU, not yet cleared by a load that finished or a Retry.
+fn crashes(settings: &AiSettings, backend: &str, gpu: &Gpu) -> u32 {
+    settings
+        .load_attempts
+        .get(&AiSettings::backend_gpu_key(backend, &gpu.key))
+        .copied()
+        .unwrap_or(0)
+}
+
 impl Ai {
     /// A supervisor over a backend, the validated tier file, and this machine's AI settings file. Nothing
     /// is loaded until `start`.
@@ -213,8 +222,8 @@ impl Ai {
         *self.active.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Why slot `index` cannot run this GPU now: the backend refuses it, or its first-run self-test failed
-    /// on this GPU with this driver (ticket 08). None when it can.
+    /// Why slot `index` cannot run this GPU now: the backend refuses it, its first-run self-test or a load failed
+    /// on this GPU with this driver, or it crashed too often loading on this GPU (ticket 08). None when it can.
     fn refusal(&self, index: usize, gpu: &Gpu, settings: &AiSettings) -> Option<Unusable> {
         let backend = self.slots[index].backend.id();
         if let Some(forced) = self.forced(settings).filter(|forced| *forced != backend) {
@@ -225,14 +234,18 @@ impl Ai {
         if let Err(reason) = self.slots[index].backend.usable(gpu) {
             return Some(reason);
         }
-        settings
+        if let Some(failure) = settings
             .self_test_failures
             .get(&gpu.key)
             .and_then(|failures| failures.get(backend))
             .filter(|failure| failure.driver_version == gpu.driver_version)
-            .map(|failure| Unusable::SelfTestFailed {
+        {
+            return Some(Unusable::SelfTestFailed {
                 detail: failure.detail.clone(),
-            })
+            });
+        }
+        let attempts = crashes(settings, backend, gpu);
+        (attempts >= FAILED_AFTER_CRASHES).then_some(Unusable::LoadCrashed { attempts })
     }
 
     /// The developer override, when it names a backend this build has (an unknown name is ignored).
@@ -246,6 +259,22 @@ impl Ai {
     /// The first backend, in preference order, that can run this GPU now; its slot index.
     fn slot_for(&self, gpu: &Gpu, settings: &AiSettings) -> Option<usize> {
         (0..self.slots.len()).find(|&i| self.refusal(i, gpu, settings).is_none())
+    }
+
+    /// Whether no backend can run this GPU because a backend has crashed too often loading on it (ticket 08).
+    fn device_failed(&self, gpu: &Gpu, settings: &AiSettings) -> bool {
+        self.slot_for(gpu, settings).is_none()
+            && (0..self.slots.len()).any(|i| {
+                matches!(
+                    self.refusal(i, gpu, settings),
+                    Some(Unusable::LoadCrashed { .. })
+                )
+            })
+    }
+
+    /// Whether another backend can run this GPU if slot `index` is set aside after a failed load.
+    fn has_fallback(&self, index: usize, gpu: &Gpu, settings: &AiSettings) -> bool {
+        (0..self.slots.len()).any(|i| i != index && self.refusal(i, gpu, settings).is_none())
     }
 
     /// Every backend in preference order, with whether it can run the GPU and why not (ticket 08).
@@ -399,8 +428,7 @@ impl Ai {
                 };
                 PickerDevice {
                     selected: selected.as_deref() == Some(gpu.key.as_str()),
-                    failed: settings.load_attempts.get(&gpu.key).copied().unwrap_or(0)
-                        >= FAILED_AFTER_CRASHES,
+                    failed: self.device_failed(&gpu, &settings),
                     fits,
                     gpu,
                 }
@@ -419,7 +447,7 @@ impl Ai {
             .map(|g| g.name);
         settings.device = Some(key.to_string());
         settings.device_name = name;
-        settings.load_attempts.remove(key);
+        self.forget_crashes(&mut settings, key);
         self.save(&settings);
         ai_log(Level::Info, "ai_gpu_chosen", json!({ "device": key }));
         self.scheduler
@@ -468,6 +496,56 @@ impl Ai {
         }
     }
 
+    /// Clears every backend's crash count on this GPU (the picker's Retry).
+    fn forget_crashes(&self, settings: &mut AiSettings, gpu_key: &str) {
+        for slot in &self.slots {
+            settings
+                .load_attempts
+                .remove(&AiSettings::backend_gpu_key(slot.backend.id(), gpu_key));
+        }
+    }
+
+    /// Remembers that backend `backend` failed on this GPU with this driver, so it is skipped until the driver
+    /// changes (ticket 08).
+    fn remember_failure(
+        &self,
+        settings: &mut AiSettings,
+        gpu: &Gpu,
+        backend: &str,
+        detail: String,
+    ) {
+        settings
+            .self_test_failures
+            .entry(gpu.key.clone())
+            .or_default()
+            .insert(
+                backend.to_string(),
+                SelfTestFailure {
+                    driver_version: gpu.driver_version.clone(),
+                    detail,
+                },
+            );
+        self.save(settings);
+    }
+
+    /// Sets backend `backend` aside for this GPU and driver after a failed load, and brings up the next usable
+    /// backend (ticket 08). Nothing is retried with the same driver.
+    fn fall_back(
+        &self,
+        settings: &mut AiSettings,
+        gpu: &Gpu,
+        backend: &str,
+        detail: String,
+    ) -> AiStatus {
+        ai_log(
+            Level::Warn,
+            "ai_backend_fallback",
+            json!({ "backend": backend, "device": gpu.key, "detail": detail }),
+        );
+        self.remember_failure(settings, gpu, backend, detail);
+        self.bring_up()
+    }
+
     fn unavailable(
         &self,
         reason: Unavailable,
@@ -492,6 +570,12 @@ impl Ai {
         self.choices_lock().clear();
         *self.benchmark_lock() = None;
         let mut settings = AiSettings::load(&self.settings_file);
+        // Crash counts are kept per backend and GPU; entries under a bare GPU key (older builds) are not read.
+        settings.load_attempts.retain(|key, _| {
+            key.split_once('/').is_some_and(|(backend, _)| {
+                self.slots.iter().any(|slot| slot.backend.id() == backend)
+            })
+        });
         let devices = self.inventory();
         ai_log(
             Level::Info,
@@ -507,21 +591,21 @@ impl Ai {
             self.save(&settings);
         }
         let Some(rule) = self.slot_for(&gpu, &settings) else {
-            let reason = Unavailable::NoUsableBackend {
-                device: gpu.name.clone(),
+            let reason = if self.device_failed(&gpu, &settings) {
+                Unavailable::DeviceFailed {
+                    device: gpu.name.clone(),
+                }
+            } else {
+                Unavailable::NoUsableBackend {
+                    device: gpu.name.clone(),
+                }
             };
             *self.choices_lock() = self.backend_choices(&gpu, self.slots.len(), &settings);
             return self.unavailable(reason, Some(gpu), notice.into_iter().collect());
         };
-        // The backend benchmark (ticket 11) runs unless the device has already failed to load: it may change the
-        // backend, and the failed-device path below must not then load anything.
-        let failed_device =
-            settings.load_attempts.get(&gpu.key).copied().unwrap_or(0) >= FAILED_AFTER_CRASHES;
-        let index = if failed_device {
-            rule
-        } else {
-            self.benchmark_stage(&gpu, rule, &mut settings)
-        };
+        // The backend benchmark (ticket 11) may change the backend. It only considers backends that have not failed on
+        // this GPU, so a failed backend is never loaded here.
+        let index = self.benchmark_stage(&gpu, rule, &mut settings);
         *self.active.lock().unwrap_or_else(|e| e.into_inner()) = index;
         // Logged once the backend is chosen, so the event names the one that runs (ticket 09).
         ai_log(
@@ -532,13 +616,6 @@ impl Ai {
         *self.choices_lock() = self.backend_choices(&gpu, index, &settings);
         let measured = self.measured(index, &gpu);
         let mut notices: Vec<Notice> = notice.into_iter().collect();
-        let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
-        if attempts >= FAILED_AFTER_CRASHES {
-            let reason = Unavailable::DeviceFailed {
-                device: gpu.name.clone(),
-            };
-            return self.unavailable(reason, Some(gpu), notices);
-        }
 
         let budget = budget_bytes(
             &self.tiers,
@@ -575,16 +652,18 @@ impl Ai {
                 Some(plan) => plan,
                 None => continue,
             };
-            *settings.load_attempts.entry(gpu.key.clone()).or_insert(0) += 1;
+            let backend_id = self.backend().id().to_string();
+            let key = AiSettings::backend_gpu_key(&backend_id, &gpu.key);
+            *settings.load_attempts.entry(key.clone()).or_insert(0) += 1;
             self.save(&settings);
             let started = Instant::now();
             let result = self
                 .scheduler
                 .run(Priority::Foreground, || self.backend().load(&plan));
-            let attempts = settings.load_attempts.get(&gpu.key).copied().unwrap_or(0);
+            let attempts = settings.load_attempts.get(&key).copied().unwrap_or(0);
             match result {
                 Ok(loaded) => {
-                    settings.load_attempts.remove(&gpu.key);
+                    settings.load_attempts.remove(&key);
                     self.save(&settings);
                     log_load(self.backend().id(), &plan, &loaded, started.elapsed());
                     if let Some(used) = loaded.device_bytes_used.filter(|used| *used > budget) {
@@ -601,24 +680,12 @@ impl Ai {
                         self.backend().unload();
                         // Remember the failure for this backend and driver, then try the next usable
                         // backend on this GPU (ticket 08). Nothing is retried with the same driver.
-                        let backend = self.backend().id().to_string();
                         ai_log(
                             Level::Warn,
                             "ai_backend_fallback",
-                            json!({ "backend": backend, "device": gpu.key, "detail": detail }),
+                            json!({ "backend": backend_id, "device": gpu.key, "detail": detail }),
                         );
-                        settings
-                            .self_test_failures
-                            .entry(gpu.key.clone())
-                            .or_default()
-                            .insert(
-                                backend,
-                                SelfTestFailure {
-                                    driver_version: gpu.driver_version.clone(),
-                                    detail: detail.clone(),
-                                },
-                            );
-                        self.save(&settings);
+                        self.remember_failure(&mut settings, &gpu, &backend_id, detail.clone());
                         if self.slot_for(&gpu, &settings).is_some() {
                             return self.bring_up();
                         }
@@ -658,6 +725,11 @@ impl Ai {
                         "ai_load_crashed",
                         json!({ "device": gpu.key, "tier": tier.id, "exit": exit, "attempts": attempts }),
                     );
+                    // Another usable backend takes over, and this one is skipped on this driver (ticket 08).
+                    if self.has_fallback(self.active_slot(), &gpu, &settings) {
+                        let detail = BackendError::Crashed { exit }.to_string();
+                        return self.fall_back(&mut settings, &gpu, &backend_id, detail);
+                    }
                     let reason = if attempts >= FAILED_AFTER_CRASHES {
                         Unavailable::DeviceFailed {
                             device: gpu.name.clone(),
@@ -672,7 +744,7 @@ impl Ai {
                 }
                 Err(error) => {
                     // Not a crash: the GPU is not to blame, so the attempt does not count.
-                    settings.load_attempts.remove(&gpu.key);
+                    settings.load_attempts.remove(&key);
                     self.save(&settings);
                     ai_log(
                         Level::Warn,
@@ -694,6 +766,10 @@ impl Ai {
                             );
                         }
                         other => {
+                            if self.has_fallback(self.active_slot(), &gpu, &settings) {
+                                let detail = other.to_string();
+                                return self.fall_back(&mut settings, &gpu, &backend_id, detail);
+                            }
                             let reason = Unavailable::LoadFailed {
                                 device: gpu.name.clone(),
                                 detail: other.to_string(),
@@ -953,7 +1029,7 @@ impl Ai {
         gpu: &Gpu,
         tier: &ModelTier,
     ) -> Result<(), String> {
-        let key = AiSettings::self_test_key(self.backend().id(), &gpu.key);
+        let key = AiSettings::backend_gpu_key(self.backend().id(), &gpu.key);
         let passed = settings
             .self_tests
             .get(&key)

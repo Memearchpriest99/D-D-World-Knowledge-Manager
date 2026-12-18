@@ -3,11 +3,12 @@
 //! probe, so no GPU is needed.
 mod support;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use inference::{
-    Ai, AiState, Backend, CudaDevice, CudaProbe, CudaVersion, FakeBackend, FakeCudaDriver, Gpu,
-    ModelFolder, Scripted, SidecarBackend, Unusable,
+    Ai, AiState, Backend, CudaDevice, CudaProbe, CudaVersion, FakeBackend, FakeCudaDriver,
+    FakeLoad, Gpu, ModelFolder, Scripted, SidecarBackend, Unusable,
 };
 use support::{rtx, MIB};
 use tempfile::TempDir;
@@ -535,4 +536,151 @@ fn the_cuda_probe_reads_the_free_memory_of_the_device_by_its_cuda_ordinal() {
     assert_eq!(probe.free_memory(1), Some(7 * 1024 * MIB));
     assert_eq!(probe.free_memory(0), Some(2 * 1024 * MIB));
     assert_eq!(probe.free_memory(5), None);
+}
+
+/// Settings in the app's file with the backend benchmark off, so only the scripted loads run (the benchmark has
+/// its own tests). `extra` is more JSON members, each starting with a comma.
+fn settings_with(dir: &TempDir, extra: &str) -> PathBuf {
+    let path = dir.path().join("ai-settings.json");
+    std::fs::write(&path, format!(r#"{{"benchmark": "off"{extra}}}"#)).unwrap();
+    path
+}
+
+#[test]
+fn a_load_crash_on_cuda_falls_back_to_vulkan_and_is_remembered_for_the_driver() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.push_load(FakeLoad::Crash);
+    let ai = Ai::with_backends(
+        vec![cuda.clone(), vulkan_fake(vec![rtx_gpu.clone()])],
+        tiers_with_cuda(),
+        settings_with(&dir, ""),
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Ready, "{status:?}");
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    assert!(
+        matches!(
+            &choice(&status, "cuda").unusable,
+            Some(Unusable::SelfTestFailed { detail }) if detail.contains("stopped")
+        ),
+        "the panel says why CUDA was skipped: {:?}",
+        choice(&status, "cuda").unusable
+    );
+    drop(ai);
+
+    // The next launch, same driver: CUDA is skipped without a load.
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    let status = Ai::with_backends(
+        vec![cuda.clone(), vulkan_fake(vec![rtx_gpu])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    )
+    .start();
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    assert!(cuda.loads().is_empty());
+}
+
+#[test]
+fn a_failed_load_on_cuda_without_a_crash_falls_back_to_vulkan() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.push_load(FakeLoad::Fail("the engine refused the model".into()));
+    let ai = Ai::with_backends(
+        vec![cuda, vulkan_fake(vec![rtx_gpu])],
+        tiers_with_cuda(),
+        settings_with(&dir, ""),
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Ready, "{status:?}");
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    assert!(matches!(
+        choice(&status, "cuda").unusable,
+        Some(Unusable::SelfTestFailed { .. })
+    ));
+}
+
+#[test]
+fn a_crash_fallback_is_forgotten_when_the_driver_changes() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.push_load(FakeLoad::Crash);
+    let first = Ai::with_backends(
+        vec![cuda, vulkan_fake(vec![rtx_gpu.clone()])],
+        tiers_with_cuda(),
+        settings_with(&dir, ""),
+    )
+    .start();
+    assert_eq!(first.state, AiState::Ready, "{first:?}");
+    assert_eq!(first.backend.as_deref(), Some("vulkan"));
+
+    let newer = updated_driver(rtx_gpu);
+    let status = Ai::with_backends(
+        vec![cuda_fake(vec![newer.clone()]), vulkan_fake(vec![newer])],
+        tiers_with_cuda(),
+        dir.path().join("ai-settings.json"),
+    )
+    .start();
+    assert_eq!(status.backend.as_deref(), Some("cuda"));
+}
+
+#[test]
+fn a_forced_backend_that_crashes_on_load_is_not_replaced() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    cuda.push_load(FakeLoad::Crash);
+    let vulkan = vulkan_fake(vec![rtx_gpu]);
+    let ai = Ai::with_backends(
+        vec![cuda, vulkan.clone()],
+        tiers_with_cuda(),
+        settings_with(&dir, r#", "backendOverride": "cuda""#),
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Unavailable);
+    assert_eq!(status.backend, None);
+    assert!(
+        vulkan.loads().is_empty(),
+        "a forced backend never falls back"
+    );
+}
+
+#[test]
+fn cuda_crashes_do_not_mark_the_gpu_failed_for_vulkan() {
+    let dir = TempDir::new().unwrap();
+    let rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    // CUDA has crashed twice on this GPU; its count is kept by backend and GPU.
+    let settings = settings_with(
+        &dir,
+        &format!(r#", "loadAttempts": {{"cuda/{}": 2}}"#, rtx_gpu.key),
+    );
+    let cuda = cuda_fake(vec![rtx_gpu.clone()]);
+    let ai = Ai::with_backends(
+        vec![cuda.clone(), vulkan_fake(vec![rtx_gpu])],
+        tiers_with_cuda(),
+        settings,
+    );
+    let status = ai.start();
+    assert_eq!(status.state, AiState::Ready, "{status:?}");
+    assert_eq!(status.backend.as_deref(), Some("vulkan"));
+    assert!(cuda.loads().is_empty(), "CUDA is not tried again");
+    assert!(!ai.picker()[0].failed, "the GPU is not marked failed");
+}
+
+#[test]
+fn a_vulkan_uuid_is_kept_in_memory_and_never_serialised() {
+    let uuid = "0c1d2e3f-4a5b-6c7d-8e9f-a0b1c2d3e4f5";
+    let mut rtx_gpu = vulkan_gpu(0, "RTX", NVIDIA, RTX_LUID);
+    rtx_gpu.uuid = Some(uuid.to_string());
+    let logged = serde_json::to_string(&serde_json::json!({ "devices": [&rtx_gpu] })).unwrap();
+    assert!(!logged.contains("uuid"), "{logged}");
+    assert!(!logged.contains(uuid), "{logged}");
+    assert_eq!(
+        rtx_gpu.uuid.as_deref(),
+        Some(uuid),
+        "CUDA still matches by it"
+    );
 }

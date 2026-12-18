@@ -80,3 +80,32 @@ fn verbose_ai_logging_keeps_ai_text_whole() {
     assert_eq!(ai_text(true, SECRET), json!(SECRET));
     assert_eq!(ai_text(false, SECRET)["len"], SECRET.chars().count());
 }
+
+#[test]
+fn a_vulkan_device_uuid_is_kept_in_memory_and_never_serialised_into_the_log_or_the_bundle() {
+    let uuid = "0c1d2e3f-4a5b-6c7d-8e9f-a0b1c2d3e4f5";
+    let device = diagnostics::GpuDevice {
+        index: 0,
+        name: "NVIDIA GeForce RTX 5060 Laptop GPU".into(),
+        vendor_id: 0x10DE,
+        device_id: 0x2820,
+        device_type: "discrete".into(),
+        integrated: false,
+        api_version: "1.3.0".into(),
+        driver_version: "581.42".into(),
+        driver_name: None,
+        driver_info: None,
+        heaps: Vec::new(),
+        luid: Some("0x00000000_0x00013676".into()),
+        uuid: Some(uuid.into()),
+        adapter_usage: None,
+    };
+    let serialised = serde_json::to_string(&json!({ "devices": [&device] })).unwrap();
+    assert!(!serialised.contains("uuid"), "{serialised}");
+    assert!(!serialised.contains(uuid), "{serialised}");
+    assert_eq!(
+        device.uuid.as_deref(),
+        Some(uuid),
+        "CUDA still matches by it"
+    );
+}

@@ -854,3 +854,95 @@ fn a_copy_whose_new_identity_cannot_be_written_takes_no_checkpoint_and_mixes_not
         "the original's Checkpoints are neither pruned nor added to"
     );
 }
+
+/// The Checkpoint folders whose owner file names this file: a folder per identity claimed by this copy.
+fn folders_owned_by(file: &Path) -> Vec<PathBuf> {
+    let owner = std::fs::canonicalize(file)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    std::fs::read_dir(root())
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|folder| {
+                    std::fs::read_to_string(folder.join("owner"))
+                        .ok()
+                        .as_deref()
+                        == Some(owner.as_str())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_read_only_copy_still_lists_its_checkpoints() {
+    let _guard = setup();
+    let w = new_world();
+    create_node(&w.path, "Harasia").unwrap();
+    assert!(taken(&checkpoint_on_open(&w.path)));
+    let original_id = identity_of(&w.path);
+    let copy = copy_of(&w, "read only copy.world");
+    let original = std::fs::metadata(&copy).unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&copy, read_only).unwrap();
+
+    let listed = list_checkpoints(&copy);
+
+    std::fs::set_permissions(&copy, original).unwrap();
+    assert_eq!(
+        listed
+            .expect("a read-only copy lists its Checkpoints")
+            .len(),
+        1
+    );
+    assert_eq!(
+        identity_of(&copy),
+        original_id,
+        "a read-only copy cannot take a new identity, so it keeps the one it has"
+    );
+}
+
+#[test]
+fn two_threads_opening_the_same_copy_agree_on_one_identity() {
+    let _guard = setup();
+    for round in 0..8 {
+        let w = new_world();
+        create_node(&w.path, "Harasia").unwrap();
+        assert!(taken(&checkpoint_on_open(&w.path)));
+        let copy = copy_of(&w, &format!("racing copy {round}.world"));
+        let start = std::sync::Barrier::new(2);
+        let outcomes: Vec<CheckpointOutcome> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..2)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        checkpoint_on_open(&copy)
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| !matches!(o, CheckpointOutcome::Failed(_))),
+            "round {round}: {outcomes:?}"
+        );
+        let owned = folders_owned_by(&copy);
+        assert_eq!(
+            owned.len(),
+            1,
+            "round {round}: the copy claimed {} identities",
+            owned.len()
+        );
+        assert_eq!(
+            owned[0].file_name().unwrap().to_string_lossy(),
+            identity_of(&copy),
+            "round {round}: the copy's identity is the one folder it owns"
+        );
+        assert_eq!(list_checkpoints(&copy).unwrap().len(), 1);
+    }
+}

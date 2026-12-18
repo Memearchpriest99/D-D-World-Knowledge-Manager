@@ -29,6 +29,9 @@ pub struct Gpu {
     /// The adapter LUID as Windows names it, and the device UUID, both from Vulkan. CUDA matches its device
     /// to this GPU by them, never by index (ticket 08).
     pub luid: Option<String>,
+    /// Kept in memory for CUDA's matching only. Never serialised: logs and the diagnostic bundle must not
+    /// carry it (ADR 0021).
+    #[serde(skip)]
     pub uuid: Option<String>,
     /// The driver's version text. A self-test failure is remembered only for this driver (ticket 08).
     pub driver_version: String,
@@ -61,6 +64,9 @@ pub enum Unusable {
     NoMatchingDevice,
     /// The first-run self-test failed on this GPU with this driver, so the backend is skipped.
     SelfTestFailed { detail: String },
+    /// The backend stopped while loading a model on this GPU this many times in a row, so it is skipped until
+    /// Retry from the picker (ticket 08).
+    LoadCrashed { attempts: u32 },
     /// The hidden developer setting names another backend, so this one is not used.
     Overridden { backend: String },
 }

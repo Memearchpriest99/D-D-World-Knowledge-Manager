@@ -24,6 +24,7 @@ export type BackendRefusal =
   | { kind: "driverTooOld"; driverCuda: string; required: string }
   | { kind: "noMatchingDevice" }
   | { kind: "selfTestFailed"; detail: string }
+  | { kind: "loadCrashed"; attempts: number }
   | { kind: "overridden"; backend: string };
 
 export interface BackendChoice {
@@ -176,6 +177,8 @@ export function backendReasonText(choice: BackendChoice): string {
       return "CUDA does not list this GPU.";
     case "selfTestFailed":
       return `Its first-run self-test failed with this driver, so it is skipped until the driver changes. ${refusal.detail}`;
+    case "loadCrashed":
+      return `It stopped while loading a model on this GPU ${refusal.attempts} times in a row, so it is skipped until you retry the GPU from the picker.`;
     case "overridden":
       return `The developer setting selects the ${refusal.backend} backend.`;
   }

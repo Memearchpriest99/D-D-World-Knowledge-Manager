@@ -72,7 +72,9 @@ pub struct GpuDevice {
     /// Vulkan 1.1 ID properties. None when the driver does not report one.
     pub luid: Option<String>,
     /// The device UUID from Vulkan 1.1 ID properties, as 32 hex digits in five dash-separated groups. CUDA
-    /// matches its device by this when there is no LUID (ticket 08).
+    /// matches its device by this when there is no LUID (ticket 08). Never serialised: logs and the diagnostic
+    /// bundle must not carry it (ADR 0021).
+    #[serde(skip)]
     pub uuid: Option<String>,
     /// Memory in use on the adapter by every process, from the Windows "GPU Adapter Memory" counters. The
     /// memory-budget extension only sees this process, so this is how other programs' use is known.
