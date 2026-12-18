@@ -247,6 +247,12 @@ export function AiSettings() {
         Check Again
       </button>
       {error && <p role="alert">{error}</p>}
+      <button
+        type="button"
+        onClick={() => document.getElementById("settings-licences")?.scrollIntoView({ block: "nearest" })}
+      >
+        Licences
+      </button>
       <TryModel ready={status?.state === "ready"} />
     </details>
   );

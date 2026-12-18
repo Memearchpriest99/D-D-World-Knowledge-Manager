@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { labelFilterAfter, settingsSections } from "../../src/settingsSections.ts";
 
 test("a World screen offers every settings section, in dialog order", () => {
-  assert.deepEqual(settingsSections(true), ["tiers", "ai", "diagnostics", "labels", "summaries", "shortcuts"]);
+  assert.deepEqual(settingsSections(true), ["tiers", "ai", "diagnostics", "licences", "labels", "summaries", "shortcuts"]);
 });
 
-test("the start screen offers only AI and GPU and Diagnostics", () => {
-  assert.deepEqual(settingsSections(false), ["ai", "diagnostics"]);
+test("the start screen offers only AI and GPU, Diagnostics and Licences", () => {
+  assert.deepEqual(settingsSections(false), ["ai", "diagnostics", "licences"]);
 });
 
 test("a Label filter request sets the filter, whatever it was", () => {
