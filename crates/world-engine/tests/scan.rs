@@ -33,8 +33,8 @@ const ALLOWED_WRITES: [(&str, &str, &str); 10] = [
     ),
     (
         "checkpoint.rs",
-        "ensure_world_id",
-        "writes the World identity row in meta, so Checkpoints are found after the file moves",
+        "set_world_id",
+        "writes the World identity row in meta (first identity, or a new one for a copy), so Checkpoints are found after the file moves",
     ),
     (
         "checkpoint.rs",
