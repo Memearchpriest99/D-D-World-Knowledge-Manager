@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { parseSevenZipList, checkContents, listDirectory, REQUIRED_ENTRIES } from "../../scripts/lib/installer-contents.mjs";
+import { parseSevenZipList, checkContents, checkForbidden, listDirectory, REQUIRED_ENTRIES, FORBIDDEN_ENTRIES } from "../../scripts/lib/installer-contents.mjs";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const script = path.join(repo, "scripts", "inspect-installer.mjs");
@@ -146,6 +146,39 @@ test("the script refuses an MSI with exit 2, because 7-Zip lists an MSI as one e
     const run = spawnSync(process.execPath, [script, msi], { encoding: "utf8" });
     assert.equal(run.status, 2);
     assert.match(run.stderr, /MSI/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the installer never carries the test-only fake engine, whatever its folder", () => {
+  assert.ok(FORBIDDEN_ENTRIES.some((f) => f.id === "fake-engine"));
+  const packaged = [{ path: "bin/Fake-Llama-Server.exe", size: 1 }];
+  assert.deepEqual(checkForbidden(packaged).present.map((f) => f.id), ["fake-engine"]);
+  assert.deepEqual(checkForbidden([{ path: "dm-world-app.exe", size: 1 }]).present, []);
+});
+
+test("tauri.conf.json names no test-only fake engine in its bundle", () => {
+  const conf = JSON.parse(readFileSync(path.join(repo, "src-tauri", "tauri.conf.json"), "utf8"));
+  const bundle = JSON.stringify(conf.bundle).toLowerCase();
+  for (const f of FORBIDDEN_ENTRIES) {
+    const name = path.basename(f.path, ".exe").toLowerCase();
+    assert.ok(!bundle.includes(name), `tauri.conf.json bundle names ${name}`);
+  }
+});
+
+test("the script exits 1 and names the fake engine when it is in the folder", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "installer-fake-"));
+  try {
+    for (const r of REQUIRED_ENTRIES) {
+      mkdirSync(path.dirname(path.join(root, r.path)), { recursive: true });
+      writeFileSync(path.join(root, r.path), "content");
+    }
+    mkdirSync(path.join(root, "bin"), { recursive: true });
+    writeFileSync(path.join(root, "bin", "fake-llama-server.exe"), "x");
+    const run = spawnSync(process.execPath, [script, root], { encoding: "utf8" });
+    assert.equal(run.status, 1, run.stderr + run.stdout);
+    assert.match(run.stderr + run.stdout, /fake-llama-server/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
