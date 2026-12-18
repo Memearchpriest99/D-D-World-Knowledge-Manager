@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use inference::{
-    file_sha256, Ai, AiState, Backend, BackendError, CudaDevice, FakeBackend, FakeCudaDriver, Gpu,
-    LoadPlan, ModelFolder, Notice, SidecarBackend, Unavailable, Unusable,
+    file_sha256, Ai, AiState, Backend, BackendError, Cancel, CudaDevice, FakeBackend,
+    FakeCudaDriver, Gpu, LoadPlan, ModelFolder, Notice, SidecarBackend, Unavailable, Unusable,
 };
 use support::engine;
 use support::MIB;
@@ -257,7 +257,7 @@ fn a_load_that_never_answers_times_out_and_its_engine_is_stopped() {
     let plan = machine.plan("vulkan", "large");
 
     let started = Instant::now();
-    let result = backend.load(&plan);
+    let result = backend.load(&plan, &Cancel::new());
 
     assert!(
         matches!(&result, Err(BackendError::LoadFailed { detail }) if detail.contains("did not become ready")),

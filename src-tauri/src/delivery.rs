@@ -226,8 +226,10 @@ pub async fn download_models(
         if was_on {
             return Ok(ai.status());
         }
-        let status = blocking(move || ai.recheck()).await?;
+        let recheck = ai.clone();
+        let status = blocking(move || recheck.recheck()).await?;
         let _ = app.emit(STATUS_EVENT, status.clone());
+        crate::ai::spawn_benchmark(&app, ai);
         Ok(status)
     })
     .await

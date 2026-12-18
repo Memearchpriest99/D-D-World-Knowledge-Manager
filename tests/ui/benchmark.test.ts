@@ -161,3 +161,38 @@ test("the download offer says how much of it is for the benchmark", () => {
     "AI needs the Large model for NVIDIA GeForce RTX 5060 Laptop GPU: 3.2 GB to download.",
   );
 });
+
+test("a running benchmark says it runs in the background and which backend serves AI meanwhile", () => {
+  const rows = benchmarkRows(
+    status({
+      benchmark: { outcome: { kind: "running" }, ruleChoice: "cuda", chosen: "cuda", results: [], combined: {}, measuredAt: null },
+    }),
+  );
+  assert.deepEqual(rows, ["Benchmark running in the background. CUDA serves AI meanwhile."]);
+});
+
+test("a benchmark stopped because AI was in use says so and that the rule's backend stands", () => {
+  const rows = benchmarkRows(
+    status({
+      benchmark: { outcome: { kind: "stoppedAiInUse" }, ruleChoice: "cuda", chosen: "cuda", results: [], combined: {}, measuredAt: null },
+    }),
+  );
+  assert.deepEqual(rows, ["Benchmark stopped, AI was in use. CUDA is used; it is timed again on a quiet start."]);
+});
+
+test("a switch the benchmark decided says it applies from the next start, not to the backend running now", () => {
+  const rows = benchmarkRows(
+    status({
+      backend: "cuda",
+      benchmark: {
+        outcome: { kind: "ran" },
+        ruleChoice: "cuda",
+        chosen: "vulkan",
+        results: cudaAndVulkan,
+        combined: { cuda: 1, vulkan: 1.25 },
+        measuredAt: 1,
+      },
+    }),
+  );
+  assert.equal(rows.at(-1), "Vulkan is used from the next start; CUDA serves AI until then.");
+});

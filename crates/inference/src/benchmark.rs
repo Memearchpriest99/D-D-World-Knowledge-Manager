@@ -95,6 +95,11 @@ pub enum BenchOutcome {
     AbortedBusy { load: Load },
     /// The benchmark ran past its limit; the rule's choice stands.
     TimedOut,
+    /// The timed run is going on now (ticket 28).
+    Running,
+    /// A request came while the benchmark was running, so it stopped; the rule's choice stands and the next quiet
+    /// start times again (ticket 28).
+    StoppedAiInUse,
     /// A load, reply or embedding failed; the rule's choice stands.
     Failed { detail: String },
     /// The other backend's engine or model files are not installed yet; the download offer fetches them.

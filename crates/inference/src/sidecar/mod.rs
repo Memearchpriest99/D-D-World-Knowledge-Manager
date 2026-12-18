@@ -268,7 +268,8 @@ fn crashed(running: &mut Option<Running>) -> Option<Option<i32>> {
 }
 
 impl SidecarBackend {
-    /// Starts one model's server on the plan's GPU and waits until it answers.
+    /// Starts one model's server on the plan's GPU and waits until it answers, or until `cancel` fires.
+    #[allow(clippy::too_many_arguments)]
     fn load_one(
         &self,
         role: &'static str,
@@ -277,11 +278,12 @@ impl SidecarBackend {
         plan: &LoadPlan,
         model: &Model,
         checked: (&std::path::Path, String),
+        cancel: &Cancel,
     ) -> Result<(Server, LoadedModel), BackendError> {
         let (path, sha) = checked;
         let started = Instant::now();
         let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
-        server.wait_ready(self.ready_limit)?;
+        server.wait_ready(self.ready_limit, cancel)?;
         Ok((
             server,
             LoadedModel {
@@ -316,7 +318,7 @@ impl Backend for SidecarBackend {
         self.probe.memory_use(gpu)
     }
 
-    fn load(&self, plan: &LoadPlan) -> Result<Loaded, BackendError> {
+    fn load(&self, plan: &LoadPlan, cancel: &Cancel) -> Result<Loaded, BackendError> {
         self.unload();
         let exe = self
             .folder
@@ -334,6 +336,7 @@ impl Backend for SidecarBackend {
             plan,
             &plan.embedding,
             (&emb_path, emb_sha),
+            cancel,
         )?;
         let (generation, gen_model) = self.load_one(
             "generation",
@@ -346,6 +349,7 @@ impl Backend for SidecarBackend {
             plan,
             &plan.generation,
             (&gen_path, gen_sha),
+            cancel,
         )?;
         // The budget extension's free figure already counts other processes' use, so what the sidecar took
         // is the drop in free memory across the load.
