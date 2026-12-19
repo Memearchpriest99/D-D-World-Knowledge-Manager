@@ -635,7 +635,11 @@ fn a_failed_restore_after_the_benchmark_is_retried_before_ai_is_unavailable() {
     assert_eq!(status.state, AiState::Ready);
     assert!(status.unavailable.is_none(), "{:?}", status.unavailable);
     assert_eq!(status.backend.as_deref(), Some("cuda"));
-    assert_eq!(cuda.loaded().as_deref(), Some("large"), "the DM's tier is back");
+    assert_eq!(
+        cuda.loaded().as_deref(),
+        Some("large"),
+        "the DM's tier is back"
+    );
     assert_eq!(status.benchmark.unwrap().outcome, BenchOutcome::Ran);
 }
 

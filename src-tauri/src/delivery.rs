@@ -248,7 +248,11 @@ pub async fn download_models(
 }
 
 /// Fetches the plan's missing files. True when it fetched a model or engine file, not only licence texts.
-fn fetch(app: &AppHandle, on_progress: &Channel<Progress>, cancel: &Cancel) -> Result<bool, String> {
+fn fetch(
+    app: &AppHandle,
+    on_progress: &Channel<Progress>,
+    cancel: &Cancel,
+) -> Result<bool, String> {
     let shell = app.state::<DeliveryShell>();
     let ai = app.state::<AiShell>().ai();
     let Some((plan, _)) = shell.plan(&ai) else {

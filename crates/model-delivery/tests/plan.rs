@@ -392,7 +392,10 @@ fn a_plan_fetches_models_only_when_it_has_a_file_that_is_not_a_licence_text() {
         &licence_only.path().join("c.json"),
     );
     assert!(plan.licences_only);
-    assert!(!plan.fetches_models(), "a licence text alone fetches no model");
+    assert!(
+        !plan.fetches_models(),
+        "a licence text alone fetches no model"
+    );
 
     let missing_model = tempfile::tempdir().unwrap();
     let folder = folder_with(&f, missing_model.path(), &["engine"]);
