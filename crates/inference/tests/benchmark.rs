@@ -304,10 +304,19 @@ fn a_machine_that_becomes_busy_during_the_benchmark_aborts_and_keeps_the_rule() 
         status.benchmark.as_ref().map(|r| &r.outcome),
         Some(BenchOutcome::AbortedBusy { .. })
     ));
+    // Kept for a day: the run loaded the models, so the next start does not displace the DM's again (ticket 34).
     assert!(
-        read_settings(&dir).get("benchmarks").is_none(),
-        "an aborted run is not cached"
+        read_settings(&dir).get("benchmarks").is_some(),
+        "an aborted run is cached"
     );
+    let next = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
+    next.start();
+    let timed_before = time_runs(&cuda);
+    assert!(matches!(
+        bench(&next).benchmark.unwrap().outcome,
+        BenchOutcome::AbortedBusy { .. }
+    ));
+    assert_eq!(time_runs(&cuda), timed_before, "the aborted run is not timed again");
 }
 
 #[test]
@@ -667,4 +676,89 @@ fn a_background_embedding_during_a_timed_run_does_not_cancel_it() {
         BenchOutcome::Ran,
         "a background refresh does not stop the run"
     );
+}
+
+/// Sets every cached benchmark's time to `seconds_ago` before now, as if it had run then (ticket 34).
+fn age_cache(dir: &TempDir, seconds_ago: u64) {
+    let mut settings = read_settings(dir);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for report in settings["benchmarks"].as_object_mut().unwrap().values_mut() {
+        report["measuredAt"] = serde_json::Value::from(now - seconds_ago);
+    }
+    std::fs::write(settings_path(dir), settings.to_string()).unwrap();
+}
+
+const DAY: u64 = 24 * 60 * 60;
+
+#[test]
+fn a_failed_benchmark_is_cached_and_not_timed_again_at_the_next_start() {
+    // Ticket 34, finding 8: a failure used to repeat at every start, displacing the DM's model each time.
+    let dir = TempDir::new().unwrap();
+    let (cuda, vulkan) = pair("581.42");
+    cuda.push_timing(Err(BackendError::LoadFailed {
+        detail: "the engine stopped".into(),
+    }));
+    let ai = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
+    ai.start();
+    let first = bench(&ai).benchmark.unwrap();
+    assert!(matches!(first.outcome, BenchOutcome::Failed { .. }), "{first:?}");
+    assert_eq!(time_runs(&cuda), 1);
+
+    let next = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
+    next.start();
+    let second = bench(&next).benchmark.unwrap();
+    assert!(matches!(second.outcome, BenchOutcome::Failed { .. }), "{second:?}");
+    assert_eq!(time_runs(&cuda), 1, "a cached failure is not timed again");
+}
+
+#[test]
+fn a_cached_failure_runs_again_once_its_retry_window_has_passed() {
+    let dir = TempDir::new().unwrap();
+    let (cuda, vulkan) = pair("581.42");
+    cuda.push_timing(Err(BackendError::LoadFailed {
+        detail: "the engine stopped".into(),
+    }));
+    let ai = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
+    ai.start();
+    bench(&ai);
+    assert_eq!(time_runs(&cuda), 1);
+
+    // Inside the window it still answers from the cache.
+    age_cache(&dir, DAY);
+    let inside = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
+    inside.start();
+    assert!(matches!(
+        bench(&inside).benchmark.unwrap().outcome,
+        BenchOutcome::Failed { .. }
+    ));
+    assert_eq!(time_runs(&cuda), 1);
+
+    // Past it, the benchmark runs again.
+    age_cache(&dir, 15 * DAY);
+    let after = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
+    after.start();
+    assert_eq!(bench(&after).benchmark.unwrap().outcome, BenchOutcome::Ran);
+    assert_eq!(time_runs(&cuda), 4, "the retry times both backends again");
+}
+
+#[test]
+fn an_aborted_run_is_cached_for_a_day_and_then_tried_again() {
+    let dir = TempDir::new().unwrap();
+    let (cuda, vulkan) = pair("581.42");
+    // Quiet for the first CUDA run, then busy: the run aborts after it has loaded the models (ticket 34).
+    let ai = ai_with(&dir, &cuda, &vulkan, &script(2), BENCH_LIMIT);
+    ai.start();
+    assert!(matches!(
+        bench(&ai).benchmark.unwrap().outcome,
+        BenchOutcome::AbortedBusy { .. }
+    ));
+    assert_eq!(time_runs(&cuda), 1);
+
+    age_cache(&dir, 2 * DAY);
+    let next_day = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
+    next_day.start();
+    assert_eq!(bench(&next_day).benchmark.unwrap().outcome, BenchOutcome::Ran);
 }

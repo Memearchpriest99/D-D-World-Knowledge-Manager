@@ -16,8 +16,9 @@ use crate::backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply, Unusable,
 };
 use crate::benchmark::{
-    cache_key, decide, engine_build, is_quiet, summarise, BenchOutcome, BenchmarkReport,
-    LoadMonitor, RunTiming, Summary, SystemMonitor, BENCH_LIMIT, RUNS,
+    cache_is_fresh, cache_key, decide, engine_build, is_cached_outcome, is_quiet, summarise,
+    unix_seconds_now, BenchOutcome, BenchmarkReport, LoadMonitor, RunTiming, Summary,
+    SystemMonitor, BENCH_LIMIT, RUNS,
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::other_programs;
@@ -1013,14 +1014,24 @@ impl Ai {
         let rerun = setting.as_deref() == Some("rerun");
         let key = self.benchmark_key(gpu, &candidates);
         if !rerun {
-            if let Some(cached) = settings.benchmarks.get(&key).cloned() {
+            // A stored failure or busy skip answers only inside its retry window (ticket 34); past it, the run is due.
+            let fresh = settings
+                .benchmarks
+                .get(&key)
+                .filter(|cached| cache_is_fresh(cached, unix_seconds_now()));
+            if let Some(cached) = fresh.cloned() {
                 let index = candidates
                     .iter()
                     .copied()
                     .find(|&i| self.slots[i].backend.id() == cached.chosen)
                     .unwrap_or(rule);
+                // A finished run is shown as cached; a stored failure or busy skip keeps its own outcome.
+                let outcome = match cached.outcome {
+                    BenchOutcome::Ran => BenchOutcome::Cached,
+                    _ => cached.outcome.clone(),
+                };
                 let report = BenchmarkReport {
-                    outcome: BenchOutcome::Cached,
+                    outcome,
                     rule_choice: rule_id,
                     chosen: self.slots[index].backend.id().to_string(),
                     ..cached
@@ -1144,7 +1155,21 @@ impl Ai {
         }
 
         let report = match timed {
-            Err(outcome) => shown(outcome),
+            Err(outcome) => {
+                let mut report = shown(outcome.clone());
+                // A failure, timeout, abort or busy skip is kept, so the next start does not repeat it (ticket 34).
+                // A run stopped by a request is not.
+                if is_cached_outcome(&outcome) {
+                    report.measured_at = Some(unix_seconds_now());
+                    let mut settings = AiSettings::load(&self.settings_file);
+                    settings.benchmarks.insert(key, report.clone());
+                    if rerun {
+                        settings.benchmark = None;
+                    }
+                    self.save(&settings);
+                }
+                report
+            }
             Ok(runs) => {
                 let summaries: Vec<Summary> = candidates
                     .iter()
@@ -1298,11 +1323,11 @@ impl Ai {
             return Vec::new();
         }
         let rerun = settings.benchmark.as_deref() == Some("rerun");
-        if !rerun
-            && settings
-                .benchmarks
-                .contains_key(&self.benchmark_key(gpu, &candidates))
-        {
+        let fresh = settings
+            .benchmarks
+            .get(&self.benchmark_key(gpu, &candidates))
+            .is_some_and(|cached| cache_is_fresh(cached, unix_seconds_now()));
+        if !rerun && fresh {
             return Vec::new();
         }
         candidates
