@@ -1113,13 +1113,17 @@ impl Ai {
         });
         self.hold_lock().running = None;
         if let Err(error) = restored {
-            let reason = Unavailable::LoadFailed {
-                device: gpu.name.clone(),
-                detail: error.to_string(),
-            };
-            self.unavailable(reason, Some(gpu), Vec::new());
-            notify(&self.status());
-            return;
+            // The DM's model did not load back. It is loaded again through the start path before AI is marked
+            // unavailable (ticket 34, finding 4); the timed results are still valid, so the report is kept.
+            ai_log(
+                Level::Warn,
+                "ai_restore_retry",
+                json!({ "detail": error.to_string() }),
+            );
+            if self.bring_up().state != AiState::Ready {
+                notify(&self.status());
+                return;
+            }
         }
 
         let report = match timed {

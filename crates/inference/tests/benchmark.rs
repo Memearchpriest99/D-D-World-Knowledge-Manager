@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use inference::benchmark::{BenchOutcome, Load, LoadMonitor, RunTiming, BENCH_LIMIT};
 use inference::{
-    Ai, AiState, AiStatus, Backend, BackendError, Cancel, FakeBackend, GenerateRequest, Gpu,
-    Message, Unusable,
+    Ai, AiState, AiStatus, Backend, BackendError, Cancel, FakeBackend, FakeLoad, GenerateRequest,
+    Gpu, Message, Unusable,
 };
 use support::{intel, rtx, tiers};
 use tempfile::TempDir;
@@ -616,4 +616,25 @@ fn a_model_load_that_outlasts_the_limit_is_abandoned() {
     assert_eq!(status.state, AiState::Ready);
     assert_eq!(status.backend.as_deref(), Some("cuda"));
     assert_eq!(status.benchmark.unwrap().outcome, BenchOutcome::TimedOut);
+}
+
+#[test]
+fn a_failed_restore_after_the_benchmark_is_retried_before_ai_is_unavailable() {
+    let dir = TempDir::new().unwrap();
+    let (cuda, vulkan) = pair("581.42");
+    let monitor = script(usize::MAX);
+    let ai = ai_with(&dir, &cuda, &vulkan, &monitor, BENCH_LIMIT);
+    ai.start();
+    // The start loads the DM's model. The three timed CUDA loads succeed, then loading the DM's model back fails
+    // once; the retry through the start path loads it again (ticket 34, finding 4).
+    for _ in 0..3 {
+        cuda.push_load(FakeLoad::Ok);
+    }
+    cuda.push_load(FakeLoad::Fail("the model would not load back".into()));
+    let status = bench(&ai);
+    assert_eq!(status.state, AiState::Ready);
+    assert!(status.unavailable.is_none(), "{:?}", status.unavailable);
+    assert_eq!(status.backend.as_deref(), Some("cuda"));
+    assert_eq!(cuda.loaded().as_deref(), Some("large"), "the DM's tier is back");
+    assert_eq!(status.benchmark.unwrap().outcome, BenchOutcome::Ran);
 }
