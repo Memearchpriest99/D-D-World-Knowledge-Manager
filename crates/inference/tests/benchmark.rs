@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use inference::benchmark::{BenchOutcome, Load, LoadMonitor, RunTiming, BENCH_LIMIT};
 use inference::{
     Ai, AiState, AiStatus, Backend, BackendError, Cancel, FakeBackend, FakeLoad, GenerateRequest,
-    Gpu, Message, Unusable,
+    Gpu, Message, Priority, Unusable,
 };
 use support::{intel, rtx, tiers};
 use tempfile::TempDir;
@@ -637,4 +637,30 @@ fn a_failed_restore_after_the_benchmark_is_retried_before_ai_is_unavailable() {
     assert_eq!(status.backend.as_deref(), Some("cuda"));
     assert_eq!(cuda.loaded().as_deref(), Some("large"), "the DM's tier is back");
     assert_eq!(status.benchmark.unwrap().outcome, BenchOutcome::Ran);
+}
+
+#[test]
+fn a_background_embedding_during_a_timed_run_does_not_cancel_it() {
+    let dir = TempDir::new().unwrap();
+    let (cuda, vulkan) = pair("581.42");
+    // Each timed step takes a while, so the refresh arrives while the run is going on (ticket 34, finding 3).
+    cuda.set_run_delay(Duration::from_millis(150));
+    vulkan.set_run_delay(Duration::from_millis(150));
+    let monitor = script(usize::MAX);
+    let ai = ai_with(&dir, &cuda, &vulkan, &monitor, BENCH_LIMIT);
+    ai.start();
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| ai.run_benchmark(&|_| {}));
+        wait_until(|| time_runs(&cuda) > 0);
+        let vector = ai
+            .embed("a stale vector to refresh", Priority::Background)
+            .expect("the refresh answers");
+        assert!(!vector.is_empty());
+        run.join().unwrap();
+    });
+    assert_eq!(
+        ai.status().benchmark.unwrap().outcome,
+        BenchOutcome::Ran,
+        "a background refresh does not stop the run"
+    );
 }
