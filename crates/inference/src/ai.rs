@@ -1126,6 +1126,11 @@ impl Ai {
         }
         self.show(shown(BenchOutcome::Running), notify);
 
+        // The models' checksums are read before the first quiet check, so the hashing is not taken for a busy machine,
+        // and no timed step waits on it (ticket 34). A request that comes meanwhile stops the run at its first step.
+        for (index, plan) in &plans {
+            self.slots[*index].backend.prepare(plan);
+        }
         let timed = self.time_candidates(&plans, &run);
         let active = self.active_slot();
         // Frees the other candidates and puts the DM's plan back on the backend in use. One turn, at background priority:

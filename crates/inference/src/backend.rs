@@ -338,6 +338,9 @@ pub trait Backend: Send + Sync {
     fn load(&self, plan: &LoadPlan, cancel: &Cancel) -> Result<Loaded, BackendError>;
     /// Frees the GPU. Safe to call when nothing is loaded.
     fn unload(&self);
+    /// Does the blocking work a load of this plan would otherwise do inside its turn, such as checking the model
+    /// files' checksums (ticket 34). The benchmark calls it outside any scheduler turn. The default does nothing.
+    fn prepare(&self, _plan: &LoadPlan) {}
     /// Whether this backend's engine and both model files of the plan are installed (ticket 11). The benchmark
     /// runs only when they all are; the download offer fetches the rest.
     fn installed(&self, _plan: &LoadPlan) -> bool {

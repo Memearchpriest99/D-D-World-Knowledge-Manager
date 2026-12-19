@@ -410,6 +410,12 @@ impl Backend for SidecarBackend {
         drop(running);
     }
 
+    fn prepare(&self, plan: &LoadPlan) {
+        // A missing or altered file is reported by the load itself; this only fills the checksum cache.
+        let _ = self.checked_model(&plan.generation);
+        let _ = self.checked_model(&plan.embedding);
+    }
+
     fn installed(&self, plan: &LoadPlan) -> bool {
         self.folder.llama_server_for(&self.launch.backend).is_some()
             && self.folder.model_path(&plan.generation.file).is_file()

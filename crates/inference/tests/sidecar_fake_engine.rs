@@ -355,3 +355,20 @@ fn a_timed_run_whose_reply_never_comes_stops_promptly_when_cancelled() {
     );
     vulkan.unload();
 }
+
+#[test]
+fn preparing_a_plan_checks_its_model_files_before_a_load_needs_them() {
+    // Ticket 34, finding 2: a cold checksum is the one blocking part of a load that nothing can cancel, so the
+    // benchmark does it before its timed steps, through `prepare`.
+    let machine = Machine::new();
+    engine::install(&machine.engine_dir("vulkan"), "");
+    let vulkan = machine.vulkan();
+    let plan = machine.plan("vulkan", "small");
+    assert!(!machine.cache().exists(), "nothing is checked yet");
+
+    vulkan.prepare(&plan);
+
+    let cache = fs::read_to_string(machine.cache()).expect("the checksums are cached");
+    assert!(cache.contains(&plan.generation.file), "{cache}");
+    assert!(cache.contains(&plan.embedding.file), "{cache}");
+}
