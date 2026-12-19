@@ -316,7 +316,11 @@ fn a_machine_that_becomes_busy_during_the_benchmark_aborts_and_keeps_the_rule() 
         bench(&next).benchmark.unwrap().outcome,
         BenchOutcome::AbortedBusy { .. }
     ));
-    assert_eq!(time_runs(&cuda), timed_before, "the aborted run is not timed again");
+    assert_eq!(
+        time_runs(&cuda),
+        timed_before,
+        "the aborted run is not timed again"
+    );
 }
 
 #[test]
@@ -704,13 +708,19 @@ fn a_failed_benchmark_is_cached_and_not_timed_again_at_the_next_start() {
     let ai = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
     ai.start();
     let first = bench(&ai).benchmark.unwrap();
-    assert!(matches!(first.outcome, BenchOutcome::Failed { .. }), "{first:?}");
+    assert!(
+        matches!(first.outcome, BenchOutcome::Failed { .. }),
+        "{first:?}"
+    );
     assert_eq!(time_runs(&cuda), 1);
 
     let next = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
     next.start();
     let second = bench(&next).benchmark.unwrap();
-    assert!(matches!(second.outcome, BenchOutcome::Failed { .. }), "{second:?}");
+    assert!(
+        matches!(second.outcome, BenchOutcome::Failed { .. }),
+        "{second:?}"
+    );
     assert_eq!(time_runs(&cuda), 1, "a cached failure is not timed again");
 }
 
@@ -760,5 +770,8 @@ fn an_aborted_run_is_cached_for_a_day_and_then_tried_again() {
     age_cache(&dir, 2 * DAY);
     let next_day = ai_with(&dir, &cuda, &vulkan, &script(usize::MAX), BENCH_LIMIT);
     next_day.start();
-    assert_eq!(bench(&next_day).benchmark.unwrap().outcome, BenchOutcome::Ran);
+    assert_eq!(
+        bench(&next_day).benchmark.unwrap().outcome,
+        BenchOutcome::Ran
+    );
 }
