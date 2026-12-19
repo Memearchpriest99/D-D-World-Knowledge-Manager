@@ -129,6 +129,14 @@ fn body_reader(
     }
 }
 
+/// The status and the whole body of a response, read from its start.
+fn read_response(mut reader: BufReader<TcpStream>) -> io::Result<(u16, Vec<u8>)> {
+    let (status, chunked, length) = read_head(&mut reader)?;
+    let mut out = Vec::new();
+    body_reader(reader, chunked, length).read_to_end(&mut out)?;
+    Ok((status, out))
+}
+
 /// One request; the whole response body.
 pub(crate) fn request(
     port: u16,
@@ -139,11 +147,46 @@ pub(crate) fn request(
 ) -> io::Result<(u16, Vec<u8>)> {
     let mut stream = connect(port, timeout)?;
     send(&mut stream, method, path, body)?;
-    let mut reader = BufReader::new(stream);
-    let (status, chunked, length) = read_head(&mut reader)?;
-    let mut out = Vec::new();
-    body_reader(reader, chunked, length).read_to_end(&mut out)?;
-    Ok((status, out))
+    read_response(BufReader::new(stream))
+}
+
+/// One request, as `request`, that gives up as soon as `cancel` fires (ticket 34): the connection is closed, which
+/// ends the wait for the reply. None when it was cancelled before the reply came.
+pub(crate) fn request_cancellable(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> io::Result<Option<(u16, Vec<u8>)>> {
+    let mut stream = connect(port, timeout)?;
+    send(&mut stream, method, path, body)?;
+    let closer = stream.try_clone()?;
+    let (tx, rx) = mpsc::channel::<io::Result<(u16, Vec<u8>)>>();
+    let reader = BufReader::new(stream);
+    let worker = thread::spawn(move || {
+        let _ = tx.send(read_response(reader));
+    });
+    loop {
+        if cancel.is_cancelled() {
+            // Not joined: on Windows the shutdown does not always wake a read that is waiting for the reply, and the
+            // join would wait for the reply limit. The worker ends with its read (ticket 34).
+            let _ = closer.shutdown(Shutdown::Both);
+            return Ok(None);
+        }
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(reply) => {
+                let _ = worker.join();
+                return reply.map(Some);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = worker.join();
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+        }
+    }
 }
 
 /// How a stream ended.
@@ -154,8 +197,15 @@ pub(crate) enum StreamEnd {
     Cancelled,
 }
 
+/// What the reader thread of a stream passes on: the status line once it has arrived, then each body line.
+enum Piece {
+    Head(u16),
+    Line(String),
+}
+
 /// Posts a JSON body and passes each line of the streamed response to `on_line` as it arrives.
-/// `timeout` bounds the wait for each next line, not the whole stream.
+/// `timeout` bounds the wait for each next line, not the whole stream. The wait for the status line counts too, and
+/// `cancel` ends any of these waits (ticket 34).
 pub(crate) fn stream_lines(
     port: u16,
     path: &str,
@@ -168,24 +218,38 @@ pub(crate) fn stream_lines(
     send(&mut stream, "POST", path, Some(body))?;
     let closer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
-    let (status, chunked, length) = read_head(&mut reader)?;
-    let (tx, rx) = mpsc::channel::<io::Result<String>>();
+    let (tx, rx) = mpsc::channel::<io::Result<Piece>>();
     let lines = thread::spawn(move || {
+        let (status, chunked, length) = match read_head(&mut reader) {
+            Ok(head) => head,
+            Err(e) => {
+                let _ = tx.send(Err(e));
+                return;
+            }
+        };
+        if tx.send(Ok(Piece::Head(status))).is_err() {
+            return;
+        }
         let body = BufReader::new(body_reader(reader, chunked, length));
         for line in body.lines() {
             let failed = line.is_err();
-            if tx.send(line).is_err() || failed {
+            if tx.send(line.map(Piece::Line)).is_err() || failed {
                 break;
             }
         }
     });
+    let mut status = 0;
     let mut last = Instant::now();
     let end = loop {
         if cancel.is_cancelled() {
             break Ok(StreamEnd::Cancelled);
         }
         match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(Ok(line)) => {
+            Ok(Ok(Piece::Head(code))) => {
+                status = code;
+                last = Instant::now();
+            }
+            Ok(Ok(Piece::Line(line))) => {
                 last = Instant::now();
                 on_line(&line);
             }
@@ -198,6 +262,7 @@ pub(crate) fn stream_lines(
         }
     };
     let _ = closer.shutdown(Shutdown::Both);
-    let _ = lines.join();
+    // Not joined, for the reason in `request_cancellable`: a cancelled stream must not wait for its reader (ticket 34).
+    drop(lines);
     end.map(|e| (status, e))
 }

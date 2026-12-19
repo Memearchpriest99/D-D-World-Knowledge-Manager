@@ -356,10 +356,7 @@ pub trait Backend: Send + Sync {
         let first = reply.first_token.unwrap_or(reply.total);
         let started = Instant::now();
         for text in benchmark_texts() {
-            if cancel.is_cancelled() {
-                return Err(BackendError::Cancelled);
-            }
-            self.embed(&text)?;
+            self.embed_cancellable(&text, cancel)?;
         }
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         Ok(RunTiming {
@@ -371,6 +368,14 @@ pub trait Backend: Send + Sync {
     }
     /// One embedding vector for the text.
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError>;
+    /// One embedding vector, stopping with `Cancelled` when `cancel` fires (ticket 34), so a timed run never waits
+    /// past a request. The default checks `cancel` before the call; a backend whose embedding can block overrides it.
+    fn embed_cancellable(&self, text: &str, cancel: &Cancel) -> Result<Vec<f32>, BackendError> {
+        if cancel.is_cancelled() {
+            return Err(BackendError::Cancelled);
+        }
+        self.embed(text)
+    }
     /// Generates a reply, passing each piece of text to `on_token` as it arrives. Stops early, with
     /// `cancelled` set, when `cancel` fires.
     fn generate(
