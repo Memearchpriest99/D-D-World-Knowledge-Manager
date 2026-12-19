@@ -232,8 +232,10 @@ pub async fn download_models(
             .running
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
-        result?;
-        if was_on {
+        // Licence texts alone leave AI as it is. A model or engine file means a recheck, which starts the benchmark
+        // when a second backend's engine is now in place (ticket 34, finding 1).
+        let fetched_models = result?;
+        if was_on && !fetched_models {
             return Ok(ai.status());
         }
         let recheck = ai.clone();
@@ -245,12 +247,18 @@ pub async fn download_models(
     .await
 }
 
-fn fetch(app: &AppHandle, on_progress: &Channel<Progress>, cancel: &Cancel) -> Result<(), String> {
+/// Fetches the plan's missing files. True when it fetched a model or engine file, not only licence texts.
+fn fetch(
+    app: &AppHandle,
+    on_progress: &Channel<Progress>,
+    cancel: &Cancel,
+) -> Result<bool, String> {
     let shell = app.state::<DeliveryShell>();
     let ai = app.state::<AiShell>().ai();
     let Some((plan, _)) = shell.plan(&ai) else {
-        return Ok(());
+        return Ok(false);
     };
+    let fetches_models = plan.fetches_models();
     let downloader = Downloader::new(
         shell.base_url.clone(),
         shell.folder.clone(),
@@ -274,7 +282,8 @@ fn fetch(app: &AppHandle, on_progress: &Channel<Progress>, cancel: &Cancel) -> R
     };
     downloader
         .fetch(&plan, &mut send, cancel)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(fetches_models)
 }
 
 /// Stops the running download; what has arrived is kept.

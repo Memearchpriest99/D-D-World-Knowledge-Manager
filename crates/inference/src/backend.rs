@@ -338,6 +338,9 @@ pub trait Backend: Send + Sync {
     fn load(&self, plan: &LoadPlan, cancel: &Cancel) -> Result<Loaded, BackendError>;
     /// Frees the GPU. Safe to call when nothing is loaded.
     fn unload(&self);
+    /// Does the blocking work a load of this plan would otherwise do inside its turn, such as checking the model
+    /// files' checksums (ticket 34). The benchmark calls it outside any scheduler turn. The default does nothing.
+    fn prepare(&self, _plan: &LoadPlan) {}
     /// Whether this backend's engine and both model files of the plan are installed (ticket 11). The benchmark
     /// runs only when they all are; the download offer fetches the rest.
     fn installed(&self, _plan: &LoadPlan) -> bool {
@@ -356,10 +359,7 @@ pub trait Backend: Send + Sync {
         let first = reply.first_token.unwrap_or(reply.total);
         let started = Instant::now();
         for text in benchmark_texts() {
-            if cancel.is_cancelled() {
-                return Err(BackendError::Cancelled);
-            }
-            self.embed(&text)?;
+            self.embed_cancellable(&text, cancel)?;
         }
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         Ok(RunTiming {
@@ -371,6 +371,14 @@ pub trait Backend: Send + Sync {
     }
     /// One embedding vector for the text.
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError>;
+    /// One embedding vector, stopping with `Cancelled` when `cancel` fires (ticket 34), so a timed run never waits
+    /// past a request. The default checks `cancel` before the call; a backend whose embedding can block overrides it.
+    fn embed_cancellable(&self, text: &str, cancel: &Cancel) -> Result<Vec<f32>, BackendError> {
+        if cancel.is_cancelled() {
+            return Err(BackendError::Cancelled);
+        }
+        self.embed(text)
+    }
     /// Generates a reply, passing each piece of text to `on_token` as it arrives. Stops early, with
     /// `cancelled` set, when `cancel` fires.
     fn generate(

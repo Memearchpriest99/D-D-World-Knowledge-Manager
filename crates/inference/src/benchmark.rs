@@ -123,6 +123,49 @@ pub struct BenchmarkReport {
     pub measured_at: Option<u64>,
 }
 
+/// How long a failed, timed-out or aborted benchmark is kept before it runs again (ticket 34). A new driver or engine
+/// build changes the cache key, so the benchmark runs at once then.
+pub const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+/// How long a benchmark aborted because the machine became busy is kept: it may retry sooner (ticket 34). A skip
+/// before any load is not kept at all, so it retries at the next start.
+pub const RETRY_AFTER_BUSY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether the outcome is kept in the cache (ticket 34): a finished run, a failure, a timeout, or a run aborted
+/// because the machine became busy (it loaded the models, so it displaced the DM's). Not kept: a skip before any
+/// load, which displaces nothing and retries at the next start, and a run stopped by a request, so the next quiet
+/// start times again.
+pub fn is_cached_outcome(outcome: &BenchOutcome) -> bool {
+    matches!(
+        outcome,
+        BenchOutcome::Ran
+            | BenchOutcome::Failed { .. }
+            | BenchOutcome::TimedOut
+            | BenchOutcome::AbortedBusy { .. }
+    )
+}
+
+/// Whether a cached report still answers for the benchmark at `now` (seconds since the Unix epoch). A result that ran
+/// never expires. A failure or timeout expires after `RETRY_AFTER_FAILURE`, a busy abort after `RETRY_AFTER_BUSY`.
+pub fn cache_is_fresh(report: &BenchmarkReport, now: u64) -> bool {
+    let window = match report.outcome {
+        BenchOutcome::Ran | BenchOutcome::Cached => return true,
+        BenchOutcome::AbortedBusy { .. } => RETRY_AFTER_BUSY,
+        BenchOutcome::Failed { .. } | BenchOutcome::TimedOut => RETRY_AFTER_FAILURE,
+        _ => return false,
+    };
+    report
+        .measured_at
+        .is_some_and(|at| now.saturating_sub(at) < window.as_secs())
+}
+
+/// The current time, in seconds since the Unix epoch, for a report's `measured_at` (ticket 34).
+pub fn unix_seconds_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// The texts each timed run embeds, one after another: `EMBEDDING_TEXTS` of them, all different.
 pub fn benchmark_texts() -> Vec<String> {
     (0..EMBEDDING_TEXTS)

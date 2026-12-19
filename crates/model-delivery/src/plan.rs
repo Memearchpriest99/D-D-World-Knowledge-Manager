@@ -33,6 +33,11 @@ impl DeliveryPlan {
         self.files.is_empty()
     }
 
+    /// Whether the plan fetches a model or an engine file, rather than only licence and notice texts (ticket 34).
+    pub fn fetches_models(&self) -> bool {
+        self.files.iter().any(|f| !f.is_notice())
+    }
+
     /// Recomputes the totals, the components and `licences_only` after `files` changed.
     pub fn refresh(&mut self, manifest: &AssetManifest) {
         self.components = components(manifest, &self.files);

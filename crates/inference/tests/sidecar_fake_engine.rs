@@ -294,3 +294,81 @@ fn a_cuda_engine_that_fails_at_load_falls_back_to_the_vulkan_sidecar() {
         cuda.unusable
     );
 }
+
+#[test]
+fn a_timed_run_whose_embedding_never_answers_stops_promptly_when_cancelled() {
+    // Ticket 34, finding 2: a benchmark step waits no longer than a request needs. The embedding never answers, so
+    // without a cancel check this waits for the 120 s reply limit.
+    let machine = Machine::new();
+    engine::install(&machine.engine_dir("vulkan"), "embed_hang\n");
+    let vulkan = machine.vulkan();
+    let plan = machine.plan("vulkan", "small");
+    vulkan
+        .load(&plan, &Cancel::new())
+        .expect("the models load; only the embeddings hang");
+
+    let run = Cancel::new();
+    let stopper = run.clone();
+    let asker = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        stopper.cancel();
+    });
+    let started = Instant::now();
+    let result = vulkan.time_run(&run);
+    asker.join().unwrap();
+
+    assert_eq!(result, Err(BackendError::Cancelled));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "a cancelled run stops at once, not after the reply limit: {:?}",
+        started.elapsed()
+    );
+    vulkan.unload();
+}
+
+#[test]
+fn a_timed_run_whose_reply_never_comes_stops_promptly_when_cancelled() {
+    // Ticket 34, finding 2: the generation half of a timed step is stopped by a request as promptly as the embedding.
+    let machine = Machine::new();
+    engine::install(&machine.engine_dir("vulkan"), "chat_hang\n");
+    let vulkan = machine.vulkan();
+    let plan = machine.plan("vulkan", "small");
+    vulkan
+        .load(&plan, &Cancel::new())
+        .expect("the models load; only the chat reply hangs");
+
+    let run = Cancel::new();
+    let stopper = run.clone();
+    let asker = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        stopper.cancel();
+    });
+    let started = Instant::now();
+    let result = vulkan.time_run(&run);
+    asker.join().unwrap();
+
+    assert_eq!(result, Err(BackendError::Cancelled));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "a cancelled reply stops at once, not after the reply limit: {:?}",
+        started.elapsed()
+    );
+    vulkan.unload();
+}
+
+#[test]
+fn preparing_a_plan_checks_its_model_files_before_a_load_needs_them() {
+    // Ticket 34, finding 2: a cold checksum is the one blocking part of a load that nothing can cancel, so the
+    // benchmark does it before its timed steps, through `prepare`.
+    let machine = Machine::new();
+    engine::install(&machine.engine_dir("vulkan"), "");
+    let vulkan = machine.vulkan();
+    let plan = machine.plan("vulkan", "small");
+    assert!(!machine.cache().exists(), "nothing is checked yet");
+
+    vulkan.prepare(&plan);
+
+    let cache = fs::read_to_string(machine.cache()).expect("the checksums are cached");
+    assert!(cache.contains(&plan.generation.file), "{cache}");
+    assert!(cache.contains(&plan.embedding.file), "{cache}");
+}

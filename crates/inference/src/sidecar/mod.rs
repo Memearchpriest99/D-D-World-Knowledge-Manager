@@ -268,6 +268,46 @@ fn crashed(running: &mut Option<Running>) -> Option<Option<i32>> {
 }
 
 impl SidecarBackend {
+    /// One embedding, stopping with `Cancelled` when `cancel` fires (ticket 34). Nothing waits longer than the
+    /// reply limit, and a request or the benchmark's limit ends the wait at once.
+    fn embed_within(&self, text: &str, cancel: &Cancel) -> Result<Vec<f32>, BackendError> {
+        let port = self.port("embedding")?;
+        let body = json!({ "input": text }).to_string();
+        let reply = http::request_cancellable(
+            port,
+            "POST",
+            "/v1/embeddings",
+            Some(body.as_bytes()),
+            REPLY_TIMEOUT,
+            cancel,
+        )
+        .map_err(|e| self.failed(format!("embedding request: {}", e.kind())))?;
+        let Some((status, bytes)) = reply else {
+            return Err(BackendError::Cancelled);
+        };
+        if status != 200 {
+            return Err(BackendError::Protocol {
+                detail: format!("embedding status {status}"),
+            });
+        }
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| BackendError::Protocol {
+            detail: "embedding reply is not JSON".into(),
+        })?;
+        value["data"][0]["embedding"]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .filter_map(|x| x.as_f64())
+                    .map(|x| x as f32)
+                    .collect()
+            })
+            .ok_or_else(|| BackendError::Protocol {
+                detail: "embedding reply has no vector".into(),
+            })
+    }
+}
+
+impl SidecarBackend {
     /// Starts one model's server on the plan's GPU and waits until it answers, or until `cancel` fires.
     #[allow(clippy::too_many_arguments)]
     fn load_one(
@@ -370,6 +410,12 @@ impl Backend for SidecarBackend {
         drop(running);
     }
 
+    fn prepare(&self, plan: &LoadPlan) {
+        // A missing or altered file is reported by the load itself; this only fills the checksum cache.
+        let _ = self.checked_model(&plan.generation);
+        let _ = self.checked_model(&plan.embedding);
+    }
+
     fn installed(&self, plan: &LoadPlan) -> bool {
         self.folder.llama_server_for(&self.launch.backend).is_some()
             && self.folder.model_path(&plan.generation.file).is_file()
@@ -377,35 +423,11 @@ impl Backend for SidecarBackend {
     }
 
     fn embed(&self, text: &str) -> Result<Vec<f32>, BackendError> {
-        let port = self.port("embedding")?;
-        let body = json!({ "input": text }).to_string();
-        let (status, bytes) = http::request(
-            port,
-            "POST",
-            "/v1/embeddings",
-            Some(body.as_bytes()),
-            REPLY_TIMEOUT,
-        )
-        .map_err(|e| self.failed(format!("embedding request: {}", e.kind())))?;
-        if status != 200 {
-            return Err(BackendError::Protocol {
-                detail: format!("embedding status {status}"),
-            });
-        }
-        let value: Value = serde_json::from_slice(&bytes).map_err(|_| BackendError::Protocol {
-            detail: "embedding reply is not JSON".into(),
-        })?;
-        value["data"][0]["embedding"]
-            .as_array()
-            .map(|v| {
-                v.iter()
-                    .filter_map(|x| x.as_f64())
-                    .map(|x| x as f32)
-                    .collect()
-            })
-            .ok_or_else(|| BackendError::Protocol {
-                detail: "embedding reply has no vector".into(),
-            })
+        self.embed_within(text, &Cancel::new())
+    }
+
+    fn embed_cancellable(&self, text: &str, cancel: &Cancel) -> Result<Vec<f32>, BackendError> {
+        self.embed_within(text, cancel)
     }
 
     fn generate(
@@ -470,7 +492,9 @@ impl Backend for SidecarBackend {
             &mut on_line,
         )
         .map_err(|e| self.failed(format!("generation request: {}", e.kind())))?;
-        if status != 200 {
+        // A stream cancelled before its status line came has no status; it is a cancelled reply, not a failure.
+        let cancelled = matches!(end, http::StreamEnd::Cancelled);
+        if !cancelled && status != 200 {
             return Err(BackendError::Protocol {
                 detail: format!("generation status {status}"),
             });
@@ -478,7 +502,7 @@ impl Backend for SidecarBackend {
         if let Some(detail) = error {
             return Err(BackendError::Protocol { detail });
         }
-        reply.cancelled = matches!(end, http::StreamEnd::Cancelled);
+        reply.cancelled = cancelled;
         if let Some(n) = counted {
             reply.tokens = n;
         }

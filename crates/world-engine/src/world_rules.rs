@@ -19,9 +19,13 @@ pub const WORLD_RULES_LABEL: &str = "World Rules";
 const PINNED_HEADER: &str =
     "World Rules. These hold in this World: follow them and do not contradict them.";
 
-/// The estimate of characters per token. Three is conservative for English prose (about four is typical), so
+/// The estimate of ASCII characters per token. Three is conservative for English prose (about four is typical), so
 /// the estimate runs high and the budget holds with a real tokenizer too.
-const CHARS_PER_TOKEN: usize = 3;
+const ASCII_CHARS_PER_TOKEN: usize = 3;
+/// The estimated tokens of one non-ASCII character. CJK and other non-English text takes about one token per
+/// character, so a third of a token would undercount it badly (ticket 34). Two keeps a margin for accented Latin
+/// and mixed scripts.
+const NON_ASCII_TOKENS: usize = 2;
 
 /// One rule, by id and title: what the pinned text names, and what a warning names when it is left out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,9 +63,12 @@ impl PinnedContext {
     }
 }
 
-/// The estimated token count of `text`: one token per `CHARS_PER_TOKEN` characters, rounded up.
+/// The estimated token count of `text`: one token per `ASCII_CHARS_PER_TOKEN` ASCII characters, rounded up, and
+/// `NON_ASCII_TOKENS` for each other character.
 pub fn estimate_tokens(text: &str) -> usize {
-    text.chars().count().div_ceil(CHARS_PER_TOKEN)
+    let ascii = text.chars().filter(char::is_ascii).count();
+    let other = text.chars().count() - ascii;
+    ascii.div_ceil(ASCII_CHARS_PER_TOKEN) + other * NON_ASCII_TOKENS
 }
 
 /// The pinned text for the World's World Rules Nodes, within `budget_tokens`.

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use diagnostics::{ai_text, log, Level, Origin};
@@ -16,8 +16,9 @@ use crate::backend::{
     Backend, BackendError, Cancel, GenerateRequest, Gpu, LoadPlan, Loaded, Message, Reply, Unusable,
 };
 use crate::benchmark::{
-    cache_key, decide, engine_build, is_quiet, summarise, BenchOutcome, BenchmarkReport,
-    LoadMonitor, RunTiming, Summary, SystemMonitor, BENCH_LIMIT, RUNS,
+    cache_is_fresh, cache_key, decide, engine_build, is_cached_outcome, is_quiet, summarise,
+    unix_seconds_now, BenchOutcome, BenchmarkReport, LoadMonitor, RunTiming, Summary,
+    SystemMonitor, BENCH_LIMIT, RUNS,
 };
 use crate::budget::{budget_bytes, largest_tier, smallest_need, tiers_that_fit};
 use crate::other_programs;
@@ -108,6 +109,8 @@ pub struct Ai {
     benchmark: Mutex<Option<BenchmarkReport>>,
     /// What the backend in use is doing for the benchmark (ticket 28).
     hold: Mutex<Hold>,
+    /// Signalled when a timed run ends, so a background request waiting for the run's end wakes (ticket 34).
+    idle: Condvar,
 }
 
 /// What the backend in use is doing for the benchmark (ticket 28). One lock, so a request and the start of a timed
@@ -232,6 +235,7 @@ impl Ai {
             benchmark_limit: BENCH_LIMIT,
             benchmark: Mutex::new(None),
             hold: Mutex::new(Hold::default()),
+            idle: Condvar::new(),
         }
     }
 
@@ -441,14 +445,27 @@ impl Ai {
         }
     }
 
-    /// Marks an AI request as waiting. It stops a timed run going on, and the run does not start while it waits.
-    fn request(&self) -> Request<'_> {
+    /// Marks an AI request as waiting. A foreground request stops a timed run going on; a background one does not
+    /// (ticket 34, finding 3). Either keeps a new run from starting until it ends.
+    fn request(&self, priority: Priority) -> Request<'_> {
         let mut hold = self.hold_lock();
         hold.requests += 1;
-        if let Some(run) = hold.running.as_ref() {
-            run.cancel();
+        if priority == Priority::Foreground {
+            if let Some(run) = hold.running.as_ref() {
+                run.cancel();
+            }
         }
         Request(self)
+    }
+
+    /// Waits until no timed run is going on. A background request waits here, outside the scheduler, so it never
+    /// interleaves with a run's steps or its load-back (ticket 34, finding 3).
+    fn wait_until_idle(&self) {
+        let hold = self.hold_lock();
+        let _hold = self
+            .idle
+            .wait_while(hold, |hold| hold.running.is_some())
+            .unwrap_or_else(|e| e.into_inner());
     }
 
     /// Chooses the GPU, loads the largest tier that fits its budget, and runs the first-run self-test.
@@ -997,14 +1014,24 @@ impl Ai {
         let rerun = setting.as_deref() == Some("rerun");
         let key = self.benchmark_key(gpu, &candidates);
         if !rerun {
-            if let Some(cached) = settings.benchmarks.get(&key).cloned() {
+            // A stored failure or busy skip answers only inside its retry window (ticket 34); past it, the run is due.
+            let fresh = settings
+                .benchmarks
+                .get(&key)
+                .filter(|cached| cache_is_fresh(cached, unix_seconds_now()));
+            if let Some(cached) = fresh.cloned() {
                 let index = candidates
                     .iter()
                     .copied()
                     .find(|&i| self.slots[i].backend.id() == cached.chosen)
                     .unwrap_or(rule);
+                // A finished run is shown as cached; a stored failure or busy skip keeps its own outcome.
+                let outcome = match cached.outcome {
+                    BenchOutcome::Ran => BenchOutcome::Cached,
+                    _ => cached.outcome.clone(),
+                };
                 let report = BenchmarkReport {
-                    outcome: BenchOutcome::Cached,
+                    outcome,
                     rule_choice: rule_id,
                     chosen: self.slots[index].backend.id().to_string(),
                     ..cached
@@ -1099,6 +1126,11 @@ impl Ai {
         }
         self.show(shown(BenchOutcome::Running), notify);
 
+        // The models' checksums are read before the first quiet check, so the hashing is not taken for a busy machine,
+        // and no timed step waits on it (ticket 34). A request that comes meanwhile stops the run at its first step.
+        for (index, plan) in &plans {
+            self.slots[*index].backend.prepare(plan);
+        }
         let timed = self.time_candidates(&plans, &run);
         let active = self.active_slot();
         // Frees the other candidates and puts the DM's plan back on the backend in use. One turn, at background priority:
@@ -1112,18 +1144,37 @@ impl Ai {
             self.restore()
         });
         self.hold_lock().running = None;
+        self.idle.notify_all();
         if let Err(error) = restored {
-            let reason = Unavailable::LoadFailed {
-                device: gpu.name.clone(),
-                detail: error.to_string(),
-            };
-            self.unavailable(reason, Some(gpu), Vec::new());
-            notify(&self.status());
-            return;
+            // The DM's model did not load back. It is loaded again through the start path before AI is marked
+            // unavailable (ticket 34, finding 4); the timed results are still valid, so the report is kept.
+            ai_log(
+                Level::Warn,
+                "ai_restore_retry",
+                json!({ "detail": error.to_string() }),
+            );
+            if self.bring_up().state != AiState::Ready {
+                notify(&self.status());
+                return;
+            }
         }
 
         let report = match timed {
-            Err(outcome) => shown(outcome),
+            Err(outcome) => {
+                let mut report = shown(outcome.clone());
+                // A failure, timeout, abort or busy skip is kept, so the next start does not repeat it (ticket 34).
+                // A run stopped by a request is not.
+                if is_cached_outcome(&outcome) {
+                    report.measured_at = Some(unix_seconds_now());
+                    let mut settings = AiSettings::load(&self.settings_file);
+                    settings.benchmarks.insert(key, report.clone());
+                    if rerun {
+                        settings.benchmark = None;
+                    }
+                    self.save(&settings);
+                }
+                report
+            }
             Ok(runs) => {
                 let summaries: Vec<Summary> = candidates
                     .iter()
@@ -1277,11 +1328,11 @@ impl Ai {
             return Vec::new();
         }
         let rerun = settings.benchmark.as_deref() == Some("rerun");
-        if !rerun
-            && settings
-                .benchmarks
-                .contains_key(&self.benchmark_key(gpu, &candidates))
-        {
+        let fresh = settings
+            .benchmarks
+            .get(&self.benchmark_key(gpu, &candidates))
+            .is_some_and(|cached| cache_is_fresh(cached, unix_seconds_now()));
+        if !rerun && fresh {
             return Vec::new();
         }
         candidates
@@ -1396,7 +1447,7 @@ impl Ai {
         cancel: &Cancel,
     ) -> Result<Reply, AiError> {
         self.ready()?;
-        let _request = self.request();
+        let _request = self.request(Priority::Foreground);
         let result = self.scheduler.run(Priority::Foreground, || {
             if cancel.is_cancelled() {
                 return Ok(Reply {
@@ -1420,10 +1471,14 @@ impl Ai {
         }
     }
 
-    /// One embedding vector. Background requests yield to every foreground request.
+    /// One embedding vector. Background requests yield to every foreground request, and do not stop a timed run: they
+    /// wait for it to end (ticket 34, finding 3).
     pub fn embed(&self, text: &str, priority: Priority) -> Result<Vec<f32>, AiError> {
         self.ready()?;
-        let _request = self.request();
+        let _request = self.request(priority);
+        if priority == Priority::Background {
+            self.wait_until_idle();
+        }
         let result = self.scheduler.run(priority, || {
             self.ready()?;
             self.restore()?;

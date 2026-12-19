@@ -75,6 +75,12 @@ impl FailureReason {
 
     /// The code for an I/O error, from its kind.
     pub fn for_io(error: &io::Error) -> FailureReason {
+        // Windows reports another process's hold on the file as a sharing or lock violation (ticket 34). Its kind
+        // varies by Rust version, so the OS code decides before the kind does.
+        #[cfg(windows)]
+        if matches!(error.raw_os_error(), Some(32 | 33)) {
+            return FailureReason::Locked;
+        }
         match error.kind() {
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
                 FailureReason::ReadOnly

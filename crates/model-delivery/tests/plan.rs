@@ -374,3 +374,50 @@ fn an_altered_licence_text_makes_the_tier_damaged_too() {
     );
     assert_eq!(paths(&plan), ["models/LICENSE-gen-small.txt"]);
 }
+
+#[test]
+fn a_plan_fetches_models_only_when_it_has_a_file_that_is_not_a_licence_text() {
+    // The download uses this to decide whether AI must be checked again (ticket 34, finding 1).
+    let f = Fixture::new();
+    let tiers = f.tiers();
+    let tier = &tiers.backend("vulkan").unwrap().tiers[0];
+
+    let licence_only = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, licence_only.path(), &["engine"]);
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        tier,
+        "vulkan",
+        &folder,
+        &licence_only.path().join("c.json"),
+    );
+    assert!(plan.licences_only);
+    assert!(
+        !plan.fetches_models(),
+        "a licence text alone fetches no model"
+    );
+
+    let missing_model = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, missing_model.path(), &["engine"]);
+    std::fs::remove_file(folder.model_path("gen-small.gguf")).unwrap();
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        tier,
+        "vulkan",
+        &folder,
+        &missing_model.path().join("c.json"),
+    );
+    assert!(plan.fetches_models());
+
+    let installed = tempfile::tempdir().unwrap();
+    let folder = folder_with(&f, installed.path(), &["model", "engine"]);
+    let plan = plan_delivery(
+        &f.manifest_with_notices(""),
+        tier,
+        "vulkan",
+        &folder,
+        &installed.path().join("c.json"),
+    );
+    assert!(plan.is_empty());
+    assert!(!plan.fetches_models());
+}

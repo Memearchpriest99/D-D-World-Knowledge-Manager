@@ -9,6 +9,8 @@
 //!   crash_after_ms N            not ready until N ms, then exits with code 3 (a crash during load)
 //!   not_ready                   answers /health with 503 (still loading) for ever
 //!   hang                        accepts connections and never answers (a load that hangs)
+//!   embed_hang                  answers the models' health checks and chat, but never answers an embedding (ticket 34)
+//!   chat_hang                   answers health and embeddings, but never answers a chat request (ticket 34)
 //!   reply_delay_ms N            waits N ms before each embedding or reply
 //!   memory <model file> <MiB>   the device memory it reports while it runs that model file (default 0)
 //! The memory is written in bytes to `engine-<port>.mem` beside the executable, where a test's NVML reads it
@@ -32,6 +34,8 @@ struct Config {
     crash_after_ms: Option<u64>,
     not_ready: bool,
     hang: bool,
+    embed_hang: bool,
+    chat_hang: bool,
     reply_delay_ms: u64,
     /// Bytes reported, by model file name.
     memory: HashMap<String, u64>,
@@ -46,6 +50,8 @@ impl Config {
                 ["crash_after_ms", ms] => config.crash_after_ms = ms.parse().ok(),
                 ["not_ready"] => config.not_ready = true,
                 ["hang"] => config.hang = true,
+                ["embed_hang"] => config.embed_hang = true,
+                ["chat_hang"] => config.chat_hang = true,
                 ["reply_delay_ms", ms] => config.reply_delay_ms = ms.parse().unwrap_or(0),
                 ["memory", file, mib] => {
                     let bytes = mib.parse::<u64>().unwrap_or(0) * MIB;
@@ -149,6 +155,9 @@ fn serve(mut stream: TcpStream, config: &Config, ready: bool) {
     match (method.as_str(), path.as_str()) {
         ("GET", "/health") if ready => respond(&mut stream, 200, r#"{"status":"ok"}"#),
         ("GET", "/health") => respond(&mut stream, 503, r#"{"error":{"message":"Loading model"}}"#),
+        ("POST", "/v1/embeddings") if config.embed_hang => loop {
+            thread::sleep(Duration::from_secs(3600));
+        },
         ("POST", "/v1/embeddings") => {
             thread::sleep(delay);
             respond(
@@ -157,6 +166,9 @@ fn serve(mut stream: TcpStream, config: &Config, ready: bool) {
                 r#"{"data":[{"index":0,"embedding":[0.25,-0.5,0.75,0.125]}]}"#,
             );
         }
+        ("POST", "/v1/chat/completions") if config.chat_hang => loop {
+            thread::sleep(Duration::from_secs(3600));
+        },
         ("POST", "/v1/chat/completions") => {
             thread::sleep(delay);
             stream_reply(&mut stream);
