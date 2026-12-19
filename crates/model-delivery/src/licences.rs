@@ -5,7 +5,7 @@
 use std::fmt;
 use std::path::Path;
 
-use inference::ModelFolder;
+use inference::{file_sha256, ModelFolder};
 use serde::Serialize;
 use world_engine::ModelTiers;
 
@@ -171,6 +171,18 @@ pub fn notice_status(
         NoticeStatus::Damaged
     } else {
         NoticeStatus::Missing
+    }
+}
+
+/// The status of a notice text the installer ships, against the checksum built into the app (ticket 34). It is checked
+/// the way a model's notice is: present with its checksum, damaged when it is there but differs, missing when it is not.
+pub fn bundled_notice_status(path: &Path, sha256: &str, checksum_cache: &Path) -> NoticeStatus {
+    if !path.is_file() {
+        return NoticeStatus::Missing;
+    }
+    match file_sha256(path, checksum_cache) {
+        Ok(actual) if actual.eq_ignore_ascii_case(sha256) => NoticeStatus::Present,
+        _ => NoticeStatus::Damaged,
     }
 }
 

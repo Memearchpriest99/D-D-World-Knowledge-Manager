@@ -214,3 +214,25 @@ fn the_text_of_a_present_notice_is_read_and_anything_else_is_refused() {
     assert!(read_notice(&manifest, &folder, &cache, "models/m1.gguf").is_err());
     assert!(read_notice(&manifest, &folder, &cache, "../../secrets.txt").is_err());
 }
+
+#[test]
+fn an_installer_notice_is_present_only_with_its_build_time_checksum() {
+    // The installer's own notice texts are checked the way a model's are (ticket 34): an altered file is damaged.
+    let (dir, _folder, cache) = folder();
+    let path = dir.path().join("LICENSE");
+    fs::write(&path, b"Apache text").unwrap();
+    let pinned = file_sha256(&path, &cache).unwrap();
+    assert_eq!(
+        model_delivery::bundled_notice_status(&path, &pinned, &cache),
+        NoticeStatus::Present
+    );
+    fs::write(&path, b"Apache text, edited").unwrap();
+    assert_eq!(
+        model_delivery::bundled_notice_status(&path, &pinned, &cache),
+        NoticeStatus::Damaged
+    );
+    assert_eq!(
+        model_delivery::bundled_notice_status(&dir.path().join("gone"), &pinned, &cache),
+        NoticeStatus::Missing
+    );
+}

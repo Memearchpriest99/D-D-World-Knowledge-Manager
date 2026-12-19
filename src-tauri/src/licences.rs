@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use model_delivery::{
-    licence_components, read_notice, LicenceComponent, LicenceNotice, NoticeOrigin, NoticeStatus,
+    bundled_notice_status, licence_components, read_notice, LicenceComponent, LicenceNotice,
+    NoticeOrigin, NoticeStatus,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -22,6 +23,8 @@ struct AppNotice {
     key: &'static str,
     /// Relative to the resource folder.
     file: &'static str,
+    /// The file's SHA-256 when the build was made, so an altered text shows as damaged (ticket 34).
+    sha256: &'static str,
     licence: &'static str,
     source: Option<&'static str>,
 }
@@ -44,6 +47,7 @@ const APP_COMPONENTS: &[AppComponent] = &[
         notices: &[AppNotice {
             key: "app-licence",
             file: "LICENSE",
+            sha256: "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6",
             licence: "Apache-2.0",
             source: None,
         }],
@@ -56,18 +60,21 @@ const APP_COMPONENTS: &[AppComponent] = &[
             AppNotice {
                 key: "third-party-notices",
                 file: "licences/THIRD-PARTY-NOTICES.txt",
+                sha256: "d52cf07a41052a05a9e067a2122b967f095edd5979c982f5aca0eda827ebee95",
                 licence: "CC BY-SA 4.0, SIL OFL 1.1",
                 source: None,
             },
             AppNotice {
                 key: "cc-by-sa-4.0",
                 file: "licences/CC-BY-SA-4.0-legalcode.txt",
+                sha256: "28a9529c7d0bb4dc51f4bf5c116a3d16ef247a052f7591466768ddf563fd1cf5",
                 licence: "CC BY-SA 4.0",
                 source: Some("https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt"),
             },
             AppNotice {
                 key: "ofl-1.1",
                 file: "licences/OFL-1.1.txt",
+                sha256: "a616403914fd16d254244f482b348af457a54f7e79a7919daec24129c1bd3571",
                 licence: "SIL OFL 1.1",
                 source: Some("http://scripts.sil.org/OFL"),
             },
@@ -104,15 +111,12 @@ fn app_folder(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("The app's resource folder cannot be found: {e}"))
 }
 
-fn app_notice_status(dir: &Path, notice: &AppNotice) -> NoticeStatus {
-    if dir.join(notice.file).is_file() {
-        NoticeStatus::Present
-    } else {
-        NoticeStatus::Missing
-    }
+/// Present when the text is in the resource folder with the checksum the build pinned, damaged when it differs.
+fn app_notice_status(dir: &Path, notice: &AppNotice, checksum_cache: &Path) -> NoticeStatus {
+    bundled_notice_status(&dir.join(notice.file), notice.sha256, checksum_cache)
 }
 
-fn app_components(dir: &Path) -> Vec<LicenceComponent> {
+fn app_components(dir: &Path, checksum_cache: &Path) -> Vec<LicenceComponent> {
     APP_COMPONENTS
         .iter()
         .map(|component| LicenceComponent {
@@ -134,7 +138,7 @@ fn app_components(dir: &Path) -> Vec<LicenceComponent> {
                     licence: notice.licence.to_string(),
                     source: notice.source.map(str::to_string),
                     provenance: None,
-                    status: app_notice_status(dir, notice),
+                    status: app_notice_status(dir, notice, checksum_cache),
                 })
                 .collect(),
         })
@@ -148,7 +152,7 @@ pub fn licence_screen(app: AppHandle) -> Result<LicenceScreen, String> {
     let dir = app_folder(&app)?;
     let shell = app.state::<DeliveryShell>();
     let (manifest, folder, cache) = shell.licence_facts();
-    let mut components = app_components(&dir);
+    let mut components = app_components(&dir, cache);
     if let (Some(manifest), Ok(tiers)) = (manifest, world_engine::parse_model_tiers(TIER_FILE)) {
         components.extend(licence_components(manifest, &tiers, folder, cache));
     }
@@ -220,9 +224,29 @@ mod tests {
     }
 
     #[test]
+    fn the_pinned_checksums_are_the_licence_files_in_the_repo() {
+        // The build-time table must match the texts the installer copies (ticket 34): a change to a licence file
+        // needs its checksum here too.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let cache = std::env::temp_dir().join("p34-pinned-checksums.json");
+        for notice in APP_COMPONENTS.iter().flat_map(|c| c.notices.iter()) {
+            assert_eq!(
+                app_notice_status(&root, notice, &cache),
+                NoticeStatus::Present,
+                "{}",
+                notice.file
+            );
+        }
+    }
+
+    #[test]
     fn an_installer_notice_missing_from_the_resource_folder_shows_as_missing() {
         let dir = std::env::temp_dir().join("p32-licence-none");
         let notice = &APP_COMPONENTS[0].notices[0];
-        assert_eq!(app_notice_status(&dir, notice), NoticeStatus::Missing);
+        let cache = std::env::temp_dir().join("p34-licence-cache.json");
+        assert_eq!(
+            app_notice_status(&dir, notice, &cache),
+            NoticeStatus::Missing
+        );
     }
 }
