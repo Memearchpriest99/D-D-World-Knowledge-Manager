@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use world_engine::{
     edges_of_node, get_node, visible_text, Certainty, EngineError, PinnedContext, TimeState,
+    NEEDS_DETAIL_LABEL,
 };
 
 use crate::search::{retrieve, FallbackReason, LoreHit, SearchMode};
@@ -84,6 +85,9 @@ pub struct Answer {
     pub fallback: Option<FallbackReason>,
     /// Whether DM Secrets were searched and given to the model for this answer.
     pub include_secrets: bool,
+    /// The retrieved Nodes this answer rests on that carry the Needs detail Label (ADR 0030), so the DM can see
+    /// that a guess may be behind it. The harness sets it, not the model.
+    pub provisional: Vec<Citation>,
     pub cancelled: bool,
 }
 
@@ -139,6 +143,22 @@ pub struct LoreContext {
 }
 
 impl LoreContext {
+    /// The retrieved Nodes that carry the Needs detail Label (ADR 0030), in context order.
+    pub fn provisional(&self) -> Vec<Citation> {
+        self.nodes
+            .iter()
+            .filter(|n| {
+                n.labels
+                    .iter()
+                    .any(|l| l.eq_ignore_ascii_case(NEEDS_DETAIL_LABEL))
+            })
+            .map(|n| Citation {
+                id: n.id,
+                title: n.title.clone(),
+            })
+            .collect()
+    }
+
     /// Every Node the context names: the retrieved Nodes, then the Nodes at the other end of their Edges.
     pub fn citable(&self) -> Vec<Citation> {
         let mut citable: Vec<Citation> = self
@@ -339,6 +359,7 @@ pub fn ask(
                 Answer {
                     kind: AnswerKind::Answer,
                     citations: citations(&reply.text, &citable(&context, &pinned)),
+                    provisional: context.provisional(),
                     text: reply.text,
                     sources,
                     include_secrets,
@@ -416,10 +437,28 @@ fn messages(
         });
     }
     messages.push(Message::user(format!(
-        "Lore entries:\n{}\n\nQuestion: {question}",
-        context.to_text()
+        "Lore entries:\n{}\n\n{}Question: {question}",
+        context.to_text(),
+        provisional_note(context)
     )));
     messages
+}
+
+/// The harness's note to the model about retrieved Nodes marked Needs detail (ADR 0030): a guess, not settled
+/// lore. Empty when none is retrieved, so the prompt is unchanged.
+fn provisional_note(context: &LoreContext) -> String {
+    let provisional = context.provisional();
+    if provisional.is_empty() {
+        return String::new();
+    }
+    let entries: Vec<String> = provisional
+        .iter()
+        .map(|c| format!("[{}] {}", c.id, c.title))
+        .collect();
+    format!(
+        "Provisional entries: {}. The DM has not settled these (marked {NEEDS_DETAIL_LABEL}). Say when an answer rests on one.\n\n",
+        entries.join("; ")
+    )
 }
 
 /// True when the reply is the refusal: it starts with NOT_IN_WORLD (ignoring case, curly apostrophes and the
