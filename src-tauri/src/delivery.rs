@@ -17,7 +17,7 @@ use serde_json::json;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::ai::{AiShell, STATUS_EVENT, TIER_FILE};
+use crate::ai::{AiShell, FAKE_AI_ENV, STATUS_EVENT, TIER_FILE};
 
 /// The pinned release assets, validated against the tier file at start-up.
 const ASSET_FILE: &str = include_str!("../../data/ai/model-assets.json");
@@ -259,6 +259,10 @@ fn fetch(
         return Ok(false);
     };
     let fetches_models = plan.fetches_models();
+    if fake_downloads() {
+        write_placeholders(&plan, &shell.folder).map_err(|e| e.to_string())?;
+        return Ok(fetches_models);
+    }
     let downloader = Downloader::new(
         shell.base_url.clone(),
         shell.folder.clone(),
@@ -284,6 +288,33 @@ fn fetch(
         .fetch(&plan, &mut send, cancel)
         .map_err(|e| e.to_string())?;
     Ok(fetches_models)
+}
+
+/// Debug builds whose fake AI description names a second backend (ticket 35). The e2e run then writes each planned
+/// file as a placeholder instead of fetching it, so the recheck and the benchmark run on the real path without the
+/// release's gigabytes. Release builds never read the description.
+fn fake_downloads() -> bool {
+    if !cfg!(debug_assertions) {
+        return false;
+    }
+    let Some(path) = std::env::var_os(FAKE_AI_ENV).filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+        .is_some_and(|value| value.get("secondBackend").is_some())
+}
+
+fn write_placeholders(plan: &DeliveryPlan, folder: &ModelFolder) -> std::io::Result<()> {
+    for file in &plan.files {
+        let path = folder.root().join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, b"fake")?;
+    }
+    Ok(())
 }
 
 /// Stops the running download; what has arrived is kept.

@@ -36,13 +36,15 @@ impl AiShell {
     }
 }
 
-fn fake_backend() -> Option<FakeBackend> {
+/// The fake backends the description names (the primary, and a second one when it names one, ticket 35).
+fn fake_backends(data_dir: &Path) -> Option<Vec<FakeBackend>> {
     if !cfg!(debug_assertions) {
         return None;
     }
     let path = std::env::var_os(FAKE_AI_ENV).filter(|v| !v.is_empty())?;
     let json = std::fs::read_to_string(path).ok()?;
-    FakeBackend::from_config(&json).ok()
+    let folder = ModelFolder::resolve(data_dir, std::env::var_os(MODEL_FOLDER_ENV));
+    FakeBackend::from_config(&json, &folder).ok()
 }
 
 /// Creates the supervisor and starts it on a worker thread: probing Vulkan and loading a model can take
@@ -51,8 +53,11 @@ pub fn init(app: &AppHandle, data_dir: &Path) -> Result<(), String> {
     let tiers = world_engine::parse_model_tiers(TIER_FILE).map_err(|e| e.to_string())?;
     // One backend per entry in the tier file (ticket 08). The shipped data lists Vulkan only, so the
     // choice is Vulkan until CUDA's assets are added as data (ticket 09).
-    let backends: Vec<Arc<dyn Backend>> = match fake_backend() {
-        Some(fake) => vec![Arc::new(fake)],
+    let backends: Vec<Arc<dyn Backend>> = match fake_backends(data_dir) {
+        Some(fakes) => fakes
+            .into_iter()
+            .map(|fake| -> Arc<dyn Backend> { Arc::new(fake) })
+            .collect(),
         None => {
             let mut backends: Vec<Arc<dyn Backend>> = Vec::new();
             for spec in &tiers.backends {

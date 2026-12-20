@@ -154,6 +154,9 @@ export interface FakeAi {
   embedDelayMs?: number;
   /** Loads that report a missing model file before one works. */
   missingLoads?: number;
+  /** A second backend id (such as `vulkan`) beside the primary `cuda` one. It is missing until a download writes
+   * its engine, and a download writes placeholder files instead of fetching (ticket 35). */
+  secondBackend?: string;
   /** Canned replies by request kind, such as "onboarding.turn". */
   replies?: Record<string, string>;
   /** The lore assistant's weak-retrieval threshold, read by the e2e app (src-tauri lore.rs) to suit the fake's

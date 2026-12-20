@@ -13,6 +13,7 @@ use crate::backend::{
     LoadedModel, MemoryUse, Placement, Reply, Unusable,
 };
 use crate::benchmark::RunTiming;
+use crate::models::ModelFolder;
 
 /// The reply when no canned reply was set for a request's kind.
 pub const DEFAULT_FAKE_REPLY: &str = "This is the fake model's reply.";
@@ -91,6 +92,8 @@ pub const NEUTRAL_TIMING: RunTiming = RunTiming {
 pub struct FakeBackend {
     id: String,
     state: Mutex<State>,
+    /// Decides whether the backend counts as installed, instead of the `installed` flag (ticket 35).
+    installed_check: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 /// The fake as the e2e harness describes it in a JSON file (DM_WORLD_FAKE_AI).
@@ -114,6 +117,10 @@ struct FakeConfig {
     /// Canned replies by request kind (for example `onboarding.turn`).
     #[serde(default)]
     replies: HashMap<String, String>,
+    /// A second backend id beside the primary (ticket 35). With it the primary is CUDA, which the rule prefers, and
+    /// the second is installed only once its engine file is in the model folder.
+    #[serde(default)]
+    second_backend: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -137,6 +144,7 @@ impl FakeBackend {
     pub fn with_id(id: &str, devices: Vec<Gpu>) -> FakeBackend {
         FakeBackend {
             id: id.to_string(),
+            installed_check: None,
             state: Mutex::new(State {
                 devices,
                 replies: HashMap::new(),
@@ -158,10 +166,20 @@ impl FakeBackend {
         }
     }
 
-    /// Builds the fake from the e2e harness's JSON description.
-    pub fn from_config(json: &str) -> Result<FakeBackend, String> {
+    /// Sets how this backend decides it is installed (the e2e build checks the model folder, ticket 35).
+    pub fn with_installed_check(
+        mut self,
+        check: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> FakeBackend {
+        self.installed_check = Some(Box::new(check));
+        self
+    }
+
+    /// Builds the fakes from the e2e harness's JSON description: the primary backend, and the second one when the
+    /// description names it. The second is installed when its engine is in `folder` (ticket 35).
+    pub fn from_config(json: &str, folder: &ModelFolder) -> Result<Vec<FakeBackend>, String> {
         let config: FakeConfig = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        let devices = config
+        let devices: Vec<Gpu> = config
             .devices
             .iter()
             .enumerate()
@@ -175,7 +193,12 @@ impl FakeBackend {
                 )
             })
             .collect();
-        let fake = FakeBackend::new(devices);
+        let primary = if config.second_backend.is_some() {
+            "cuda"
+        } else {
+            "vulkan"
+        };
+        let fake = FakeBackend::with_id(primary, devices.clone());
         if let Some(reply) = config.reply {
             fake.set_reply("chat", &reply);
         }
@@ -190,7 +213,16 @@ impl FakeBackend {
         for _ in 0..config.missing_loads {
             fake.push_load(FakeLoad::Missing("fake-model.gguf".into()));
         }
-        Ok(fake)
+        let mut backends = vec![fake];
+        if let Some(second) = config.second_backend {
+            let folder = folder.clone();
+            let check_id = second.clone();
+            backends.push(
+                FakeBackend::with_id(&second, devices)
+                    .with_installed_check(move || folder.llama_server_for(&check_id).is_some()),
+            );
+        }
+        Ok(backends)
     }
 
     /// A synthetic GPU whose free memory counts as measured.
@@ -470,7 +502,10 @@ impl Backend for FakeBackend {
     }
 
     fn installed(&self, _plan: &LoadPlan) -> bool {
-        self.lock().installed
+        match &self.installed_check {
+            Some(check) => check(),
+            None => self.lock().installed,
+        }
     }
 
     fn time_run(&self, cancel: &Cancel) -> Result<RunTiming, BackendError> {
