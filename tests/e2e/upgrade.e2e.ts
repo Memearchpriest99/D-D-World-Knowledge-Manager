@@ -31,7 +31,7 @@ test.describe("opening an older World", () => {
     await expect(banner).toContainText("frozen.world.pre-v7.bak");
     await expect(page.getByRole("status").filter({ hasText: "Saved a copy of the World" })).toHaveCount(0);
     expect(existsSync(backup)).toBe(true);
-    expect(schemaVersion(app.worldPath)).toBe("13");
+    expect(schemaVersion(app.worldPath)).toBe("14");
     await expect(page.locator(".world")).toBeVisible();
 
     // Dismissing the banner removes it for this open World.
