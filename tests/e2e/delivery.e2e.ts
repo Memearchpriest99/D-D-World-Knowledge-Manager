@@ -61,7 +61,8 @@ test.describe("when AI is on and a download adds the second engine", () => {
     // The download rechecks AI and starts the benchmark by itself: its verdict replaces the waiting row.
     await expect(rows).not.toContainText("Benchmark waits", { timeout: 30_000 });
     // A timed verdict, or a run the machine's load stopped or skipped: both show the benchmark started (a busy machine
-    // during the full suite can end it, ticket 11).
+    // during the full suite can end it, ticket 11). This assertion stays loose on purpose. Which backend the verdict
+    // picks is checked by the pure tests in crates/inference/tests/benchmark_verdict.rs, not here.
     await expect(rows).toContainText(/tokens a second|Benchmark (stopped|skipped): the machine/, { timeout: 30_000 });
     await expect(app.page.locator("#ai-settings").getByRole("status").first()).toContainText("AI is on");
     // The fake served the files, so the release server was never asked for one.

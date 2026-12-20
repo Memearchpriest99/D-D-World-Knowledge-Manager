@@ -41,7 +41,7 @@ UI checks: `npm run e2e` drives the real app; do not launch it by hand. It runs 
 
 ## Test hygiene
 
-In your report, say which tests you wrote red first and saw fail, and which you wrote after the code. Do not describe a test as red-first unless you saw it fail.
+Bug-fix tickets are red-first: write the test that reproduces the bug, run it and see it fail, then fix the code. The report quotes the failing assertion from that run. Feature tickets list which tests were seen failing before the code existed. Say which tests you wrote red first and saw fail, and which you wrote after the code. Do not describe a test as red-first unless you saw it fail.
 
 ## Build cache
 
