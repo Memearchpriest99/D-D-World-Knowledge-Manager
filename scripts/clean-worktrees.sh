@@ -2,8 +2,7 @@
 # Removes worktrees under .claude/worktrees that are safe to remove, and prints what it kept and why.
 # A worktree is removed only when its branch is merged into the integration branch and is strictly
 # behind its tip (so it has commits of its own, not a fresh worktree at the tip), its tree is clean,
-# it is not locked, no running process has its path in the command line, and no file in it was
-# modified in the last 30 minutes.
+# it is not locked, and no running process has its path in the command line.
 # Usage: scripts/clean-worktrees.sh [--dry-run] [integration-branch]
 #   The integration branch defaults to $INTEGRATION. Branches are always kept.
 #   Output: "would remove: <path>" or "removed: <path>", "kept: <path> (branch <b>): <reason>",
@@ -77,13 +76,6 @@ in_use() {
   fi
   local fwd=$1 back=${1//\//\\}
   printf '%s\n' "$procs" | grep -qiF -e "$fwd" -e "$back"
-}
-
-# recently_modified <path>: true when a file under the worktree was modified in the last 30
-# minutes. .git, node_modules and target are skipped: they are large and not the agent's edits.
-recently_modified() {
-  [ -n "$(find "$1" \( -name .git -o -name node_modules -o -name target \) -prune \
-    -o -type f -mmin -30 -print -quit 2>/dev/null)" ]
 }
 
 # Reads "git worktree list --porcelain" into parallel arrays.
@@ -162,8 +154,6 @@ for i in "${!wt_paths[@]}"; do
     reason="uncommitted changes"
   elif in_use "$wt"; then
     reason="running process"
-  elif recently_modified "$wt"; then
-    reason="modified in the last 30 minutes"
   fi
 
   if [ -n "$reason" ]; then

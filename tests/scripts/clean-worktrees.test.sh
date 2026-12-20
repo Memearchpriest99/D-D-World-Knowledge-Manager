@@ -52,12 +52,6 @@ own_commit_wt() {
 # or target would be). Merged into integration. Should be removed, ignored folder included.
 own_commit_wt merged-clean
 mkdir -p "$WT/merged-clean/build" && echo out > "$WT/merged-clean/build/out.txt"
-# Its files are old, so the recent-modification guard does not hold it.
-find "$WT/merged-clean" -path "$WT/merged-clean/.git" -prune -o -type f \
-  -exec touch -d '2 hours ago' {} +
-
-# recent: merged, clean, but a file was written just now. Kept by the modification guard.
-own_commit_wt recent
 
 # unmerged: has a commit the integration branch does not have. Kept.
 own_commit_wt unmerged
@@ -80,7 +74,7 @@ git worktree lock "$WT/locked"
 # Merge the finished branches into integration, one merge commit, so each of them is
 # strictly behind the integration tip. The unmerged branch is left out.
 git checkout -q integration
-git merge -q --no-ff -m "merge finished work" merged-clean recent dirty in-use locked
+git merge -q --no-ff -m "merge finished work" merged-clean dirty in-use locked
 git checkout -q main
 
 # fresh: created just now from the integration tip, nothing committed, clean. Kept:
@@ -133,8 +127,6 @@ expect_out_has "dry run: in-use kept with reason" "kept: $WTM/in-use (branch in-
 expect_out_has "dry run: locked kept with reason" "kept: $WTM/locked (branch locked): locked worktree"
 expect_out_has "dry run: fresh worktree kept, no commits yet" \
   "kept: $WTM/fresh (branch fresh): no commits of its own yet; may be in use; remove by hand"
-expect_out_has "dry run: recently modified worktree kept" \
-  "kept: $WTM/recent (branch recent): modified in the last 30 minutes"
 expect_out_lacks "dry run: fresh worktree not listed as removable" "would remove: $WTM/fresh"
 expect_dir "dry run: merged clean folder untouched" "$WT/merged-clean"
 expect_dir "dry run: unmerged folder untouched" "$WT/unmerged"
@@ -152,7 +144,6 @@ expect_dir "real run: dirty folder kept" "$WT/dirty"
 expect_dir "real run: in-use folder kept" "$WT/in-use"
 expect_dir "real run: locked folder kept" "$WT/locked"
 expect_dir "real run: fresh folder kept" "$WT/fresh"
-expect_dir "real run: recent folder kept" "$WT/recent"
 expect_branch "real run: branch of removed worktree kept" merged-clean
 if git worktree list --porcelain | grep -q "merged-clean"; then
   fail "real run: git no longer lists the removed worktree"
