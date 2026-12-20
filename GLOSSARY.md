@@ -13,7 +13,7 @@ Any entity in a World, shown as an index card. Has a title, at least one Label (
 _Avoid_: Entity, page, note, article
 
 **Label**:
-A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create, rename and delete their own (a Label still on any Node cannot be deleted). Built-in Labels such as `Session Log`, `World`, `Unsorted` and `World Rules` are recognised by name and cannot be renamed or deleted (ADR 0003).
+A free-form tag on a Node (e.g. Town, Faction). Carries no rules of its own; users can create, rename and delete their own (a Label still on any Node cannot be deleted). Built-in Labels such as `Session Log`, `World`, `Unsorted`, `World Rules` and `Needs detail` are recognised by name and cannot be renamed or deleted (ADR 0003).
 _Avoid_: Class, type, category
 
 **Edge**:
@@ -76,8 +76,8 @@ _Avoid_: Prompt, clarification
 A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.
 _Avoid_: Placeholder, draft node
 
-**Needs detail** (planned, ADR 0030):
-A built-in Label marking a Node as provisional, such as a decision the DM has not made yet. Unlike a Stub, the Node may already have full content.
+**Needs detail** (ADR 0030):
+A built-in Label marking a Node as provisional, such as a decision the DM has not made yet. Unlike a Stub, the Node may already have full content. The Nodes carrying it are listed beside the Stubs, and removing the Label closes the item. A World Rule marked this way is shown as provisional to the model, and a lore answer that rests on such a Node says so.
 _Avoid_: TODO, draft
 
 **Tier**:

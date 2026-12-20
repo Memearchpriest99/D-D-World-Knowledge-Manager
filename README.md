@@ -34,7 +34,7 @@ Any edge can be reversed with **Reverse direction** on its action bar. It swaps 
 
 **Onboarding.** With a GPU, a new world starts from one of three AI-guided modes; without one, it starts blank with a checklist of stage names (ADR 0014). The modes are: **Top-Down** (cosmology, magic, continents, kingdoms), **Bottom-Up** (a starting town, its economy, families, key NPCs), or **Conversational** (brain-dump and answer follow-ups). They share one engine and differ in their prompts and stages. Whatever the AI proposes appears as a proposal you can accept, edit by hand, or send back with a note ("make this a Faction") to redo just that item. Nothing enters your graph until you accept it.
 
-**Canvas.** Clicking a node shows it with its 1–2 hop neighbours and fades the rest. Zooming out collapses children into their parent hub. Current edges look normal; past and rumored edges each have their own ghosted style so they are easy to tell apart, and filters let you show or hide them. The interface is keyboard-first: `Tab` spawns a connected child node, and `@` autocompletes existing nodes (showing labels and hook, since titles may repeat) or creates a stub on the fly. Stubs are listed so you can fill them in later.
+**Canvas.** Clicking a node shows it with its 1–2 hop neighbours and fades the rest. Zooming out collapses children into their parent hub. Current edges look normal; past and rumored edges each have their own ghosted style so they are easy to tell apart, and filters let you show or hide them. The interface is keyboard-first: `Tab` spawns a connected child node, and `@` autocompletes existing nodes (showing labels and hook, since titles may repeat) or creates a stub on the fly. Stubs are listed so you can fill them in later. A Node the DM marks `Needs detail` (a built-in Label, ADR 0030) is listed beside them until the Label is removed.
 
 **Session logs.** After a session, write short bullets with `@mentions`. The app turns them into one-click proposals: flip an edge to past, add a new edge, or convert the session into a permanent historical event. Mentions alone produce candidates; if the local model is available it also proposes predicates and flips. Nothing changes canon without your click.
 
@@ -78,7 +78,7 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 
 **Not in v1:** map drawing or battlemaps, monster stat blocks and combat trackers, random name generators.
 
-**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0026); per-audience knowledge, meaning who knows an Edge (ADR 0028); maps as an image with Node pins (ADR 0029); a built-in `Needs detail` Label with its own list (ADR 0030). For v1, use free-text era labels such as "Age of Ash".
+**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0026); per-audience knowledge, meaning who knows an Edge (ADR 0028); maps as an image with Node pins (ADR 0029). For v1, use free-text era labels such as "Age of Ash".
 
 ## Roadmap
 
