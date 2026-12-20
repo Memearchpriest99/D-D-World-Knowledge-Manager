@@ -204,5 +204,33 @@ expect_rc "unknown slug: exit" 2
 run --bogus-flag
 expect_rc "unknown flag: exit" 2
 
+# 10. A "Review: required" header line is shown for that ticket only; a ticket without
+#     it, or with it only in the body, shows no review line.
+ticket review 01-risky.md <<'TICKET'
+# 01: Risky ticket
+**Blocked by:** None
+**Review:** required
+**Status:** ready-for-agent
+TICKET
+ticket review 02-plain.md <<'TICKET'
+# 02: Plain risky ticket
+Review: required
+Status: ready-for-agent
+TICKET
+ticket review 03-low.md <<'TICKET'
+# 03: Low risk ticket
+**Status:** ready-for-agent
+## Notes
+
+**Review:** required
+TICKET
+run review
+expect_rc "review: exit code" 0
+expect_out_has "review: bold header shown" "Review: required"
+expect_out_count "review: shown for the two header tickets only" "Review: required" 2
+run review --json
+expect_out_has "json: review flag true" "\"review_required\":true"
+expect_out_has "json: review flag false" "\"review_required\":false"
+
 echo "ticket-status tests: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

@@ -10,6 +10,9 @@
 #   Status line prints "unknown" and is counted. A Blocked by item counts only when it
 #   starts with a ticket number ("01", "H01"); prose such as "Phase 3 merged to main" is
 #   not a ticket reference and is not counted.
+#   "Review: required" in the header (the lines before the first "## " heading) is shown
+#   as "Review: required" under the ticket, and as "review_required" in --json. The review
+#   gate (scripts/ticket-review-gate.sh) enforces it.
 #   A cycle in Blocked by is reported on stderr and not followed; no ticket on it is
 #   startable. Exit 0 when it ran, 2 on usage or a missing folder.
 #   SCRATCH_DIR overrides the .scratch folder (the tests use this); by default it is the
@@ -107,6 +110,7 @@ t_title=()
 t_status=()
 t_blockers=()   # blocker ticket numbers as written, space separated
 t_touches=()    # touched paths, tab separated
+t_review=()     # 1 when the header says Review: required, else 0
 declare -A index=()   # "spec/number" -> ticket index
 
 for dir in ${issue_dirs[@]+"${issue_dirs[@]}"}; do
@@ -122,8 +126,15 @@ for dir in ${issue_dirs[@]+"${issue_dirs[@]}"}; do
     status=""; have_status=0
     blocked=""; have_blocked=0
     touches=""; have_touches=0
+    review=0; in_header=1
     while IFS= read -r line || [ -n "$line" ]; do
       line=${line%$'\r'}
+      if [[ $line == "## "* ]]; then
+        in_header=0
+      fi
+      if [ "$in_header" -eq 1 ] && [[ $line =~ ^\*{0,2}Review:\*{0,2}[[:space:]]*required([[:space:]*]|$) ]]; then
+        review=1
+      fi
       if [ "$have_title" -eq 0 ] && [[ $line == "# "* ]]; then
         title=${line#"# "}
         have_title=1
@@ -200,6 +211,7 @@ for dir in ${issue_dirs[@]+"${issue_dirs[@]}"}; do
     t_status+=("$status")
     t_blockers+=("$ids")
     t_touches+=("$tlist")
+    t_review+=("$review")
     index[$key]=$i
   done
 done
@@ -318,8 +330,10 @@ if [ "$json" -eq 1 ]; then
     [ "${t_startable[i]}" = 1 ] && flag_start=true
     flag_cycle=false
     [ "${t_cycle[i]}" = 1 ] && flag_cycle=true
-    printf '{"spec":%s,"number":%s,"title":%s,"status":%s,"blocked_by":[%s],"touches":[%s],"startable":%s,"cycle":%s}' \
-      "$f_spec" "$f_num" "$f_title" "$f_status" "$f_blocked" "$f_touches" "$flag_start" "$flag_cycle"
+    flag_review=false
+    [ "${t_review[i]}" = 1 ] && flag_review=true
+    printf '{"spec":%s,"number":%s,"title":%s,"status":%s,"blocked_by":[%s],"touches":[%s],"startable":%s,"cycle":%s,"review_required":%s}' \
+      "$f_spec" "$f_num" "$f_title" "$f_status" "$f_blocked" "$f_touches" "$flag_start" "$flag_cycle" "$flag_review"
   done
   printf '\n]\n'
   exit 0
@@ -343,6 +357,9 @@ for ((i = 0; i < total; i++)); do
   printf '%s/%s  %s  %s\n' "${t_spec[i]}" "${t_num[i]}" "${t_status[i]}" "${t_title[i]}"
   printf '    blocked by: %s\n' "$blocked_text"
   printf '    touches: %s\n' "$touches_text"
+  if [ "${t_review[i]}" = 1 ]; then
+    printf '    Review: required\n'
+  fi
 done
 
 echo "ticket status: $total ticket(s), $unknown unknown, $startable_count startable, $cycle_count in a cycle"
