@@ -1,5 +1,6 @@
 {
-  "_about": "Maps changed paths to the e2e specs that exercise them (npm run e2e -- --affected). A changed path no rule names runs the whole suite. Glob: * stays in one folder, ** crosses folders. Every spec must be named by a rule; tests/e2e/lib/affected.test.ts enforces it.",
+  "_about": "Maps changed paths to the e2e specs that exercise them (npm run e2e -- --affected). A changed path no rule names runs the whole suite. A path matching ignore selects nothing (docs, tickets, markdown); a change of only such paths runs no spec. Glob: * stays in one folder, ** crosses folders. Every spec must be named by a rule; tests/e2e/lib/affected.test.ts enforces it.",
+  "ignore": ["docs/**", ".scratch/**", "**/*.md"],
   "rules": [
     { "why": "The engine's schema and migrations: the upgrade banner, the Settings dialog and every Label-bearing screen read them.",
       "paths": ["crates/world-engine/src/lib.rs", "crates/world-engine/src/**/*schema*"],

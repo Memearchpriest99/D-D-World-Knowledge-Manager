@@ -55,6 +55,26 @@ test("a changed path no rule names runs the whole suite and says why", () => {
   assert.deepEqual(selection.reasons[1], { path: "src-tauri/src/main.rs", specs: null });
 });
 
+test("changes to docs and tickets only run no e2e file, and say so (ticket 12)", () => {
+  const ignoring: AffectedTable = { ...table, ignore: ["docs/**", ".scratch/**", "**/*.md"] };
+  const selection = selectE2eSpecs(["docs/agents/implementer.md", ".scratch/x/issues/01.md", "README.md"], ignoring, allSpecs);
+  assert.equal(selection.runAll, false);
+  assert.deepEqual(selection.files, []);
+  assert.deepEqual(
+    selection.reasons.map((reason) => reason.ignored),
+    [true, true, true],
+  );
+});
+
+test("an ignored path does not widen a selection, and an unnamed path still runs the whole suite", () => {
+  const ignoring: AffectedTable = { ...table, ignore: ["docs/**"] };
+  const picked = selectE2eSpecs(["docs/a.md", "src/Edges.tsx"], ignoring, allSpecs);
+  assert.equal(picked.runAll, false);
+  assert.deepEqual(picked.files, ["edges.e2e.ts"]);
+  const unnamed = selectE2eSpecs(["docs/a.md", "src-tauri/src/main.rs"], ignoring, allSpecs);
+  assert.equal(unnamed.runAll, true);
+});
+
 test("no changed paths runs the whole suite", () => {
   const selection = selectE2eSpecs([], table, allSpecs);
   assert.equal(selection.runAll, true);
@@ -81,6 +101,16 @@ test("the committed table names real specs and reaches every e2e file", () => {
   }
   const unreachable = allSpecs.filter((spec) => !named.has(spec));
   assert.deepEqual(unreachable, [], "every e2e file is reachable from at least one rule");
+});
+
+test("the committed table ignores docs, tickets and markdown", () => {
+  const data: AffectedTable = JSON.parse(readFileSync(new URL("../affected.json", import.meta.url), "utf8"));
+  const ignore = data.ignore ?? [];
+  for (const path of ["docs/agents/implementer.md", ".scratch/process-retro/issues/12.md", "README.md"]) {
+    const selection = selectE2eSpecs([path], data, allSpecs);
+    assert.equal(selection.files.length, 0, `${path} runs no e2e file`);
+    assert.ok(ignore.length > 0 && selection.reasons[0]?.ignored === true, `${path} is ignored`);
+  }
 });
 
 test("every literal path in the committed table is a real file or folder", () => {
