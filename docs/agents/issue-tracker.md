@@ -43,10 +43,12 @@ Every ticket file uses this header. `Touches:` lists the repo paths the ticket w
 **Touches:** `path/one.ts`, `path/two/`
 
 **Status:** ready-for-agent
+<!-- **Review:** required  (risky tickets only; see reviewer.md) -->
 ```
 
 Rules:
 
+- `Review: required` in the header marks a risky ticket that needs its own review before dependents start (`docs/agents/reviewer.md`). `scripts/ticket-status.sh` shows it, and `scripts/ticket-review-gate.sh <ticket-file>` exits 1 until the `## Answer` has a `Review result:` line.
 - Two tickets that share a path (the same file, or one is a directory holding the other) are chained with `Blocked by` and never run in parallel.
 - Before launching a frontier, run `scripts/ticket-overlap.sh <slug>`. It exits 1 and prints each overlapping pair, such as `02 <-> 05: src/`.
 - Tickets written before this rule have no `Touches:` line. They are not edited to add one; the script warns about ready tickets that lack it.
