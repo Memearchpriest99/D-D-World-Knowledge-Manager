@@ -138,7 +138,7 @@ expect_out_has "on main: says skipped" "skipped"
 
 # 8. The output gives the fix command, with the exact trailer line.
 run "$TMP/missing"
-expect_out_has "fix command printed" "git rebase --exec"
+expect_out_has "fix command printed" "git rebase --rebase-merges --exec"
 expect_out_has "fix command carries the exact trailer" "$GOOD"
 
 echo "check-trailers tests: $PASS passed, $FAILS failed"
