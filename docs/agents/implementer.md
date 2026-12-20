@@ -25,6 +25,16 @@ Do not ask the user to confirm seams. They are fixed:
 - The revision test table in `crates/world-engine/tests/revision.rs` lists each public command as Writes, Reads or NoWorldData. A new command goes in it.
 - The World revision context in `src/WorldRevision.tsx`.
 
+## Schema migrations
+
+Raising the World schema takes these steps and no others:
+
+1. Bump `CURRENT_SCHEMA_VERSION` in `crates/world-engine/src/lib.rs` and add the upgrade step to the migration loop there.
+2. Add `crates/world-engine/tests/schema_vN.rs` for the new step. It is the one test that names the new version.
+3. Freeze a World at the old version: extend `frozen_world` in `crates/world-engine/tests/support/mod.rs` with the step that writes it.
+4. Recapture the goldens with `GOLDEN_CAPTURE=1` (for example `crates/world-engine/tests/golden/world_info.json`, which records the version).
+5. Nothing else. The guard (`crates/world-engine/tests/schema_guard.rs` and `tests/ui/schemaGuard.test.ts`) fails on any other hard-coded number and names the file and line. A line that must keep an old version (a frozen World, a Checkpoint copy from before an upgrade) takes the marker `schema-guard: frozen`.
+
 ## UI checks
 
 UI checks: `npm run e2e` drives the real app; do not launch it by hand. It runs in the background on a hidden desktop and must never appear on the user's screen, so never start the suite another way. Run only one e2e at a time on the machine. When it fails, follow `docs/agents/ui-failures.md`.
