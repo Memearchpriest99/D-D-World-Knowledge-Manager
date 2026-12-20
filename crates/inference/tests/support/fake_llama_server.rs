@@ -7,6 +7,8 @@
 //!
 //! What it does is set by `fake-engine.conf` beside its executable, one directive per line:
 //!   crash_after_ms N            not ready until N ms, then exits with code 3 (a crash during load)
+//!   crash_holds_output          with crash_after_ms: first starts a helper that inherits the output pipes and
+//!                               outlives this process, so the pipes never reach end of file (ticket 12)
 //!   not_ready                   answers /health with 503 (still loading) for ever
 //!   hang                        accepts connections and never answers (a load that hangs)
 //!   embed_hang                  answers the models' health checks and chat, but never answers an embedding (ticket 34)
@@ -28,10 +30,12 @@ use std::thread;
 use std::time::Duration;
 
 const MIB: u64 = 1024 * 1024;
+const HOLD_OUTPUT_ARG: &str = "--hold-output";
 
 #[derive(Default)]
 struct Config {
     crash_after_ms: Option<u64>,
+    crash_holds_output: bool,
     not_ready: bool,
     hang: bool,
     embed_hang: bool,
@@ -48,6 +52,7 @@ impl Config {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
                 ["crash_after_ms", ms] => config.crash_after_ms = ms.parse().ok(),
+                ["crash_holds_output"] => config.crash_holds_output = true,
                 ["not_ready"] => config.not_ready = true,
                 ["hang"] => config.hang = true,
                 ["embed_hang"] => config.embed_hang = true,
@@ -76,6 +81,11 @@ fn value_of<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.iter().any(|a| a == HOLD_OUTPUT_ARG) {
+        // The helper a crashing engine starts: it only keeps the inherited output pipes open.
+        thread::sleep(Duration::from_secs(3600));
+        return;
+    }
     let port: u16 = value_of(&args, "--port")
         .and_then(|p| p.parse().ok())
         .unwrap_or_else(|| fail("no --port"));
@@ -98,8 +108,15 @@ fn main() {
     .unwrap_or_else(|e| fail(&format!("cannot write the memory report: {e}")));
 
     if let Some(ms) = config.crash_after_ms {
+        let holds_output = config.crash_holds_output;
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(ms));
+            if holds_output {
+                // Inherits this process's stdout and stderr (the sidecar's pipes) and is not waited for.
+                if let Ok(exe) = env::current_exe() {
+                    let _ = process::Command::new(exe).arg(HOLD_OUTPUT_ARG).spawn();
+                }
+            }
             eprintln!("fake-llama-server: crashing at load");
             process::exit(3)
         });

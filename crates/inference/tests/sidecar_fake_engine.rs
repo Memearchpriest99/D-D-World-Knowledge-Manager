@@ -320,6 +320,39 @@ fn a_port_taken_before_the_engine_binds_it_makes_the_engine_exit_two_and_say_why
 }
 
 #[test]
+fn a_crash_at_load_is_reported_promptly_when_a_helper_holds_the_output_open() {
+    // The engine starts a helper that inherits its output pipes and outlives it, then exits at load. The pipes
+    // never reach end of file, so the crash must not wait for them: it is reported well within a couple of seconds,
+    // and the backend is not blocked meanwhile (ticket 12). The start runs on its own thread so that a hang
+    // fails the test instead of stalling it.
+    let machine = Machine::new();
+    engine::install(
+        &machine.engine_dir("vulkan"),
+        "crash_after_ms 300\ncrash_holds_output\n",
+    );
+    let ai = machine.ai(vec![machine.vulkan()]);
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let status = ai.start();
+        let _ = sent.send((status, started.elapsed()));
+    });
+    let (status, took) = received
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the start did not return: the crash waited for the helper's output");
+    assert!(
+        matches!(status.unavailable, Some(Unavailable::LoadCrashed { .. })),
+        "{status:?}"
+    );
+    // The start itself takes about 2.3 s with or without a helper: the health probe that was in flight when
+    // the engine died runs into its own 2 s cap. The helper adds at most READER_WAIT (1 s) on top.
+    assert!(
+        took < Duration::from_secs(5),
+        "the crash took {took:?}; it must not wait for the helper"
+    );
+}
+
+#[test]
 fn a_crash_at_load_carries_the_engine_output_in_its_error() {
     // Ticket 11: the failure says what the engine printed, so the next flake explains itself.
     let machine = Machine::new();
