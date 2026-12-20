@@ -6,7 +6,13 @@ Shared preamble for implementer subagents. Your task brief names the ticket and 
 
 1. The worktree already exists, created by `scripts/new-worktree.sh`. Confirm it is your branch and based on the integration tip: `git merge-base HEAD <integration-branch>` must equal that branch's tip.
 2. Use the `tdd` skill. Write a failing test, see it fail, then make it pass.
-3. Commit in small logical commits.
+3. Commit in small logical commits. End every commit message with this exact line, whatever model you are (copy it as is, do not put your own model name in it):
+
+   ```
+   Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+   ```
+
+   `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. Set `INTEGRATION` to your integration branch, as the worktree step does.
 4. Merge the integration tip into your branch.
 5. Run `scripts/check.sh` and fix until it passes.
 6. Report in the shape below.
