@@ -27,7 +27,7 @@ test.describe("opening an older World", () => {
 
     // The upgrade note is a dismissible banner, not a status message: nothing announces it.
     const banner = page.getByRole("region", { name: "Upgrade notes" });
-    await expect(banner).toContainText("Saved a copy of the World before upgrading it to schema 13");
+    await expect(banner).toContainText("Saved a copy of the World before upgrading it to schema 14");
     await expect(banner).toContainText("frozen.world.pre-v7.bak");
     await expect(page.getByRole("status").filter({ hasText: "Saved a copy of the World" })).toHaveCount(0);
     expect(existsSync(backup)).toBe(true);
