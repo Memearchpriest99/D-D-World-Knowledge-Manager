@@ -193,7 +193,7 @@ pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
     let conn = Connection::open(&path).expect("frozen World should be created");
     conn.execute_batch(STEP_1_BASE).unwrap();
     conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+        "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)", // schema-guard: frozen (version 1)
         params!["1"],
     )
     .unwrap();

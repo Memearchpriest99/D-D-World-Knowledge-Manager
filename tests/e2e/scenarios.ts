@@ -5,7 +5,7 @@ export const SCENARIOS = {
   large: { worldName: "Large World" },
   // World Rules over the pinned budget (ADR 0027): the Label catalogue names the rules left out.
   rules: { worldName: "Rules World" },
-  // Schema 6 (frozen by the seed tool): opening it upgrades it. Named after the frozen builder's World.
+  // Frozen by the seed tool at an old schema (schema-guard: frozen): opening it upgrades it. Named after the frozen builder's World.
   frozen: { worldName: "Eldermarch" },
 } as const;
 
