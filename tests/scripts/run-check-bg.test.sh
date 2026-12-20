@@ -46,9 +46,16 @@ fail() {
   printf '%s\n' "$OUT" | sed 's/^/        | /'
 }
 
+# A background job (a suite run from a background check) starts with SIGINT ignored, so the wrapper could
+# never see the interrupt. GNU env resets it to the default for the wrapper and its children, as a terminal would.
+SIGNAL_RESET=()
+if env --default-signal=INT true 2>/dev/null; then
+  SIGNAL_RESET=(env --default-signal=INT)
+fi
+
 # run_bg [args] : runs the wrapper inside the temporary repo, with the current FAKE_* variables.
 run_bg() {
-  OUT=$(cd "$ROOT" && PATH="$TMP/bin:$PATH" bash scripts/run-check-bg.sh "$@" 2>"$TMP/stderr")
+  OUT=$(cd "$ROOT" && PATH="$TMP/bin:$PATH" ${SIGNAL_RESET[@]+"${SIGNAL_RESET[@]}"} bash scripts/run-check-bg.sh "$@" 2>"$TMP/stderr")
   RC=$?
 }
 
