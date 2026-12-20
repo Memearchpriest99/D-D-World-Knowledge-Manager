@@ -1,6 +1,6 @@
 # World Rules are Nodes that are always in the AI's context
 
-status: built (post-v1 ticket 18). The budget and its measure are decided below; the provisional mark (ADR 0030) is a seam only.
+status: built (post-v1 ticket 18). The budget and its measure are decided below; the provisional mark (ADR 0030) is built (post-v1 ticket 36).
 
 Retrieval (vector search, then a 2-hop expansion) reaches only Nodes near the question, so setting-wide premises such as "there is no spellcasting", "opposite elements never combine" or "one attuner per relic" would never reach the model, which would fill the gap with defaults from its training. A built-in Label `World Rules`, recognised by name like `Session Log` (ADR 0003), marks Nodes whose hook and traits are sent on every AI turn: each onboarding turn (ADR 0014), each lore assistant answer and each model-assisted session proposal (ADR 0009). Only the public text is sent; DM Secrets keep their opt-in (ADR 0012).
 
@@ -25,13 +25,12 @@ The engine does not enforce a rule. A rule is text for the DM and the model, and
 - **Secrets.** The lore assistant includes DM Secrets of rules only while its Secrets tickbox is on. Onboarding and session proposals have no tickbox and send public text only.
 - **Warning.** Settings, Labels: a note under the Label list names the rules left out and the budget. It counts the public text against the budget of the tier in use (the smallest tier's when none is loaded).
 - **Onboarding offers the model no World Rules Label**, as it offers no Session Log Label.
-- **Provisional mark.** `world_rules::is_provisional` is the seam for `Needs detail` (ADR 0030). It returns false until that Label exists.
+- **Provisional mark.** `world_rules::is_provisional` is the seam for `Needs detail` (ADR 0030). It returns true for a rule that carries the built-in `Needs detail` Label (ADR 0030, ticket 36).
 - **Schema 13** adds the built-in Label in the upgrade chain, so a new World and an upgraded World get it the same way. Golden fixtures list it.
 
 ## Known gaps
 
 - The count is an estimate. A measured count with the active model's tokenizer, and a per-model check of the rules against real answers, are not done; the fake backend tests check what is sent, not what a model answers.
 - A DM cannot reorder rules; the order is creation order (see above).
-- The provisional mark waits for ADR 0030.
 - The onboarding summary (ADR 0023) does not get pinned rules: it summarises accepted Nodes only, by design.
 - The World Agent (ADR 0031) should call `inference::pinned_rules` for its turns.
