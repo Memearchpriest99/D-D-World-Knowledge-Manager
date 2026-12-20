@@ -349,7 +349,10 @@ fn a_benchmark_past_its_limit_times_out_and_keeps_the_rule() {
 fn a_crashing_benchmark_keeps_the_rule_and_the_app_ready() {
     let dir = TempDir::new().unwrap();
     let (cuda, vulkan) = pair("581.42");
-    vulkan.push_timing(Err(BackendError::Crashed { exit: Some(-1), output: String::new() }));
+    vulkan.push_timing(Err(BackendError::Crashed {
+        exit: Some(-1),
+        output: String::new(),
+    }));
     let monitor = script(usize::MAX);
     let ai = ai_with(&dir, &cuda, &vulkan, &monitor, BENCH_LIMIT);
     ai.start();

@@ -291,7 +291,9 @@ impl std::fmt::Display for BackendError {
                 write!(f, "model file {file} does not match its checksum")
             }
             BackendError::LoadFailed { detail } => write!(f, "the model did not load: {detail}"),
-            BackendError::Crashed { exit: Some(code), .. } => {
+            BackendError::Crashed {
+                exit: Some(code), ..
+            } => {
                 write!(f, "the inference engine stopped (exit code {code})")
             }
             BackendError::Crashed { exit: None, .. } => write!(f, "the inference engine stopped"),

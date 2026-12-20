@@ -862,7 +862,11 @@ impl Ai {
                     );
                     // Another usable backend takes over, and this one is skipped on this driver (ticket 08).
                     if self.has_fallback(self.active_slot(), &gpu, &settings) {
-                        let detail = BackendError::Crashed { exit, output: String::new() }.to_string();
+                        let detail = BackendError::Crashed {
+                            exit,
+                            output: String::new(),
+                        }
+                        .to_string();
                         return self.fall_back(&mut settings, &gpu, &backend_id, detail);
                     }
                     let reason = if attempts >= FAILED_AFTER_CRASHES {
