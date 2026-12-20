@@ -551,3 +551,51 @@ fn a_rule_that_retrieval_also_finds_is_sent_once() {
         "the rule's text reaches the model once"
     );
 }
+
+/// Gives a Node the built-in Needs detail Label, so it is provisional (ADR 0030).
+fn mark_needs_detail(rig: &Rig, id: i64) {
+    let label = world_engine::list_labels(&rig.world)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == world_engine::NEEDS_DETAIL_LABEL)
+        .expect("the built-in Needs detail Label")
+        .id;
+    world_engine::set_node_labels(&rig.world, id, &[label]).unwrap();
+}
+
+#[test]
+fn an_answer_resting_on_a_needs_detail_node_says_so_to_the_dm_and_to_the_model() {
+    let rig = rig(vec![rtx()]);
+    let god = rig.node("The god of storms", "Vaelor, the storm god, maybe.", "");
+    mark_needs_detail(&rig, god);
+    rig.index();
+
+    let answer = rig.ask(&public(), "Who is the god of storms?");
+
+    assert_eq!(answer.kind, AnswerKind::Answer);
+    assert_eq!(
+        answer.provisional.iter().map(|c| c.id).collect::<Vec<_>>(),
+        vec![god],
+        "the DM is told which retrieved Node is provisional"
+    );
+    let request = rig.fake.requests().pop().unwrap();
+    let user = &request.messages.last().unwrap().content;
+    assert!(
+        user.contains("Provisional entries") && user.contains("The god of storms"),
+        "the model is told the entry is provisional: {user}"
+    );
+}
+
+#[test]
+fn an_answer_without_a_needs_detail_node_has_no_provisional_note() {
+    let rig = rig(vec![rtx()]);
+    rig.node("The god of storms", "Vaelor, the storm god.", "");
+    rig.index();
+
+    let answer = rig.ask(&public(), "Who is the god of storms?");
+
+    assert!(answer.provisional.is_empty());
+    let request = rig.fake.requests().pop().unwrap();
+    let user = &request.messages.last().unwrap().content;
+    assert!(!user.contains("Provisional entries"), "no note: {user}");
+}

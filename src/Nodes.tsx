@@ -5,6 +5,7 @@ import { EgoGraph } from "./EgoGraph";
 import { DeleteNode } from "./DeleteNode";
 import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
+import { NeedsDetailList } from "./NeedsDetailList";
 import { VocabHint } from "./VocabHint";
 import { ChildCreator } from "./ChildCreator";
 import { tabStartsChild } from "./tabScope";
@@ -335,6 +336,7 @@ export function Nodes({
           ))}
         </ul>
         <Stubs worldPath={worldPath} onOpen={(id) => setSelectedId(id)} />
+        <NeedsDetailList worldPath={worldPath} onOpen={(id) => setSelectedId(id)} />
         {error && <p role="alert">{error}</p>}
       </aside>
       <main className="pane pane-canvas" aria-label="Canvas">

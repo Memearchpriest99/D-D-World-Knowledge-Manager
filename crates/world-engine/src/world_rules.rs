@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::mentions::visible_text;
-use crate::{connect, load_node, EngineError, Label, Node};
+use crate::{connect, load_node, EngineError, Label, Node, NEEDS_DETAIL_LABEL};
 
 /// The built-in Label of the World Rules Nodes. Recognised by name, cannot be renamed or deleted (ADR 0027).
 pub const WORLD_RULES_LABEL: &str = "World Rules";
@@ -173,8 +173,10 @@ fn rule_line(node: &Node, include_secrets: bool) -> String {
     line
 }
 
-/// Whether the rule is marked provisional in the pinned text. Seam for `Needs detail` (ADR 0030), which is not
-/// built: when it is, a Node with that Label is provisional. Until then no rule is.
-fn is_provisional(_labels: &[Label]) -> bool {
-    false
+/// Whether the rule is marked provisional in the pinned text: it carries the `Needs detail` Label (ADR 0030, ADR
+/// 0027). The match ignores case, as the write path does.
+fn is_provisional(labels: &[Label]) -> bool {
+    labels
+        .iter()
+        .any(|l| l.name.eq_ignore_ascii_case(NEEDS_DETAIL_LABEL))
 }

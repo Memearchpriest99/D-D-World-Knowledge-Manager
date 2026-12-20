@@ -1,8 +1,6 @@
 # Needs detail is a built-in Label with its own list
 
-status: pending
-
-Not built yet; planned with the next round of features.
+status: built (post-v1 ticket 36). Schema 14 adds the Label; the list, the provisional mark on World Rules and the lore assistant's note are built.
 
 A DM often parks a decision they have not made yet, such as a god's name or where a relic is hidden. A Stub (a Node with only a title) does not cover this, because these Nodes already have content, so nothing flags what is still open.
 

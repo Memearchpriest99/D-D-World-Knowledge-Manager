@@ -87,7 +87,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 13;
+pub const CURRENT_SCHEMA_VERSION: u32 = 14;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -116,6 +116,10 @@ pub const CORE_LABELS: [&str; 15] = [
 /// The built-in Label a Node gets when it is created without Labels, and the one a bare Node gets on
 /// upgrade. It is in no Tier. Every Node has at least one Label (ADR 0003).
 pub const DEFAULT_LABEL: &str = "Unsorted";
+
+/// The built-in Label that marks a Node as provisional (ADR 0030). Recognised by name, cannot be renamed or
+/// deleted. The Label has no other behaviour: the list of its Nodes and the provisional mark are the only uses.
+pub const NEEDS_DETAIL_LABEL: &str = "Needs detail";
 
 /// How many entries the recent-Worlds list keeps.
 pub const RECENT_LIMIT: usize = 10;
@@ -662,6 +666,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             10 => upgrade_10_to_11(&tx, path)?,
             11 => upgrade_11_to_12(&tx, path)?,
             12 => upgrade_12_to_13(&tx, path)?,
+            13 => upgrade_13_to_14(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1004,6 +1009,23 @@ fn upgrade_12_to_13(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// Adds the built-in Needs detail Label (ADR 0030). A custom Label of that name (ignoring case) is taken over with
+/// its id and Node assignments, as the World Rules Label was in version 13. Used for both upgraded and new Worlds.
+fn upgrade_13_to_14(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    tx.execute(
+        "UPDATE labels SET name = ?1, builtin = 1 WHERE name = ?1 COLLATE NOCASE",
+        params![NEEDS_DETAIL_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "INSERT INTO labels (name, builtin)
+         SELECT ?1, 1 WHERE NOT EXISTS (SELECT 1 FROM labels WHERE name = ?1 COLLATE NOCASE)",
+        params![NEEDS_DETAIL_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
+}
+
 /// True when `to` is reached from `from` by following containers upwards (child to container).
 fn reaches_upwards(containers: &HashMap<i64, Vec<i64>>, from: i64, to: i64) -> bool {
     let mut seen = HashSet::from([from]);
@@ -1265,6 +1287,21 @@ pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
 /// Every Node that is still a Stub (title only), oldest first.
 pub fn list_stubs(path: &Path) -> Result<Vec<Node>, EngineError> {
     Ok(list_nodes(path)?.into_iter().filter(|n| n.stub).collect())
+}
+
+/// Every Node carrying the Needs detail Label (ADR 0030), oldest first: the DM's provisional Nodes.
+pub fn list_needs_detail(path: &Path) -> Result<Vec<Node>, EngineError> {
+    let conn = connect(path)?;
+    collect_nodes(
+        &conn,
+        path,
+        "SELECT n.id, n.title, n.hook, n.traits, n.secrets
+         FROM nodes n
+         JOIN node_labels nl ON nl.node_id = n.id
+         JOIN labels l ON l.id = nl.label_id
+         WHERE l.name = ?1 COLLATE NOCASE ORDER BY n.id",
+        params![NEEDS_DETAIL_LABEL],
+    )
 }
 
 /// Every Node in the World, oldest first, each with its Labels. Duplicate titles are all listed.
