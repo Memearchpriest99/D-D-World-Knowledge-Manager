@@ -51,7 +51,7 @@ Rust builds are slow when cold. Before the first cargo command, run the `export 
 
 Remove a ticket worktree only after its agent's final report has been handed back. Never remove it on an interim notice such as "waiting on its own background work": that is not final. Removing it early makes the agent recreate it, and an empty locked folder is left behind.
 
-To clear finished worktrees, run `scripts/clean-worktrees.sh --dry-run <integration-branch>` first, then the same command without `--dry-run`. It removes a worktree only when its branch is merged into the integration branch, its tree is clean, it is not locked, and no running process has its path in its command line. It keeps every other worktree and prints why. Branches are never removed.
+To clear finished worktrees, run `scripts/clean-worktrees.sh --dry-run <integration-branch>` first, then the same command without `--dry-run`. It removes a worktree only when its branch is merged into the integration branch and strictly behind its tip (a worktree at the tip with no commits of its own is kept, since it may be in use), its tree is clean, it is not locked, and no running process has its path in its command line. It keeps every other worktree and prints why. Branches are never removed.
 
 ## Report
 
