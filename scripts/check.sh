@@ -9,10 +9,12 @@
 #   scripts/check.sh --ui-only     only check:versions, test:ui and build (npm)
 #   scripts/check.sh --e2e         also run the end-to-end suite (npm run e2e) after the other steps.
 #                                  Off by default: it builds the debug app and drives it for about a minute.
+#   scripts/check.sh --e2e-affected  like --e2e, but runs only the e2e files the changed paths need (npm run e2e -- --affected).
+#                                  Unknown paths run the whole suite. The full --e2e stays the gate. Ignored when --e2e is also given.
 #
 # Steps: cargo fmt --check, cargo clippy -D warnings, cargo test --workspace, npm run check:versions, npm run check:network,
 # npm run test:ui, npm run test:installer, npm run test:e2e-lib, npm run build, and a check that the production bundle has no
-# end-to-end probe. --e2e adds npm run e2e. Each step's full output goes to target/check-logs/ and the last
+# end-to-end probe. --e2e adds npm run e2e, and --e2e-affected adds npm run e2e -- --affected. Each step's full output goes to target/check-logs/ and the last
 # lines of a failing step are printed. Exit code is 0 only when every run step passed.
 set -euo pipefail
 
@@ -20,12 +22,14 @@ FAIL_FAST=0
 RUST_ONLY=0
 UI_ONLY=0
 E2E=0
+E2E_AFFECTED=0
 for arg in "$@"; do
   case "$arg" in
     --fail-fast) FAIL_FAST=1 ;;
     --rust-only) RUST_ONLY=1 ;;
     --ui-only) UI_ONLY=1 ;;
     --e2e) E2E=1 ;;
+    --e2e-affected) E2E_AFFECTED=1 ;;
     -h|--help) awk 'NR > 1 && /^#/' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "check.sh: unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
@@ -90,6 +94,8 @@ step ui "production has no e2e probe" bash -c '! grep -l "__e2e" dist/assets/*.j
 if [[ $E2E -eq 1 && $RUST_ONLY -eq 0 ]]; then
   # Builds the e2e frontend into dist/ and the debug app, so run it after the production build above.
   step ui "npm run e2e" npm run e2e
+elif [[ $E2E_AFFECTED -eq 1 && $RUST_ONLY -eq 0 ]]; then
+  step ui "npm run e2e -- --affected" npm run e2e -- --affected
 fi
 
 echo

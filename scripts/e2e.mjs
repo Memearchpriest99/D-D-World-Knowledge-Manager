@@ -3,8 +3,12 @@
 // its sources, then runs Playwright with one worker. Extra arguments go to Playwright, e.g.
 //   npm run e2e -- -g "Show more"
 // Failures leave snapshots in test-results/e2e/; npm run e2e:bundle gathers them for an agent.
+//   npm run e2e -- --affected            runs only the files the changed paths need (tests/e2e/affected.json)
+//   npm run e2e -- --affected --dry-run  prints that choice and stops; nothing is built or started
+// The changes are those since the merge base with E2E_AFFECTED_BASE (default main), plus uncommitted and new files.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -14,6 +18,69 @@ const exe = path.join(target, "debug", "dm-world-app.exe");
 const seedExe = path.join(target, "debug", "examples", "seed_world.exe");
 const { isStale } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "staleness.ts")).href);
 const started = Date.now();
+
+const affectedMode = process.argv.includes("--affected");
+const dryRun = process.argv.includes("--dry-run");
+const passThrough = process.argv.slice(2).filter((arg) => arg !== "--affected" && arg !== "--dry-run");
+if (dryRun && !affectedMode) {
+  console.error("e2e: --dry-run only applies with --affected");
+  process.exit(2);
+}
+
+/** The repo paths changed since the merge base, including uncommitted and untracked files. */
+function changedPaths(base) {
+  const git = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const mergeBase = git(["merge-base", "HEAD", base]);
+  if (mergeBase.status !== 0) {
+    console.error(`e2e: --affected cannot find the merge base of HEAD and ${base} (set E2E_AFFECTED_BASE): ${mergeBase.stderr.trim()}`);
+    process.exit(2);
+  }
+  const diff = git(["diff", "--name-only", mergeBase.stdout.trim()]);
+  const untracked = git(["ls-files", "--others", "--exclude-standard"]);
+  return [...diff.stdout.split("\n"), ...untracked.stdout.split("\n")].map((line) => line.trim()).filter(Boolean);
+}
+
+/** True when something already listens on the app's fixed debugging port: another e2e run, or an app left open. */
+function debugPortBusy(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port });
+    socket.setTimeout(1000);
+    socket.once("connect", () => (socket.destroy(), resolve(true)));
+    socket.once("timeout", () => (socket.destroy(), resolve(false)));
+    socket.once("error", () => resolve(false));
+  });
+}
+
+/** The spec files --affected runs, as paths for Playwright. An empty list means the whole suite. */
+let affectedFiles = [];
+if (affectedMode) {
+  const testsDir = path.join(root, "tests", "e2e");
+  const { selectE2eSpecs } = await import(pathToFileURL(path.join(testsDir, "lib", "affected.ts")).href);
+  const { DEBUG_PORT } = await import(pathToFileURL(path.join(testsDir, "paths.ts")).href);
+  const table = JSON.parse(readFileSync(path.join(testsDir, "affected.json"), "utf8"));
+  const allSpecs = readdirSync(testsDir).filter((name) => name.endsWith(".e2e.ts")).sort();
+  const base = process.env.E2E_AFFECTED_BASE || "main";
+  const selection = selectE2eSpecs(changedPaths(base), table, allSpecs);
+  const unnamed = selection.reasons.filter((reason) => reason.specs === null).map((reason) => reason.path);
+  for (const reason of selection.reasons.filter((reason) => reason.specs !== null)) {
+    console.log(`e2e: ${reason.path} -> ${reason.specs.join(", ")}`);
+  }
+  if (unnamed.length > 0) {
+    const shown = unnamed.slice(0, 5).join(", ");
+    console.log(`e2e: ${unnamed.length} changed path(s) no rule names, so the whole suite runs: ${shown}${unnamed.length > 5 ? ", ..." : ""}`);
+  }
+  if (selection.runAll) {
+    console.log(`e2e: running the whole suite (${allSpecs.length} files)`);
+  } else {
+    console.log(`e2e: running ${selection.files.length} of ${allSpecs.length} files: ${selection.files.join(", ")}`);
+    affectedFiles = selection.files.map((file) => `tests/e2e/${file}`);
+  }
+  if (dryRun) process.exit(0);
+  if (await debugPortBusy(DEBUG_PORT)) {
+    console.error(`e2e: port ${DEBUG_PORT} is in use, so another e2e run or an open app holds it. Not starting. Wait for it to finish, then rerun.`);
+    process.exit(1);
+  }
+}
 
 // Inputs the app and the seed tool are built from.
 const inputs = ["src", "src-tauri/src", "crates/world-engine/src", "crates/diagnostics/src", "crates/inference/src", "crates/embeddings/src", "crates/model-delivery/src", "data/ai", "data/onboarding", "crates/world-engine/examples", "index.html", "vite.config.ts", "src-tauri/tauri.conf.json", "scripts/e2e-tauri-config.json", "Cargo.lock"];
@@ -43,7 +110,7 @@ if (stale) {
   console.log("e2e: the app is up to date; skipping the build");
 }
 
-const args = ["playwright", "test", "-c", "playwright.e2e.config.ts", ...process.argv.slice(2)];
+const args = ["playwright", "test", "-c", "playwright.e2e.config.ts", ...affectedFiles, ...passThrough];
 /** Quotes one argument for cmd.exe, so a `-g "two words"` filter stays one argument. */
 const quote = (arg) => (/^[\w./:=@-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '\\"')}"`);
 let suite;

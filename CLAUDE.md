@@ -22,7 +22,8 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 
 ## Commands
 
-- `scripts/check.sh` runs everything (fmt, clippy `-D warnings`, cargo test, version check, UI tests, build, no-e2e-probe-in-prod check). Flags: `--fail-fast`, `--rust-only`, `--ui-only`, `--e2e`. Logs go to `target/check-logs/`.
+- `scripts/check.sh` runs everything (fmt, clippy `-D warnings`, cargo test, version check, UI tests, build, no-e2e-probe-in-prod check). Flags: `--fail-fast`, `--rust-only`, `--ui-only`, `--e2e`, `--e2e-affected`. Logs go to `target/check-logs/`.
+- Affected e2e files only: `npm run e2e -- --affected` runs the specs that the changed paths need, from `tests/e2e/affected.json`; an unknown path runs the whole suite. `npm run e2e -- --affected --dry-run` prints the choice without starting anything. The full `--e2e` stays the gate.
 - One Rust test file: `cargo test -p world-engine --test undo`. One test by name: add `-- <name>`.
 - One UI test file: `node --test tests/ui/undo.test.ts` (`npm run test:ui` runs all; these are pure-logic tests of `src/*.ts` modules).
 - Dev app: `npm run tauri:dev`. Frontend only: `npm run dev`. Typecheck + bundle: `npm run build`.
