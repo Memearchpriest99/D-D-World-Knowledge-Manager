@@ -37,7 +37,7 @@ pub struct MessageDto {
 
 /// What the harness needs from the World: the accepted-content summary, every title and the Labels. The
 /// summary leaves out the World Rules the pinned text already holds (`pinned_ids`), so each is sent once (ADR
-/// 0027). The World Rules Label is not offered to the model, as the Session Log Label is not.
+/// 0027). The World Rules and Needs detail Labels are not offered to the model, as the Session Log Label is not.
 fn world_context(
     world_path: &str,
     pinned_ids: &[i64],
@@ -55,7 +55,9 @@ fn world_context(
         .into_iter()
         .map(|l| l.name)
         .filter(|name| {
-            name != world_engine::SESSION_LOG_LABEL && name != world_engine::WORLD_RULES_LABEL
+            name != world_engine::SESSION_LOG_LABEL
+                && name != world_engine::WORLD_RULES_LABEL
+                && name != world_engine::NEEDS_DETAIL_LABEL
         })
         .collect();
     Ok((summary, titles, labels))

@@ -239,6 +239,13 @@ fn list_stubs(world_path: String) -> Result<Vec<Node>, String> {
     Ok(list)
 }
 
+/// Every Node marked Needs detail (ADR 0030), the provisional list beside the Stubs list.
+#[tauri::command]
+fn list_needs_detail(world_path: String) -> Result<Vec<Node>, String> {
+    let list = world_engine::list_needs_detail(Path::new(&world_path)).map_err(to_message)?;
+    Ok(list)
+}
+
 #[tauri::command]
 fn list_labels(world_path: String) -> Result<Vec<Label>, String> {
     let list = world_engine::list_labels(Path::new(&world_path)).map_err(to_message)?;
@@ -760,6 +767,7 @@ fn main() {
             delete_node,
             set_node_text,
             list_stubs,
+            list_needs_detail,
             list_tiers,
             assign_label_to_tier,
             unassign_label_from_tier,
