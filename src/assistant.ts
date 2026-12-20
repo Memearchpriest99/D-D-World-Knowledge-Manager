@@ -22,6 +22,8 @@ export interface Answer {
   citations: Citation[];
   /** The Nodes given to the model as context, best match first. */
   sources: Citation[];
+  /** The retrieved Nodes marked Needs detail (ADR 0030): the answer may rest on a guess. */
+  provisional: Citation[];
   /** Keyword results, for a keyword answer. */
   hits: LoreHit[];
   fallback: FallbackReason | null;

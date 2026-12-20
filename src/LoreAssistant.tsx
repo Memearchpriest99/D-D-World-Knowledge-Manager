@@ -21,6 +21,7 @@ import {
   type SavedConversation,
 } from "./assistant";
 import { fallbackNotice } from "./nodeList";
+import { provisionalNote } from "./needsDetail";
 import { logUi } from "./diagnostics";
 
 let nextRequest = 1;
@@ -304,6 +305,8 @@ export function LoreAssistant({ worldPath, onJump }: { worldPath: string; onJump
 function TurnView({ turn, onJump }: { turn: ChatTurn; onJump: (nodeId: number) => void }) {
   const { answer } = turn;
   const chips = answerChips(answer);
+  // The note says when the answer rests on a Node the DM has not settled (ADR 0030). Only answers have one.
+  const note = answer.kind === "answer" ? provisionalNote(answer.provisional) : null;
   const cite = (id: number, title: string, key: string) => (
     <button
       key={key}
@@ -347,6 +350,7 @@ function TurnView({ turn, onJump }: { turn: ChatTurn; onJump: (nodeId: number) =
           {answer.cancelled && <span className="muted"> (Cancelled)</span>}
         </p>
       )}
+      {note && <p className="muted provisional-note" role="note">{note}</p>}
       {chips && (
         <div className="chip-row" role="group" aria-label={chips.label}>
           <span className="muted">{chips.label}:</span> {chips.nodes.map((c) => cite(c.id, c.title, `s${c.id}`))}
