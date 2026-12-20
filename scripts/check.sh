@@ -18,6 +18,38 @@
 # lines of a failing step are printed. Exit code is 0 only when every run step passed.
 set -euo pipefail
 
+# Every check run ends with exactly one RESULT line: "RESULT: PASS", or "RESULT: FAIL (...)" naming the
+# failed steps, "interrupted", or "exited early". A caller reads only that line to tell a finished check
+# from one still running or one that died (no RESULT line at all). Written by an EXIT trap, so it also
+# appears on early failure and on Ctrl-C. --help is not a run and prints no RESULT line.
+PASSED=0
+FAILED=()
+SKIPPED=()
+RESULT_DONE=0
+INTERRUPTED=0
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  if [[ $RESULT_DONE -eq 0 ]]; then
+    if [[ $rc -eq 0 && ${#FAILED[@]} -eq 0 ]]; then
+      echo "RESULT: PASS"
+    else
+      local why
+      if [[ $INTERRUPTED -eq 1 ]]; then
+        why="interrupted"
+      elif [[ ${#FAILED[@]} -gt 0 ]]; then
+        why=$(IFS=', '; echo "${FAILED[*]}")
+      else
+        why="exited early"
+      fi
+      echo "RESULT: FAIL ($why)"
+    fi
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
+trap 'INTERRUPTED=1; exit 130' INT TERM HUP
+
 FAIL_FAST=0
 RUST_ONLY=0
 UI_ONLY=0
@@ -30,7 +62,7 @@ for arg in "$@"; do
     --ui-only) UI_ONLY=1 ;;
     --e2e) E2E=1 ;;
     --e2e-affected) E2E_AFFECTED=1 ;;
-    -h|--help) awk 'NR > 1 && /^#/' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) RESULT_DONE=1; awk 'NR > 1 && /^#/' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "check.sh: unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -44,9 +76,6 @@ cd "$ROOT"
 LOG_DIR="$ROOT/target/check-logs"
 mkdir -p "$LOG_DIR"
 
-PASSED=0
-FAILED=()
-SKIPPED=()
 STOP=0
 STEP_NO=0
 
