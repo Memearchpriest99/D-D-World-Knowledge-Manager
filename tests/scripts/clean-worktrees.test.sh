@@ -133,6 +133,37 @@ expect_dir "dry run: unmerged folder untouched" "$WT/unmerged"
 expect_dir "dry run: dirty folder untouched" "$WT/dirty"
 expect_dir "dry run: in-use folder untouched" "$WT/in-use"
 
+# 1b. A process list that cannot be read (or is empty) keeps every worktree that would otherwise be
+#     removed, with the reason; nothing counts as free just because the list is missing (ticket 12).
+run_with_procs() {
+  OUT=$(cd "$REPO" && WORKTREES_DIR="$WT" INTEGRATION=integration CLEAN_WORKTREES_CMDLINES="$1" \
+    bash "$SCRIPT" --dry-run 2>"$TMP/stderr")
+  RC=$?
+  ERR=$(cat "$TMP/stderr")
+}
+run_with_procs "$TMP/no-such-procs.txt"
+expect_rc "unreadable process list: exit code" 0
+expect_out_lacks "unreadable process list: nothing removable" "would remove:"
+expect_out_has "unreadable process list: merged clean kept with reason" \
+  "kept: $WTM/merged-clean (branch merged-clean): cannot read the process list"
+: > "$TMP/empty-procs.txt"
+run_with_procs "$TMP/empty-procs.txt"
+expect_out_lacks "empty process list: nothing removable" "would remove:"
+expect_out_has "empty process list: kept with reason" \
+  "kept: $WTM/merged-clean (branch merged-clean): cannot read the process list"
+
+# 1c. A large process list (about 700 KB) with the running path on its first line still keeps the
+#     in-use worktree. The old pipeline into grep -q failed on SIGPIPE here and read it as free (ticket 12).
+BIG="$TMP/procs-big.txt"
+{
+  echo "node $(to_win "$WT/in-use")\\server.js"
+  awk 'BEGIN { for (i = 0; i < 10000; i++) print "filler process line " i " abcdefghijklmnopqrstuvwxyz0123456789 C:\\Windows\\System32\\svchost.exe" }'
+} > "$BIG"
+run_with_procs "$BIG"
+expect_rc "large process list: exit code" 0
+expect_out_has "large process list: in-use kept with reason" "kept: $WTM/in-use (branch in-use): running process"
+expect_out_lacks "large process list: in-use not removable" "would remove: $WTM/in-use"
+
 # 2. Real run: removes only the merged clean worktree, keeps its branch, and keeps the others.
 run
 expect_rc "real run: exit code" 0
