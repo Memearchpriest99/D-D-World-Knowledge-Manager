@@ -42,28 +42,50 @@ git add base.txt .gitignore
 git commit -qm base
 git branch integration
 
-# merged-clean: at the integration tip, nothing uncommitted, but an ignored build folder
-# (as node_modules or target would be). Should be removed, ignored folder included.
-git worktree add -q -b merged-clean "$WT/merged-clean" integration
+# own_commit_wt <name> : a worktree on a new branch with one commit of its own, from integration.
+own_commit_wt() {
+  git worktree add -q -b "$1" "$WT/$1" integration
+  (cd "$WT/$1" && echo "$1" > "$1.txt" && git add "$1.txt" && git commit -qm "$1 work")
+}
+
+# merged-clean: its own commit, nothing uncommitted, and an ignored build folder (as node_modules
+# or target would be). Merged into integration. Should be removed, ignored folder included.
+own_commit_wt merged-clean
 mkdir -p "$WT/merged-clean/build" && echo out > "$WT/merged-clean/build/out.txt"
+# Its files are old, so the recent-modification guard does not hold it.
+find "$WT/merged-clean" -path "$WT/merged-clean/.git" -prune -o -type f \
+  -exec touch -d '2 hours ago' {} +
+
+# recent: merged, clean, but a file was written just now. Kept by the modification guard.
+own_commit_wt recent
 
 # unmerged: has a commit the integration branch does not have. Kept.
-git worktree add -q -b unmerged "$WT/unmerged" integration
-(cd "$WT/unmerged" && echo work > work.txt && git add work.txt && git commit -qm work)
+own_commit_wt unmerged
+(cd "$WT/unmerged" && echo more > more.txt && git add more.txt && git commit -qm more)
 
 # dirty: merged, but has an untracked file. Kept.
-git worktree add -q -b dirty "$WT/dirty" integration
+own_commit_wt dirty
 echo scratch > "$WT/dirty/untracked.txt"
 
 # in-use: merged and clean, but a running process runs from it. Kept.
-git worktree add -q -b in-use "$WT/in-use" integration
+own_commit_wt in-use
 {
   echo "node $(to_win "$WT/in-use")\\server.js"
 } > "$PROCS"
 
 # locked: merged and clean, but locked with git worktree lock. Kept.
-git worktree add -q -b locked "$WT/locked" integration
+own_commit_wt locked
 git worktree lock "$WT/locked"
+
+# Merge the finished branches into integration, one merge commit, so each of them is
+# strictly behind the integration tip. The unmerged branch is left out.
+git checkout -q integration
+git merge -q --no-ff -m "merge finished work" merged-clean recent dirty in-use locked
+git checkout -q main
+
+# fresh: created just now from the integration tip, nothing committed, clean. Kept:
+# it may be in use, and its tip equals integration's.
+git worktree add -q -b fresh "$WT/fresh" integration
 
 # run [args] : runs the script from the temporary repo with the temporary worktrees folder.
 run() {
@@ -109,6 +131,11 @@ expect_out_has "dry run: unmerged kept with reason" "kept: $WTM/unmerged (branch
 expect_out_has "dry run: dirty kept with reason" "kept: $WTM/dirty (branch dirty): uncommitted changes"
 expect_out_has "dry run: in-use kept with reason" "kept: $WTM/in-use (branch in-use): running process"
 expect_out_has "dry run: locked kept with reason" "kept: $WTM/locked (branch locked): locked worktree"
+expect_out_has "dry run: fresh worktree kept, no commits yet" \
+  "kept: $WTM/fresh (branch fresh): no commits of its own yet; may be in use; remove by hand"
+expect_out_has "dry run: recently modified worktree kept" \
+  "kept: $WTM/recent (branch recent): modified in the last 30 minutes"
+expect_out_lacks "dry run: fresh worktree not listed as removable" "would remove: $WTM/fresh"
 expect_dir "dry run: merged clean folder untouched" "$WT/merged-clean"
 expect_dir "dry run: unmerged folder untouched" "$WT/unmerged"
 expect_dir "dry run: dirty folder untouched" "$WT/dirty"
@@ -124,6 +151,8 @@ expect_dir "real run: unmerged folder kept" "$WT/unmerged"
 expect_dir "real run: dirty folder kept" "$WT/dirty"
 expect_dir "real run: in-use folder kept" "$WT/in-use"
 expect_dir "real run: locked folder kept" "$WT/locked"
+expect_dir "real run: fresh folder kept" "$WT/fresh"
+expect_dir "real run: recent folder kept" "$WT/recent"
 expect_branch "real run: branch of removed worktree kept" merged-clean
 if git worktree list --porcelain | grep -q "merged-clean"; then
   fail "real run: git no longer lists the removed worktree"
