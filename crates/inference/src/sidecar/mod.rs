@@ -239,8 +239,10 @@ impl SidecarBackend {
     /// and everything is unloaded.
     fn port(&self, role: &str) -> Result<u16, BackendError> {
         let mut running = self.lock();
-        if let Some((exit, output)) = crashed(&mut running) {
-            return Err(BackendError::Crashed { exit, output });
+        if let Some(dead) = take_dead(&mut running) {
+            // The lock is released before the crash is read, since reading it waits on the engine's output.
+            drop(running);
+            return Err(crash_error(dead));
         }
         let r = running.as_ref().ok_or(BackendError::NotLoaded)?;
         Ok(if role == "embedding" {
@@ -252,26 +254,38 @@ impl SidecarBackend {
 
     /// An I/O failure talking to a server: a crash when the process has gone, else a protocol error.
     fn failed(&self, detail: String) -> BackendError {
-        match crashed(&mut self.lock()) {
-            Some((exit, output)) => BackendError::Crashed { exit, output },
+        match take_dead(&mut self.lock()) {
+            Some(dead) => crash_error(dead),
             None => BackendError::Protocol { detail },
         }
     }
 }
 
-/// The exit code and last output of a server that has died, unloading everything; None while both run or
-/// none is loaded.
-fn crashed(running: &mut Option<Running>) -> Option<(Option<i32>, String)> {
+/// Under the lock and without waiting: takes the running servers out when one of them has died, so that they
+/// are unloaded. None while both run or none is loaded.
+fn take_dead(running: &mut Option<Running>) -> Option<Running> {
     let r = running.as_mut()?;
-    let dead = match r.generation.exited() {
-        Some(exit) => (exit, r.generation.output()),
+    if r.generation.exited().is_some() || r.embedding.exited().is_some() {
+        running.take()
+    } else {
+        None
+    }
+}
+
+/// The crash error for servers taken out by `take_dead`. Runs without the backend lock: it waits, at most
+/// READER_WAIT, for the dead server's output. Dropping the servers stops the other one.
+fn crash_error(mut dead: Running) -> BackendError {
+    let (exit, output) = match dead.generation.exited() {
+        Some(exit) => {
+            dead.generation.settle();
+            (exit, dead.generation.output())
+        }
         None => {
-            let exit = r.embedding.exited()?;
-            (exit, r.embedding.output())
+            dead.embedding.settle();
+            (dead.embedding.exited().flatten(), dead.embedding.output())
         }
     };
-    *running = None;
-    Some(dead)
+    BackendError::Crashed { exit, output }
 }
 
 impl SidecarBackend {

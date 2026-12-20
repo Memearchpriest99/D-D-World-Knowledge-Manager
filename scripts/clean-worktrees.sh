@@ -55,27 +55,40 @@ if [ ! -d "$dir" ]; then
 fi
 dir=$(mixed "$(cd "$dir" && pwd)")
 
-# Command lines of running processes, one per line. Empty when they cannot be read.
-process_lines() {
+# Command lines of running processes, one per line. procs_ok is 1 only when the list was read and is not empty;
+# otherwise no worktree can be shown to be free, so every one is kept (ticket 12).
+procs=""
+procs_loaded=0
+procs_ok=0
+load_procs() {
+  local rc=0 out=""
+  procs_loaded=1
   if [ -n "${CLEAN_WORKTREES_CMDLINES:-}" ]; then
-    cat "$CLEAN_WORKTREES_CMDLINES"
+    out=$(cat "$CLEAN_WORKTREES_CMDLINES" 2>/dev/null) || rc=$?
   elif command -v powershell.exe >/dev/null 2>&1; then
-    powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }' 2>/dev/null | tr -d '\r' || true
+    out=$(powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }' 2>/dev/null | tr -d '\r') || rc=$?
   else
-    ps -eo args 2>/dev/null || true
+    out=$(ps -eo args 2>/dev/null) || rc=$?
+  fi
+  procs=$out
+  if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
+    procs_ok=1
   fi
 }
 
-procs=""
-procs_loaded=0
-# in_use <path>: true when a process command line names the path, with / or \ separators.
-in_use() {
+# process_list_ok: true when the process list could be read (loaded once, on first use).
+process_list_ok() {
   if [ "$procs_loaded" -eq 0 ]; then
-    procs=$(process_lines)
-    procs_loaded=1
+    load_procs
   fi
+  [ "$procs_ok" -eq 1 ]
+}
+
+# in_use <path>: true when a process command line names the path, with / or \ separators.
+# A here-string, not a pipe: grep -q exiting early must not SIGPIPE a writer under pipefail.
+in_use() {
   local fwd=$1 back=${1//\//\\}
-  printf '%s\n' "$procs" | grep -qiF -e "$fwd" -e "$back"
+  grep -qiF -e "$fwd" -e "$back" <<< "$procs"
 }
 
 # Reads "git worktree list --porcelain" into parallel arrays.
@@ -152,6 +165,8 @@ for i in "${!wt_paths[@]}"; do
     reason="cannot read its status"
   elif [ -n "$status" ]; then
     reason="uncommitted changes"
+  elif ! process_list_ok; then
+    reason="cannot read the process list"
   elif in_use "$wt"; then
     reason="running process"
   fi

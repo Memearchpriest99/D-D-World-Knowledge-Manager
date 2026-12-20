@@ -6,8 +6,9 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use diagnostics::{ai_text, log, Level, Origin};
@@ -19,13 +20,18 @@ use crate::backend::{BackendError, Cancel};
 /// Lines of output kept for the log line written when a server exits.
 const TAIL_LINES: usize = 40;
 
+/// How long an exit waits for the output readers to reach the end of the pipes. A helper process that
+/// inherited the pipes can hold them open after the server has gone, so the wait is bounded and the tail is read
+/// as it is (ticket 12).
+const READER_WAIT: Duration = Duration::from_secs(1);
+
 pub(crate) struct Server {
     pub role: &'static str,
     pub port: u16,
     child: Child,
     tail: Arc<Mutex<VecDeque<String>>>,
-    /// The output readers; joined when the exit is first seen, so the tail is complete by then.
-    readers: Vec<JoinHandle<()>>,
+    /// Each output reader holds a sender until its pipe closes; the exit waits on this for at most READER_WAIT.
+    readers_done: Option<Receiver<()>>,
     #[cfg(windows)]
     _job: Option<job::Job>,
     exit_logged: bool,
@@ -60,8 +66,11 @@ fn capture(
     role: &'static str,
     source: impl Read + Send + 'static,
     tail: Arc<Mutex<VecDeque<String>>>,
-) -> JoinHandle<()> {
+    done: Sender<()>,
+) {
     thread::spawn(move || {
+        // Dropping `done` when the reader ends is what tells the exit that the pipe has closed.
+        let _done = done;
         for line in BufReader::new(source).lines() {
             let Ok(line) = line else { break };
             let line = line.trim_end().to_string();
@@ -80,7 +89,7 @@ fn capture(
             }
             tail.push_back(line);
         }
-    })
+    });
 }
 
 /// How a backend's server is started: the backend's id (for the log), and the environment variable that
@@ -124,13 +133,14 @@ impl Server {
         #[cfg(windows)]
         let job = job::Job::kill_on_close(&child);
         let tail = Arc::new(Mutex::new(VecDeque::new()));
-        let mut readers = Vec::new();
+        let (done_tx, done_rx) = mpsc::channel();
         if let Some(out) = child.stdout.take() {
-            readers.push(capture(role, out, tail.clone()));
+            capture(role, out, tail.clone(), done_tx.clone());
         }
         if let Some(err) = child.stderr.take() {
-            readers.push(capture(role, err, tail.clone()));
+            capture(role, err, tail.clone(), done_tx.clone());
         }
+        drop(done_tx);
         log(
             Level::Info,
             Origin::Sidecar,
@@ -148,42 +158,46 @@ impl Server {
             port,
             child,
             tail,
-            readers,
+            readers_done: Some(done_rx),
             #[cfg(windows)]
             _job: job,
             exit_logged: false,
         })
     }
 
-    /// The exit code when the process has ended, logging the exit once with the last lines of output.
+    /// The exit code when the process has ended, None while it runs. Never waits.
     pub fn exited(&mut self) -> Option<Option<i32>> {
         match self.child.try_wait() {
-            Ok(Some(status)) => {
-                if !self.exit_logged {
-                    self.exit_logged = true;
-                    // The pipes close with the process, so the readers finish once it has exited.
-                    for reader in self.readers.drain(..) {
-                        let _ = reader.join();
-                    }
-                    let tail: Vec<serde_json::Value> = self
-                        .tail
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .iter()
-                        .map(|l| loggable(l))
-                        .collect();
-                    log(
-                        Level::Error,
-                        Origin::Sidecar,
-                        "sidecar_exit",
-                        json!({ "role": self.role, "exit": status.code(), "last_lines": tail }),
-                    );
-                }
-                Some(status.code())
-            }
+            Ok(Some(status)) => Some(status.code()),
             Ok(None) => None,
             Err(_) => Some(None),
         }
+    }
+
+    /// Once the process has ended: gives its output readers up to READER_WAIT to finish, then logs the exit once
+    /// with the last lines of output. It waits, so it must not run with the backend lock held.
+    pub fn settle(&mut self) {
+        if self.exit_logged || self.exited().is_none() {
+            return;
+        }
+        self.exit_logged = true;
+        if let Some(done) = self.readers_done.take() {
+            // Returns at once when both pipes have closed; otherwise after READER_WAIT, with the tail as it is.
+            let _ = done.recv_timeout(READER_WAIT);
+        }
+        let tail: Vec<serde_json::Value> = self
+            .tail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|l| loggable(l))
+            .collect();
+        log(
+            Level::Error,
+            Origin::Sidecar,
+            "sidecar_exit",
+            json!({ "role": self.role, "exit": self.exited().flatten(), "last_lines": tail }),
+        );
     }
 
     /// The last lines the engine printed, one per line, for the error of a crash.
@@ -203,6 +217,7 @@ impl Server {
         let started = Instant::now();
         loop {
             if let Some(exit) = self.exited() {
+                self.settle();
                 return Err(BackendError::Crashed {
                     exit,
                     output: self.output(),

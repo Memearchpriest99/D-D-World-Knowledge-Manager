@@ -14,7 +14,8 @@
 #
 # Steps: cargo fmt --check, cargo clippy -D warnings, cargo test --workspace, npm run check:versions, npm run check:network,
 # npm run test:ui, npm run test:installer, npm run test:e2e-lib, npm run build, and a check that the production bundle has no
-# end-to-end probe, and scripts/check-trailers.sh (every commit since $INTEGRATION or main carries the Sonnet 5.5 trailer). --e2e adds npm run e2e, and --e2e-affected adds npm run e2e -- --affected. Each step's full output goes to target/check-logs/ and the last
+# end-to-end probe, scripts/check-trailers.sh (every commit since $INTEGRATION or main carries the Sonnet 5.5 trailer), and
+# scripts/run-script-tests.sh (every tests/scripts/*.test.sh passes; this step runs under --rust-only and --ui-only too). --e2e adds npm run e2e, and --e2e-affected adds npm run e2e -- --affected. Each step's full output goes to target/check-logs/ and the last
 # lines of a failing step are printed. Exit code is 0 only when every run step passed.
 set -euo pipefail
 
@@ -121,6 +122,7 @@ step ui "npm run test:e2e-lib" npm run test:e2e-lib
 step ui "npm run build" npm run build
 step ui "production has no e2e probe" bash -c '! grep -l "__e2e" dist/assets/*.js'
 step any "commit trailers" bash scripts/check-trailers.sh
+step any "shell script tests" bash scripts/run-script-tests.sh
 if [[ $E2E -eq 1 && $RUST_ONLY -eq 0 ]]; then
   # Builds the e2e frontend into dist/ and the debug app, so run it after the production build above.
   step ui "npm run e2e" npm run e2e

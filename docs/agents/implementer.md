@@ -12,10 +12,13 @@ Shared preamble for implementer subagents. Your task brief names the ticket and 
    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
    ```
 
-   `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. Set `INTEGRATION` to your integration branch, as the worktree step does.
+   `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. `scripts/new-worktree.sh` does not set `INTEGRATION`; it only reads it as the default base. Set it yourself on your ticket branch, to the integration branch, before each check.
+   A commit the DM writes by hand is not an agent commit: it carries the line `Authored-By: human` instead of the trailer, and the check exempts it unless the commit also names a Claude model. Do not use that line on an agent commit. The expected trailer can be overridden with `CHECK_TRAILER` (its default is the line above); the check's fix text prints both.
 4. Merge the integration tip into your branch.
-5. Run `scripts/check.sh` and fix until it passes. A check run in the background (`scripts/run-check-bg.sh`) counts only when its output holds the `RESULT:` line, which is printed last; a completed notification without that line means the check is still running or died.
+5. Run `INTEGRATION=<integration branch> scripts/check.sh` and fix until it passes. The shell tests in `tests/scripts/` run as one step of it. A check run in the background (`scripts/run-check-bg.sh`) counts only when its output holds the `RESULT:` line, which is printed last; a completed notification without that line means the check is still running or died.
 6. Report in the shape below.
+
+Process steps for the whole spec (overlap check, review gate, worktree removal, the `RESULT:` line) are in `docs/agents/implement-spec.md`, the tracked copy of the implement-spec skill.
 
 ## Seams are pre-agreed
 

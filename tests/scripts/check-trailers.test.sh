@@ -11,6 +11,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 GOOD='Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>'
 WRONG='Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>'
+HUMAN='Authored-By: human'
 
 PASS=0
 FAILS=0
@@ -58,13 +59,14 @@ commit() {
   fi
 }
 
-# run <repo> [INTEGRATION value or "unset"] : runs the script inside the repo.
+# run <repo> [INTEGRATION value or "unset"] : runs the script inside the repo. CHECK_TRAILER is unset
+# unless a test sets it through the environment of its own call (see below).
 run() {
   local dir=$1 base=${2:-unset}
   if [ "$base" = unset ]; then
-    OUT=$(cd "$dir" && env -u INTEGRATION bash "$SCRIPT" 2>"$TMP/stderr")
+    OUT=$(cd "$dir" && env -u INTEGRATION -u CHECK_TRAILER bash "$SCRIPT" 2>"$TMP/stderr")
   else
-    OUT=$(cd "$dir" && INTEGRATION=$base bash "$SCRIPT" 2>"$TMP/stderr")
+    OUT=$(cd "$dir" && env -u CHECK_TRAILER INTEGRATION=$base bash "$SCRIPT" 2>"$TMP/stderr")
   fi
   RC=$?
   ERR=$(cat "$TMP/stderr")
@@ -136,10 +138,45 @@ run "$TMP/onmain"
 expect_rc "on main: skipped with exit 0" 0
 expect_out_has "on main: says skipped" "skipped"
 
-# 8. The output gives the fix command, with the exact trailer line.
+# 8. The output gives the fix command, with the exact trailer line, and the human escape (ticket 12).
 run "$TMP/missing"
 expect_out_has "fix command printed" "git rebase --rebase-merges --exec"
 expect_out_has "fix command carries the exact trailer" "$GOOD"
+expect_out_has "fix text names the human escape" "$HUMAN"
+
+# 9. A commit the DM wrote by hand, with the line "Authored-By: human" and no Claude trailer, is exempt.
+new_repo human
+git -C "$TMP/human" checkout -q -b feature
+commit "$TMP/human" "handwritten fix" "$HUMAN"
+run "$TMP/human"
+expect_rc "human marker exempts the commit: exit" 0
+expect_out_lacks "human marker exempts the commit: not named" "handwritten fix"
+
+# 10. The human marker does not excuse a Claude trailer: a wrong model still fails.
+new_repo human-wrong
+git -C "$TMP/human-wrong" checkout -q -b feature
+commit "$TMP/human-wrong" "marked but haiku" "$HUMAN
+$WRONG"
+run "$TMP/human-wrong"
+expect_rc "human marker with a wrong model trailer: exit" 1
+expect_out_has "human marker with a wrong model trailer: named" "marked but haiku"
+
+# 11. CHECK_TRAILER replaces the expected trailer: the override passes, the default then fails.
+new_repo override
+git -C "$TMP/override" checkout -q -b feature
+CUSTOM='Co-Authored-By: Test Model <test@example.invalid>'
+commit "$TMP/override" "custom trailer" "$CUSTOM"
+OUT=$(cd "$TMP/override" && CHECK_TRAILER="$CUSTOM" INTEGRATION=main bash "$SCRIPT" 2>"$TMP/stderr")
+RC=$?
+ERR=$(cat "$TMP/stderr")
+expect_rc "CHECK_TRAILER override passes its own trailer: exit" 0
+commit "$TMP/override" "default trailer" "$GOOD"
+OUT=$(cd "$TMP/override" && CHECK_TRAILER="$CUSTOM" INTEGRATION=main bash "$SCRIPT" 2>"$TMP/stderr")
+RC=$?
+ERR=$(cat "$TMP/stderr")
+expect_rc "CHECK_TRAILER override rejects the default trailer: exit" 1
+expect_out_has "CHECK_TRAILER override rejects the default trailer: named" "default trailer"
+expect_out_has "CHECK_TRAILER override: fix text carries the override" "$CUSTOM"
 
 echo "check-trailers tests: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

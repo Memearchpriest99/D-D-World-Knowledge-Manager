@@ -14,7 +14,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 ## Before you start
 
 - Create your worktree before any work: `scripts/new-worktree.sh <name>`.
-- Run `scripts/check.sh` before reporting done.
+- Run `scripts/check.sh` before reporting done. On a ticket branch, set `INTEGRATION=<integration branch>` first: the commit-trailer step checks the commits since it, and unset means `main`. `scripts/new-worktree.sh` does not set it; it only reads it as the default base.
 - UI checks: `npm run e2e` drives the real app. On failure, follow `docs/agents/ui-failures.md`.
 - e2e runs must happen in the background and never appear on the user's screen. Always start them with `npm run e2e` (or `scripts/check.sh --e2e`), which runs the suite on a hidden Windows desktop. Never run `npx playwright test` directly or launch the app by hand for a test, and never set `E2E_SHOW_WINDOW` unless the user asks to watch a run.
 - Only one e2e run at a time on this machine: the app's debugging port is fixed.
@@ -40,6 +40,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 - The project folder path contains spaces. Quote every path in shell loops and arguments.
 - The host is Windows and shell commands run in Git Bash: use Unix syntax and forward slashes.
 - Window close and Checkpoints (automatic copies, restore): read ADR 0019 before changing either.
+- Commit trailers: agent commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` (`scripts/check-trailers.sh`). A commit the DM wrote by hand carries the line `Authored-By: human` instead, and the check exempts it unless it also names a Claude model. `CHECK_TRAILER` overrides the expected trailer. Agent commits must not use the human line.
 - `Khazan.world` in the app-data folder is a test World you may use. Copy it to `Khazan.world.bak` before editing it, and never commit it.
 
 ## Agent skills

@@ -5,7 +5,9 @@
 // Failures leave snapshots in test-results/e2e/; npm run e2e:bundle gathers them for an agent.
 //   npm run e2e -- --affected            runs only the files the changed paths need (tests/e2e/affected.json)
 //   npm run e2e -- --affected --dry-run  prints that choice and stops; nothing is built or started
-// The changes are those since the merge base with E2E_AFFECTED_BASE (default main), plus uncommitted and new files.
+// The changes are those since the merge base with the base branch: E2E_AFFECTED_BASE, else $INTEGRATION, else the
+// current branch's upstream, else main. Plus uncommitted and new files. A change of only ignored paths (docs,
+// tickets, markdown: tests/e2e/affected.json "ignore") runs nothing and says so.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import net from "node:net";
@@ -40,6 +42,12 @@ function changedPaths(base) {
   return [...diff.stdout.split("\n"), ...untracked.stdout.split("\n")].map((line) => line.trim()).filter(Boolean);
 }
 
+/** The current branch's upstream branch, or null when it has none. */
+function upstreamBranch() {
+  const upstream = spawnSync("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { cwd: root, encoding: "utf8" });
+  return upstream.status === 0 ? upstream.stdout.trim() || null : null;
+}
+
 /** True when something already listens on the app's fixed debugging port: another e2e run, or an app left open. */
 function debugPortBusy(port) {
   return new Promise((resolve) => {
@@ -59,11 +67,15 @@ if (affectedMode) {
   const { DEBUG_PORT } = await import(pathToFileURL(path.join(testsDir, "paths.ts")).href);
   const table = JSON.parse(readFileSync(path.join(testsDir, "affected.json"), "utf8"));
   const allSpecs = readdirSync(testsDir).filter((name) => name.endsWith(".e2e.ts")).sort();
-  const base = process.env.E2E_AFFECTED_BASE || "main";
+  const base = process.env.E2E_AFFECTED_BASE || process.env.INTEGRATION || upstreamBranch() || "main";
   const selection = selectE2eSpecs(changedPaths(base), table, allSpecs);
   const unnamed = selection.reasons.filter((reason) => reason.specs === null).map((reason) => reason.path);
-  for (const reason of selection.reasons.filter((reason) => reason.specs !== null)) {
+  for (const reason of selection.reasons.filter((reason) => reason.specs !== null && !reason.ignored)) {
     console.log(`e2e: ${reason.path} -> ${reason.specs.join(", ")}`);
+  }
+  const ignoredPaths = selection.reasons.filter((reason) => reason.ignored).map((reason) => reason.path);
+  if (ignoredPaths.length > 0) {
+    console.log(`e2e: ${ignoredPaths.length} changed path(s) need no e2e file (docs, tickets, markdown): ${ignoredPaths.slice(0, 5).join(", ")}${ignoredPaths.length > 5 ? ", ..." : ""}`);
   }
   if (unnamed.length > 0) {
     const shown = unnamed.slice(0, 5).join(", ");
@@ -71,6 +83,10 @@ if (affectedMode) {
   }
   if (selection.runAll) {
     console.log(`e2e: running the whole suite (${allSpecs.length} files)`);
+  } else if (selection.files.length === 0) {
+    // Nothing a spec exercises changed: say so and run nothing. Never falls through to the whole suite.
+    console.log("e2e: no changed path needs an e2e file, so nothing runs");
+    process.exit(0);
   } else {
     console.log(`e2e: running ${selection.files.length} of ${allSpecs.length} files: ${selection.files.join(", ")}`);
     affectedFiles = selection.files.map((file) => `tests/e2e/${file}`);

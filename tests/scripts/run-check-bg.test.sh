@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for scripts/run-check-bg.sh and the RESULT line that scripts/check.sh always ends with.
-# Every case copies check.sh, run-check-bg.sh and check-trailers.sh into a temporary repo on main
+# Every case copies check.sh, run-check-bg.sh, check-trailers.sh and run-script-tests.sh into a temporary repo on main
 # and puts fake cargo and npm first on PATH. No real build or test runs, and the e2e slot is not used.
 # The fake tools fail, interrupt or kill their caller as FAKE_FAIL, FAKE_INTERRUPT or FAKE_KILL ask.
 # Usage: bash tests/scripts/run-check-bg.test.sh
@@ -12,8 +12,10 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 ROOT="$TMP/root"
-mkdir -p "$ROOT/scripts" "$TMP/bin"
-cp "$SRC/check.sh" "$SRC/run-check-bg.sh" "$SRC/check-trailers.sh" "$ROOT/scripts/"
+mkdir -p "$ROOT/scripts" "$ROOT/tests/scripts" "$TMP/bin"
+cp "$SRC/check.sh" "$SRC/run-check-bg.sh" "$SRC/check-trailers.sh" "$SRC/run-script-tests.sh" "$ROOT/scripts/"
+# One passing suite, so the shell-test step has a suite to run (the real suites are not part of this fake repo).
+printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/tests/scripts/fake.test.sh"
 git -C "$ROOT" init -q
 git -C "$ROOT" symbolic-ref HEAD refs/heads/main
 
@@ -44,9 +46,16 @@ fail() {
   printf '%s\n' "$OUT" | sed 's/^/        | /'
 }
 
+# A background job (a suite run from a background check) starts with SIGINT ignored, so the wrapper could
+# never see the interrupt. GNU env resets it to the default for the wrapper and its children, as a terminal would.
+SIGNAL_RESET=()
+if env --default-signal=INT true 2>/dev/null; then
+  SIGNAL_RESET=(env --default-signal=INT)
+fi
+
 # run_bg [args] : runs the wrapper inside the temporary repo, with the current FAKE_* variables.
 run_bg() {
-  OUT=$(cd "$ROOT" && PATH="$TMP/bin:$PATH" bash scripts/run-check-bg.sh "$@" 2>"$TMP/stderr")
+  OUT=$(cd "$ROOT" && PATH="$TMP/bin:$PATH" ${SIGNAL_RESET[@]+"${SIGNAL_RESET[@]}"} bash scripts/run-check-bg.sh "$@" 2>"$TMP/stderr")
   RC=$?
 }
 

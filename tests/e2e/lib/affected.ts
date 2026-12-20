@@ -12,12 +12,16 @@ export interface AffectedRule {
 
 export interface AffectedTable {
   rules: AffectedRule[];
+  /** Globs of changed paths that run no e2e file at all (docs, tickets, markdown). Optional. */
+  ignore?: string[];
 }
 
 export interface PathReason {
   path: string;
   /** The specs the path selects, or null when no rule names it (the whole suite runs). */
   specs: string[] | null;
+  /** True when the table's ignore list matches the path: it selects nothing and widens nothing. */
+  ignored?: boolean;
 }
 
 export interface Selection {
@@ -62,8 +66,13 @@ export function selectE2eSpecs(changed: string[], table: AffectedTable, allSpecs
   const reasons: PathReason[] = [];
   let unmatched = false;
 
+  const ignore = (table.ignore ?? []).map(globToRegExp);
   for (const raw of changed) {
     const path = normalisePath(raw);
+    if (ignore.some((glob) => glob.test(path))) {
+      reasons.push({ path, specs: [], ignored: true });
+      continue;
+    }
     const hits = matchers.filter(({ globs }) => globs.some((glob) => glob.test(path)));
     if (hits.length === 0) {
       unmatched = true;
@@ -75,7 +84,14 @@ export function selectE2eSpecs(changed: string[], table: AffectedTable, allSpecs
     reasons.push({ path, specs });
   }
 
-  if (unmatched || chosen.size === 0) {
+  if (unmatched) {
+    return { runAll: true, files: [...allSpecs], reasons };
+  }
+  // Only ignored paths changed: nothing runs. A change with no paths at all still runs the whole suite.
+  if (chosen.size === 0 && reasons.length > 0) {
+    return { runAll: false, files: [], reasons };
+  }
+  if (chosen.size === 0) {
     return { runAll: true, files: [...allSpecs], reasons };
   }
   return { runAll: false, files: allSpecs.filter((spec) => chosen.has(spec)), reasons };
