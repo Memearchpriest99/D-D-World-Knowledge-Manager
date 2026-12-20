@@ -14,7 +14,7 @@ Shared preamble for implementer subagents. Your task brief names the ticket and 
 
    `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. Set `INTEGRATION` to your integration branch, as the worktree step does.
 4. Merge the integration tip into your branch.
-5. Run `scripts/check.sh` and fix until it passes.
+5. Run `scripts/check.sh` and fix until it passes. A check run in the background (`scripts/run-check-bg.sh`) counts only when its output holds the `RESULT:` line, which is printed last; a completed notification without that line means the check is still running or died.
 6. Report in the shape below.
 
 ## Seams are pre-agreed
