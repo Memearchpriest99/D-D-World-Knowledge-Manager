@@ -100,6 +100,7 @@ fn main() {
     if let Some(ms) = config.crash_after_ms {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(ms));
+            eprintln!("fake-llama-server: crashing at load");
             process::exit(3)
         });
     }

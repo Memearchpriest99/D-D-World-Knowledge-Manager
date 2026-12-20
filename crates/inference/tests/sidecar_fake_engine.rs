@@ -296,6 +296,52 @@ fn a_cuda_engine_that_fails_at_load_falls_back_to_the_vulkan_sidecar() {
 }
 
 #[test]
+fn a_port_taken_before_the_engine_binds_it_makes_the_engine_exit_two_and_say_why() {
+    // Ticket 11: the sidecar picks a port by binding port 0 and releasing it, so another socket can take it
+    // before the engine binds it. The engine then exits with code 2 and prints why. Here the port is held
+    // first, so the race is forced.
+    let machine = Machine::new();
+    let dir = machine.engine_dir("vulkan");
+    engine::install(&dir, "");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+
+    let output = std::process::Command::new(dir.join("llama-server.exe"))
+        .args(["-m", "model.gguf", "--port", &port.to_string()])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("cannot listen on {port}")),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_crash_at_load_carries_the_engine_output_in_its_error() {
+    // Ticket 11: the failure says what the engine printed, so the next flake explains itself.
+    let machine = Machine::new();
+    engine::install(&machine.engine_dir("vulkan"), "crash_after_ms 300\n");
+    let backend = SidecarBackend::with_listed_gpus(
+        machine.folder(),
+        machine.cache(),
+        machine.tiers.backend("vulkan").unwrap(),
+        vec![machine.rtx()],
+    );
+    let plan = machine.plan("vulkan", "large");
+
+    let result = backend.load(&plan, &Cancel::new());
+
+    let text = format!("{result:?}");
+    assert!(
+        text.contains("crashing at load"),
+        "the engine's output is in the error: {text}"
+    );
+}
+
+#[test]
 fn a_timed_run_whose_embedding_never_answers_stops_promptly_when_cancelled() {
     // Ticket 34, finding 2: a benchmark step waits no longer than a request needs. The embedding never answers, so
     // without a cancel check this waits for the 120 s reply limit.

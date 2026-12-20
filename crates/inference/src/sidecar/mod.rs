@@ -239,8 +239,8 @@ impl SidecarBackend {
     /// and everything is unloaded.
     fn port(&self, role: &str) -> Result<u16, BackendError> {
         let mut running = self.lock();
-        if let Some(exit) = crashed(&mut running) {
-            return Err(BackendError::Crashed { exit });
+        if let Some((exit, output)) = crashed(&mut running) {
+            return Err(BackendError::Crashed { exit, output });
         }
         let r = running.as_ref().ok_or(BackendError::NotLoaded)?;
         Ok(if role == "embedding" {
@@ -253,18 +253,25 @@ impl SidecarBackend {
     /// An I/O failure talking to a server: a crash when the process has gone, else a protocol error.
     fn failed(&self, detail: String) -> BackendError {
         match crashed(&mut self.lock()) {
-            Some(exit) => BackendError::Crashed { exit },
+            Some((exit, output)) => BackendError::Crashed { exit, output },
             None => BackendError::Protocol { detail },
         }
     }
 }
 
-/// The exit code of a server that has died, unloading everything; None while both run or none is loaded.
-fn crashed(running: &mut Option<Running>) -> Option<Option<i32>> {
+/// The exit code and last output of a server that has died, unloading everything; None while both run or
+/// none is loaded.
+fn crashed(running: &mut Option<Running>) -> Option<(Option<i32>, String)> {
     let r = running.as_mut()?;
-    let exit = r.generation.exited().or_else(|| r.embedding.exited())?;
+    let dead = match r.generation.exited() {
+        Some(exit) => (exit, r.generation.output()),
+        None => {
+            let exit = r.embedding.exited()?;
+            (exit, r.embedding.output())
+        }
+    };
     *running = None;
-    Some(exit)
+    Some(dead)
 }
 
 impl SidecarBackend {

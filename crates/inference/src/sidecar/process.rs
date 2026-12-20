@@ -7,7 +7,7 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use diagnostics::{ai_text, log, Level, Origin};
@@ -24,6 +24,8 @@ pub(crate) struct Server {
     pub port: u16,
     child: Child,
     tail: Arc<Mutex<VecDeque<String>>>,
+    /// The output readers; joined when the exit is first seen, so the tail is complete by then.
+    readers: Vec<JoinHandle<()>>,
     #[cfg(windows)]
     _job: Option<job::Job>,
     exit_logged: bool,
@@ -58,7 +60,7 @@ fn capture(
     role: &'static str,
     source: impl Read + Send + 'static,
     tail: Arc<Mutex<VecDeque<String>>>,
-) {
+) -> JoinHandle<()> {
     thread::spawn(move || {
         for line in BufReader::new(source).lines() {
             let Ok(line) = line else { break };
@@ -78,7 +80,7 @@ fn capture(
             }
             tail.push_back(line);
         }
-    });
+    })
 }
 
 /// How a backend's server is started: the backend's id (for the log), and the environment variable that
@@ -122,11 +124,12 @@ impl Server {
         #[cfg(windows)]
         let job = job::Job::kill_on_close(&child);
         let tail = Arc::new(Mutex::new(VecDeque::new()));
+        let mut readers = Vec::new();
         if let Some(out) = child.stdout.take() {
-            capture(role, out, tail.clone());
+            readers.push(capture(role, out, tail.clone()));
         }
         if let Some(err) = child.stderr.take() {
-            capture(role, err, tail.clone());
+            readers.push(capture(role, err, tail.clone()));
         }
         log(
             Level::Info,
@@ -145,6 +148,7 @@ impl Server {
             port,
             child,
             tail,
+            readers,
             #[cfg(windows)]
             _job: job,
             exit_logged: false,
@@ -157,6 +161,10 @@ impl Server {
             Ok(Some(status)) => {
                 if !self.exit_logged {
                     self.exit_logged = true;
+                    // The pipes close with the process, so the readers finish once it has exited.
+                    for reader in self.readers.drain(..) {
+                        let _ = reader.join();
+                    }
                     let tail: Vec<serde_json::Value> = self
                         .tail
                         .lock()
@@ -178,13 +186,27 @@ impl Server {
         }
     }
 
+    /// The last lines the engine printed, one per line, for the error of a crash.
+    pub fn output(&self) -> String {
+        self.tail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Waits for /health to answer 200, failing with `Crashed` if the process dies first and with `Cancelled`
     /// when `cancel` fires while it waits (ticket 28). Each health probe is itself capped at two seconds.
     pub fn wait_ready(&mut self, limit: Duration, cancel: &Cancel) -> Result<(), BackendError> {
         let started = Instant::now();
         loop {
             if let Some(exit) = self.exited() {
-                return Err(BackendError::Crashed { exit });
+                return Err(BackendError::Crashed {
+                    exit,
+                    output: self.output(),
+                });
             }
             if cancel.is_cancelled() {
                 return Err(BackendError::Cancelled);
