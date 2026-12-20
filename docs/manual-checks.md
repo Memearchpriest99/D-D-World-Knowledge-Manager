@@ -94,23 +94,17 @@ Gaps a test could close, such as the over-budget refusal on CUDA that has no end
 20. **Installer required-entries list.** The implementer chose which licence entries the installer must contain. The DM must confirm the list (post-v1 05).
     - Last checked: 2026-12-18 (inspector run on the built installer). Confirmation: never.
 
-21. **Qwen licence texts on the hosted release.** `LICENSE-Qwen3.5-2B.txt` and `LICENSE-Qwen3.5-4B.txt` must be uploaded to `models-v1`, or the 2B and 4B downloads fail on the notice part. Waiting for the DM's go-ahead (post-v1 17, open item 1; this ticket is outside the nine the list was built from, and is added because it blocks the clean-folder download in item 12).
-    - Last checked: never.
-
-22. **Licence text for Qwen3-Embedding-0.6B.** The publisher has none, so no text is pinned. DM decision (post-v1 17, open item 2; outside the nine listed tickets, as above).
-    - Last checked: never.
-
-23. **Human UI and UX checks.** These wait for the joint evaluation (v1-readiness spec). Covered by `docs/manual-smoke-checklist.txt`, "Human checks (keep)":
+21. **Human UI and UX checks.** These wait for the joint evaluation (v1-readiness spec). Covered by `docs/manual-smoke-checklist.txt`, "Human checks (keep)":
     - Looks, layout, spacing, type, the legend's wording, and whether each screen reads clearly.
     - Feel of motion: the Reset layout glide, the Show more load and the action bar's transition.
     - Readability in dark mode and with increased contrast: colours, the focus ring, and dashed or dotted Edges.
     - The Windows file dialog for Open World…, and Windows animation and reduced-motion settings on a real session.
     - Last checked: never recorded.
 
-24. **Screen reader on the Tier keyboard flow.** Assigning and moving Tiers by keyboard, read aloud (post-v1 09 brief).
+22. **Screen reader on the Tier keyboard flow.** Assigning and moving Tiers by keyboard, read aloud (post-v1 09 brief).
     - Last checked: never.
 
-25. **Smoke-list items with no automated check yet.** These are in `docs/manual-smoke-checklist.txt`, "Not yet automated": header Tab order; Custom Labels and the Node list filter; Edge creation in the Edges list and Tab child creation; drag and hover-card; Tier keyboard assignment; tree edge routing and outline keys; proposal control labels; hop chips persisting after reopen; the 31-minute automatic Checkpoint; schema 7 upgrade. Per v1-readiness 03, hop chips, the 31-minute Checkpoint and the schema 7 upgrade are only missing tests and could be automated.
+23. **Smoke-list items with no automated check yet.** These are in `docs/manual-smoke-checklist.txt`, "Not yet automated": header Tab order; Custom Labels and the Node list filter; Edge creation in the Edges list and Tab child creation; drag and hover-card; Tier keyboard assignment; tree edge routing and outline keys; proposal control labels; hop chips persisting after reopen; the 31-minute automatic Checkpoint; schema 7 upgrade. Per v1-readiness 03, hop chips, the 31-minute Checkpoint and the schema 7 upgrade are only missing tests and could be automated.
     - Last checked: never recorded.
 
 ## Closed since the ticket 09 list
@@ -121,3 +115,4 @@ These were open in post-v1 09 and are no longer manual checks:
 - `measured_bytes` read 0 on CUDA. An NVML reader replaces it (post-v1 25). Item 3 covers other cards.
 - CUDA footprints were provisional copies of Vulkan figures. They are measured (post-v1 10).
 - The CUDA pin is 13.5, and its files are uploaded to `models-v1` (post-v1 20). The download itself is item 13.
+- The two Qwen licence texts are uploaded to `models-v1` with matching digests, and the Apache-2.0 text for Qwen3-Embedding-0.6B is pinned from apache.org with its source and date recorded (post-v1 17, 23).
