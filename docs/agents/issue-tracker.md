@@ -51,6 +51,8 @@ Rules:
 - Before launching a frontier, run `scripts/ticket-overlap.sh <slug>`. It exits 1 and prints each overlapping pair, such as `02 <-> 05: src/`.
 - Tickets written before this rule have no `Touches:` line. They are not edited to add one; the script warns about ready tickets that lack it.
 
+`scripts/ticket-status.sh [slug] [--frontier] [--json]` prints every ticket's number, title, status, Blocked by and Touches, for one spec or for all of them. `--frontier` lists only the startable tickets (`ready-for-agent`, with every ticket in Blocked by resolved), and `--json` prints the same data as a JSON array. Write every new ticket with the bold header lines shown above (`**Status:**`, `**Blocked by:**`, `**Touches:**`), one per line. The script also reads the older plain `Status:` header that some earlier tickets use, prints `unknown` for a ticket with no Status line, and reports a cycle in Blocked by without following it. A Blocked by item counts only when it starts with a ticket number, so prose such as "Phase 3 merged to main" is not counted.
+
 Worked example. Ticket 05 changes the inference backend trait, which ticket 02 also changes, so 05 is chained behind 02:
 
 ```markdown
