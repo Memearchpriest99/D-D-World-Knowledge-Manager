@@ -1,6 +1,6 @@
 # Clean-machine checklist (installer and model delivery)
 
-What is proven by tests, and what only a person on a clean machine can prove. Rules: ADRs 0007, 0010, 0011, 0013.
+What is proven by tests, and what only a person on a clean machine can prove. Rules: ADRs 0007, 0010, 0011, 0013. The full, tagged list of manual checks (including the items below that are still open) is [manual-checks.md](manual-checks.md); keep the "Not proven yet" list here in step with it.
 
 ## Proven by automated tests (run by `scripts/check.sh`)
 
