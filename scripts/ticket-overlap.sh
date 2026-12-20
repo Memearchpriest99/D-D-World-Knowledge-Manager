@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Prints every pair of ready-for-agent tickets in one spec whose Touches paths overlap.
+# Prints every pair of tickets in one spec whose Touches paths overlap, where at least one of the pair is
+# ready-for-agent and the other is ready-for-agent or claimed. Two claimed tickets are both in progress and are
+# not compared with each other (ticket 12).
 # Usage: scripts/ticket-overlap.sh <slug>
 #   Reads .scratch/<slug>/issues/*.md (see docs/agents/issue-tracker.md for the template).
-#   Output: one line per overlapping pair, "NN <-> MM: path[, path...]", then a summary.
-#   Exit 0 when no pair overlaps, 1 when at least one does, 2 on usage or a missing spec.
-#   A ready ticket with no Touches line is a warning on stderr; it is not counted as an overlap.
+#   Output: one line per overlapping pair, "NN <-> MM: path[, path...]", with " (claimed: NN)" added when one
+#   of the pair is claimed, then a summary. Exit 0 when no pair overlaps, 1 when at least one does (a claimed
+#   ticket counts), 2 on usage or a missing spec.
+#   A ready or claimed ticket with no Touches line is a warning on stderr; it is not counted as an overlap.
 #   Two paths overlap when they are equal, or one is a directory (followed by "/") holding the other.
 #   SCRATCH_DIR overrides the .scratch folder (the tests use this); by default it is the
 #   .scratch of the main checkout, since .scratch is gitignored and absent from worktrees.
@@ -43,8 +46,9 @@ trim() {
   printf '%s' "$v"
 }
 
-ready_nums=()
-ready_paths=()   # one entry per ready ticket: its paths joined by TAB
+nums=()
+statuses=()      # ready-for-agent or claimed, per entry
+entry_paths=()   # one entry per ticket: its paths joined by TAB
 for file in "$issues"/*.md; do
   [ -e "$file" ] || continue
   base=$(basename "$file")
@@ -70,7 +74,10 @@ for file in "$issues"/*.md; do
     fi
   done < "$file"
 
-  [ "$status" = "ready-for-agent" ] || continue
+  case "$status" in
+    ready-for-agent|claimed) ;;
+    *) continue ;;
+  esac
 
   paths=""
   IFS=',' read -ra parts <<< "$touches"
@@ -85,10 +92,11 @@ for file in "$issues"/*.md; do
     paths="${paths:+$paths$'\t'}$p"
   done
   if [ -z "$paths" ]; then
-    echo "warning: ticket $num is ready-for-agent but has no Touches line" >&2
+    echo "warning: ticket $num is $status but has no Touches line" >&2
   fi
-  ready_nums+=("$num")
-  ready_paths+=("$paths")
+  nums+=("$num")
+  statuses+=("$status")
+  entry_paths+=("$paths")
 done
 
 # overlaps <a> <b>: prints the shared path when the two paths overlap.
@@ -103,12 +111,25 @@ overlaps() {
 }
 
 pairs=0
-count=${#ready_nums[@]}
+count=${#nums[@]}
+n_ready=0
+n_claimed=0
+for ((i = 0; i < count; i++)); do
+  if [ "${statuses[i]}" = claimed ]; then
+    n_claimed=$((n_claimed + 1))
+  else
+    n_ready=$((n_ready + 1))
+  fi
+done
 for ((i = 0; i < count; i++)); do
   for ((j = i + 1; j < count; j++)); do
+    # Two claimed tickets are both in progress: they are not compared with each other.
+    if [ "${statuses[i]}" = claimed ] && [ "${statuses[j]}" = claimed ]; then
+      continue
+    fi
     shared=()
-    IFS=$'\t' read -ra list_a <<< "${ready_paths[i]}"
-    IFS=$'\t' read -ra list_b <<< "${ready_paths[j]}"
+    IFS=$'\t' read -ra list_a <<< "${entry_paths[i]}"
+    IFS=$'\t' read -ra list_b <<< "${entry_paths[j]}"
     for a in ${list_a[@]+"${list_a[@]}"}; do
       for b in ${list_b[@]+"${list_b[@]}"}; do
         hit=$(overlaps "$a" "$b")
@@ -124,10 +145,16 @@ for ((i = 0; i < count; i++)); do
     if [ "${#shared[@]}" -gt 0 ]; then
       pairs=$((pairs + 1))
       joined=$(IFS=', '; printf '%s' "${shared[*]}")
-      echo "${ready_nums[i]} <-> ${ready_nums[j]}: $joined"
+      note=""
+      if [ "${statuses[i]}" = claimed ]; then
+        note=" (claimed: ${nums[i]})"
+      elif [ "${statuses[j]}" = claimed ]; then
+        note=" (claimed: ${nums[j]})"
+      fi
+      echo "${nums[i]} <-> ${nums[j]}: $joined$note"
     fi
   done
 done
 
-echo "ticket overlap: $pairs overlapping pair(s) among $count ready-for-agent ticket(s) in $slug"
+echo "ticket overlap: $pairs overlapping pair(s) among $n_ready ready-for-agent and $n_claimed claimed ticket(s) in $slug"
 [ "$pairs" -eq 0 ]

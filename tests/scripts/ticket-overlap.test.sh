@@ -121,7 +121,8 @@ run prefix
 expect_rc "text prefix only: exit code" 0
 expect_out_lacks "text prefix only: no pair" "<->"
 
-# 5. Only ready-for-agent tickets count; bold and plain headers are both read.
+# 5. Resolved tickets are ignored; a claimed ticket is compared with the ready ones (ticket 12);
+#    bold and plain headers are both read.
 ticket status 01-a.md <<'TICKET'
 # 01: A
 **Touches:** a.ts
@@ -145,7 +146,7 @@ TICKET
 run status
 expect_rc "status filter: exit code" 1
 expect_out_has "status filter: ready plain header paired" "01 <-> 04: a.ts"
-expect_out_lacks "status filter: claimed ignored" "02"
+expect_out_has "status filter: claimed ticket paired with a ready one, named" "01 <-> 02: a.ts (claimed: 02)"
 expect_out_lacks "status filter: resolved ignored" "03"
 
 # 6. Backticks and commas around paths are stripped. A ready ticket without
@@ -183,6 +184,21 @@ Status: ready-for-agent
 TICKET
 run twice
 expect_out_count "two shared paths: one pair line" "01 <-> 02" 1
+
+# 9. Two claimed tickets are both in progress, not a plan: they are not compared with each other.
+ticket claimed-pair 01-a.md <<'TICKET'
+# 01: A
+Touches: x.ts
+Status: claimed
+TICKET
+ticket claimed-pair 02-b.md <<'TICKET'
+# 02: B
+Touches: x.ts
+Status: claimed
+TICKET
+run claimed-pair
+expect_rc "two claimed tickets: exit code" 0
+expect_out_lacks "two claimed tickets: not compared" "<->"
 
 # 8. No argument and unknown slugs exit 2.
 OUT=$(SCRATCH_DIR="$TMP" bash "$SCRIPT" 2>"$TMP/stderr")
