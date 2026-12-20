@@ -256,8 +256,9 @@ pub enum BackendError {
     ChecksumMismatch { file: String },
     /// The load failed without the process dying (for example it never became ready).
     LoadFailed { detail: String },
-    /// The sidecar process died. `exit` is its exit code when it has one.
-    Crashed { exit: Option<i32> },
+    /// The sidecar process died. `exit` is its exit code when it has one, and `output` the last lines it
+    /// printed (ticket 11), so a failure says why. The display text leaves the output out for the panel.
+    Crashed { exit: Option<i32>, output: String },
     /// The sidecar answered with something unreadable.
     Protocol { detail: String },
     /// The load or the run was stopped by its `Cancel` (ticket 28): a request came, or the benchmark's limit passed.
@@ -290,10 +291,10 @@ impl std::fmt::Display for BackendError {
                 write!(f, "model file {file} does not match its checksum")
             }
             BackendError::LoadFailed { detail } => write!(f, "the model did not load: {detail}"),
-            BackendError::Crashed { exit: Some(code) } => {
+            BackendError::Crashed { exit: Some(code), .. } => {
                 write!(f, "the inference engine stopped (exit code {code})")
             }
-            BackendError::Crashed { exit: None } => write!(f, "the inference engine stopped"),
+            BackendError::Crashed { exit: None, .. } => write!(f, "the inference engine stopped"),
             BackendError::Protocol { detail } => {
                 write!(
                     f,

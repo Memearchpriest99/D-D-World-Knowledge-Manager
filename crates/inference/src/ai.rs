@@ -854,7 +854,7 @@ impl Ai {
                         benchmark: self.benchmark_lock().clone(),
                     });
                 }
-                Err(BackendError::Crashed { exit }) => {
+                Err(BackendError::Crashed { exit, .. }) => {
                     ai_log(
                         Level::Error,
                         "ai_load_crashed",
@@ -862,7 +862,7 @@ impl Ai {
                     );
                     // Another usable backend takes over, and this one is skipped on this driver (ticket 08).
                     if self.has_fallback(self.active_slot(), &gpu, &settings) {
-                        let detail = BackendError::Crashed { exit }.to_string();
+                        let detail = BackendError::Crashed { exit, output: String::new() }.to_string();
                         return self.fall_back(&mut settings, &gpu, &backend_id, detail);
                     }
                     let reason = if attempts >= FAILED_AFTER_CRASHES {
@@ -1426,7 +1426,7 @@ impl Ai {
 
     /// A backend failure while running: a crash marks AI unavailable until rechecked.
     fn backend_failed(&self, error: BackendError) -> AiError {
-        if let BackendError::Crashed { exit } = error {
+        if let BackendError::Crashed { exit, .. } = error {
             ai_log(Level::Error, "ai_crashed", json!({ "exit": exit }));
             let mut status = self.status();
             status.state = AiState::Unavailable;
