@@ -73,13 +73,12 @@ fn refused<T: std::fmt::Debug>(
     result: Result<T, EngineError>,
 ) -> (String, Vec<i64>, Vec<i64>, Vec<String>) {
     match result {
-        Err(EngineError::CalendarInUse {
-            reason,
-            node_ids,
-            edge_ids,
-            era_names,
-            ..
-        }) => (reason, node_ids, edge_ids, era_names),
+        Err(EngineError::CalendarInUse(block)) => (
+            block.reason,
+            block.node_ids,
+            block.edge_ids,
+            block.era_names,
+        ),
         Err(other) => panic!("expected CalendarInUse, got {other:?}"),
         Ok(value) => panic!("expected the edit to be refused, got {value:?}"),
     }

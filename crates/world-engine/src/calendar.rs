@@ -443,14 +443,14 @@ impl Blockers {
     }
 
     fn refusal(self, reason: &str) -> EngineError {
-        EngineError::CalendarInUse {
+        EngineError::CalendarInUse(Box::new(CalendarBlock {
             reason: reason.to_string(),
             node_ids: self.node_ids,
             edge_ids: self.edge_ids,
             edge_names: self.edge_names,
             era_names: self.era_names,
             rename_names: self.rename_names,
-        }
+        }))
     }
 }
 
@@ -622,43 +622,33 @@ fn blockers_of(
     Ok(blockers)
 }
 
+/// The stored dates a calendar edit would break, as an engine refusal carries them. Boxed inside `EngineError`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarBlock {
+    pub reason: String,
+    pub node_ids: Vec<i64>,
+    pub edge_ids: Vec<i64>,
+    /// Each blocking Edge as "Source —predicate→ Target", in the same order as `edge_ids`.
+    pub edge_names: Vec<String>,
+    pub era_names: Vec<String>,
+    /// Each dated month rename that names a month the edit would remove (ticket 14).
+    pub rename_names: Vec<String>,
+}
+
 /// What a calendar command sends the UI when it is refused: the blocking Nodes, Edges and Eras, or a message. The
 /// same shape as the Label-delete refusal (`label_in_use` or `message`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CalendarWriteError {
-    CalendarInUse {
-        reason: String,
-        node_ids: Vec<i64>,
-        edge_ids: Vec<i64>,
-        edge_names: Vec<String>,
-        era_names: Vec<String>,
-        rename_names: Vec<String>,
-    },
-    Message {
-        message: String,
-    },
+    CalendarInUse(Box<CalendarBlock>),
+    Message { message: String },
 }
 
 /// The wire form of an error from a calendar command. A refused edit keeps its blocking list; any other error is
 /// its message.
 pub fn calendar_write_error(error: EngineError) -> CalendarWriteError {
     match error {
-        EngineError::CalendarInUse {
-            reason,
-            node_ids,
-            edge_ids,
-            edge_names,
-            era_names,
-            rename_names,
-        } => CalendarWriteError::CalendarInUse {
-            reason,
-            node_ids,
-            edge_ids,
-            edge_names,
-            era_names,
-            rename_names,
-        },
+        EngineError::CalendarInUse(block) => CalendarWriteError::CalendarInUse(block),
         other => CalendarWriteError::Message {
             message: other.to_string(),
         },

@@ -15,11 +15,11 @@ use std::process::ExitCode;
 mod support;
 
 use world_engine::{
-    calendar_preset, create_child_node, create_edge, create_node, create_world, list_labels,
-    record_recent_world, save_calendar, set_edge_certainty, set_edge_dates, set_edge_time_state,
-    set_node_dates, set_node_labels, set_node_text, update_node, CalendarDate, CalendarInput,
-    CalendarPreset, Certainty, DateEntry, DatePrecision, EngineError, NodeContent, TextField,
-    TimeState, WorldInfo,
+    calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
+    list_labels, record_recent_world, save_calendar, set_edge_certainty, set_edge_dates,
+    set_edge_time_state, set_node_dates, set_node_labels, set_node_text, update_node, CalendarDate,
+    CalendarInput, CalendarPreset, Certainty, DateEntry, DatePrecision, EngineError, NodeContent,
+    TextField, TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -285,6 +285,7 @@ fn calendar(out: &Path) -> Seeded<WorldInfo> {
     // Period that spans 480 to 510; and an Event with no date, which waits in the Unplaced tray.
     let herald = node(p, "Herald", &["Event"])?;
     ok(set_node_dates(p, herald, Some(exact_day(500, 3, 3)), None))?;
+    ok(create_label(p, "Battle"))?;
     let siege = node(p, "Siege", &["Period", "Battle"])?;
     ok(set_node_dates(
         p,

@@ -77,8 +77,8 @@ mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
     delete_calendar_rename, list_calendar_renames, read_calendar, save_calendar, turn_off_calendar,
-    turn_on_calendar, Calendar, CalendarDate, CalendarInput, CalendarMonth, CalendarPreset,
-    CalendarWriteError, DatedRename, LeapRule, MonthInput, RenameInput, RenameKind,
+    turn_on_calendar, Calendar, CalendarBlock, CalendarDate, CalendarInput, CalendarMonth,
+    CalendarPreset, CalendarWriteError, DatedRename, LeapRule, MonthInput, RenameInput, RenameKind,
 };
 mod dates;
 mod eras;
@@ -210,16 +210,8 @@ pub enum EngineError {
     },
     /// A calendar edit, or turning the calendar off, that would break stored dates (ADR 0026, ticket 08). Lists the
     /// Nodes, Edges and Eras that hold them. Nothing is saved.
-    CalendarInUse {
-        reason: String,
-        node_ids: Vec<i64>,
-        edge_ids: Vec<i64>,
-        /// Each blocking Edge as "Source —predicate→ Target", in the same order as `edge_ids`.
-        edge_names: Vec<String>,
-        era_names: Vec<String>,
-        /// Each dated month rename that names a month the edit would remove (ticket 14).
-        rename_names: Vec<String>,
-    },
+    /// Boxed so the error type stays small (clippy result_large_err).
+    CalendarInUse(Box<calendar::CalendarBlock>),
     LabelNotFound(i64),
     /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
     NodeNeedsLabel,
@@ -317,7 +309,7 @@ impl EngineError {
             EngineError::NotDatable(_) => "NotDatable",
             EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
-            EngineError::CalendarInUse { .. } => "CalendarInUse",
+            EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
@@ -404,7 +396,7 @@ impl fmt::Display for EngineError {
                 "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
                 if *count == 1 { "Node" } else { "Nodes" }
             ),
-            EngineError::CalendarInUse { reason, .. } => write!(f, "{reason} Nothing was saved."),
+            EngineError::CalendarInUse(block) => write!(f, "{} Nothing was saved.", block.reason),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
             EngineError::NodeNeedsLabel => {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
