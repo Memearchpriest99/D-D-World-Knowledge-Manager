@@ -599,3 +599,130 @@ fn an_answer_without_a_needs_detail_node_has_no_provisional_note() {
     let user = &request.messages.last().unwrap().content;
     assert!(!user.contains("Provisional entries"), "no note: {user}");
 }
+
+/// A calendar with one dated Era, a secret Era and a present date (ADR 0031, ticket 13).
+fn dated_world(rig: &Rig) {
+    use world_engine::{CalendarDate, CalendarInput, EraInput, EraStart, MonthInput, NotationKind};
+    let months = ["Frost", "Thaw"]
+        .iter()
+        .map(|name| MonthInput {
+            name: name.to_string(),
+            days: 10,
+            outside_week: false,
+        })
+        .collect();
+    world_engine::save_calendar(
+        &rig.world,
+        CalendarInput {
+            months,
+            weekdays: vec![],
+            days_per_week: 7,
+            leap: None,
+            present: CalendarDate {
+                year: 1204,
+                month: 2,
+                day: 3,
+            },
+        },
+    )
+    .unwrap();
+    let era = |name: &str, start: Option<i64>, secret: bool, dm_secret: Option<&str>| EraInput {
+        name: name.to_string(),
+        start: start.map(|year| EraStart {
+            year,
+            month: Some(1),
+            day: Some(1),
+        }),
+        epoch: None,
+        primary: NotationKind::After,
+        hook: Some(format!("{name} hook.")),
+        secret,
+        dm_secret: dm_secret.map(str::to_string),
+    };
+    world_engine::save_eras(
+        &rig.world,
+        vec![
+            era("Founding", None, false, None),
+            era("Ashfall", Some(1000), false, None),
+            era(
+                "The Lost Century",
+                Some(1100),
+                true,
+                Some("The gods slept through it."),
+            ),
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_calendar_puts_the_present_date_and_the_eras_in_the_system_message_after_the_rules() {
+    let rig = rig(vec![rtx()]);
+    world_rule(&rig, "No spellcasting", "Magic is not cast by anyone.");
+    dated_world(&rig);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+
+    rig.ask(&public(), "What is Harasia?");
+
+    let request = rig.fake.requests().pop().unwrap();
+    let system = &request.messages[0].content;
+    assert!(system.starts_with("World Rules. These hold in this World"));
+    assert!(
+        system.contains("The present date is 3 Thaw 1204"),
+        "{system}"
+    );
+    assert!(
+        system.contains("Ashfall") && system.contains("Ashfall hook."),
+        "{system}"
+    );
+    assert!(
+        system.find("No spellcasting").unwrap() < system.find("Ashfall").unwrap(),
+        "the timeline follows the pinned rules: {system}"
+    );
+    assert!(system.contains("You answer a Dungeon Master"));
+}
+
+#[test]
+fn a_world_without_a_calendar_sends_no_timeline_to_the_model() {
+    let rig = rig(vec![rtx()]);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+
+    rig.ask(&public(), "What is Harasia?");
+
+    let request = rig.fake.requests().pop().unwrap();
+    let system = &request.messages[0].content;
+    assert!(
+        !system.contains("The present date is"),
+        "no calendar, no timeline: {system}"
+    );
+}
+
+#[test]
+fn a_secret_eras_dm_secret_reaches_the_model_only_when_secrets_are_included() {
+    let rig = rig(vec![rtx()]);
+    dated_world(&rig);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+
+    rig.ask(&public(), "What is Harasia?");
+    let request = rig.fake.requests().pop().unwrap();
+    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
+    assert!(
+        sent.contains("The Lost Century"),
+        "the name stays visible: {sent}"
+    );
+    assert!(
+        !sent.contains("The gods slept through it."),
+        "secrets off: {sent}"
+    );
+
+    rig.ask(&with_secrets(), "What is Harasia?");
+    let request = rig.fake.requests().pop().unwrap();
+    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
+    assert!(
+        sent.contains("The gods slept through it."),
+        "secrets on: {sent}"
+    );
+}

@@ -16,9 +16,9 @@ use world_engine::{
     record_recent_world, redo, remove_hop_button, rename_edge, rename_label, resolve_tiers,
     restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes, session_ai_request,
     session_proposals, set_checkpoint_dir, set_edge_containment, set_node_dates, set_node_labels,
-    set_node_text, tree_view, turn_off_calendar, unassign_label_from_tier, undo, update_node,
-    world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput,
-    EraStart, HopLimit, NodeContent, NotationKind, RestoreChats, TextField,
+    set_node_text, timeline_summary, tree_view, turn_off_calendar, unassign_label_from_tier, undo,
+    update_node, world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
+    EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -353,6 +353,13 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 list_eras(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "timeline_summary",
+            kind: Reads,
+            run: |f| {
+                timeline_summary(&f.path, true, 192).unwrap();
             },
         },
         Command {

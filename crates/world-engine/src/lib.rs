@@ -85,8 +85,9 @@ pub use dates::{
     InWorldDate, NodeDates, EVENT_LABEL, PERIOD_LABEL,
 };
 pub use eras::{
-    delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras, Epoch,
-    EpochInput, Era, EraInput, EraStart, Notation, NotationKind,
+    delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras,
+    timeline_summary, Epoch, EpochInput, Era, EraInput, EraStart, Notation, NotationKind,
+    TimelineSummary,
 };
 mod world_rules;
 pub use world_rules::{
