@@ -15,5 +15,7 @@ The `code-review` skill reviews the changes in the current working directory. Ru
 
 ## Treat findings
 
+- Reviewers and fix agents run only fast scoped checks, as in `implementer.md` (Slow CI seam). The orchestrator runs the CI seam after your fixes.
+- Look first for rework causes: wire types missing from `wire_names.rs`; a request per list row; one fact read in several places; a value passed beside another in every command.
 - Fix real defects test-first (use the `tdd` skill): write the failing test, see it fail, fix, see it pass.
 - List judgement calls for the user, with file, line and the choice you see. Do not decide them yourself.

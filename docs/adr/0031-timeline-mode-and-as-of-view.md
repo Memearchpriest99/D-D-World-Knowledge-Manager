@@ -39,3 +39,5 @@ The Lore Assistant gets a small, always-in-context timeline summary, as World Ru
 - Edges are not drawn on the timeline.
 - Dragging a date is not offered.
 - "As of" cannot say what an Audience knew at that date (ADR 0028).
+- The "Neighbours of the focus Node" switch uses only the first neighbourhood batch, so a truncated neighbourhood is ignored.
+- An expanded badge stack overlays the Periods lane.
