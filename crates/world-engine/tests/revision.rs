@@ -5,22 +5,23 @@ use std::path::{Path, PathBuf};
 use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    add_calendar_rename, add_hop_button, assign_label_to_tier, calendar_preset, checkpoint_on_open,
-    clear_undo_history, close_world, create_child_node, create_edge, create_historical_event,
-    create_label, create_node, create_world, default_world_path, delete_calendar_rename,
-    delete_edge, delete_era, delete_label, delete_node, dismiss_proposal, dismiss_proposals,
-    edges_of_node, era_of, get_edge, get_node, history_labels, list_calendar_renames,
-    list_checkpoints, list_dated, list_eras, list_hop_buttons, list_labels, list_needs_detail,
-    list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced, neighbourhood,
-    neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
+    add_calendar_rename, add_hop_button, assign_label_to_tier, calendar_is_off, calendar_preset,
+    checkpoint_on_open, clear_undo_history, close_world, create_child_node, create_edge,
+    create_historical_event, create_label, create_node, create_world, default_world_path,
+    delete_calendar_rename, delete_edge, delete_era, delete_label, delete_node, dismiss_proposal,
+    dismiss_proposals, edges_of_node, era_of, get_edge, get_node, history_labels,
+    list_calendar_renames, list_checkpoints, list_dated, list_eras, list_hop_buttons, list_labels,
+    list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced,
+    neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
     notations_for_date, open_world, pinned_context, read_calendar, recent_worlds,
     record_recent_world, redo, remove_hop_button, rename_edge, rename_label, repeat_occurrences,
     resolve_tiers, restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes,
     session_ai_request, session_proposals, set_checkpoint_dir, set_edge_containment,
     set_node_dates, set_node_labels, set_node_repeat, set_node_text, timeline_summary, tree_view,
-    turn_off_calendar, unassign_label_from_tier, undo, update_node, world_revision, CalendarDate,
-    CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput, EraStart, HopLimit,
-    NodeContent, NotationKind, RenameInput, RenameKind, Repeat, RestoreChats, TextField,
+    turn_off_calendar, turn_on_calendar, unassign_label_from_tier, undo, update_node,
+    world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput,
+    EraStart, HopLimit, NodeContent, NotationKind, RenameInput, RenameKind, Repeat, RestoreChats,
+    TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -191,9 +192,6 @@ enum Kind {
     /// above the state it replaced). Undo is cleared rather than recorded, so tests/undo.rs skips it;
     /// tests/checkpoints.rs checks the restore itself.
     Restores,
-    /// A write the fixture refuses (ticket 08): the revision stays and no undo step is recorded. The row's run
-    /// checks the refusal itself.
-    Refused,
 }
 
 struct Command {
@@ -545,15 +543,27 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            // The fixture has Eras and dated Nodes; turning the calendar off is always allowed (ticket 15).
             name: "turn_off_calendar",
-            kind: Refused,
+            kind: Writes,
             run: |f| {
-                // The fixture has Eras and dated Nodes, so turning the calendar off is refused (ticket 08).
-                let err = turn_off_calendar(&f.path).unwrap_err();
-                assert!(
-                    matches!(err, EngineError::CalendarInUse { .. }),
-                    "got {err:?}"
-                );
+                turn_off_calendar(&f.path).unwrap();
+            },
+        },
+        Command {
+            // The fixture's calendar is on, so this changes nothing (ticket 15). Turning it on from off is
+            // checked with its undo in tests/calendar_off.rs.
+            name: "turn_on_calendar",
+            kind: Reads,
+            run: |f| {
+                turn_on_calendar(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "calendar_is_off",
+            kind: Reads,
+            run: |f| {
+                assert!(!calendar_is_off(&f.path).unwrap());
             },
         },
         Command {
@@ -1154,7 +1164,7 @@ fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
                 "{} numbers the restored World one above the replaced one",
                 command.name
             ),
-            Kind::Reads | Kind::NoWorldData | Kind::Derived | Kind::Refused => assert_eq!(
+            Kind::Reads | Kind::NoWorldData | Kind::Derived => assert_eq!(
                 after, before,
                 "{} must not change the revision",
                 command.name

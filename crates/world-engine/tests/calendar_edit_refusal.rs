@@ -1,6 +1,6 @@
 //! Calendar edits that would break stored dates are refused, and the refusal lists the Nodes, Edges and Eras that
-//! hold them (ADR 0026, ticket 08). Renames always pass. Turning the calendar off is refused while any date is
-//! stored, Eras included. Every test drives the public engine API against a real temporary World.
+//! hold them (ADR 0026, ticket 08). Renames always pass. Turning the calendar off is always allowed (ticket 15, see
+//! calendar_off.rs). Every test drives the public engine API against a real temporary World.
 mod support;
 
 use support::{label_id, label_node};
@@ -8,9 +8,9 @@ use tempfile::tempdir;
 use world_engine::{
     add_calendar_rename, calendar_preset, calendar_write_error, create_edge, create_node,
     create_world, list_eras, read_calendar, save_calendar, save_eras, set_edge_dates,
-    set_node_dates, set_node_repeat, turn_off_calendar, CalendarDate, CalendarInput,
-    CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput, EraStart, MonthInput,
-    NotationKind, RenameInput, RenameKind, Repeat,
+    set_node_dates, set_node_repeat, CalendarDate, CalendarInput, CalendarPreset, DateEntry,
+    DatePrecision, EngineError, EraInput, EraStart, MonthInput, NotationKind, RenameInput,
+    RenameKind, Repeat,
 };
 
 fn new_world() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -310,59 +310,6 @@ fn a_refused_edit_writes_nothing_and_keeps_the_dates() {
     refused(save_calendar(&path, shorter));
 
     assert_eq!(read_calendar(&path).unwrap(), before);
-}
-
-// ---- turning the calendar off ----------------------------------------------------------------------
-
-#[test]
-fn turning_the_calendar_off_is_refused_while_a_node_is_dated_and_lists_it() {
-    let (_dir, path, node) = world_with_event_on(1, 1, 2);
-
-    let (_, node_ids, _, _) = refused(turn_off_calendar(&path));
-
-    assert_eq!(node_ids, vec![node]);
-    assert!(
-        read_calendar(&path).unwrap().is_some(),
-        "the calendar stays on"
-    );
-}
-
-#[test]
-fn turning_the_calendar_off_is_refused_while_eras_exist_and_names_them() {
-    let (_dir, path) = new_world();
-    save_calendar(&path, small()).unwrap();
-    save_eras(
-        &path,
-        vec![EraInput {
-            name: "Dawn".into(),
-            start: None,
-            epoch: None,
-            primary: NotationKind::After,
-            hook: None,
-            secret: false,
-            dm_secret: None,
-        }],
-    )
-    .unwrap();
-
-    let (_, node_ids, edge_ids, era_names) = refused(turn_off_calendar(&path));
-
-    assert!(node_ids.is_empty() && edge_ids.is_empty());
-    assert_eq!(era_names, vec!["Dawn".to_string()]);
-    assert!(
-        read_calendar(&path).unwrap().is_some(),
-        "the calendar stays on"
-    );
-}
-
-#[test]
-fn turning_the_calendar_off_works_when_nothing_is_dated() {
-    let (_dir, path) = new_world();
-    save_calendar(&path, small()).unwrap();
-
-    turn_off_calendar(&path).unwrap();
-
-    assert!(read_calendar(&path).unwrap().is_none());
 }
 
 // ---- edits that pass --------------------------------------------------------------------------------

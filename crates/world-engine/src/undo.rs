@@ -101,6 +101,7 @@ const JOURNALED: [TableSpec; 13] = [
             "present_year",
             "present_month",
             "present_day",
+            "enabled",
         ],
         key: &["id"],
     },
