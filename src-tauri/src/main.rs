@@ -255,12 +255,19 @@ fn read_calendar(world_path: String) -> Result<Option<Calendar>, String> {
     Ok(calendar)
 }
 
-/// Saves the whole calendar; a refused calendar is returned as the engine's message.
+/// Saves the whole calendar. A refused edit carries the Nodes, Edges and Eras it would break (ticket 08).
 #[tauri::command]
-fn save_calendar(world_path: String, input: CalendarInput) -> Result<Calendar, String> {
-    let calendar =
-        world_engine::save_calendar(Path::new(&world_path), input).map_err(to_message)?;
-    Ok(calendar)
+fn save_calendar(
+    world_path: String,
+    input: CalendarInput,
+) -> Result<Calendar, world_engine::CalendarWriteError> {
+    world_engine::save_calendar(Path::new(&world_path), input).map_err(calendar_write_failure)
+}
+
+/// Records a failed calendar command for diagnostics, then sends the engine's wire form of it.
+fn calendar_write_failure(e: world_engine::EngineError) -> world_engine::CalendarWriteError {
+    diag::record_failure(&e);
+    world_engine::calendar_write_error(e)
 }
 
 /// The dated renames of month and weekday names, in order (ADR 0026, ticket 07).
@@ -287,8 +294,8 @@ fn delete_calendar_rename(world_path: String, id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn turn_off_calendar(world_path: String) -> Result<(), String> {
-    world_engine::turn_off_calendar(Path::new(&world_path)).map_err(to_message)?;
+fn turn_off_calendar(world_path: String) -> Result<(), world_engine::CalendarWriteError> {
+    world_engine::turn_off_calendar(Path::new(&world_path)).map_err(calendar_write_failure)?;
     Ok(())
 }
 

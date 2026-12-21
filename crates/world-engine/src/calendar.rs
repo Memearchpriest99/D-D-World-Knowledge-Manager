@@ -8,6 +8,7 @@ use std::path::Path;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
+use crate::dates::{self, DatePrecision, InWorldDate};
 use crate::undo::write_world;
 use crate::{classify, connect, EngineError};
 
@@ -184,6 +185,18 @@ pub fn save_calendar(path: &Path, input: CalendarInput) -> Result<Calendar, Engi
     validate(&input)?;
     let input = normalise(input);
     write_world(path, None, |tx| {
+        let old = read_on(tx, path)?;
+        let shift = old
+            .as_ref()
+            .and_then(|old| shifted_from(&old.months, &input.months));
+        let blocked = blockers_of(tx, path, Some(&as_calendar(&input)), shift)?;
+        if !blocked.is_empty() {
+            let reason = format!(
+                "This calendar change would break dates on {}.",
+                blocked.describe()
+            );
+            return Err(blocked.refusal(&reason));
+        }
         tx.execute("DELETE FROM calendar_months", [])
             .map_err(|e| classify(path, e))?;
         tx.execute("DELETE FROM calendar_weekdays", [])
@@ -240,6 +253,14 @@ pub fn save_calendar(path: &Path, input: CalendarInput) -> Result<Calendar, Engi
 /// Turns the calendar off: the World has no months, no weekdays and no present date afterwards.
 pub fn turn_off_calendar(path: &Path) -> Result<(), EngineError> {
     write_world(path, None, |tx| {
+        let blocked = blockers_of(tx, path, None, None)?;
+        if !blocked.is_empty() {
+            let reason = format!(
+                "Turning the calendar off would leave dates on {} with no calendar to read them.",
+                blocked.describe()
+            );
+            return Err(blocked.refusal(&reason));
+        }
         tx.execute("DELETE FROM calendar_months", [])
             .map_err(|e| classify(path, e))?;
         tx.execute("DELETE FROM calendar_weekdays", [])
@@ -328,6 +349,221 @@ pub(crate) fn read_on(
             day: day as u32,
         },
     }))
+}
+
+/// The stored dates a calendar change would break, by the Nodes, Edges and Eras that hold them (ADR 0026, ticket 08).
+#[derive(Debug, Default)]
+struct Blockers {
+    node_ids: Vec<i64>,
+    edge_ids: Vec<i64>,
+    era_names: Vec<String>,
+}
+
+impl Blockers {
+    fn is_empty(&self) -> bool {
+        self.node_ids.is_empty() && self.edge_ids.is_empty() && self.era_names.is_empty()
+    }
+
+    /// "2 Nodes, 1 Edge and 1 Era", the parts that are not empty.
+    fn describe(&self) -> String {
+        let counted =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut parts = Vec::new();
+        if !self.node_ids.is_empty() {
+            parts.push(counted(self.node_ids.len(), "Node", "Nodes"));
+        }
+        if !self.edge_ids.is_empty() {
+            parts.push(counted(self.edge_ids.len(), "Edge", "Edges"));
+        }
+        if !self.era_names.is_empty() {
+            parts.push(counted(self.era_names.len(), "Era", "Eras"));
+        }
+        match parts.len() {
+            0 => String::new(),
+            1 => parts.remove(0),
+            _ => {
+                let last = parts.pop().unwrap_or_default();
+                format!("{} and {last}", parts.join(", "))
+            }
+        }
+    }
+
+    fn refusal(self, reason: &str) -> EngineError {
+        EngineError::CalendarInUse {
+            reason: reason.to_string(),
+            node_ids: self.node_ids,
+            edge_ids: self.edge_ids,
+            era_names: self.era_names,
+        }
+    }
+}
+
+/// The calendar as it would be after a save, for checking the stored dates against it.
+fn as_calendar(input: &CalendarInput) -> Calendar {
+    Calendar {
+        months: input
+            .months
+            .iter()
+            .enumerate()
+            .map(|(index, month)| CalendarMonth {
+                number: index as u32 + 1,
+                name: month.name.clone(),
+                days: month.days,
+                outside_week: month.outside_week,
+                weeks: month.days / input.days_per_week,
+                leftover_days: month.days % input.days_per_week,
+            })
+            .collect(),
+        weekdays: input.weekdays.clone(),
+        days_per_week: input.days_per_week,
+        leap: input.leap,
+        present: input.present,
+    }
+}
+
+/// When months are added or removed, the month numbers after the first changed position refer to other months, so
+/// the dates in them would silently change meaning. Returns that first 0-based position; None when the count holds.
+fn shifted_from(old: &[CalendarMonth], new: &[MonthInput]) -> Option<usize> {
+    if old.len() == new.len() {
+        return None;
+    }
+    let first_change = old
+        .iter()
+        .zip(new)
+        .position(|(o, n)| o.days != n.days || o.outside_week != n.outside_week);
+    Some(first_change.unwrap_or(old.len().min(new.len())))
+}
+
+/// Every stored date that would not survive a calendar change. `new` is the calendar after the change, or None when
+/// the calendar is turned off, which leaves every stored date without a calendar to read it. Renames are not dates
+/// that a Node holds, so they never block.
+fn blockers_of(
+    conn: &rusqlite::Connection,
+    path: &Path,
+    new: Option<&Calendar>,
+    shift: Option<usize>,
+) -> Result<Blockers, EngineError> {
+    let breaks = |date: &InWorldDate| -> bool {
+        let Some(calendar) = new else {
+            return true;
+        };
+        if let (Some(from), Some(month)) = (shift, date.month) {
+            if (month as usize).saturating_sub(1) >= from {
+                return true;
+            }
+        }
+        dates::check(calendar, date).is_err()
+    };
+    let any = |dates: &[Option<InWorldDate>]| dates.iter().flatten().any(breaks);
+    let mut blockers = Blockers::default();
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT node_id, start_year, start_month, start_day, start_precision, start_about,
+                    end_year, end_month, end_day, end_precision, end_about,
+                    repeat_every, repeat_until_year, repeat_until_month, repeat_until_day
+             FROM node_dates ORDER BY node_id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let node_rows = stmt
+        .query_map([], |r| {
+            let start = dates::stored(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
+            let end = dates::stored(r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?);
+            let repeat_until = match (r.get::<_, Option<i64>>(12)?, r.get(13)?, r.get(14)?) {
+                (Some(year), Some(month), Some(day)) => Some(InWorldDate {
+                    year: Some(year),
+                    month: Some(month),
+                    day: Some(day),
+                    precision: DatePrecision::Day,
+                    about: false,
+                }),
+                _ => None,
+            };
+            Ok((r.get::<_, i64>(0)?, [start, end, repeat_until]))
+        })
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    for (node_id, dated) in node_rows {
+        if any(&dated) {
+            blockers.node_ids.push(node_id);
+        }
+    }
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, since_year, since_month, since_day, since_precision, since_about,
+                    until_year, until_month, until_day, until_precision, until_about
+             FROM edges WHERE since_precision IS NOT NULL OR until_precision IS NOT NULL
+             ORDER BY id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let edge_rows = stmt
+        .query_map([], |r| {
+            let since = dates::stored(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
+            let until = dates::stored(r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?);
+            Ok((r.get::<_, i64>(0)?, [since, until]))
+        })
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    for (edge_id, dated) in edge_rows {
+        if any(&dated) {
+            blockers.edge_ids.push(edge_id);
+        }
+    }
+
+    for era in crate::eras::read_on(conn, path)? {
+        let start = era.start.map(|s| InWorldDate {
+            year: Some(s.year),
+            month: Some(s.month),
+            day: Some(s.day),
+            precision: DatePrecision::Day,
+            about: false,
+        });
+        // With no calendar left, every Era goes, since an Era is a span of that calendar's history.
+        if new.is_none() || any(&[start]) {
+            blockers.era_names.push(era.name);
+        }
+    }
+    Ok(blockers)
+}
+
+/// What a calendar command sends the UI when it is refused: the blocking Nodes, Edges and Eras, or a message. The
+/// same shape as the Label-delete refusal (`label_in_use` or `message`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CalendarWriteError {
+    CalendarInUse {
+        reason: String,
+        node_ids: Vec<i64>,
+        edge_ids: Vec<i64>,
+        era_names: Vec<String>,
+    },
+    Message {
+        message: String,
+    },
+}
+
+/// The wire form of an error from a calendar command. A refused edit keeps its blocking list; any other error is
+/// its message.
+pub fn calendar_write_error(error: EngineError) -> CalendarWriteError {
+    match error {
+        EngineError::CalendarInUse {
+            reason,
+            node_ids,
+            edge_ids,
+            era_names,
+        } => CalendarWriteError::CalendarInUse {
+            reason,
+            node_ids,
+            edge_ids,
+            era_names,
+        },
+        other => CalendarWriteError::Message {
+            message: other.to_string(),
+        },
+    }
 }
 
 fn refuse(reason: impl Into<String>) -> EngineError {

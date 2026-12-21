@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useWorldRevision } from "./WorldRevision";
 import { ErasSettings } from "./ErasSettings";
 import { RenameSettings } from "./RenameSettings";
+import { blockedRows, calendarRefusal, calendarRefusalText, type CalendarRefusal } from "./calendarBlock";
 import {
   draftFromCalendar,
   draftWeeks,
@@ -33,6 +34,21 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
   const [draft, setDraft] = useState<CalendarInput | null>(null);
   const [weekdayText, setWeekdayText] = useState("");
   const [error, setError] = useState("");
+  // What a refused edit would break (ticket 08), with the Node titles from the dated list when it can name them.
+  const [refusal, setRefusal] = useState<CalendarRefusal | null>(null);
+  const [nodeTitles, setNodeTitles] = useState<Map<number, string>>(new Map());
+
+  // Shows a refused calendar command: its text, and the Nodes, Edges and Eras it blocks.
+  function refuse(e: unknown) {
+    const found = calendarRefusal(e);
+    setError(calendarRefusalText(e));
+    setRefusal(found);
+    if (found && found.nodeIds.length > 0) {
+      invoke<{ nodeId: number; title: string }[]>("list_dated", { worldPath })
+        .then((dated) => setNodeTitles(new Map(dated.map((d) => [d.nodeId, d.title]))))
+        .catch(() => setNodeTitles(new Map()));
+    }
+  }
 
   useEffect(() => {
     let current = true;
@@ -57,6 +73,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
 
   function setPreset(preset: CalendarPreset) {
     setError("");
+    setRefusal(null);
     invoke<CalendarInput>("calendar_preset", { preset })
       .then((start) => {
         setDraft(start);
@@ -68,6 +85,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
   async function save() {
     if (!draft) return;
     setError("");
+    setRefusal(null);
     const input = { ...draft, weekdays: parseWeekdays(weekdayText) };
     try {
       const calendar = await mutate<Calendar>("save_calendar", { input });
@@ -75,19 +93,20 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
       setDraft(draftFromCalendar(calendar));
       setWeekdayText(formatWeekdays(calendar.weekdays));
     } catch (e) {
-      setError(String(e));
+      refuse(e);
     }
   }
 
   async function turnOff() {
     setError("");
+    setRefusal(null);
     try {
       await mutate("turn_off_calendar");
       setSaved(null);
       setDraft(null);
       setWeekdayText("");
     } catch (e) {
-      setError(String(e));
+      refuse(e);
     }
   }
 
@@ -279,6 +298,13 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
       {saved && <ErasSettings worldPath={worldPath} />}
       {saved && <RenameSettings worldPath={worldPath} />}
       {error && <p role="alert">{error}</p>}
+      {refusal && blockedRows(refusal, nodeTitles).length > 0 && (
+        <ul aria-label="Blocked by this calendar change" className="calendar-blocked">
+          {blockedRows(refusal, nodeTitles).map((row) => (
+            <li key={row.key}>{row.text}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -663,7 +663,7 @@ const EDGE_DATE_COLUMNS: [&str; 10] = [
     "until_about INTEGER NOT NULL DEFAULT 0 CHECK (until_about IN (0, 1))",
 ];
 
-fn stored(
+pub(crate) fn stored(
     year: Option<i64>,
     month: Option<u32>,
     day: Option<u32>,
@@ -824,7 +824,7 @@ fn month_number_for_name(
 }
 
 /// Checks a date's parts against the precision and the calendar. A year-precision date has no month or day.
-fn check(calendar: &Calendar, date: &InWorldDate) -> Result<(), EngineError> {
+pub(crate) fn check(calendar: &Calendar, date: &InWorldDate) -> Result<(), EngineError> {
     match date.precision {
         DatePrecision::Year if date.year.is_none() => {
             return Err(refuse("A date given to the year needs a year."))

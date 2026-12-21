@@ -372,7 +372,7 @@ fn resolve_start(start: EraStart) -> CalendarDate {
     }
 }
 
-fn read_on(conn: &Connection, path: &Path) -> Result<Vec<Era>, EngineError> {
+pub(crate) fn read_on(conn: &Connection, path: &Path) -> Result<Vec<Era>, EngineError> {
     let mut stmt = conn
         .prepare(
             "SELECT position, name, start_year, start_month, start_day, primary_kind,

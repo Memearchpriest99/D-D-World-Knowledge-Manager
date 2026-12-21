@@ -191,6 +191,9 @@ enum Kind {
     /// above the state it replaced). Undo is cleared rather than recorded, so tests/undo.rs skips it;
     /// tests/checkpoints.rs checks the restore itself.
     Restores,
+    /// A write the fixture refuses (ticket 08): the revision stays and no undo step is recorded. The row's run
+    /// checks the refusal itself.
+    Refused,
 }
 
 struct Command {
@@ -528,9 +531,14 @@ fn commands() -> Vec<Command> {
         },
         Command {
             name: "turn_off_calendar",
-            kind: Writes,
+            kind: Refused,
             run: |f| {
-                turn_off_calendar(&f.path).unwrap();
+                // The fixture has Eras and dated Nodes, so turning the calendar off is refused (ticket 08).
+                let err = turn_off_calendar(&f.path).unwrap_err();
+                assert!(
+                    matches!(err, EngineError::CalendarInUse { .. }),
+                    "got {err:?}"
+                );
             },
         },
         Command {
@@ -1131,7 +1139,7 @@ fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
                 "{} numbers the restored World one above the replaced one",
                 command.name
             ),
-            Kind::Reads | Kind::NoWorldData | Kind::Derived => assert_eq!(
+            Kind::Reads | Kind::NoWorldData | Kind::Derived | Kind::Refused => assert_eq!(
                 after, before,
                 "{} must not change the revision",
                 command.name

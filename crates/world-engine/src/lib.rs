@@ -75,9 +75,10 @@ pub use conversations::{
 };
 mod calendar;
 pub use calendar::{
-    add_calendar_rename, calendar_preset, delete_calendar_rename, list_calendar_renames,
-    read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate, CalendarInput,
-    CalendarMonth, CalendarPreset, DatedRename, LeapRule, MonthInput, RenameInput, RenameKind,
+    add_calendar_rename, calendar_preset, calendar_write_error, delete_calendar_rename,
+    list_calendar_renames, read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate,
+    CalendarInput, CalendarMonth, CalendarPreset, CalendarWriteError, DatedRename, LeapRule,
+    MonthInput, RenameInput, RenameKind,
 };
 mod dates;
 mod eras;
@@ -207,6 +208,14 @@ pub enum EngineError {
         count: usize,
         node_ids: Vec<i64>,
     },
+    /// A calendar edit, or turning the calendar off, that would break stored dates (ADR 0026, ticket 08). Lists the
+    /// Nodes, Edges and Eras that hold them. Nothing is saved.
+    CalendarInUse {
+        reason: String,
+        node_ids: Vec<i64>,
+        edge_ids: Vec<i64>,
+        era_names: Vec<String>,
+    },
     LabelNotFound(i64),
     /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
     NodeNeedsLabel,
@@ -304,6 +313,7 @@ impl EngineError {
             EngineError::NotDatable(_) => "NotDatable",
             EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
+            EngineError::CalendarInUse { .. } => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
@@ -390,6 +400,7 @@ impl fmt::Display for EngineError {
                 "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
                 if *count == 1 { "Node" } else { "Nodes" }
             ),
+            EngineError::CalendarInUse { reason, .. } => write!(f, "{reason} Nothing was saved."),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
             EngineError::NodeNeedsLabel => {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
