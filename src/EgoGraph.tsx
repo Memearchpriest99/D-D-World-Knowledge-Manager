@@ -18,9 +18,10 @@ import { HopSwitcher } from "./HopSwitcher";
 import { CanvasControls } from "./CanvasControls";
 import { ModeToggle } from "./ModeToggle";
 import { TreeMode } from "./TreeMode";
+import { TimelineMode } from "./TimelineMode";
 import { canvasPrompt } from "./emptyStates";
 import { FirstStepPrompt } from "./FirstStepPrompt";
-import type { ViewMode } from "./viewMode";
+import { availableModes, type ViewMode } from "./viewMode";
 import { mergeBatches, type HopRange } from "./hopRange";
 import { filterForWorld, filterParams, rememberFilter, setToggle, type EdgeFilter, type FilterMemory } from "./edgeFilter";
 import { edgeClasses, edgeLabel } from "./edgeState";
@@ -109,6 +110,25 @@ export function EgoGraph({
   const [selectedEdge, setSelectedEdge] = useState<SelectedEdge | null>(null);
   // Graph or tree. The range and the focus are kept when the mode changes.
   const [mode, setMode] = useState<ViewMode>("graph");
+  // Whether the World has a calendar: the Timeline mode is offered only then (ADR 0031). A calendar that goes away
+  // falls back to the Graph.
+  const [hasCalendar, setHasCalendar] = useState(false);
+  useEffect(() => {
+    let stale = false;
+    invoke<unknown>("read_calendar", { worldPath })
+      .then((calendar) => {
+        if (!stale) setHasCalendar(calendar !== null);
+      })
+      .catch(() => {
+        if (!stale) setHasCalendar(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [worldPath, revision]);
+  useEffect(() => {
+    if (!hasCalendar && mode === "timeline") setMode("graph");
+  }, [hasCalendar, mode]);
   // The last loaded answer and the request it answers. The canvas keeps drawing it until the next range arrives.
   const [loaded, setLoaded] = useState<{ key: string; data: Neighbourhood } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -136,8 +156,8 @@ export function EgoGraph({
     generation.current += 1;
     const current = generation.current;
     setLoadingMore(false);
-    // Tree mode loads its own answers (TreeMode).
-    if (mode === "tree") return;
+    // Tree and Timeline load their own answers (TreeMode, TimelineMode).
+    if (mode !== "graph") return;
     if (focusId === null) {
       setLoaded(null);
       setError("");
@@ -352,7 +372,7 @@ export function EgoGraph({
     <section aria-label="Ego-graph" className="graph-section">
       <h2>Neighbourhood</h2>
       <div className="graph-toolbar graph-range-row">
-        <ModeToggle mode={mode} onModeChange={setMode} />
+        <ModeToggle mode={mode} modes={availableModes(hasCalendar)} onModeChange={setMode} />
         <HopSwitcher worldPath={worldPath} range={range} onRangeChange={setRange} />
         <div role="group" aria-label="Edge filter" className="filter-toggles">
           <label>
@@ -387,6 +407,8 @@ export function EgoGraph({
           onSelect={onRecentre}
           onSelectEdge={setSelectedEdge}
         />
+      ) : mode === "timeline" ? (
+        <TimelineMode worldPath={worldPath} />
       ) : (
       <>
       {hood?.truncated && pagingCurrent && (
