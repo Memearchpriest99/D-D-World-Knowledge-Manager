@@ -75,7 +75,8 @@ pub use conversations::{
 };
 mod audiences;
 pub use audiences::{
-    accept_session_edge, edge_audiences_of_node, set_edge_audiences, EdgeAudiences,
+    accept_session_edge, delete_node_refusal, edge_audiences_of_node, set_edge_audiences,
+    DeleteNodeRefusal, EdgeAudiences,
 };
 mod calendar;
 pub use calendar::{

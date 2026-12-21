@@ -249,3 +249,67 @@ fn predicate_of(tx: &Connection, path: &Path, edge_id: i64) -> Result<String, En
         other => classify(path, other),
     })
 }
+
+/// What a refused delete_node call sends the UI (ADR 0028): the sole-Audience refusal with the Edges it would leave
+/// unknown to anyone else, or a message. Both carry the message text, which names those Edges. Keys are snake_case,
+/// like the other refusals (label_in_use, calendar_in_use).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeleteNodeRefusal {
+    SoleAudience {
+        message: String,
+        name: String,
+        count: usize,
+        edge_ids: Vec<i64>,
+        edge_names: Vec<String>,
+    },
+    Message {
+        message: String,
+    },
+}
+
+/// The wire form of an error from delete_node: the sole-Audience refusal keeps its Edges, any other error is its message.
+pub fn delete_node_refusal(error: EngineError) -> DeleteNodeRefusal {
+    let message = error.to_string();
+    match error {
+        EngineError::SoleAudience {
+            name,
+            count,
+            edge_ids,
+            edge_names,
+        } => DeleteNodeRefusal::SoleAudience {
+            message,
+            name,
+            count,
+            edge_ids,
+            edge_names,
+        },
+        _ => DeleteNodeRefusal::Message { message },
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn the_sole_audience_refusal_names_each_blocking_edge_and_marks_it() {
+        let refusal = delete_node_refusal(EngineError::SoleAudience {
+            name: "Cult".to_string(),
+            count: 1,
+            edge_ids: vec![12],
+            edge_names: vec!["Harasia —rules→ Kazan".to_string()],
+        });
+        let json = serde_json::to_value(&refusal).unwrap();
+        assert_eq!(json["kind"], "sole_audience");
+        assert_eq!(json["edge_ids"], serde_json::json!([12]));
+        assert_eq!(
+            json["edge_names"],
+            serde_json::json!(["Harasia —rules→ Kazan"])
+        );
+        assert!(json["message"]
+            .as_str()
+            .unwrap()
+            .contains("Harasia —rules→ Kazan"));
+    }
+}

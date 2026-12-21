@@ -778,46 +778,12 @@ fn node_deletion_impact(world_path: String, id: i64) -> Result<usize, String> {
     world_engine::node_deletion_impact(Path::new(&world_path), id).map_err(to_message)
 }
 
-/// What a refused delete_node call sends the UI: the sole-Audience refusal with the Edges it would leave unknown,
-/// or a message. Both carry the message text, which names those Edges.
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum DeleteNodeError {
-    SoleAudience {
-        message: String,
-        name: String,
-        count: usize,
-        edge_ids: Vec<i64>,
-        edge_names: Vec<String>,
-    },
-    Message {
-        message: String,
-    },
-}
-
-fn delete_node_refusal(e: world_engine::EngineError) -> DeleteNodeError {
-    diag::record_failure(&e);
-    let message = e.to_string();
-    match e {
-        world_engine::EngineError::SoleAudience {
-            name,
-            count,
-            edge_ids,
-            edge_names,
-        } => DeleteNodeError::SoleAudience {
-            message,
-            name,
-            count,
-            edge_ids,
-            edge_names,
-        },
-        _ => DeleteNodeError::Message { message },
-    }
-}
-
 #[tauri::command]
-fn delete_node(world_path: String, id: i64) -> Result<usize, DeleteNodeError> {
-    world_engine::delete_node(Path::new(&world_path), id).map_err(delete_node_refusal)
+fn delete_node(world_path: String, id: i64) -> Result<usize, world_engine::DeleteNodeRefusal> {
+    world_engine::delete_node(Path::new(&world_path), id).map_err(|e| {
+        diag::record_failure(&e);
+        world_engine::delete_node_refusal(e)
+    })
 }
 
 #[tauri::command]
@@ -1139,27 +1105,6 @@ mod tests {
                 "node_ids": [4, 9]
             })
         );
-    }
-
-    #[test]
-    fn the_sole_audience_refusal_names_each_blocking_edge_and_marks_it() {
-        let refusal = delete_node_refusal(world_engine::EngineError::SoleAudience {
-            name: "Cult".to_string(),
-            count: 1,
-            edge_ids: vec![12],
-            edge_names: vec!["Harasia —rules→ Kazan".to_string()],
-        });
-        let json = serde_json::to_value(&refusal).unwrap();
-        assert_eq!(json["kind"], "sole_audience");
-        assert_eq!(json["edge_ids"], serde_json::json!([12]));
-        assert_eq!(
-            json["edge_names"],
-            serde_json::json!(["Harasia —rules→ Kazan"])
-        );
-        assert!(json["message"]
-            .as_str()
-            .unwrap()
-            .contains("Harasia —rules→ Kazan"));
     }
 
     #[test]

@@ -80,6 +80,8 @@ test.describe("View as in Tree mode", () => {
     await openSeededWorld(app);
     await selectNode(page, "Aldric");
     await page.getByRole("radio", { name: "Tree", exact: true }).click();
+    // The default range is one level, which shows only the roots; All shows the whole forest (as tree.e2e.ts does).
+    await page.getByRole("radio", { name: "All", exact: true }).click();
     await expect.poll(async () => ((await readCanvas(page, "tree"))?.nodes ?? []).length).toBeGreaterThan(3);
 
     await viewAsSelect(page).selectOption({ label: "Aldric" });
