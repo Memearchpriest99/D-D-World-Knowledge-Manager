@@ -401,6 +401,7 @@
       "sha256": "80e376114008d7ccd8e9428ac1022096a628fe90a3ae4ac7720ab835a898cca6",
       "licence": "NVIDIA CUDA EULA",
       "backend": "cuda",
+      "source": "https://docs.nvidia.com/cuda/eula/index.html",
       "parts": [
         {
           "name": "cuda-LICENSE-NVIDIA-ATTACHMENT-B.txt",
@@ -415,6 +416,7 @@
       "sha256": "5c8fc16022b9ffd456b49ff682916cfe2e73d19248b8e09c9363ac35c047249d",
       "licence": "NVIDIA CUDA EULA",
       "backend": "cuda",
+      "source": "https://docs.nvidia.com/cuda/eula/index.html",
       "parts": [
         {
           "name": "cuda-LICENSE-NVIDIA-CUDA-EULA.txt",
