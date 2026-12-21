@@ -354,6 +354,114 @@ fn removing_a_month_that_a_dated_rename_names_is_refused_and_lists_the_rename() 
     assert_eq!(read_calendar(&path).unwrap().unwrap().months.len(), 2);
 }
 
+/// Three months of the given lengths, Frost, Thaw and Harvest, saved in a new World.
+fn world_with_three_months(lengths: [u32; 3]) -> (tempfile::TempDir, std::path::PathBuf) {
+    let (dir, path) = new_world();
+    let mut three = small();
+    three.months = vec![
+        month("Frost", lengths[0]),
+        month("Thaw", lengths[1]),
+        month("Harvest", lengths[2]),
+    ];
+    save_calendar(&path, three).unwrap();
+    (dir, path)
+}
+
+fn rename_month(path: &std::path::Path, number: u32, name: &str, effective: CalendarDate) {
+    add_calendar_rename(
+        path,
+        RenameInput {
+            kind: RenameKind::Month,
+            number,
+            name: name.into(),
+            effective,
+            note: None,
+        },
+    )
+    .unwrap();
+}
+
+/// The renames a refused save names.
+fn blocked_renames(path: &std::path::Path, input: CalendarInput) -> serde_json::Value {
+    let error = save_calendar(path, input).expect_err("expected the edit to be refused");
+    serde_json::to_value(calendar_write_error(error)).unwrap()["rename_names"].clone()
+}
+
+#[test]
+fn removing_an_early_month_refuses_a_rename_that_would_move_to_the_following_month() {
+    let (_dir, path) = world_with_three_months([10, 20, 30]);
+    rename_month(&path, 2, "Melt", date(1, 1, 1));
+    let mut without_frost = small();
+    without_frost.months = vec![month("Thaw", 20), month("Harvest", 30)];
+
+    assert_eq!(
+        blocked_renames(&path, without_frost),
+        serde_json::json!(["Melt"])
+    );
+}
+
+#[test]
+fn removing_an_early_month_refuses_a_rename_that_takes_effect_in_a_shifted_month() {
+    let (_dir, path) = world_with_three_months([10, 20, 30]);
+    // The rename names month 1, which stays in place, but takes effect in month 2, which becomes Harvest.
+    rename_month(&path, 1, "Rime", date(1, 2, 1));
+    let mut without_thaw = small();
+    without_thaw.months = vec![month("Frost", 10), month("Harvest", 30)];
+
+    assert_eq!(
+        blocked_renames(&path, without_thaw),
+        serde_json::json!(["Rime"])
+    );
+}
+
+#[test]
+fn removing_one_of_several_equal_length_months_refuses_what_would_shift() {
+    let (_dir, path) = world_with_three_months([30, 30, 30]);
+    let node = create_node(&path, "The Thaw Festival").unwrap().id;
+    label_node(&path, node, label_id(&path, "Event"));
+    set_node_dates(
+        &path,
+        node,
+        Some(DateEntry::Exact {
+            year: Some(1),
+            month: Some(2),
+            day: Some(2),
+            precision: DatePrecision::Day,
+            about: false,
+        }),
+        None,
+    )
+    .unwrap();
+    rename_month(&path, 2, "Melt", date(1, 1, 1));
+    let mut without_frost = small();
+    without_frost.months = vec![month("Thaw", 30), month("Harvest", 30)];
+
+    let error = save_calendar(&path, without_frost).expect_err("expected a refusal");
+    let wire = serde_json::to_value(calendar_write_error(error)).unwrap();
+
+    assert_eq!(wire["node_ids"], serde_json::json!([node]));
+    assert_eq!(wire["rename_names"], serde_json::json!(["Melt"]));
+}
+
+#[test]
+fn removing_a_month_after_a_dated_rename_passes() {
+    let (_dir, path) = world_with_three_months([30, 30, 30]);
+    rename_month(&path, 1, "Rime", date(1, 2, 1));
+    let mut without_harvest = small();
+    without_harvest.months = vec![month("Frost", 30), month("Thaw", 30)];
+
+    save_calendar(&path, without_harvest).unwrap();
+}
+
+#[test]
+fn adding_a_month_while_renaming_another_passes() {
+    let (_dir, path, _node) = world_with_event_on(1, 2, 5);
+    let mut longer = small();
+    longer.months = vec![month("Frost", 10), month("Melt", 10), month("Harvest", 30)];
+
+    save_calendar(&path, longer).unwrap();
+}
+
 #[test]
 fn a_dated_rename_always_passes() {
     let (_dir, path, _node) = world_with_event_on(1, 2, 5);
