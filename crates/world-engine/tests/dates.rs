@@ -101,7 +101,10 @@ fn an_upgraded_world_adopts_custom_event_and_period_labels_with_their_nodes() {
     let info = open_world(&path).unwrap();
 
     assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(meta(&path, "schema_version"), "16");
+    assert_eq!(
+        meta(&path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     let event = label_named(&path, "Event").expect("Event Label");
     assert!(event.builtin);
     assert_eq!(
