@@ -19,6 +19,7 @@ const target = process.env.CARGO_TARGET_DIR || path.join(root, "target");
 const exe = path.join(target, "debug", "dm-world-app.exe");
 const seedExe = path.join(target, "debug", "examples", "seed_world.exe");
 const { isStale } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "staleness.ts")).href);
+const { runsOnHiddenDesktop } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "launch.ts")).href);
 const started = Date.now();
 
 const affectedMode = process.argv.includes("--affected");
@@ -130,9 +131,10 @@ const args = ["playwright", "test", "-c", "playwright.e2e.config.ts", ...affecte
 /** Quotes one argument for cmd.exe, so a `-g "two words"` filter stays one argument. */
 const quote = (arg) => (/^[\w./:=@-]+$/.test(arg) ? arg : `"${arg.replace(/"/g, '\\"')}"`);
 let suite;
-if (process.platform === "win32" && !process.env.E2E_SHOW_WINDOW) {
+if (runsOnHiddenDesktop(process.platform, process.env)) {
   // The suite runs on a separate desktop that is never displayed: the app windows the tests open are never seen,
   // never in the taskbar and never take focus. E2E_SHOW_WINDOW=1 runs it on the user's desktop to watch it.
+  // On a CI runner (CI set) the suite runs on the runner's own desktop; see tests/e2e/lib/launch.ts.
   const commandLine = `cmd.exe /d /s /c "npx ${args.map(quote).join(" ")}"`;
   const launcher = path.join(root, "scripts", "lib", "hidden-desktop.ps1");
   suite = spawnSync(
