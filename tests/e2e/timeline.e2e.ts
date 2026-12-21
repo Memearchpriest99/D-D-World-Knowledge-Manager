@@ -8,6 +8,11 @@ const SOURCE = { type: "source", description: "src/TimelineMode.tsx" };
 
 test.use({ scenario: "calendar" });
 
+// The Timeline's own region: the Node list and the Graph also show the same names, so Node buttons are found here.
+function timelineRegion(page: import("@playwright/test").Page) {
+  return page.getByRole("region", { name: "Timeline", exact: true });
+}
+
 function timelineTab(page: import("@playwright/test").Page) {
   return page.getByRole("radiogroup", { name: "View mode", exact: true }).getByRole("radio", { name: "Timeline", exact: true });
 }
@@ -42,7 +47,7 @@ test.describe("the Timeline mode", () => {
     await openSeededWorld(app);
     await timelineTab(page).click();
 
-    await page.getByRole("button", { name: "Siege", exact: true }).click();
+    await timelineRegion(page).getByRole("button", { name: "Siege", exact: true }).click();
     await expect(page.locator(".card-title")).toHaveValue("Siege");
   });
 
@@ -52,7 +57,7 @@ test.describe("the Timeline mode", () => {
     await selectNode(page, "Aldric");
     await timelineTab(page).click();
 
-    await page.getByRole("button", { name: "Siege", exact: true }).dblclick();
+    await timelineRegion(page).getByRole("button", { name: "Siege", exact: true }).dblclick();
     await page.getByRole("radiogroup", { name: "View mode", exact: true }).getByRole("radio", { name: "Graph", exact: true }).click();
     await expect(page.locator("[data-node-item]").filter({ hasText: "Siege" }).first()).toBeVisible();
   });
@@ -76,9 +81,9 @@ test.describe("the Timeline mode", () => {
     await openSeededWorld(app);
     await timelineTab(page).click();
 
-    await page.getByRole("button", { name: "Battle", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Siege", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Coronation", exact: true })).toHaveCount(0);
+    await timelineRegion(page).getByRole("button", { name: "Battle", exact: true }).click();
+    await expect(timelineRegion(page).getByRole("button", { name: "Siege", exact: true })).toBeVisible();
+    await expect(timelineRegion(page).getByRole("button", { name: "Coronation", exact: true })).toHaveCount(0);
   });
 
   test("the neighbours switch keeps only the focus Node's neighbourhood", { annotation: SOURCE }, async ({ app }) => {
@@ -89,6 +94,6 @@ test.describe("the Timeline mode", () => {
 
     const switcher = page.getByRole("switch", { name: "Neighbours of the focus Node", exact: true });
     await switcher.check();
-    await expect(page.getByRole("button", { name: "Siege", exact: true })).toHaveCount(0);
+    await expect(timelineRegion(page).getByRole("button", { name: "Siege", exact: true })).toHaveCount(0);
   });
 });

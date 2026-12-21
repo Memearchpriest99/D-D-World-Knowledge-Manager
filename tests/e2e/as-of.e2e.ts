@@ -45,9 +45,11 @@ test.describe("the as-of view", () => {
     await scrubber(page).getByLabel("Year").fill("200");
     await scrubber(page).getByRole("radio", { name: /^Ghosted/ }).check();
 
-    await expect.poll(async () => (await readCanvas(page, "graph"))?.nodes.some((n) => n.title === "Harbour") ?? false).toBe(true);
-    const harbour = (await readCanvas(page, "graph"))!.nodes.find((n) => n.title === "Harbour")!;
-    expect(harbour.classes).toContain("as-of-ghost");
+    // Coronation is an Event after year 200, so the ghosted view keeps it on the canvas and marks it. Harbour is undated,
+    // and undated Nodes always show (ADR 0031), so it is never ghosted.
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.nodes.some((n) => n.title === "Coronation") ?? false).toBe(true);
+    const coronation = (await readCanvas(page, "graph"))!.nodes.find((n) => n.title === "Coronation")!;
+    expect(coronation.classes).toContain("as-of-ghost");
   });
 
   test("the Earlier month button is reachable from the keyboard", { annotation: SOURCE }, async ({ app }) => {
@@ -61,6 +63,6 @@ test.describe("the as-of view", () => {
     await earlier.focus();
     await page.keyboard.press("Enter");
 
-    await expect(scrubber(page).getByLabel("Month")).toHaveValue("5");
+    await expect(scrubber(page).getByRole("combobox", { name: /^Month/ })).toHaveValue("5");
   });
 });
