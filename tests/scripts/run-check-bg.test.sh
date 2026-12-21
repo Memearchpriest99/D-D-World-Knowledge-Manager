@@ -69,19 +69,19 @@ expect_one_result() { if [ "$(result_count)" -eq 1 ]; then pass; else fail "$1 (
 # 1. Every step passes: exit 0, and the RESULT line is last and the only one.
 run_bg --ui-only
 expect_rc "all steps pass: exit" 0
-expect_last "all steps pass: RESULT line last" "RESULT: PASS"
+expect_last "all steps pass: RESULT line last and names the scope" "RESULT: PASS [ui only, no e2e]"
 expect_one_result "all steps pass: one RESULT line"
 
 # 2. A step fails: exit 1, and the RESULT line names the failed step.
 FAKE_FAIL="test:ui" run_bg --ui-only
 expect_rc "failing step: exit" 1
-expect_last "failing step: RESULT names the step" "RESULT: FAIL (npm run test:ui)"
+expect_last "failing step: RESULT names the step" "RESULT: FAIL (npm run test:ui) [ui only, no e2e]"
 expect_one_result "failing step: one RESULT line"
 
 # 3. Early failure: --fail-fast stops after the first failing step and the RESULT line says so.
 FAKE_FAIL="fmt" run_bg --rust-only --fail-fast
 expect_rc "fail-fast: exit" 1
-expect_last "fail-fast: RESULT names the first failing step" "RESULT: FAIL (cargo fmt --check)"
+expect_last "fail-fast: RESULT names the first failing step" "RESULT: FAIL (cargo fmt --check) [rust only, no e2e]"
 expect_one_result "fail-fast: one RESULT line"
 
 # 4. Early failure before any step: an unknown argument still ends with a RESULT line.
@@ -93,7 +93,7 @@ expect_one_result "bad argument: one RESULT line"
 # 5. Interrupt during a step: the RESULT line says interrupted, once.
 FAKE_INTERRUPT="clippy" run_bg --rust-only
 expect_rc "interrupt: exit" 130
-expect_last "interrupt: RESULT says interrupted" "RESULT: FAIL (interrupted)"
+expect_last "interrupt: RESULT says interrupted" "RESULT: FAIL (interrupted) [rust only, no e2e]"
 expect_one_result "interrupt: one RESULT line"
 
 # 6. check.sh dies without writing its RESULT line: the wrapper still prints a failing RESULT last.
@@ -102,7 +102,22 @@ if [ "$RC" -ne 0 ]; then pass; else fail "killed check: wrapper exit should be n
 if [[ "$(last_line)" == "RESULT: FAIL (no RESULT line"* ]]; then pass; else fail "killed check: RESULT says no RESULT line"; fi
 expect_one_result "killed check: one RESULT line"
 
-# 7. --help prints usage and is not a check run, so it ends without a RESULT line.
+# 7. The scope says which e2e ran.
+run_bg
+expect_last "no flags: scope" "RESULT: PASS [all, no e2e]"
+run_bg --e2e
+expect_last "--e2e: scope" "RESULT: PASS [all, full e2e]"
+run_bg --ui-only --e2e-affected
+expect_last "--e2e-affected: scope" "RESULT: PASS [ui only, affected e2e]"
+
+# 8. --rust-only runs no e2e, so asking for both is refused rather than passing without it.
+for flag in --e2e --e2e-affected; do
+  run_bg --rust-only "$flag"
+  expect_rc "--rust-only $flag: exit" 2
+  expect_last "--rust-only $flag: refused" "RESULT: FAIL (exited early)"
+done
+
+# 9. --help prints usage and is not a check run, so it ends without a RESULT line.
 OUT=$(cd "$ROOT" && bash scripts/check.sh --help 2>/dev/null)
 RC=$?
 expect_rc "help: exit" 0
