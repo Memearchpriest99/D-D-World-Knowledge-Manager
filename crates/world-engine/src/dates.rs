@@ -91,6 +91,8 @@ pub fn list_dated(path: &Path) -> Result<Vec<DatedNode>, EngineError> {
             "SELECT n.id, n.title FROM nodes n
              JOIN node_dates d ON d.node_id = n.id
              WHERE d.start_precision IS NOT NULL
+               AND EXISTS (SELECT 1 FROM node_labels nl JOIN labels l ON l.id = nl.label_id
+                           WHERE nl.node_id = n.id AND l.name IN ('Event', 'Period') COLLATE NOCASE)
              ORDER BY n.id",
         )
         .map_err(|e| classify(path, e))?;
@@ -183,7 +185,9 @@ pub fn node_dates(path: &Path, node_id: i64) -> Result<NodeDates, EngineError> {
         .query_row(
             "SELECT start_year, start_month, start_day, start_precision, start_about,
                     end_year, end_month, end_day, end_precision, end_about
-             FROM node_dates WHERE node_id = ?1",
+             FROM node_dates WHERE node_id = ?1 AND EXISTS (SELECT 1 FROM node_labels nl
+                 JOIN labels l ON l.id = nl.label_id
+                 WHERE nl.node_id = ?1 AND l.name IN ('Event', 'Period') COLLATE NOCASE)",
             params![node_id],
             |r| {
                 Ok((

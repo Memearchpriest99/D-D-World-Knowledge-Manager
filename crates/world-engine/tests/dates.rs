@@ -398,3 +398,16 @@ fn an_upgraded_calendar_shows_a_year_in_the_primary_notation_of_its_era() {
 
     assert_eq!(start.display, "12 March 13 AE1");
 }
+
+#[test]
+fn removing_the_event_label_hides_the_date_from_the_node_and_from_the_lists() {
+    let (_dir, path) = world_with_calendar();
+    let id = node_with_label(&path, "Coronation", "Event");
+    set_node_dates(&path, id, Some(day(1000, 3, 12)), None).unwrap();
+    let ruin = create_label(&path, "Ruin").unwrap().id;
+
+    set_node_labels(&path, id, &[ruin]).unwrap();
+
+    assert!(world_engine::node_dates(&path, id).unwrap().start.is_none());
+    assert!(list_dated(&path).unwrap().is_empty());
+}
