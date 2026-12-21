@@ -49,18 +49,22 @@ const COMBINATIONS: [EdgeFilter; 4] = [
     EdgeFilter {
         include_past: false,
         include_rumors: false,
+        as_of: None,
     },
     EdgeFilter {
         include_past: false,
         include_rumors: true,
+        as_of: None,
     },
     EdgeFilter {
         include_past: true,
         include_rumors: false,
+        as_of: None,
     },
     EdgeFilter {
         include_past: true,
         include_rumors: true,
+        as_of: None,
     },
 ];
 

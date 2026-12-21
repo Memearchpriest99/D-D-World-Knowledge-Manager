@@ -4,6 +4,7 @@
 //! Time State and Certainty; each query applies an `EdgeFilter`, and each filter's index is built
 //! once per cached graph.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -14,6 +15,8 @@ use std::time::SystemTime;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::calendar::CalendarDate;
+use crate::dates::{self, Timeline};
 use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
     classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
@@ -151,7 +154,8 @@ fn neighbourhood_batch(
     let mut conn = connect(path)?;
     require_node(&conn, path, focus_id)?;
     let graph = cached_graph(path, &mut conn)?;
-    let (distance, walked) = graph.walk(graph.view(filter), focus_id, limit);
+    let view = graph.view(filter);
+    let (distance, walked) = graph.walk(&view, focus_id, limit);
 
     let total = distance.len();
     let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
@@ -309,6 +313,9 @@ pub fn graph_cache_size() -> usize {
 pub struct EdgeFilter {
     pub include_past: bool,
     pub include_rumors: bool,
+    /// The "as of a date" view (ADR 0031): when set, an Edge outside its since and until, an Event after the date
+    /// and a Period not covering it are left out, and so are the Edges touching them. None when no date is set.
+    pub as_of: Option<CalendarDate>,
 }
 
 impl Default for EdgeFilter {
@@ -316,6 +323,7 @@ impl Default for EdgeFilter {
         EdgeFilter {
             include_past: false,
             include_rumors: true,
+            as_of: None,
         }
     }
 }
@@ -328,6 +336,7 @@ impl EdgeFilter {
         EdgeFilter {
             include_past: include_past.unwrap_or(default.include_past),
             include_rumors: include_rumors.unwrap_or(default.include_rumors),
+            as_of: None,
         }
     }
 }
@@ -351,11 +360,14 @@ struct Graph {
     edges: Vec<Edge>,
     /// Every Node id, ascending.
     node_ids: Vec<i64>,
+    /// The dates the "as of" view reads; None when the World has no calendar.
+    timeline: Option<Timeline>,
     views: [OnceLock<View>; 4],
 }
 
 /// The traversal indexes for one filter: the Edges it admits, by the Nodes they touch, and the
 /// containment relationships among them.
+#[derive(Clone)]
 struct View {
     incident: HashMap<i64, Vec<usize>>,
     /// Containment children of each container (the sources), oldest Edge first.
@@ -389,21 +401,44 @@ impl Graph {
             rows.collect::<rusqlite::Result<Vec<i64>>>()
                 .map_err(|e| classify(path, e))?
         };
+        let timeline = dates::load_timeline(conn, path)?;
         Ok(Graph {
             edges,
             node_ids,
+            timeline,
             views: std::array::from_fn(|_| OnceLock::new()),
         })
     }
 
-    fn view(&self, filter: EdgeFilter) -> &View {
-        self.views[filter.slot()].get_or_init(|| View::build(&self.edges, &self.node_ids, filter))
+    /// The date the filter's "as of" view applies, when the World has dates to apply it to.
+    fn as_of_for(&self, filter: EdgeFilter) -> Option<(&Timeline, CalendarDate)> {
+        Some((self.timeline.as_ref()?, filter.as_of?))
+    }
+
+    /// Whether the filter shows the Edge: its Time State and Certainty pass, and the "as of" view (if set)
+    /// shows it and both its Nodes.
+    fn admits(&self, edge: &Edge, filter: EdgeFilter) -> bool {
+        filter.admits(edge)
+            && self.as_of_for(filter).is_none_or(|(t, at)| {
+                t.edge_visible(edge.id, at)
+                    && t.node_visible(edge.source, at)
+                    && t.node_visible(edge.target, at)
+            })
+    }
+
+    /// The traversal indexes under `filter`. A filter with an "as of" date is built fresh, since the date changes
+    /// what is left out; the others are built once per cached graph.
+    fn view(&self, filter: EdgeFilter) -> Cow<'_, View> {
+        if self.as_of_for(filter).is_some() {
+            return Cow::Owned(View::build(self, filter));
+        }
+        Cow::Borrowed(self.views[filter.slot()].get_or_init(|| View::build(self, filter)))
     }
 
     /// The first container of each contained Node under `filter`.
     fn first_containers(&self, filter: EdgeFilter) -> HashMap<i64, i64> {
-        self.view(filter)
-            .containers
+        let view = self.view(filter);
+        view.containers
             .iter()
             .map(|(&id, cs)| (id, cs[0]))
             .collect()
@@ -439,12 +474,12 @@ impl Graph {
 }
 
 impl View {
-    fn build(edges: &[Edge], node_ids: &[i64], filter: EdgeFilter) -> View {
+    fn build(graph: &Graph, filter: EdgeFilter) -> View {
         let mut incident: HashMap<i64, Vec<usize>> = HashMap::new();
         let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
         let mut containers: HashMap<i64, Vec<i64>> = HashMap::new();
-        for (i, edge) in edges.iter().enumerate() {
-            if !filter.admits(edge) {
+        for (i, edge) in graph.edges.iter().enumerate() {
+            if !graph.admits(edge, filter) {
                 continue;
             }
             incident.entry(edge.source).or_default().push(i);
@@ -454,10 +489,16 @@ impl View {
                 containers.entry(edge.source).or_default().push(edge.target);
             }
         }
-        let unplaced = node_ids
+        let unplaced = graph
+            .node_ids
             .iter()
             .copied()
             .filter(|id| !children.contains_key(id) && !containers.contains_key(id))
+            .filter(|&id| {
+                graph
+                    .as_of_for(filter)
+                    .is_none_or(|(t, at)| t.node_visible(id, at))
+            })
             .collect();
         View {
             incident,
@@ -622,7 +663,7 @@ fn tree_view_batch(
     // An Edge is shown in the batch where its later end (in the global order) first appears.
     let mut edges = Vec::new();
     for edge in &graph.edges {
-        if !filter.admits(edge) || !(edge.is_structural() || include_other_links) {
+        if !graph.admits(edge, filter) || !(edge.is_structural() || include_other_links) {
             continue;
         }
         let (Some(&a), Some(&b)) = (position.get(&edge.source), position.get(&edge.target)) else {
@@ -656,7 +697,8 @@ pub fn list_unplaced(
 ) -> Result<NodePage, EngineError> {
     let mut conn = connect(path)?;
     let graph = cached_graph(path, &mut conn)?;
-    let unplaced = &graph.view(filter).unplaced;
+    let view = graph.view(filter);
+    let unplaced = &view.unplaced;
     let total = unplaced.len();
     let end = offset.saturating_add(NODE_CAP).min(total);
     let ids: Vec<i64> = unplaced[offset.min(end)..end].to_vec();

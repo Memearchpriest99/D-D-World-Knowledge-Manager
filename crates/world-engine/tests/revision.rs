@@ -422,6 +422,21 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "hidden_at",
+            kind: Reads,
+            run: |f| {
+                world_engine::hidden_at(
+                    &f.path,
+                    CalendarDate {
+                        year: 1,
+                        month: 1,
+                        day: 1,
+                    },
+                )
+                .unwrap();
+            },
+        },
+        Command {
             name: "edge_dates",
             kind: Reads,
             run: |f| {

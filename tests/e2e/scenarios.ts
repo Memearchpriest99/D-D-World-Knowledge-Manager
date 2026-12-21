@@ -5,6 +5,8 @@ export const SCENARIOS = {
   large: { worldName: "Large World" },
   // World Rules over the pinned budget (ADR 0027): the Label catalogue names the rules left out.
   rules: { worldName: "Rules World" },
+  // A calendar (ADR 0026) with an Edge dated 100 to 140, an Event in 500 and an undated Edge: the as-of view (ADR 0031).
+  calendar: { worldName: "Calendar World" },
   // Schema 6 (frozen by the seed tool): opening it upgrades it. Named after the frozen builder's World.
   frozen: { worldName: "Eldermarch" },
 } as const;

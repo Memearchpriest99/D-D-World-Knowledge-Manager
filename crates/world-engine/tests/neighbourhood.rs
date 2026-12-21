@@ -219,6 +219,7 @@ fn past_edges_are_hidden_and_rumors_shown_by_the_default_filter() {
         world_engine::EdgeFilter {
             include_past: true,
             include_rumors: false,
+            as_of: None,
         },
     )
     .unwrap();

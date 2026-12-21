@@ -28,6 +28,7 @@ import {
 } from "./treeModel";
 import type { HopRange } from "./hopRange";
 import { filterParams, type EdgeFilter } from "./edgeFilter";
+import { ghostClass, type AsOfDate, type GhostSet } from "./asOf";
 import { edgeClasses, edgeLabel } from "./edgeState";
 import type { SelectedEdge } from "./EdgeActionBar";
 import { FirstStepPrompt } from "./FirstStepPrompt";
@@ -104,11 +105,13 @@ function labelFor(item: TreeItem, loaded: ReadonlySet<number>): string {
   return text;
 }
 
-function elementsFor(view: TreeView, labelsOn: boolean): ElementDefinition[] {
+function elementsFor(view: TreeView, labelsOn: boolean, ghost: GhostSet | null): ElementDefinition[] {
   const ids = new Set(view.nodes.map((n) => n.node.id));
   const nodes: ElementDefinition[] = view.nodes.map((item) => ({
     data: { id: String(item.node.id), title: item.node.title, label: labelFor(item, ids) },
-    classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : ""].filter(Boolean).join(" "),
+    classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : "", ghostClass(ghost, item.node.id, "nodes")]
+      .filter(Boolean)
+      .join(" "),
   }));
   const edges: ElementDefinition[] = view.edges
     .filter((e) => ids.has(e.source) && ids.has(e.target))
@@ -122,7 +125,7 @@ function elementsFor(view: TreeView, labelsOn: boolean): ElementDefinition[] {
           label: layoutPredicate(edgeLabel(e.predicate, e)).lines.join("\n"),
           containment: e.containment,
         },
-        classes: [...edgeClasses(e), labelsOn ? "" : "hide-label"].filter(Boolean).join(" "),
+        classes: [ghostClass(ghost, e.id, "edges"), ...edgeClasses(e), labelsOn ? "" : "hide-label"].filter(Boolean).join(" "),
       };
     });
   return [...nodes, ...edges];
@@ -199,6 +202,8 @@ export function TreeMode({
   focusId,
   range,
   filter,
+  asOf,
+  ghost,
   blank,
   onCreateFirst,
   onSelect,
@@ -208,6 +213,9 @@ export function TreeMode({
   focusId: number | null;
   range: HopRange;
   filter: EdgeFilter;
+  // The "as of a date" date the engine filters by (null when off or ghosted), and the Nodes and Edges ghosted at it.
+  asOf: AsOfDate | null;
+  ghost: GhostSet | null;
   // True in a blank World: the tree shows the first-step prompt instead of its containment message.
   blank: boolean;
   onCreateFirst: () => void;
@@ -235,7 +243,8 @@ export function TreeMode({
   const rowRefs = useRef<(HTMLLIElement | null)[]>([]);
   const callbacks = useRef({ onSelect, onSelectEdge });
   callbacks.current = { onSelect, onSelectEdge };
-  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}|${filter.includePast}|${filter.includeRumors}`;
+  const asOfText = JSON.stringify(asOf);
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}|${filter.includePast}|${filter.includeRumors}|${asOfText}`;
   const data = loaded?.data ?? null;
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const model = useMemo(() => (data ? buildBands(data.nodes) : null), [data]);
@@ -250,7 +259,7 @@ export function TreeMode({
     const current = generation.current;
     setLoadingMore(false);
     const key = requestKey;
-    invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther, ...filterParams(filter) })
+    invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther, ...filterParams(filter), asOf })
       .then((result) => {
         if (current !== generation.current) return;
         setLoaded({ key, data: result });
@@ -259,7 +268,7 @@ export function TreeMode({
       .catch((e) => {
         if (current === generation.current) setError(String(e));
       });
-  }, [worldPath, focusId, range, revision, includeOther, filter.includePast, filter.includeRumors]);
+  }, [worldPath, focusId, range, revision, includeOther, filter.includePast, filter.includeRumors, asOfText]);
 
   // Show more: the next batch, offset by the Nodes already loaded, unioned in by id.
   function loadMore() {
@@ -298,7 +307,7 @@ export function TreeMode({
   useEffect(() => {
     if (!unplacedOpen) return;
     let live = true;
-    invoke<UnplacedPage>("list_unplaced", { worldPath, ...filterParams(filter) })
+    invoke<UnplacedPage>("list_unplaced", { worldPath, ...filterParams(filter), asOf })
       .then((page) => {
         if (live) setUnplaced(page);
       })
@@ -308,11 +317,11 @@ export function TreeMode({
     return () => {
       live = false;
     };
-  }, [unplacedOpen, revision, worldPath, filter.includePast, filter.includeRumors]);
+  }, [unplacedOpen, revision, worldPath, filter.includePast, filter.includeRumors, asOfText]);
 
   function loadMoreUnplaced() {
     if (!unplaced) return;
-    invoke<UnplacedPage>("list_unplaced", { worldPath, offset: unplaced.nodes.length, ...filterParams(filter) })
+    invoke<UnplacedPage>("list_unplaced", { worldPath, offset: unplaced.nodes.length, ...filterParams(filter), asOf })
       .then((page) =>
         setUnplaced((prev) =>
           prev ? { ...page, nodes: [...prev.nodes, ...page.nodes], returned: prev.nodes.length + page.nodes.length } : page,
@@ -333,7 +342,7 @@ export function TreeMode({
     let resetTimer: ReturnType<typeof setTimeout> | undefined;
     const cy = cytoscape({
       container: el,
-      elements: elementsFor(data, labelsOn),
+      elements: elementsFor(data, labelsOn, ghost),
       style: treeStyle(),
       layout: { name: "preset" },
       minZoom: 0.2,
@@ -405,7 +414,7 @@ export function TreeMode({
       cyRef.current = null;
       cy.destroy();
     };
-  }, [loaded, themeVersion]);
+  }, [loaded, themeVersion, ghost]);
 
   useEffect(() => {
     if (cyRef.current) markBlocked(cyRef.current, blocked);

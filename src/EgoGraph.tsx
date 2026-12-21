@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import type { NodeData } from "./Nodes";
@@ -26,6 +26,9 @@ import { mergeBatches, type HopRange } from "./hopRange";
 import { filterForWorld, filterParams, rememberFilter, setToggle, type EdgeFilter, type FilterMemory } from "./edgeFilter";
 import { edgeClasses, edgeLabel } from "./edgeState";
 import { EdgeActionBar, type SelectedEdge } from "./EdgeActionBar";
+import { AsOfScrubber } from "./AsOfScrubber";
+import { AS_OF_PREFERENCE_KEY, asOfKey, asOfParam, ghostClass, ghostSet, parseAsOfPreference, type AsOfDate, type AsOfPreference, type GhostSet } from "./asOf";
+import type { Calendar } from "./calendar";
 import { E2E, setCanvasProbe } from "./e2eProbe";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
@@ -106,6 +109,17 @@ export function EgoGraph({
   const [filterMemory, setFilterMemory] = useState<FilterMemory>({});
   const filter = filterForWorld(filterMemory, worldPath);
   const filterKey = `${filter.includePast}|${filter.includeRumors}`;
+  // The "as of a date" view (ADR 0031): the World's calendar (no calendar, no scrubber), the date held here, and the
+  // app preference that hides or ghosts what the date leaves out (remembered across sessions).
+  const [calendar, setCalendar] = useState<Calendar | null>(null);
+  const [asOfDate, setAsOfDate] = useState<AsOfDate | null>(null);
+  const [asOfPreference, setAsOfPreferenceState] = useState<AsOfPreference>(() =>
+    parseAsOfPreference(window.localStorage.getItem(AS_OF_PREFERENCE_KEY)),
+  );
+  const [ghostHidden, setGhostHidden] = useState<{ node_ids: number[]; edge_ids: number[] } | null>(null);
+  const asOf = asOfParam(asOfDate, asOfPreference);
+  const asOfRequest = asOfKey(asOfDate, asOfPreference);
+  const ghost: GhostSet | null = useMemo(() => ghostSet(ghostHidden), [ghostHidden]);
   // The Edge tapped on the canvas, for the action bar. Cleared when the focus moves.
   const [selectedEdge, setSelectedEdge] = useState<SelectedEdge | null>(null);
   // Graph or tree. The range and the focus are kept when the mode changes.
@@ -134,7 +148,7 @@ export function EgoGraph({
   const [loadingMore, setLoadingMore] = useState(false);
   // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
   const generation = useRef(0);
-  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${filterKey}`;
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${filterKey}|${asOfRequest}`;
   const hood = loaded?.data ?? null;
   // Show more only applies while the loaded batches answer the current request.
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
@@ -164,7 +178,7 @@ export function EgoGraph({
       return;
     }
     const key = requestKey;
-    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, ...filterParams(filter) })
+    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, ...filterParams(filter), asOf })
       .then((result) => {
         if (current !== generation.current) return;
         setLoaded({ key, data: result });
@@ -173,7 +187,35 @@ export function EgoGraph({
       .catch((e) => {
         if (current === generation.current) setError(String(e));
       });
-  }, [worldPath, focusId, range, revision, mode, filterKey]);
+  }, [worldPath, focusId, range, revision, mode, filterKey, asOfRequest]);
+
+  // The calendar is read again on every write, since a calendar edit can change whether the scrubber is shown.
+  useEffect(() => {
+    invoke<Calendar | null>("read_calendar", { worldPath })
+      .then(setCalendar)
+      .catch(() => setCalendar(null));
+  }, [worldPath, revision]);
+
+  // A different World starts with the scrubber off.
+  useEffect(() => {
+    setAsOfDate(null);
+  }, [worldPath]);
+
+  // Ghosted: the engine names the Nodes and Edges the date leaves out, and the canvas fades them. Hidden needs no list.
+  useEffect(() => {
+    if (!asOfDate || asOfPreference !== "ghosted") {
+      setGhostHidden(null);
+      return;
+    }
+    invoke<{ node_ids: number[]; edge_ids: number[] }>("hidden_at", { worldPath, date: asOfDate })
+      .then(setGhostHidden)
+      .catch((e) => setError(String(e)));
+  }, [worldPath, revision, asOfDate, asOfPreference]);
+
+  function setAsOfPreference(next: AsOfPreference) {
+    window.localStorage.setItem(AS_OF_PREFERENCE_KEY, next);
+    setAsOfPreferenceState(next);
+  }
 
   // A new focus Node makes the tapped Edge stale.
   useEffect(() => {
@@ -196,6 +238,7 @@ export function EgoGraph({
       hops: range,
       offset: hood.nodes.length,
       ...filterParams(filter),
+      asOf,
     })
       .then((batch) => {
         if (current !== generation.current) return;
@@ -222,7 +265,7 @@ export function EgoGraph({
     const labelsOn = labelsAlwaysVisible(hood.edges.length);
     const cy: Core = cytoscape({
       container: containerRef.current,
-      elements: toElements(hood, labelsOn),
+      elements: toElements(hood, labelsOn, ghost),
       style: graphStyle(),
       minZoom: 0.2,
       maxZoom: 3,
@@ -359,7 +402,7 @@ export function EgoGraph({
       cyRef.current = null;
       cy.destroy();
     };
-  }, [hood, themeVersion, mode]);
+  }, [hood, themeVersion, mode, ghost]);
 
   useEffect(() => {
     if (cyRef.current) markBlocked(cyRef.current, blocked);
@@ -392,6 +435,15 @@ export function EgoGraph({
             Show rumors
           </label>
         </div>
+        {calendar && (
+          <AsOfScrubber
+            calendar={calendar}
+            date={asOfDate}
+            onDate={setAsOfDate}
+            preference={asOfPreference}
+            onPreference={setAsOfPreference}
+          />
+        )}
       </div>
       {selectedEdge && (
         <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
@@ -406,6 +458,8 @@ export function EgoGraph({
           onCreateFirst={onCreateFirst}
           onSelect={onRecentre}
           onSelectEdge={setSelectedEdge}
+          asOf={asOf}
+          ghost={ghost}
         />
       ) : mode === "timeline" ? (
         <TimelineMode worldPath={worldPath} />
@@ -512,7 +566,7 @@ function canvasLabelsClear(cy: Core): boolean {
   return labelsClear({ labels, nodes, margin: LABEL_BOX_MARGIN_PX });
 }
 
-function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[] {
+function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | null): ElementDefinition[] {
   const far = new Set(hood.nodes.filter((n) => n.hops === 2).map((n) => n.node.id));
   const nodes: ElementDefinition[] = hood.nodes.map((n) => ({
     data: {
@@ -522,7 +576,7 @@ function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[]
       labels: n.node.labels.map((l) => l.name).join(", "),
       hops: n.hops,
     },
-    classes: [n.hops === 0 ? "focus" : "", n.hops === 2 ? "far" : ""].filter(Boolean).join(" "),
+    classes: [n.hops === 0 ? "focus" : "", n.hops === 2 ? "far" : "", ghostClass(ghost, n.node.id, "nodes")].filter(Boolean).join(" "),
   }));
   const edges: ElementDefinition[] = hood.edges.map((e) => ({
     data: {
@@ -539,6 +593,7 @@ function toElements(hood: Neighbourhood, labelsOn: boolean): ElementDefinition[]
     },
     classes: [
       far.has(e.source) || far.has(e.target) ? "far" : "",
+      ghostClass(ghost, e.id, "edges"),
       ...edgeClasses(e),
       labelsOn ? "" : "hide-label",
     ]
