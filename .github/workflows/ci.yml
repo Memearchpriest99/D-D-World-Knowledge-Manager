@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, "integration/**"]
+    branches: [main, "integration/**", "*-integration"]
 
 defaults:
   run:
@@ -35,7 +35,29 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
 
-  # UI tests, the Tauri version alignment check and the TypeScript build.
+  # Commit trailers, over the pull request's own commits. It needs the history and the branch head: the default
+  # checkout is one synthetic merge commit, which carries no trailer. Pushes to main have no range to check.
+  trailers:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: bash scripts/check-trailers.sh
+        env:
+          INTEGRATION: origin/${{ github.base_ref }}
+
+  # The shell script tests (tests/scripts/*.test.sh).
+  scripts:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/run-script-tests.sh
+
+  # The npm checks of scripts/check.sh: versions, network allow-list, UI, installer and e2e-helper tests, the
+  # TypeScript build and that the production bundle has no e2e probe.
   ui:
     runs-on: windows-latest
     steps:
@@ -46,8 +68,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:versions
+      - run: npm run check:network
       - run: npm run test:ui
+      - run: npm run test:installer
+      - run: npm run test:e2e-lib
       - run: npm run build
+      - name: Production has no e2e probe
+        run: '! grep -l "__e2e" dist/assets/*.js'
 
   # Compiles the Tauri app crate. tauri.conf.json reads frontendDist (../dist), so the frontend is built first.
   tauri-compile:
