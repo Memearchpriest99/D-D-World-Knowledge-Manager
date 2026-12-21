@@ -75,10 +75,10 @@ pub use conversations::{
 };
 mod calendar;
 pub use calendar::{
-    add_calendar_rename, calendar_preset, calendar_write_error, delete_calendar_rename,
-    list_calendar_renames, read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate,
-    CalendarInput, CalendarMonth, CalendarPreset, CalendarWriteError, DatedRename, LeapRule,
-    MonthInput, RenameInput, RenameKind,
+    add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
+    delete_calendar_rename, list_calendar_renames, read_calendar, save_calendar, turn_off_calendar,
+    turn_on_calendar, Calendar, CalendarDate, CalendarInput, CalendarMonth, CalendarPreset,
+    CalendarWriteError, DatedRename, LeapRule, MonthInput, RenameInput, RenameKind,
 };
 mod dates;
 mod eras;

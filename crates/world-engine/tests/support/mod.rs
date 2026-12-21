@@ -197,7 +197,8 @@ const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
          leap_days INTEGER,
          present_year INTEGER NOT NULL,
          present_month INTEGER NOT NULL,
-         present_day INTEGER NOT NULL
+         present_day INTEGER NOT NULL,
+         enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
      );
      CREATE TABLE calendar_months (
          number INTEGER PRIMARY KEY CHECK (number >= 1),

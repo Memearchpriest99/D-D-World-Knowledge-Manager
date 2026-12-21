@@ -1,5 +1,6 @@
-// The calendar edit refusal (ticket 08): the Nodes, Edges and Eras that a calendar change or a calendar turn-off would
-// break, as the engine's calendar_in_use refusal names them. Pure logic: no React, no invoke, so node --test can pin it.
+// The calendar edit refusal (ticket 08): the Nodes, Edges and Eras that a calendar change would break, as the engine's
+// calendar_in_use refusal names them. Turning the calendar off is never refused (ticket 15). Pure logic: no React, no
+// invoke, so node --test can pin it.
 
 export interface CalendarRefusal {
   reason: string;

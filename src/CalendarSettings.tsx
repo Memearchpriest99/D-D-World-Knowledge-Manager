@@ -31,6 +31,8 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
   const { revision, mutate } = useWorldRevision();
   const [saved, setSaved] = useState<Calendar | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // A calendar that was turned off keeps its months, Eras and dates; it comes back with "Turn on calendar" (ticket 15).
+  const [off, setOff] = useState(false);
   const [draft, setDraft] = useState<CalendarInput | null>(null);
   const [weekdayText, setWeekdayText] = useState("");
   const [error, setError] = useState("");
@@ -52,10 +54,11 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
 
   useEffect(() => {
     let current = true;
-    invoke<Calendar | null>("read_calendar", { worldPath })
-      .then((calendar) => {
+    Promise.all([invoke<Calendar | null>("read_calendar", { worldPath }), invoke<boolean>("calendar_is_off", { worldPath })])
+      .then(([calendar, isOff]) => {
         if (!current) return;
         setSaved(calendar);
+        setOff(isOff);
         setLoaded(true);
         if (calendar) {
           const next = draftFromCalendar(calendar);
@@ -97,6 +100,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
     }
   }
 
+  // Turning off is always allowed (ticket 15): the months, Eras and dates are kept and hidden until it is turned on.
   async function turnOff() {
     setError("");
     setRefusal(null);
@@ -105,12 +109,43 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
       setSaved(null);
       setDraft(null);
       setWeekdayText("");
+      setOff(true);
+    } catch (e) {
+      refuse(e);
+    }
+  }
+
+  async function turnOn() {
+    setError("");
+    setRefusal(null);
+    try {
+      const calendar = await mutate<Calendar>("turn_on_calendar");
+      setOff(false);
+      setSaved(calendar);
+      setDraft(draftFromCalendar(calendar));
+      setWeekdayText(formatWeekdays(calendar.weekdays));
     } catch (e) {
       refuse(e);
     }
   }
 
   if (!loaded) return <p className="muted">Reading the calendar.</p>;
+
+  if (!draft && off) {
+    return (
+      <div className="calendar-settings">
+        <p className="muted">
+          The calendar is off. Its months, Eras and dates are kept, and every date is hidden until it is turned on.
+        </p>
+        <div className="calendar-actions">
+          <button type="button" onClick={turnOn}>
+            Turn on calendar
+          </button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  }
 
   if (!draft) {
     return (

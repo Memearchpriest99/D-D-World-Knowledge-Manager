@@ -25,6 +25,10 @@ The calendar holds a dated list of renames: a month or weekday, its new name, an
 
 Renaming is always allowed. Any edit that would invalidate a stored date (removing a month, shortening one below a used day, shrinking a leap rule) is refused and lists the Nodes and Edges affected, so the DM fixes them first.
 
+### Turning the calendar off
+
+Turning the calendar off is always allowed, even with Eras, dated Nodes, Edge dates, repeats and renames present. It refuses nothing and changes no stored data: the calendar's months, weekdays, present date, every Era and Epoch, every date and repeat, and every dated rename are kept exactly as they were. Only the calendar's on/off flag changes. While it is off, the World reads as having no calendar: date fields, Edge dates, the Timeline mode and the as-of scrubber are hidden, the Lore Assistant gets no timeline summary, and writes that need a calendar (dating a Node or Edge, repeats, Era dates) are refused. Turning it on again restores the same calendar and every date, and an undo or a Checkpoint restores either state.
+
 ## Eras and Epochs
 
 An **Era** is a name and a start date. It ends where the next Era starts. The first Era is open at the start and the last at the end, so every date is in exactly one Era, and an Era is never stored on a date but derived. The Era list is ordered by date, so there is nothing to reorder. Deleting an Era hands its span to the previous Era (the first Era's span goes to the next). A boundary entered as only a year means that year's first day.

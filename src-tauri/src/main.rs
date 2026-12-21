@@ -299,6 +299,20 @@ fn turn_off_calendar(world_path: String) -> Result<(), world_engine::CalendarWri
     Ok(())
 }
 
+/// Turns a switched-off calendar back on, with its Eras and dates (ticket 15).
+#[tauri::command]
+fn turn_on_calendar(
+    world_path: String,
+) -> Result<world_engine::Calendar, world_engine::CalendarWriteError> {
+    world_engine::turn_on_calendar(Path::new(&world_path)).map_err(calendar_write_failure)
+}
+
+/// Whether the World's calendar is switched off and kept (ticket 15).
+#[tauri::command]
+fn calendar_is_off(world_path: String) -> Result<bool, String> {
+    world_engine::calendar_is_off(Path::new(&world_path)).map_err(to_message)
+}
+
 /// The Eras in order (ADR 0026, ticket 02).
 #[tauri::command]
 fn list_eras(world_path: String) -> Result<Vec<Era>, String> {
@@ -949,6 +963,8 @@ fn main() {
             read_calendar,
             save_calendar,
             turn_off_calendar,
+            turn_on_calendar,
+            calendar_is_off,
             list_calendar_renames,
             add_calendar_rename,
             delete_calendar_rename,

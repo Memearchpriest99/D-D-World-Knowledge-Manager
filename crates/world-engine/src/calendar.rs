@@ -185,11 +185,12 @@ pub fn save_calendar(path: &Path, input: CalendarInput) -> Result<Calendar, Engi
     validate(&input)?;
     let input = normalise(input);
     write_world(path, None, |tx| {
-        let old = read_on(tx, path)?;
+        // The stored calendar counts even when the calendar is off: its months are what the dates were written against.
+        let old = read_stored_on(tx, path)?;
         let shift = old
             .as_ref()
             .and_then(|old| shifted_from(&old.months, &input.months));
-        let blocked = blockers_of(tx, path, Some(&as_calendar(&input)), shift)?;
+        let blocked = blockers_of(tx, path, &as_calendar(&input), shift)?;
         if !blocked.is_empty() {
             let reason = format!(
                 "This calendar change would break dates on {}.",
@@ -213,8 +214,8 @@ pub fn save_calendar(path: &Path, input: CalendarInput) -> Result<Calendar, Engi
         };
         tx.execute(
             "INSERT INTO calendar (id, days_per_week, leap_every, leap_month, leap_days,
-                 present_year, present_month, present_day)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 present_year, present_month, present_day, enabled)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
             params![
                 input.days_per_week as i64,
                 leap_every,
@@ -250,30 +251,75 @@ pub fn save_calendar(path: &Path, input: CalendarInput) -> Result<Calendar, Engi
     })
 }
 
-/// Turns the calendar off: the World has no months, no weekdays and no present date afterwards.
+/// Turns the calendar off (ticket 15, ADR 0026). Always allowed: the calendar row, its months, weekdays, renames, every
+/// Era, date, repeat and Edge date stay exactly as they are. Only the flag changes, so the calendar reads as absent
+/// and every date is hidden until it is turned on again. Turning off a World with no calendar changes nothing.
 pub fn turn_off_calendar(path: &Path) -> Result<(), EngineError> {
     write_world(path, None, |tx| {
-        let blocked = blockers_of(tx, path, None, None)?;
-        if !blocked.is_empty() {
-            let reason = format!(
-                "Turning the calendar off would leave dates on {} with no calendar to read them.",
-                blocked.describe()
-            );
-            return Err(blocked.refusal(&reason));
-        }
-        tx.execute("DELETE FROM calendar_months", [])
-            .map_err(|e| classify(path, e))?;
-        tx.execute("DELETE FROM calendar_weekdays", [])
-            .map_err(|e| classify(path, e))?;
-        tx.execute("DELETE FROM calendar_renames", [])
-            .map_err(|e| classify(path, e))?;
-        tx.execute("DELETE FROM calendar", [])
+        tx.execute("UPDATE calendar SET enabled = 0 WHERE id = 1", [])
             .map_err(|e| classify(path, e))?;
         Ok(((), "Turn off the calendar".to_string()))
     })
 }
 
+/// Turns a switched-off calendar back on (ticket 15): the calendar, Eras and dates come back as they were. A World
+/// that never had a calendar has nothing to turn on, and a calendar that is already on is returned unchanged. Dates
+/// are checked against the stored calendar first, so a stored date that no longer fits is refused, not hidden.
+pub fn turn_on_calendar(path: &Path) -> Result<Calendar, EngineError> {
+    let conn = connect(path)?;
+    if let Some(calendar) = read_on(&conn, path)? {
+        return Ok(calendar);
+    }
+    drop(conn);
+    write_world(path, None, |tx| {
+        let Some(stored) = read_stored_on(tx, path)? else {
+            return Err(refuse("There is no calendar to turn on."));
+        };
+        let blocked = blockers_of(tx, path, &stored, None)?;
+        if !blocked.is_empty() {
+            let reason = format!(
+                "Turning the calendar on would leave dates on {} with no calendar to read them.",
+                blocked.describe()
+            );
+            return Err(blocked.refusal(&reason));
+        }
+        tx.execute("UPDATE calendar SET enabled = 1 WHERE id = 1", [])
+            .map_err(|e| classify(path, e))?;
+        Ok((stored, "Turn on the calendar".to_string()))
+    })
+}
+
+/// True when the World has a calendar that has been turned off (ticket 15). False for a World that has never had one.
+pub fn calendar_is_off(path: &Path) -> Result<bool, EngineError> {
+    let conn = connect(path)?;
+    let enabled = conn
+        .query_row("SELECT enabled FROM calendar WHERE id = 1", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .optional()
+        .map_err(|e| classify(path, e))?;
+    Ok(enabled == Some(0))
+}
+
+/// The calendar in force: None when the World has none or has turned it off (ticket 15).
 pub(crate) fn read_on(
+    conn: &rusqlite::Connection,
+    path: &Path,
+) -> Result<Option<Calendar>, EngineError> {
+    let enabled = conn
+        .query_row("SELECT enabled FROM calendar WHERE id = 1", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .optional()
+        .map_err(|e| classify(path, e))?;
+    if enabled != Some(1) {
+        return Ok(None);
+    }
+    read_stored_on(conn, path)
+}
+
+/// The calendar as stored, even when it is turned off (ticket 15). None only when the World has no calendar row.
+pub(crate) fn read_stored_on(
     conn: &rusqlite::Connection,
     path: &Path,
 ) -> Result<Option<Calendar>, EngineError> {
@@ -434,25 +480,21 @@ fn shifted_from(old: &[CalendarMonth], new: &[MonthInput]) -> Option<usize> {
     Some(first_change.unwrap_or(old.len().min(new.len())))
 }
 
-/// Every stored date that would not survive a calendar change. `new` is the calendar after the change, or None when
-/// the calendar is turned off, which leaves every stored date without a calendar to read it. Renames are not dates
-/// that a Node holds, so they never block.
+/// Every stored date that would not survive a calendar change to `new`. Renames are not dates that a Node holds, so
+/// they never block. Turning the calendar off never calls this: it is always allowed (ticket 15).
 fn blockers_of(
     conn: &rusqlite::Connection,
     path: &Path,
-    new: Option<&Calendar>,
+    new: &Calendar,
     shift: Option<usize>,
 ) -> Result<Blockers, EngineError> {
     let breaks = |date: &InWorldDate| -> bool {
-        let Some(calendar) = new else {
-            return true;
-        };
         if let (Some(from), Some(month)) = (shift, date.month) {
             if (month as usize).saturating_sub(1) >= from {
                 return true;
             }
         }
-        dates::check(calendar, date).is_err()
+        dates::check(new, date).is_err()
     };
     let any = |dates: &[Option<InWorldDate>]| dates.iter().flatten().any(breaks);
     let mut blockers = Blockers::default();
@@ -521,8 +563,7 @@ fn blockers_of(
             precision: DatePrecision::Day,
             about: false,
         });
-        // With no calendar left, every Era goes, since an Era is a span of that calendar's history.
-        if new.is_none() || any(&[start]) {
+        if any(&[start]) {
             blockers.era_names.push(era.name);
         }
     }
@@ -921,7 +962,8 @@ pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), Engi
              leap_days INTEGER,
              present_year INTEGER NOT NULL,
              present_month INTEGER NOT NULL,
-             present_day INTEGER NOT NULL
+             present_day INTEGER NOT NULL,
+             enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
          );
          CREATE TABLE IF NOT EXISTS calendar_months (
              number INTEGER PRIMARY KEY CHECK (number >= 1),
