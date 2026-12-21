@@ -130,16 +130,19 @@ const SHOW_NOTHING: EdgeFilter = EdgeFilter {
     include_past: false,
     include_rumors: false,
     as_of: None,
+    audience: None,
 };
 const SHOW_PAST: EdgeFilter = EdgeFilter {
     include_past: true,
     include_rumors: false,
     as_of: None,
+    audience: None,
 };
 const SHOW_BOTH: EdgeFilter = EdgeFilter {
     include_past: true,
     include_rumors: true,
     as_of: None,
+    audience: None,
 };
 
 /// The Checkpoint folder of a World: keyed by the World identity stored in the file.

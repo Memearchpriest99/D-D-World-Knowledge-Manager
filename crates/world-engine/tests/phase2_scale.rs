@@ -50,21 +50,25 @@ const COMBINATIONS: [EdgeFilter; 4] = [
         include_past: false,
         include_rumors: false,
         as_of: None,
+        audience: None,
     },
     EdgeFilter {
         include_past: false,
         include_rumors: true,
         as_of: None,
+        audience: None,
     },
     EdgeFilter {
         include_past: true,
         include_rumors: false,
         as_of: None,
+        audience: None,
     },
     EdgeFilter {
         include_past: true,
         include_rumors: true,
         as_of: None,
+        audience: None,
     },
 ];
 

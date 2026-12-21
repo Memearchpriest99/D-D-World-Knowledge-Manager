@@ -370,6 +370,29 @@ fn edge_dates_of_node(world_path: String, node_id: i64) -> Result<Vec<EdgeDates>
     Ok(dates)
 }
 
+/// The Audiences of every Edge of a Node that has any, in one read, for the Edges list and its badges (ADR 0028).
+#[tauri::command]
+fn edge_audiences_of_node(
+    world_path: String,
+    node_id: i64,
+) -> Result<Vec<world_engine::EdgeAudiences>, String> {
+    let found = world_engine::edge_audiences_of_node(Path::new(&world_path), node_id)
+        .map_err(to_message)?;
+    Ok(found)
+}
+
+/// Replaces the Audiences of an Edge with these Nodes; an empty list makes it known to everyone again.
+#[tauri::command]
+fn set_edge_audiences(
+    world_path: String,
+    edge_id: i64,
+    audience_ids: Vec<i64>,
+) -> Result<Vec<Node>, String> {
+    let nodes = world_engine::set_edge_audiences(Path::new(&world_path), edge_id, &audience_ids)
+        .map_err(to_message)?;
+    Ok(nodes)
+}
+
 /// Sets the since and until dates of an Edge; a refused date is returned as the engine's message.
 #[tauri::command]
 fn set_edge_dates(
@@ -983,6 +1006,8 @@ fn main() {
             set_node_dates,
             edge_dates,
             edge_dates_of_node,
+            edge_audiences_of_node,
+            set_edge_audiences,
             set_edge_dates,
             set_node_repeat,
             list_dated,

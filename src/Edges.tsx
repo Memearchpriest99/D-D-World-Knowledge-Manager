@@ -12,6 +12,8 @@ import { CardSection } from "./CardSection";
 import { VocabHint } from "./VocabHint";
 import { useCalendar } from "./useCalendar";
 import { edgeDatesById, type EdgeDates } from "./edgeDates";
+import { audiencesById, knownByBadge, type AudienceNode, type EdgeAudiences } from "./audiences";
+import { KnownByPicker } from "./KnownByPicker";
 
 export interface EdgeData {
   id: number;
@@ -87,6 +89,22 @@ export function Edges({
     };
   }, [worldPath, node.id, revision, hasCalendar]);
   const datesByEdge = useMemo(() => edgeDatesById(datesList), [datesList]);
+  // The Audiences of every Edge in this list, read in one request (ADR 0028), so badges need no request per row.
+  const [audienceList, setAudienceList] = useState<EdgeAudiences[]>([]);
+  useEffect(() => {
+    let current = true;
+    invoke<EdgeAudiences[]>("edge_audiences_of_node", { worldPath, nodeId: node.id })
+      .then((found) => {
+        if (current) setAudienceList(found);
+      })
+      .catch((e) => {
+        if (current) setError(String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [worldPath, node.id, revision]);
+  const audienceByEdge = useMemo(() => audiencesById(audienceList), [audienceList]);
 
   // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
   async function run(command: string, args: Record<string, unknown>) {
@@ -130,6 +148,9 @@ export function Edges({
             onDelete={() => run("delete_edge", { id: e.id })}
             onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
             blocked={blockedEdges.has(e.id)}
+            audiences={audienceByEdge.get(e.id) ?? []}
+            nodes={others}
+            onSaveAudiences={(ids) => run("set_edge_audiences", { edgeId: e.id, audienceIds: ids })}
           />
         ))}
       </ul>
@@ -182,6 +203,9 @@ function EdgeRow({
   onDelete,
   onContainmentChange,
   blocked,
+  audiences,
+  nodes,
+  onSaveAudiences,
 }: {
   edge: EdgeData;
   worldPath: string;
@@ -193,6 +217,10 @@ function EdgeRow({
   onContainmentChange: (containment: boolean) => Promise<boolean>;
   // True when a refused calendar edit would break this Edge's dates (ticket 14).
   blocked: boolean;
+  // Who knows this Edge (ADR 0028); none means everyone.
+  audiences: AudienceNode[];
+  nodes: AudienceNode[];
+  onSaveAudiences: (audienceIds: number[]) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(edge.predicate);
   const outgoing = edge.direction === "outgoing";
@@ -206,6 +234,7 @@ function EdgeRow({
         {from} —{edge.predicate}→ {to}
       </span>
       {blocked && <span> [Blocks calendar edit]</span>}
+      {knownByBadge(audiences) && <span className="audience-badge"> [{knownByBadge(audiences)}]</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}
       <label>
         <input
@@ -220,6 +249,7 @@ function EdgeRow({
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
       <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
+      <KnownByPicker edgeId={edge.id} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

@@ -316,6 +316,9 @@ pub struct EdgeFilter {
     /// The "as of a date" view (ADR 0031): when set, an Edge outside its since and until, an Event after the date
     /// and a Period not covering it are left out, and so are the Edges touching them. None when no date is set.
     pub as_of: Option<CalendarDate>,
+    /// The "View as" audience (ADR 0028, ticket 01): when set, an Edge is shown only if it has no Audience or its
+    /// Audience includes this Node, and a Node with Edges is shown only if some Edge knows it. None shows everything.
+    pub audience: Option<i64>,
 }
 
 impl Default for EdgeFilter {
@@ -324,6 +327,7 @@ impl Default for EdgeFilter {
             include_past: false,
             include_rumors: true,
             as_of: None,
+            audience: None,
         }
     }
 }
@@ -337,6 +341,7 @@ impl EdgeFilter {
             include_past: include_past.unwrap_or(default.include_past),
             include_rumors: include_rumors.unwrap_or(default.include_rumors),
             as_of: None,
+            audience: None,
         }
     }
 }
@@ -362,6 +367,11 @@ struct Graph {
     node_ids: Vec<i64>,
     /// The dates the "as of" view reads; None when the World has no calendar.
     timeline: Option<Timeline>,
+    /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
+    /// known to everyone.
+    audiences: HashMap<i64, Vec<i64>>,
+    /// Every Node that touches at least one Edge, whatever the Edge's state. A Node outside this set has no Edges.
+    edged: HashSet<i64>,
     views: [OnceLock<View>; 4],
 }
 
@@ -402,10 +412,26 @@ impl Graph {
                 .map_err(|e| classify(path, e))?
         };
         let timeline = dates::load_timeline(conn, path)?;
+        let mut audiences: HashMap<i64, Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT edge_id, node_id FROM edge_audiences ORDER BY edge_id, node_id")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+                .map_err(|e| classify(path, e))?;
+            for row in rows {
+                let (edge_id, node_id) = row.map_err(|e| classify(path, e))?;
+                audiences.entry(edge_id).or_default().push(node_id);
+            }
+        }
+        let edged: HashSet<i64> = edges.iter().flat_map(|e| [e.source, e.target]).collect();
         Ok(Graph {
             edges,
             node_ids,
             timeline,
+            audiences,
+            edged,
             views: std::array::from_fn(|_| OnceLock::new()),
         })
     }
@@ -419,6 +445,7 @@ impl Graph {
     /// shows it and both its Nodes.
     fn admits(&self, edge: &Edge, filter: EdgeFilter) -> bool {
         filter.admits(edge)
+            && self.known_to(edge.id, filter.audience)
             && self.as_of_for(filter).is_none_or(|(t, at)| {
                 t.edge_visible(edge.id, at)
                     && t.node_visible(edge.source, at)
@@ -426,10 +453,22 @@ impl Graph {
             })
     }
 
-    /// The traversal indexes under `filter`. A filter with an "as of" date is built fresh, since the date changes
-    /// what is left out; the others are built once per cached graph.
+    /// Whether an Edge is known to the audience (ADR 0028): an Edge with no Audience is known to everyone, and
+    /// otherwise its Audience has to include the Node. With no audience, every Edge is shown.
+    fn known_to(&self, edge_id: i64, audience: Option<i64>) -> bool {
+        match audience {
+            None => true,
+            Some(node) => self
+                .audiences
+                .get(&edge_id)
+                .is_none_or(|ids| ids.contains(&node)),
+        }
+    }
+
+    /// The traversal indexes under `filter`. A filter with an "as of" date or an audience is built fresh, since
+    /// either changes what is left out; the others are built once per cached graph.
     fn view(&self, filter: EdgeFilter) -> Cow<'_, View> {
-        if self.as_of_for(filter).is_some() {
+        if self.as_of_for(filter).is_some() || filter.audience.is_some() {
             return Cow::Owned(View::build(self, filter));
         }
         Cow::Borrowed(self.views[filter.slot()].get_or_init(|| View::build(self, filter)))
@@ -489,6 +528,15 @@ impl View {
                 containers.entry(edge.source).or_default().push(edge.target);
             }
         }
+        // The Nodes an audience knows: the ends of every Edge it knows, in any state.
+        let known_nodes: Option<HashSet<i64>> = filter.audience.map(|_| {
+            graph
+                .edges
+                .iter()
+                .filter(|e| graph.known_to(e.id, filter.audience))
+                .flat_map(|e| [e.source, e.target])
+                .collect()
+        });
         let unplaced = graph
             .node_ids
             .iter()
@@ -498,6 +546,11 @@ impl View {
                 graph
                     .as_of_for(filter)
                     .is_none_or(|(t, at)| t.node_visible(id, at))
+            })
+            .filter(|id| {
+                known_nodes
+                    .as_ref()
+                    .is_none_or(|known| !graph.edged.contains(id) || known.contains(id))
             })
             .collect();
         View {

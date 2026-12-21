@@ -263,10 +263,17 @@ const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
      ALTER TABLE edges ADD COLUMN until_precision TEXT CHECK (until_precision IN ('day', 'month', 'year'));
      ALTER TABLE edges ADD COLUMN until_about INTEGER NOT NULL DEFAULT 0 CHECK (until_about IN (0, 1));";
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=15;
+/// Schema version 16 (Audiences, ADR 0028, ticket 01): the Edge-to-Audience relation. No rows are seeded.
+const STEP_16_EDGE_AUDIENCES: &str = "CREATE TABLE edge_audiences (
+         edge_id INTEGER NOT NULL REFERENCES edges(id) ON DELETE CASCADE,
+         node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         PRIMARY KEY (edge_id, node_id)
+     );";
 
-/// Builds a World file at `version` (1 to 15) in `dir`, named `<stem>.world`, and returns its path.
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=16;
+
+/// Builds a World file at `version` (1 to 16) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -328,6 +335,7 @@ fn apply_step(conn: &Connection, to: u32) {
         13 => seed_world_rules_v13(conn),
         14 => seed_needs_detail_v14(conn),
         15 => conn.execute_batch(STEP_15_CALENDAR).unwrap(),
+        16 => conn.execute_batch(STEP_16_EDGE_AUDIENCES).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }

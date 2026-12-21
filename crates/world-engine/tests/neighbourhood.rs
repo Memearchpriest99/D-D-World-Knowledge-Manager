@@ -220,6 +220,7 @@ fn past_edges_are_hidden_and_rumors_shown_by_the_default_filter() {
             include_past: true,
             include_rumors: false,
             as_of: None,
+            audience: None,
         },
     )
     .unwrap();

@@ -104,7 +104,7 @@ _Avoid_: Auto-update, suggestion
 Nodes carrying the built-in Label `World Rules`, whose public hook and traits are pinned at the start of every AI prompt within a token budget (the rules left out are named to the DM). Prose for the DM and the model; the engine does not enforce them.
 _Avoid_: Constraints, validation
 
-**Audience** (planned, ADR 0028):
+**Audience** (ADR 0028):
 A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone. The DM always sees everything.
 _Avoid_: Viewer, permission
 

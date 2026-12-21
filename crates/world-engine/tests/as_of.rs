@@ -49,6 +49,7 @@ fn at(year: i64, month: u32, day_of_month: u32) -> CalendarDate {
 fn as_of(date: CalendarDate) -> EdgeFilter {
     EdgeFilter {
         as_of: Some(date),
+        audience: None,
         ..EdgeFilter::default()
     }
 }

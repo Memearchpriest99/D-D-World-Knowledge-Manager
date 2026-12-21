@@ -30,3 +30,4 @@ Until then, model a belief as a Faction Node with a rumor Edge ("believes").
 
 - Knowledge cannot change over time ("learned in session 12"). Edge since and until dates (ADR 0026) say when a fact is true, not when an Audience learned it, so this still waits for per-Edge versioning.
 - A secret Era's DM Secret (ADR 0026) has no Audience.
+- There is no Node merge in the engine yet, so "merging never widens who knows an Edge" has no rule behind it. When a merge is added, it must keep each Edge's Audiences and must never add a Node to them.

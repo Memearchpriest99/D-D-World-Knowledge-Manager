@@ -993,6 +993,20 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "set_edge_audiences",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_edge_audiences(&f.path, f.edge, &[f.a]).unwrap();
+            },
+        },
+        Command {
+            name: "edge_audiences_of_node",
+            kind: Reads,
+            run: |f| {
+                world_engine::edge_audiences_of_node(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
             name: "set_edge_time_state",
             kind: Writes,
             run: |f| {
@@ -1058,7 +1072,8 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 18] = [
+const ENGINE_SOURCES: [&str; 19] = [
+    include_str!("../src/audiences.rs"),
     include_str!("../src/calendar.rs"),
     include_str!("../src/dates.rs"),
     include_str!("../src/eras.rs"),
@@ -1205,6 +1220,7 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "labels",
         "node_labels",
         "edges",
+        "edge_audiences",
         "tiers",
         "tier_labels",
         "dismissed_proposals",

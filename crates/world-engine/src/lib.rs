@@ -73,6 +73,8 @@ pub use conversations::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
+mod audiences;
+pub use audiences::{edge_audiences_of_node, set_edge_audiences, EdgeAudiences};
 mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
@@ -107,7 +109,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 15;
+pub const CURRENT_SCHEMA_VERSION: u32 = 16;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -208,6 +210,13 @@ pub enum EngineError {
         name: String,
         count: usize,
         node_ids: Vec<i64>,
+    },
+    /// A Node that is the only Audience of some Edges cannot be deleted while those Edges would stay (ADR 0028).
+    /// Carries the Node's title, how many Edges it would leave unknown to anyone else, and each Edge id.
+    SoleAudience {
+        name: String,
+        count: usize,
+        edge_ids: Vec<i64>,
     },
     /// A calendar edit, or turning the calendar off, that would break stored dates (ADR 0026, ticket 08). Lists the
     /// Nodes, Edges and Eras that hold them. Nothing is saved.
@@ -310,6 +319,7 @@ impl EngineError {
             EngineError::NotDatable(_) => "NotDatable",
             EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
+            EngineError::SoleAudience { .. } => "SoleAudience",
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
@@ -396,6 +406,12 @@ impl fmt::Display for EngineError {
                 f,
                 "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
                 if *count == 1 { "Node" } else { "Nodes" }
+            ),
+            EngineError::SoleAudience { name, count, .. } => write!(
+                f,
+                "\"{name}\" is the only Audience of {count} {}. Give {} another Audience or clear it first. Nothing was saved.",
+                if *count == 1 { "Edge" } else { "Edges" },
+                if *count == 1 { "that Edge" } else { "those Edges" }
             ),
             EngineError::CalendarInUse(block) => write!(f, "{} Nothing was saved.", block.reason),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
@@ -710,6 +726,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             12 => upgrade_12_to_13(&tx, path)?,
             13 => upgrade_13_to_14(&tx, path)?,
             14 => calendar::upgrade_14_to_15(&tx, path)?,
+            15 => audiences::upgrade_15_to_16(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1319,6 +1336,7 @@ fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize
 pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     write_world(path, None, |tx| {
         let title = title_of(tx, path, id)?;
+        audiences::refuse_sole_audience(tx, path, id, &title)?;
         let removed = count_edges_touching(tx, path, id)?;
         mentions::show_as_plain_text(tx, path, id, &title)?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
