@@ -26,7 +26,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
     Calendar, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode, Edge, Era, EraInput,
     HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodeDates, NodePage,
-    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
+    NodeTier, RecentWorld, Repeat, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -306,6 +306,18 @@ fn set_node_dates(
     end: Option<DateEntry>,
 ) -> Result<NodeDates, String> {
     let dates = world_engine::set_node_dates(Path::new(&world_path), node_id, start, end)
+        .map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Sets how an Event or Period Node repeats, or stops it with `None`; a refused repeat is the engine's message.
+#[tauri::command]
+fn set_node_repeat(
+    world_path: String,
+    node_id: i64,
+    repeat: Option<Repeat>,
+) -> Result<NodeDates, String> {
+    let dates = world_engine::set_node_repeat(Path::new(&world_path), node_id, repeat)
         .map_err(to_message)?;
     Ok(dates)
 }
@@ -853,6 +865,7 @@ fn main() {
             delete_era,
             node_dates,
             set_node_dates,
+            set_node_repeat,
             list_dated,
             calendar_preset,
             list_tiers,

@@ -13,12 +13,13 @@ use world_engine::{
     list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced,
     neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
     notations_for_date, open_world, pinned_context, read_calendar, recent_worlds,
-    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, resolve_tiers,
-    restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes, session_ai_request,
-    session_proposals, set_checkpoint_dir, set_edge_containment, set_node_dates, set_node_labels,
-    set_node_text, timeline_summary, tree_view, turn_off_calendar, unassign_label_from_tier, undo,
-    update_node, world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
-    EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind, RestoreChats, TextField,
+    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, repeat_occurrences,
+    resolve_tiers, restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes,
+    session_ai_request, session_proposals, set_checkpoint_dir, set_edge_containment,
+    set_node_dates, set_node_labels, set_node_repeat, set_node_text, timeline_summary, tree_view,
+    turn_off_calendar, unassign_label_from_tier, undo, update_node, world_revision, CalendarDate,
+    CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput, EraStart, HopLimit,
+    NodeContent, NotationKind, Repeat, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -118,6 +119,19 @@ fn fixture() -> Fixture {
         .unwrap()
         .id;
     set_node_labels(&path, event, &[event_label]).unwrap();
+    set_node_dates(
+        &path,
+        event,
+        Some(DateEntry::Exact {
+            year: Some(1),
+            month: Some(1),
+            day: Some(1),
+            precision: DatePrecision::Day,
+            about: false,
+        }),
+        None,
+    )
+    .unwrap();
     Fixture {
         _dir: dir,
         dir: dir_path,
@@ -339,6 +353,33 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 node_dates(&f.path, f.event).unwrap();
+            },
+        },
+        Command {
+            name: "set_node_repeat",
+            kind: Writes,
+            run: |f| {
+                set_node_repeat(
+                    &f.path,
+                    f.event,
+                    Some(Repeat {
+                        every_years: 1,
+                        until: None,
+                    }),
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "repeat_occurrences",
+            kind: Reads,
+            run: |f| {
+                let day = CalendarDate {
+                    year: 1,
+                    month: 1,
+                    day: 1,
+                };
+                repeat_occurrences(&f.path, f.event, day, day).unwrap();
             },
         },
         Command {

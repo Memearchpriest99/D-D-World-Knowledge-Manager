@@ -62,13 +62,33 @@ pub struct DatedView {
     pub display: String,
 }
 
-/// The dates of one Node. `start` is absent when the Node is undated; `end` only exists on a Period.
+/// The dates of one Node. `start` is absent when the Node is undated; `end` only exists on a Period; `repeat` only
+/// exists on a dated Node that repeats (ADR 0026).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeDates {
     pub node_id: i64,
     pub start: Option<DatedView>,
     pub end: Option<DatedView>,
+    pub repeat: Option<Repeat>,
+}
+
+/// How a dated Node repeats (ADR 0026): every `every_years` years on the month and day of its own date, up to an
+/// optional `until` (inclusive). The interval is at least one year.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Repeat {
+    pub every_years: u32,
+    pub until: Option<CalendarDate>,
+}
+
+/// One occurrence of a repeating (or one-off) Node: its first day and, for a Period, its last day. Computed on
+/// demand from the stored date, never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Occurrence {
+    pub start: CalendarDate,
+    pub end: Option<CalendarDate>,
 }
 
 /// A dated Node in the order its start falls in the calendar, for lists and the timeline: each start is its first
@@ -161,6 +181,22 @@ pub fn set_node_dates(
                 date.map_or(0, |d| d.about as i64),
             )
         };
+        if start.is_some() && end.is_none() && label == PERIOD_LABEL {
+            let repeating: Option<i64> = tx
+                .query_row(
+                    "SELECT repeat_every FROM node_dates WHERE node_id = ?1",
+                    params![node_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| classify(path, e))?
+                .flatten();
+            if repeating.is_some() {
+                return Err(refuse(format!(
+                    "{title} repeats, and a repeating Period needs an end. Clear the repeat first."
+                )));
+            }
+        }
         let (sy, sm, sd, sp, sa) = row(start);
         let (ey, em, ed, ep, ea) = row(end);
         tx.execute(
@@ -173,6 +209,15 @@ pub fn set_node_dates(
             params![node_id, sy, sm, sd, sp, sa, ey, em, ed, ep, ea],
         )
         .map_err(|e| classify(path, e))?;
+        if start.is_none() {
+            // A Node without a start cannot repeat, so removing the date removes the repeat too.
+            tx.execute(
+                "UPDATE node_dates SET repeat_every = NULL, repeat_until_year = NULL,
+                     repeat_until_month = NULL, repeat_until_day = NULL WHERE node_id = ?1",
+                params![node_id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
         Ok(((), format!("Set the date of {title}")))
     })?;
     node_dates(path, node_id)
@@ -184,7 +229,8 @@ pub fn node_dates(path: &Path, node_id: i64) -> Result<NodeDates, EngineError> {
     let row = conn
         .query_row(
             "SELECT start_year, start_month, start_day, start_precision, start_about,
-                    end_year, end_month, end_day, end_precision, end_about
+                    end_year, end_month, end_day, end_precision, end_about,
+                    repeat_every, repeat_until_year, repeat_until_month, repeat_until_day
              FROM node_dates WHERE node_id = ?1 AND EXISTS (SELECT 1 FROM node_labels nl
                  JOIN labels l ON l.id = nl.label_id
                  WHERE nl.node_id = ?1 AND l.name IN ('Event', 'Period') COLLATE NOCASE)",
@@ -193,12 +239,13 @@ pub fn node_dates(path: &Path, node_id: i64) -> Result<NodeDates, EngineError> {
                 Ok((
                     stored(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
                     stored(r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
+                    repeat_of(r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?),
                 ))
             },
         )
         .optional()
         .map_err(|e| classify(path, e))?;
-    let (start, end) = row.unwrap_or((None, None));
+    let (start, end, repeat) = row.unwrap_or((None, None, None));
     let calendar = calendar::read_calendar(path)?;
     let view = |date: Option<InWorldDate>| -> Result<Option<DatedView>, EngineError> {
         match (date, calendar.as_ref()) {
@@ -213,7 +260,241 @@ pub fn node_dates(path: &Path, node_id: i64) -> Result<NodeDates, EngineError> {
         node_id,
         start: view(start)?,
         end: view(end)?,
+        repeat,
     })
+}
+
+/// Sets how a dated Node repeats, or stops it when `repeat` is `None`. The Node needs a day-precision start with a
+/// known year. A Period repeats only with an end; the repeat's `until` is not before the start. Refused writes
+/// change nothing.
+pub fn set_node_repeat(
+    path: &Path,
+    node_id: i64,
+    repeat: Option<Repeat>,
+) -> Result<NodeDates, EngineError> {
+    let calendar = calendar::read_calendar(path)?
+        .ok_or_else(|| refuse("This World has no calendar, so a Node cannot repeat."))?;
+    if let Some(rule) = repeat {
+        if rule.every_years == 0 {
+            return Err(refuse(
+                "A repeat needs at least one year between occurrences.",
+            ));
+        }
+        if let Some(until) = rule.until {
+            check(&calendar, &whole_day(until))?;
+        }
+    }
+    write_world(path, None, |tx| {
+        let (title, label) = dated_label(tx, path, node_id)?;
+        let (start, end) = stored_dates_in(tx, path, node_id)?;
+        let Some(rule) = repeat else {
+            tx.execute(
+                "UPDATE node_dates SET repeat_every = NULL, repeat_until_year = NULL,
+                     repeat_until_month = NULL, repeat_until_day = NULL WHERE node_id = ?1",
+                params![node_id],
+            )
+            .map_err(|e| classify(path, e))?;
+            return Ok(((), format!("Stopped the repeat of {title}")));
+        };
+        let first = match start {
+            Some(date) if date.precision == DatePrecision::Day && date.year.is_some() => {
+                CalendarDate {
+                    year: date.year.unwrap_or_default(),
+                    month: date.month.unwrap_or_default(),
+                    day: date.day.unwrap_or_default(),
+                }
+            }
+            _ => {
+                return Err(refuse(format!(
+                    "{title} needs a day-precision date with a year before it can repeat."
+                )))
+            }
+        };
+        if label == PERIOD_LABEL && end.is_none() {
+            return Err(refuse(format!(
+                "{title} is a Period with no end, so it cannot repeat."
+            )));
+        }
+        if rule.until.is_some_and(|until| until < first) {
+            return Err(refuse("The repeat ends before the first occurrence."));
+        }
+        let (uy, um, ud) = match rule.until {
+            Some(until) => (Some(until.year), Some(until.month), Some(until.day)),
+            None => (None, None, None),
+        };
+        tx.execute(
+            "UPDATE node_dates SET repeat_every = ?2, repeat_until_year = ?3,
+                 repeat_until_month = ?4, repeat_until_day = ?5 WHERE node_id = ?1",
+            params![node_id, rule.every_years as i64, uy, um, ud],
+        )
+        .map_err(|e| classify(path, e))?;
+        Ok(((), format!("Set the repeat of {title}")))
+    })?;
+    node_dates(path, node_id)
+}
+
+/// The occurrences of a dated Node that overlap the days from `from` to `to` (both inclusive), in calendar order.
+/// A repeat is computed from the stored date: every N years on its month and day, skipping a year that has no such
+/// day (a leap day), stopping at its `until`. A Period keeps its length, so an occurrence may cross a year boundary.
+/// A Node that does not repeat has its own date as its only occurrence, when that date is a day.
+pub fn repeat_occurrences(
+    path: &Path,
+    node_id: i64,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> Result<Vec<Occurrence>, EngineError> {
+    let calendar = calendar::read_calendar(path)?
+        .ok_or_else(|| refuse("This World has no calendar, so a Node cannot repeat."))?;
+    check(&calendar, &whole_day(from))?;
+    check(&calendar, &whole_day(to))?;
+    let dates = node_dates(path, node_id)?;
+    let Some(start) = dates.start.as_ref().map(|v| v.date) else {
+        return Ok(Vec::new());
+    };
+    let (Some(year), Some(month), Some(day)) = (start.year, start.month, start.day) else {
+        return Ok(Vec::new());
+    };
+    if start.precision != DatePrecision::Day {
+        return Ok(Vec::new());
+    }
+    let first = CalendarDate { year, month, day };
+    let span = match dates.end.as_ref().map(|v| v.date) {
+        Some(end) => {
+            let last = last_day(&calendar, &end)
+                .map(|(y, m, d)| CalendarDate {
+                    year: y,
+                    month: m,
+                    day: d,
+                })
+                .ok_or_else(|| refuse("The end of a Period needs a known year."))?;
+            Some(days_between(&calendar, first, last) + 1)
+        }
+        None => None,
+    };
+    let every = dates.repeat.map_or(1, |r| r.every_years as i64);
+    let until = dates.repeat.and_then(|r| r.until);
+    let mut found = Vec::new();
+    let mut step = 0i64;
+    loop {
+        let occurrence_year = first.year + step * every;
+        if occurrence_year > to.year || (dates.repeat.is_none() && step > 0) {
+            break;
+        }
+        step += 1;
+        if day > calendar::days_in_month(&calendar, occurrence_year, month) {
+            continue;
+        }
+        let start = CalendarDate {
+            year: occurrence_year,
+            month,
+            day,
+        };
+        if until.is_some_and(|until| start > until) || start > to {
+            break;
+        }
+        let end = span.map(|days| advance(&calendar, start, days - 1));
+        if end.unwrap_or(start) < from {
+            continue;
+        }
+        found.push(Occurrence { start, end });
+    }
+    Ok(found)
+}
+
+fn whole_day(date: CalendarDate) -> InWorldDate {
+    InWorldDate {
+        year: Some(date.year),
+        month: Some(date.month),
+        day: Some(date.day),
+        precision: DatePrecision::Day,
+        about: false,
+    }
+}
+
+fn repeat_of(
+    every: Option<i64>,
+    until_year: Option<i64>,
+    until_month: Option<i64>,
+    until_day: Option<i64>,
+) -> Option<Repeat> {
+    let every_years = every? as u32;
+    let until = match (until_year, until_month, until_day) {
+        (Some(year), Some(month), Some(day)) => Some(CalendarDate {
+            year,
+            month: month as u32,
+            day: day as u32,
+        }),
+        _ => None,
+    };
+    Some(Repeat { every_years, until })
+}
+
+/// The stored start and end of a Node, read inside a write.
+fn stored_dates_in(
+    tx: &Transaction,
+    path: &Path,
+    node_id: i64,
+) -> Result<(Option<InWorldDate>, Option<InWorldDate>), EngineError> {
+    let row = tx
+        .query_row(
+            "SELECT start_year, start_month, start_day, start_precision, start_about,
+                    end_year, end_month, end_day, end_precision, end_about
+             FROM node_dates WHERE node_id = ?1",
+            params![node_id],
+            |r| {
+                Ok((
+                    stored(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
+                    stored(r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| classify(path, e))?;
+    Ok(row.unwrap_or((None, None)))
+}
+
+/// The date `days` days after `date` on `calendar`.
+fn advance(calendar: &Calendar, mut date: CalendarDate, mut days: i64) -> CalendarDate {
+    loop {
+        let left =
+            calendar::days_in_month(calendar, date.year, date.month) as i64 - date.day as i64;
+        if days <= left {
+            date.day = (date.day as i64 + days) as u32;
+            return date;
+        }
+        days -= left + 1;
+        date = next_month(calendar, date);
+    }
+}
+
+/// The number of days from `from` to `to` (zero when they are the same day). `from` must not be after `to`.
+fn days_between(calendar: &Calendar, from: CalendarDate, to: CalendarDate) -> i64 {
+    let mut cursor = from;
+    let mut days = 0;
+    while (cursor.year, cursor.month) != (to.year, to.month) {
+        days += calendar::days_in_month(calendar, cursor.year, cursor.month) as i64
+            - cursor.day as i64
+            + 1;
+        cursor = next_month(calendar, cursor);
+    }
+    days + to.day as i64 - cursor.day as i64
+}
+
+/// The first day of the month after `date`'s month, wrapping into the next year after the last month.
+fn next_month(calendar: &Calendar, date: CalendarDate) -> CalendarDate {
+    if date.month as usize >= calendar.months.len() {
+        CalendarDate {
+            year: date.year + 1,
+            month: 1,
+            day: 1,
+        }
+    } else {
+        CalendarDate {
+            year: date.year,
+            month: date.month + 1,
+            day: 1,
+        }
+    }
 }
 
 fn stored(
@@ -454,7 +735,11 @@ pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), Engi
              end_month INTEGER,
              end_day INTEGER,
              end_precision TEXT CHECK (end_precision IN ('day', 'month', 'year')),
-             end_about INTEGER NOT NULL DEFAULT 0 CHECK (end_about IN (0, 1))
+             end_about INTEGER NOT NULL DEFAULT 0 CHECK (end_about IN (0, 1)),
+             repeat_every INTEGER CHECK (repeat_every IS NULL OR repeat_every >= 1),
+             repeat_until_year INTEGER,
+             repeat_until_month INTEGER,
+             repeat_until_day INTEGER
          );",
     )
     .map_err(|e| classify(path, e))?;

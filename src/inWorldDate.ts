@@ -99,3 +99,62 @@ function parseWhole(text: string): number | null {
   const trimmed = text.trim();
   return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
 }
+
+/** A repeat as the engine returns and takes it: every N years, up to an optional end day (inclusive). */
+export interface Repeat {
+  everyYears: number;
+  until: { year: number; month: number; day: number } | null;
+}
+
+/** The repeat controls as the DM types them. Text fields keep an empty field distinguishable. */
+export interface RepeatForm {
+  enabled: boolean;
+  every: string;
+  untilEnabled: boolean;
+  untilYear: string;
+  untilMonth: number | null;
+  untilDay: string;
+}
+
+export function emptyRepeatForm(): RepeatForm {
+  return { enabled: false, every: "1", untilEnabled: false, untilYear: "", untilMonth: null, untilDay: "" };
+}
+
+/** The form that shows a stored repeat, so editing starts from what is saved. */
+export function repeatFormFrom(repeat: Repeat | null): RepeatForm {
+  if (!repeat) return emptyRepeatForm();
+  return {
+    enabled: true,
+    every: String(repeat.everyYears),
+    untilEnabled: repeat.until !== null,
+    untilYear: repeat.until ? String(repeat.until.year) : "",
+    untilMonth: repeat.until ? repeat.until.month : null,
+    untilDay: repeat.until ? String(repeat.until.day) : "",
+  };
+}
+
+/** Builds the repeat from the form (null when the repeat is off), or the reason it cannot be sent. */
+export function repeatFromForm(form: RepeatForm): { repeat: Repeat | null } | { message: string } {
+  if (!form.enabled) return { repeat: null };
+  const every = parseWhole(form.every);
+  if (every === null || every < 1) {
+    return { message: "Repeat every how many years? Type a whole number, one or more." };
+  }
+  if (!form.untilEnabled) return { repeat: { everyYears: every, until: null } };
+  const year = parseWhole(form.untilYear);
+  const day = parseWhole(form.untilDay);
+  if (year === null || form.untilMonth === null || day === null) {
+    return { message: "The repeat's end needs a year, a month and a day." };
+  }
+  return { repeat: { everyYears: every, until: { year, month: form.untilMonth, day } } };
+}
+
+/** The line that says what a repeat does, for the card. */
+export function repeatSummary(repeat: Repeat | null, monthNames: string[] = []): string {
+  if (!repeat) return "Does not repeat";
+  const every = repeat.everyYears === 1 ? "every year" : `every ${repeat.everyYears} years`;
+  if (!repeat.until) return `Repeats ${every}`;
+  const { year, month, day } = repeat.until;
+  const name = monthNames[month - 1] ?? String(month);
+  return `Repeats ${every} until ${day} ${name} ${year}`;
+}

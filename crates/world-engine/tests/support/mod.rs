@@ -220,7 +220,11 @@ const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
          end_month INTEGER,
          end_day INTEGER,
          end_precision TEXT CHECK (end_precision IN ('day', 'month', 'year')),
-         end_about INTEGER NOT NULL DEFAULT 0 CHECK (end_about IN (0, 1))
+         end_about INTEGER NOT NULL DEFAULT 0 CHECK (end_about IN (0, 1)),
+         repeat_every INTEGER CHECK (repeat_every IS NULL OR repeat_every >= 1),
+         repeat_until_year INTEGER,
+         repeat_until_month INTEGER,
+         repeat_until_day INTEGER
      );
      CREATE TABLE IF NOT EXISTS eras (
          position INTEGER PRIMARY KEY CHECK (position >= 1),
