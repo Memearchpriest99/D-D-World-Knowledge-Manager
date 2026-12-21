@@ -126,7 +126,8 @@ export const ZOOM_LEVELS = ["era", "year", "month", "day"] as const;
 export type ZoomLevel = (typeof ZOOM_LEVELS)[number];
 
 const ZOOM_PX_PER_DAY: Record<ZoomLevel, number> = {
-  era: 0.05,
+  // Under 2 px a year on an Earth-length year, so the default view stacks Events into badges (ticket 14).
+  era: 0.005,
   year: 0.5,
   month: 2,
   day: 12,
