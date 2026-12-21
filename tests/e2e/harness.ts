@@ -378,8 +378,12 @@ export const test = base.extend<{ scenario: Scenario; previousRunCrashed: boolea
       const failed = testInfo.status !== testInfo.expectedStatus || testInfo.errors.length > 0;
       if (failed) await saveFailureSnapshot(run, testInfo);
       else if (run.tracing) await run.context.tracing.stop().catch(() => undefined);
-      if (!exited(run.child)) await run.session.closeWindow(15_000);
-      if (!exited(run.child)) spawnSync("taskkill", ["/PID", String(run.child.pid), "/T", "/F"], { windowsHide: true });
+      // Nothing is asserted about how the app ends here, so it is killed: closing its window started a PowerShell
+      // process and waited for a clean exit after every test. Tests of closing use closeWindow or relaunch.
+      if (!exited(run.child)) {
+        spawnSync("taskkill", ["/PID", String(run.child.pid), "/T", "/F"], { windowsHide: true });
+        await waitForExit(run.child, 5_000);
+      }
       appendFileSync(run.logPath, "\n[harness] app stopped\n");
     }
   },
