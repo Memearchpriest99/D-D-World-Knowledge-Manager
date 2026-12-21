@@ -80,8 +80,8 @@ pub use calendar::{
 };
 mod eras;
 pub use eras::{
-    delete_era, era_of, list_eras, notations_for_date, save_eras, Epoch, EpochInput, Era, EraInput,
-    EraStart, Notation, NotationKind,
+    delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras, Epoch,
+    EpochInput, Era, EraInput, EraStart, Notation, NotationKind,
 };
 mod world_rules;
 pub use world_rules::{

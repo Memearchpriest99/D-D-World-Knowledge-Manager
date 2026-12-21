@@ -50,6 +50,12 @@ pub struct EraInput {
     /// An Epoch on this Era's starting boundary.
     pub epoch: Option<EpochInput>,
     pub primary: NotationKind,
+    /// A one-line hook for the Era. Blank counts as none.
+    pub hook: Option<String>,
+    /// Flags the Era as secret for display: its span and name stay visible.
+    pub secret: bool,
+    /// What really happened in the Era. Kept out of public retrieval text (ADR 0012). Blank counts as none.
+    pub dm_secret: Option<String>,
 }
 
 /// An Epoch as saved, with both labels filled in.
@@ -79,6 +85,9 @@ pub struct Era {
     pub start: Option<CalendarDate>,
     pub epoch: Option<Epoch>,
     pub primary: NotationKind,
+    pub hook: Option<String>,
+    pub secret: bool,
+    pub dm_secret: Option<String>,
 }
 
 /// Saves the whole Era list, replacing the earlier one. A list that is not valid is refused and nothing is written.
@@ -109,6 +118,15 @@ pub fn save_eras(path: &Path, eras: Vec<EraInput>) -> Result<Vec<Era>, EngineErr
                 start: input.start.map(resolve_start),
                 epoch,
                 primary: input.primary,
+                hook: input
+                    .hook
+                    .map(|h| h.trim().to_string())
+                    .filter(|h| !h.is_empty()),
+                secret: input.secret,
+                dm_secret: input
+                    .dm_secret
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
             }
         })
         .collect();
@@ -153,8 +171,8 @@ fn write_rows(tx: &Transaction, path: &Path, eras: &[Era]) -> Result<(), EngineE
         let start = era.start;
         tx.execute(
             "INSERT INTO eras (position, name, start_year, start_month, start_day, primary_kind,
-                 epoch, before_label, after_label, year_zero)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 epoch, before_label, after_label, year_zero, hook, secret, dm_secret)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 index as i64 + 1,
                 era.name,
@@ -169,11 +187,31 @@ fn write_rows(tx: &Transaction, path: &Path, eras: &[Era]) -> Result<(), EngineE
                 era.epoch.as_ref().map(|e| e.before_label.clone()),
                 era.epoch.as_ref().map(|e| e.after_label.clone()),
                 era.epoch.as_ref().map(|e| e.year_zero as i64).unwrap_or(0),
+                era.hook,
+                era.secret as i64,
+                era.dm_secret,
             ],
         )
         .map_err(|e| classify(path, e))?;
     }
     Ok(())
+}
+
+/// The text of an Era that may go into retrieval (the assistant's context, ADR 0012): its name and hook, and its
+/// DM Secret only when `include_secrets` is on. The DM Secret never appears otherwise.
+pub fn era_retrieval_text(era: &Era, include_secrets: bool) -> String {
+    let mut text = era.name.clone();
+    if let Some(hook) = &era.hook {
+        text.push_str(": ");
+        text.push_str(hook);
+    }
+    if include_secrets {
+        if let Some(secret) = &era.dm_secret {
+            text.push_str(" DM Secrets: ");
+            text.push_str(secret);
+        }
+    }
+    text
 }
 
 /// The Eras in order. Empty when the World has none.
@@ -256,6 +294,21 @@ fn validate(path: &Path, eras: &[EraInput]) -> Result<(), EngineError> {
         }
     }
     for era in eras {
+        if let Some(hook) = era.hook.as_deref().map(str::trim) {
+            if hook.contains('\n') || hook.contains('\r') {
+                return Err(refuse(format!(
+                    "The hook on the Era {} must be one line.",
+                    era.name
+                )));
+            }
+            if hook.chars().count() > crate::HOOK_LIMIT {
+                return Err(refuse(format!(
+                    "The hook on the Era {} is longer than {} characters.",
+                    era.name,
+                    crate::HOOK_LIMIT
+                )));
+            }
+        }
         if let Some(epoch) = &era.epoch {
             let blank = [&epoch.before_label, &epoch.after_label]
                 .iter()
@@ -323,7 +376,7 @@ fn read_on(conn: &Connection, path: &Path) -> Result<Vec<Era>, EngineError> {
     let mut stmt = conn
         .prepare(
             "SELECT position, name, start_year, start_month, start_day, primary_kind,
-                    epoch, before_label, after_label, year_zero
+                    epoch, before_label, after_label, year_zero, hook, secret, dm_secret
              FROM eras ORDER BY position",
         )
         .map_err(|e| classify(path, e))?;
@@ -356,6 +409,9 @@ fn read_on(conn: &Connection, path: &Path) -> Result<Vec<Era>, EngineError> {
                 start,
                 epoch,
                 primary,
+                hook: r.get(10)?,
+                secret: r.get::<_, i64>(11)? != 0,
+                dm_secret: r.get(12)?,
             })
         })
         .map_err(|e| classify(path, e))?
@@ -377,7 +433,10 @@ pub(crate) fn create_tables(tx: &Transaction, path: &Path) -> Result<(), EngineE
              before_label TEXT,
              after_label TEXT,
              year_zero INTEGER NOT NULL DEFAULT 0 CHECK (year_zero IN (0, 1)),
-             primary_kind TEXT NOT NULL DEFAULT 'after' CHECK (primary_kind IN ('after', 'before'))
+             primary_kind TEXT NOT NULL DEFAULT 'after' CHECK (primary_kind IN ('after', 'before')),
+             hook TEXT,
+             secret INTEGER NOT NULL DEFAULT 0 CHECK (secret IN (0, 1)),
+             dm_secret TEXT
          );",
     )
     .map_err(|e| classify(path, e))

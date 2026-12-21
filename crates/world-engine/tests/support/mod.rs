@@ -219,7 +219,10 @@ const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
          before_label TEXT,
          after_label TEXT,
          year_zero INTEGER NOT NULL DEFAULT 0 CHECK (year_zero IN (0, 1)),
-         primary_kind TEXT NOT NULL DEFAULT 'after' CHECK (primary_kind IN ('after', 'before'))
+         primary_kind TEXT NOT NULL DEFAULT 'after' CHECK (primary_kind IN ('after', 'before')),
+         hook TEXT,
+         secret INTEGER NOT NULL DEFAULT 0 CHECK (secret IN (0, 1)),
+         dm_secret TEXT
      );";
 
 /// The schema versions a frozen World can be built at.

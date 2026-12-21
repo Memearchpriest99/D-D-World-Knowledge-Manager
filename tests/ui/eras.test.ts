@@ -12,13 +12,16 @@ import {
 } from "../../src/eras.ts";
 
 const saved: Era[] = [
-  { position: 1, name: "Age of Ash", start: null, epoch: null, primary: "after" },
+  { position: 1, name: "Age of Ash", start: null, epoch: null, primary: "after", hook: null, secret: false, dmSecret: null },
   {
     position: 2,
     name: "Reign of Iron",
     start: { year: 5, month: 1, day: 1 },
     epoch: { beforeLabel: "BE1", afterLabel: "AE1", yearZero: true },
     primary: "before",
+    hook: null,
+    secret: false,
+    dmSecret: null,
   },
 ];
 
@@ -76,4 +79,38 @@ test("a typed whole number is read and anything else is not a year", () => {
   assert.equal(parseWhole(""), null);
   assert.equal(parseWhole("3.5"), null);
   assert.equal(parseWhole("about 300"), null);
+});
+
+test("a secret Era keeps its hook, its secret flag and its DM Secret through the draft", () => {
+  const lost: Era = {
+    position: 2,
+    name: "The Lost Century",
+    start: { year: 5, month: 1, day: 1 },
+    epoch: null,
+    primary: "after",
+    hook: "A century nobody wrote down",
+    secret: true,
+    dmSecret: "The empire fell in its third winter.",
+  };
+
+  const [draft] = draftsFromEras([lost]);
+  const [payload] = draftsToInput([draft]);
+
+  assert.equal(draft.hook, "A century nobody wrote down");
+  assert.equal(draft.secret, true);
+  assert.equal(draft.dmSecret, "The empire fell in its third winter.");
+  assert.equal(payload.hook, "A century nobody wrote down");
+  assert.equal(payload.secret, true);
+  assert.equal(payload.dmSecret, "The empire fell in its third winter.");
+});
+
+test("a blank hook or DM Secret is sent as null, and a new Era is not secret", () => {
+  const drafts = [newEraDraft(1), { ...newEraDraft(2), year: "3", hook: "  ", dmSecret: "" }];
+
+  assert.equal(newEraDraft(2).secret, false);
+  const [, second] = draftsToInput(drafts);
+
+  assert.equal(second.hook, null);
+  assert.equal(second.dmSecret, null);
+  assert.equal(second.secret, false);
 });

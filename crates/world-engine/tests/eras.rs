@@ -55,6 +55,9 @@ fn open_era(name: &str) -> EraInput {
         start: None,
         epoch: None,
         primary: world_engine::NotationKind::After,
+        hook: None,
+        secret: false,
+        dm_secret: None,
     }
 }
 

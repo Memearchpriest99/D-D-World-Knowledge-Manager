@@ -119,6 +119,19 @@ export function ErasSettings({ worldPath }: { worldPath: string }) {
                   </>
                 )}
                 <label>
+                  Hook for Era {number}, one line
+                  <input type="text" value={draft.hook} onChange={(e) => update(index, { hook: e.target.value })} />
+                </label>
+                <label>
+                  <input type="checkbox" checked={draft.secret} onChange={(e) => update(index, { secret: e.target.checked })} />
+                  Secret Era: its name and span stay visible, and it is marked secret
+                </label>
+                <label>
+                  DM Secret for Era {number}
+                  <textarea value={draft.dmSecret} onChange={(e) => update(index, { dmSecret: e.target.value })} />
+                </label>
+                <p className="muted">The DM Secret stays out of search and the assistant unless secrets are included.</p>
+                <label>
                   Leading notation for Era {number}
                   <select value={draft.primary} onChange={(e) => update(index, { primary: e.target.value as EraDraft["primary"] })}>
                     <option value="after">Counted after its Epoch</option>

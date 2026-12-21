@@ -1,20 +1,26 @@
 [
   {
+    "dmSecret": null,
     "epoch": null,
+    "hook": null,
     "name": "Age of Ash",
     "position": 1,
     "primary": "after",
+    "secret": false,
     "start": null
   },
   {
+    "dmSecret": null,
     "epoch": {
       "afterLabel": "AE1",
       "beforeLabel": "BE1",
       "yearZero": false
     },
+    "hook": null,
     "name": "Reign of Iron",
     "position": 2,
     "primary": "after",
+    "secret": false,
     "start": {
       "day": 1,
       "month": 1,
