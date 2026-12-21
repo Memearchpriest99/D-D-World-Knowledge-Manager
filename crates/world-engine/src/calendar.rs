@@ -402,12 +402,17 @@ pub(crate) fn read_stored_on(
 struct Blockers {
     node_ids: Vec<i64>,
     edge_ids: Vec<i64>,
+    edge_names: Vec<String>,
     era_names: Vec<String>,
+    rename_names: Vec<String>,
 }
 
 impl Blockers {
     fn is_empty(&self) -> bool {
-        self.node_ids.is_empty() && self.edge_ids.is_empty() && self.era_names.is_empty()
+        self.node_ids.is_empty()
+            && self.edge_ids.is_empty()
+            && self.era_names.is_empty()
+            && self.rename_names.is_empty()
     }
 
     /// "2 Nodes, 1 Edge and 1 Era", the parts that are not empty.
@@ -424,6 +429,9 @@ impl Blockers {
         if !self.era_names.is_empty() {
             parts.push(counted(self.era_names.len(), "Era", "Eras"));
         }
+        if !self.rename_names.is_empty() {
+            parts.push(counted(self.rename_names.len(), "rename", "renames"));
+        }
         match parts.len() {
             0 => String::new(),
             1 => parts.remove(0),
@@ -439,7 +447,9 @@ impl Blockers {
             reason: reason.to_string(),
             node_ids: self.node_ids,
             edge_ids: self.edge_ids,
+            edge_names: self.edge_names,
             era_names: self.era_names,
+            rename_names: self.rename_names,
         }
     }
 }
@@ -534,24 +544,66 @@ fn blockers_of(
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, since_year, since_month, since_day, since_precision, since_about,
-                    until_year, until_month, until_day, until_precision, until_about
-             FROM edges WHERE since_precision IS NOT NULL OR until_precision IS NOT NULL
-             ORDER BY id",
+            "SELECT e.id, e.since_year, e.since_month, e.since_day, e.since_precision, e.since_about,
+                    e.until_year, e.until_month, e.until_day, e.until_precision, e.until_about,
+                    s.title, e.predicate, t.title
+             FROM edges e
+             JOIN nodes s ON s.id = e.source
+             JOIN nodes t ON t.id = e.target
+             WHERE e.since_precision IS NOT NULL OR e.until_precision IS NOT NULL
+             ORDER BY e.id",
         )
         .map_err(|e| classify(path, e))?;
     let edge_rows = stmt
         .query_map([], |r| {
             let since = dates::stored(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
             let until = dates::stored(r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?);
-            Ok((r.get::<_, i64>(0)?, [since, until]))
+            let name = format!(
+                "{} —{}→ {}",
+                r.get::<_, String>(11)?,
+                r.get::<_, String>(12)?,
+                r.get::<_, String>(13)?
+            );
+            Ok((r.get::<_, i64>(0)?, [since, until], name))
         })
         .map_err(|e| classify(path, e))?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| classify(path, e))?;
-    for (edge_id, dated) in edge_rows {
+    for (edge_id, dated, name) in edge_rows {
         if any(&dated) {
             blockers.edge_ids.push(edge_id);
+            blockers.edge_names.push(name);
+        }
+    }
+
+    // A month rename names a month by its number, so a removed month (or one the new calendar cannot hold the
+    // rename's date in) strands it (ticket 14).
+    let mut stmt = conn
+        .prepare(
+            "SELECT name, number, effective_year, effective_month, effective_day
+             FROM calendar_renames WHERE kind = 'month' ORDER BY id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let renames = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)? as u32,
+                InWorldDate {
+                    year: Some(r.get(2)?),
+                    month: Some(r.get::<_, i64>(3)? as u32),
+                    day: Some(r.get::<_, i64>(4)? as u32),
+                    precision: DatePrecision::Day,
+                    about: false,
+                },
+            ))
+        })
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    for (name, number, effective) in renames {
+        if number as usize > new.months.len() || dates::check(new, &effective).is_err() {
+            blockers.rename_names.push(name);
         }
     }
 
@@ -579,7 +631,9 @@ pub enum CalendarWriteError {
         reason: String,
         node_ids: Vec<i64>,
         edge_ids: Vec<i64>,
+        edge_names: Vec<String>,
         era_names: Vec<String>,
+        rename_names: Vec<String>,
     },
     Message {
         message: String,
@@ -594,12 +648,16 @@ pub fn calendar_write_error(error: EngineError) -> CalendarWriteError {
             reason,
             node_ids,
             edge_ids,
+            edge_names,
             era_names,
+            rename_names,
         } => CalendarWriteError::CalendarInUse {
             reason,
             node_ids,
             edge_ids,
+            edge_names,
             era_names,
+            rename_names,
         },
         other => CalendarWriteError::Message {
             message: other.to_string(),

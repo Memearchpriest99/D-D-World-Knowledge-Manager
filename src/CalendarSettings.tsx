@@ -4,6 +4,7 @@ import { useWorldRevision } from "./WorldRevision";
 import { ErasSettings } from "./ErasSettings";
 import { RenameSettings } from "./RenameSettings";
 import { blockedRows, calendarRefusal, calendarRefusalText, type CalendarRefusal } from "./calendarBlock";
+import { useLabelHighlight } from "./LabelHighlight";
 import {
   draftFromCalendar,
   draftWeeks,
@@ -39,12 +40,21 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
   // What a refused edit would break (ticket 08), with the Node titles from the dated list when it can name them.
   const [refusal, setRefusal] = useState<CalendarRefusal | null>(null);
   const [nodeTitles, setNodeTitles] = useState<Map<number, string>>(new Map());
+  const { reportCalendar } = useLabelHighlight();
 
-  // Shows a refused calendar command: its text, and the Nodes, Edges and Eras it blocks.
+  // Forgets the last refusal here and on the canvas, Node list and Edge list.
+  function clearRefusal() {
+    setRefusal(null);
+    reportCalendar(null);
+  }
+
+  // Shows a refused calendar command: its text, and the Nodes, Edges and Eras it blocks. The canvas, Node list and
+  // Edge list mark the same blockers (ticket 14).
   function refuse(e: unknown) {
     const found = calendarRefusal(e);
     setError(calendarRefusalText(e));
     setRefusal(found);
+    reportCalendar(found);
     if (found && found.nodeIds.length > 0) {
       invoke<{ nodeId: number; title: string }[]>("list_dated", { worldPath })
         .then((dated) => setNodeTitles(new Map(dated.map((d) => [d.nodeId, d.title]))))
@@ -76,7 +86,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
 
   function setPreset(preset: CalendarPreset) {
     setError("");
-    setRefusal(null);
+    clearRefusal();
     invoke<CalendarInput>("calendar_preset", { preset })
       .then((start) => {
         setDraft(start);
@@ -88,7 +98,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
   async function save() {
     if (!draft) return;
     setError("");
-    setRefusal(null);
+    clearRefusal();
     const input = { ...draft, weekdays: parseWeekdays(weekdayText) };
     try {
       const calendar = await mutate<Calendar>("save_calendar", { input });
@@ -103,7 +113,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
   // Turning off is always allowed (ticket 15): the months, Eras and dates are kept and hidden until it is turned on.
   async function turnOff() {
     setError("");
-    setRefusal(null);
+    clearRefusal();
     try {
       await mutate("turn_off_calendar");
       setSaved(null);
@@ -117,7 +127,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
 
   async function turnOn() {
     setError("");
-    setRefusal(null);
+    clearRefusal();
     try {
       const calendar = await mutate<Calendar>("turn_on_calendar");
       setOff(false);

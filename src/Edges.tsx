@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { containmentHint } from "./containment";
 import { useWorldRevision } from "./WorldRevision";
+import { useLabelHighlight } from "./LabelHighlight";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeStateWords } from "./edgeState";
 import { EdgeDateFields } from "./EdgeDateFields";
@@ -39,6 +40,7 @@ export function Edges({
   onToggle: () => void;
 }) {
   const { revision, mutate } = useWorldRevision();
+  const { blockedEdges } = useLabelHighlight();
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
   const [targetId, setTargetId] = useState<number | "">("");
@@ -98,6 +100,7 @@ export function Edges({
             onRename={(p) => run("rename_edge", { id: e.id, predicate: p })}
             onDelete={() => run("delete_edge", { id: e.id })}
             onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
+            blocked={blockedEdges.has(e.id)}
           />
         ))}
       </ul>
@@ -147,6 +150,7 @@ function EdgeRow({
   onRename,
   onDelete,
   onContainmentChange,
+  blocked,
 }: {
   edge: EdgeData;
   worldPath: string;
@@ -154,6 +158,8 @@ function EdgeRow({
   onRename: (predicate: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
   onContainmentChange: (containment: boolean) => Promise<boolean>;
+  // True when a refused calendar edit would break this Edge's dates (ticket 14).
+  blocked: boolean;
 }) {
   const [draft, setDraft] = useState(edge.predicate);
   const outgoing = edge.direction === "outgoing";
@@ -161,11 +167,12 @@ function EdgeRow({
   const to = outgoing ? edge.other_title : ownTitle;
 
   return (
-    <li className="edge-row">
+    <li className={blocked ? "edge-row blocked-by-calendar" : "edge-row"}>
       <span>{outgoing ? "Outgoing" : "Incoming"}: </span>
       <span>
         {from} —{edge.predicate}→ {to}
       </span>
+      {blocked && <span> [Blocks calendar edit]</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}
       <label>
         <input

@@ -78,6 +78,7 @@ fn refused<T: std::fmt::Debug>(
             node_ids,
             edge_ids,
             era_names,
+            ..
         }) => (reason, node_ids, edge_ids, era_names),
         Err(other) => panic!("expected CalendarInUse, got {other:?}"),
         Ok(value) => panic!("expected the edit to be refused, got {value:?}"),
@@ -324,6 +325,34 @@ fn renaming_a_month_and_a_weekday_always_passes() {
     let saved = save_calendar(&path, renamed).unwrap();
 
     assert_eq!(saved.months[1].name, "Melt");
+}
+
+#[test]
+fn removing_a_month_that_a_dated_rename_names_is_refused_and_lists_the_rename() {
+    // Ticket 14 carry-over: a dated rename points at a month number, so removing that month strands it.
+    let (_dir, path, _node) = world_with_event_on(1, 1, 5);
+    add_calendar_rename(
+        &path,
+        RenameInput {
+            kind: RenameKind::Month,
+            number: 2,
+            name: "Melt".into(),
+            effective: date(1, 1, 1),
+            note: None,
+        },
+    )
+    .unwrap();
+    let mut without_thaw = small();
+    without_thaw.months.truncate(1);
+
+    let wire = serde_json::to_value(calendar_write_error(
+        save_calendar(&path, without_thaw).unwrap_err(),
+    ))
+    .unwrap();
+
+    assert_eq!(wire["kind"], "calendar_in_use");
+    assert_eq!(wire["rename_names"], serde_json::json!(["Melt"]));
+    assert_eq!(read_calendar(&path).unwrap().unwrap().months.len(), 2);
 }
 
 #[test]

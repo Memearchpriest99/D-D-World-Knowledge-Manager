@@ -214,7 +214,11 @@ pub enum EngineError {
         reason: String,
         node_ids: Vec<i64>,
         edge_ids: Vec<i64>,
+        /// Each blocking Edge as "Source —predicate→ Target", in the same order as `edge_ids`.
+        edge_names: Vec<String>,
         era_names: Vec<String>,
+        /// Each dated month rename that names a month the edit would remove (ticket 14).
+        rename_names: Vec<String>,
     },
     LabelNotFound(i64),
     /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
