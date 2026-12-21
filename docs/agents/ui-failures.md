@@ -4,6 +4,8 @@ Read this when `npm run e2e` fails (locally or in the e2e CI job), or when a UI 
 
 ## Steps
 
+Steps 1, 6 and 7 run the e2e suite or `scripts/check.sh`, so only the orchestrating (main) Claude runs them. A subagent starts from the failure bundle the orchestrator points it at, does steps 2 to 5, and reports which tests to rerun.
+
 1. Run `npm run e2e:bundle`. Done when `test-results/e2e-failure-bundle/REPORT.txt` exists.
 2. Read `REPORT.txt`. It lists each failing test with its assertion, its source file and its snapshot folder.
 3. For each failing test, view `full-page.png` and `canvas.png` with the Read tool. Read `geometry.json` for canvas boxes, and `console.txt` and `app.log` for app errors. Done when you can say what the screen shows.
