@@ -46,7 +46,7 @@ pub struct LeapRule {
 
 /// A date on the calendar: a year (one continuous count, possibly negative), a month number and a day. Dates order
 /// by year, then month, then day.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarDate {
     pub year: i64,

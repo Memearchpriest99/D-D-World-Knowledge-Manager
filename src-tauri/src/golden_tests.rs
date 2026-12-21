@@ -185,6 +185,7 @@ fn a_tree_view_with_a_number_of_levels_matches_the_golden_fixture() {
         None,
         None,
         None,
+        None,
     )
     .unwrap();
     check("tree_view", &s, view);
@@ -197,6 +198,7 @@ fn a_tree_view_with_all_levels_matches_the_golden_fixture() {
         s.world.clone(),
         Some(node_id(&s, "Kessel")),
         serde_json::from_value(json!("all")).unwrap(),
+        None,
         None,
         None,
         None,
@@ -216,6 +218,7 @@ fn a_neighbourhood_with_a_number_of_hops_matches_the_golden_fixture() {
         None,
         None,
         None,
+        None,
     )
     .unwrap();
     check("neighbourhood", &s, hood);
@@ -231,6 +234,7 @@ fn a_neighbourhood_with_all_hops_matches_the_golden_fixture() {
         None,
         None,
         None,
+        None,
     )
     .unwrap();
     check("neighbourhood_all", &s, hood);
@@ -242,7 +246,7 @@ fn the_unplaced_page_matches_the_golden_fixture() {
     check(
         "node_page",
         &s,
-        crate::list_unplaced(s.world.clone(), None, None, None).unwrap(),
+        crate::list_unplaced(s.world.clone(), None, None, None, None).unwrap(),
     );
 }
 

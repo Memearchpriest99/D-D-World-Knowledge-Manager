@@ -525,13 +525,17 @@ fn neighbourhood(
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
+    as_of: Option<world_engine::CalendarDate>,
 ) -> Result<Neighbourhood, String> {
     let hood = world_engine::neighbourhood_page(
         Path::new(&world_path),
         focus_id,
         hops,
         offset.unwrap_or(0),
-        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
+        world_engine::EdgeFilter {
+            as_of,
+            ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
+        },
     )
     .map_err(to_message)?;
     Ok(hood)
@@ -547,6 +551,7 @@ fn tree_view(
     include_other_links: Option<bool>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
+    as_of: Option<world_engine::CalendarDate>,
 ) -> Result<TreeView, String> {
     let view = world_engine::tree_view(
         Path::new(&world_path),
@@ -554,7 +559,10 @@ fn tree_view(
         levels,
         offset.unwrap_or(0),
         include_other_links.unwrap_or(false),
-        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
+        world_engine::EdgeFilter {
+            as_of,
+            ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
+        },
     )
     .map_err(to_message)?;
     Ok(view)
@@ -567,14 +575,27 @@ fn list_unplaced(
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
+    as_of: Option<world_engine::CalendarDate>,
 ) -> Result<NodePage, String> {
     let page = world_engine::list_unplaced(
         Path::new(&world_path),
         offset.unwrap_or(0),
-        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
+        world_engine::EdgeFilter {
+            as_of,
+            ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
+        },
     )
     .map_err(to_message)?;
     Ok(page)
+}
+
+/// The Nodes and Edges the "as of a date" view leaves out at a date, for ghosting them instead of hiding them.
+#[tauri::command]
+fn hidden_at(
+    world_path: String,
+    date: world_engine::CalendarDate,
+) -> Result<world_engine::AsOfHidden, String> {
+    world_engine::hidden_at(Path::new(&world_path), date).map_err(to_message)
 }
 
 #[tauri::command]
@@ -892,6 +913,7 @@ fn main() {
             delete_edge,
             node_edges,
             neighbourhood,
+            hidden_at,
             tree_view,
             list_unplaced,
             search_nodes,

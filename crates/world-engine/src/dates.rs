@@ -2,6 +2,7 @@
 //! the date fields: only a Node carrying one of them has a date. A date is stored as absolute parts (never as real
 //! time), so moving the present date never changes it. Writes go through the shared write path (ADR 0020).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -983,4 +984,225 @@ pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), Engi
         .map_err(|e| classify(path, e))?;
     }
     add_edge_date_columns(tx, path)
+}
+
+/// The dates of a World that the "as of a date" view reads (ADR 0031, ticket 12), loaded with the cached graph so
+/// the filter is pure in memory. Absent when the World has no calendar.
+#[derive(Debug, Clone)]
+pub(crate) struct Timeline {
+    calendar: Calendar,
+    /// Since and until of every Edge that has either.
+    edges: HashMap<i64, (Option<InWorldDate>, Option<InWorldDate>)>,
+    /// Start, end and repeat of every dated Event or Period Node.
+    nodes: HashMap<i64, (InWorldDate, Option<InWorldDate>, Option<Repeat>)>,
+}
+
+/// The Nodes and Edges the "as of" view leaves out at a date (ghosting asks for these).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsOfHidden {
+    pub node_ids: Vec<i64>,
+    pub edge_ids: Vec<i64>,
+}
+
+/// Reads the World's dates for the as-of view, or None when the World has no calendar.
+pub(crate) fn load_timeline(
+    conn: &rusqlite::Connection,
+    path: &Path,
+) -> Result<Option<Timeline>, EngineError> {
+    let Some(calendar) = calendar::read_on(conn, path)? else {
+        return Ok(None);
+    };
+    let mut edges = HashMap::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, since_year, since_month, since_day, since_precision, since_about,
+                    until_year, until_month, until_day, until_precision, until_about
+             FROM edges WHERE since_precision IS NOT NULL OR until_precision IS NOT NULL",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                stored(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?),
+                stored(r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?),
+            ))
+        })
+        .map_err(|e| classify(path, e))?;
+    for row in rows {
+        let (id, since, until) = row.map_err(|e| classify(path, e))?;
+        edges.insert(id, (since, until));
+    }
+    drop(stmt);
+    let mut nodes = HashMap::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT d.node_id, d.start_year, d.start_month, d.start_day, d.start_precision, d.start_about,
+                    d.end_year, d.end_month, d.end_day, d.end_precision, d.end_about,
+                    d.repeat_every, d.repeat_until_year, d.repeat_until_month, d.repeat_until_day
+             FROM node_dates d WHERE d.start_precision IS NOT NULL
+               AND EXISTS (SELECT 1 FROM node_labels nl JOIN labels l ON l.id = nl.label_id
+                           WHERE nl.node_id = d.node_id AND l.name IN ('Event', 'Period') COLLATE NOCASE)",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                stored(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?),
+                stored(r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?),
+                repeat_of(r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?),
+            ))
+        })
+        .map_err(|e| classify(path, e))?;
+    for row in rows {
+        let (id, start, end, repeat) = row.map_err(|e| classify(path, e))?;
+        if let Some(start) = start {
+            nodes.insert(id, (start, end, repeat));
+        }
+    }
+    Ok(Some(Timeline {
+        calendar,
+        edges,
+        nodes,
+    }))
+}
+
+/// The first day of a date, or None when its year is unknown (such an end is open).
+fn start_key(date: &InWorldDate) -> Option<(i64, u32, u32)> {
+    let (unknown, year, month, day) = first_key(date);
+    (unknown == 0).then_some((year, month, day))
+}
+
+fn at_key(date: CalendarDate) -> (i64, u32, u32) {
+    (date.year, date.month, date.day)
+}
+
+impl Timeline {
+    fn last_key(&self, date: &InWorldDate) -> Option<(i64, u32, u32)> {
+        last_day(&self.calendar, date)
+    }
+
+    /// An Edge shows when its since is on or before the date and its until on or after it. An open end is open.
+    pub(crate) fn edge_visible(&self, edge_id: i64, at: CalendarDate) -> bool {
+        let Some((since, until)) = self.edges.get(&edge_id) else {
+            return true;
+        };
+        let after_since = since
+            .as_ref()
+            .and_then(start_key)
+            .is_none_or(|first| at_key(at) >= first);
+        let before_until = until
+            .as_ref()
+            .and_then(|u| self.last_key(u))
+            .is_none_or(|last| at_key(at) <= last);
+        after_since && before_until
+    }
+
+    /// An Event is hidden after the date, a Period when it does not cover the date. Other Nodes always show.
+    pub(crate) fn node_visible(&self, node_id: i64, at: CalendarDate) -> bool {
+        let Some((start, end, repeat)) = self.nodes.get(&node_id) else {
+            return true;
+        };
+        let Some(first) = start_key(start) else {
+            return true;
+        };
+        if at_key(at) < first {
+            return false;
+        }
+        match (end, repeat) {
+            (None, _) => true,
+            (Some(end), Some(rule)) => self.repeat_covers(start, Some(end), *rule, at),
+            (Some(end), None) => self.last_key(end).is_none_or(|last| at_key(at) <= last),
+        }
+    }
+
+    /// Whether some occurrence of a repeating Period covers the date. Occurrences start on the start's month and
+    /// day every N years, up to the repeat's until; an occurrence with no known end is open.
+    fn repeat_covers(
+        &self,
+        start: &InWorldDate,
+        end: Option<&InWorldDate>,
+        rule: Repeat,
+        at: CalendarDate,
+    ) -> bool {
+        let (Some(year), Some(month), Some(day)) = (start.year, start.month, start.day) else {
+            return true;
+        };
+        let first = CalendarDate { year, month, day };
+        let span = end.and_then(|e| self.last_key(e)).map(|(ey, em, ed)| {
+            days_between(
+                &self.calendar,
+                first,
+                CalendarDate {
+                    year: ey,
+                    month: em,
+                    day: ed,
+                },
+            ) + 1
+        });
+        let every = i64::from(rule.every_years.max(1));
+        let mut step = 0i64;
+        loop {
+            let occurrence_year = year + step * every;
+            if occurrence_year > at.year {
+                return false;
+            }
+            step += 1;
+            if day > calendar::days_in_month(&self.calendar, occurrence_year, month) {
+                continue;
+            }
+            let from = CalendarDate {
+                year: occurrence_year,
+                month,
+                day,
+            };
+            if rule.until.is_some_and(|until| from > until) {
+                return false;
+            }
+            let to = match span {
+                Some(days) => advance(&self.calendar, from, days - 1),
+                None => return at_key(at) >= at_key(from),
+            };
+            if at_key(from) <= at_key(at) && at_key(at) <= at_key(to) {
+                return true;
+            }
+        }
+    }
+}
+
+/// The Nodes and Edges the as-of view hides at `date`, by id: what a ghosted view fades instead of removing.
+pub fn hidden_at(path: &Path, date: CalendarDate) -> Result<AsOfHidden, EngineError> {
+    let conn = connect(path)?;
+    let Some(timeline) = load_timeline(&conn, path)? else {
+        return Ok(AsOfHidden {
+            node_ids: Vec::new(),
+            edge_ids: Vec::new(),
+        });
+    };
+    let mut stmt = conn
+        .prepare("SELECT id, source, target FROM edges ORDER BY id")
+        .map_err(|e| classify(path, e))?;
+    let edges: Vec<(i64, i64, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| classify(path, e))?;
+    let mut node_ids: Vec<i64> = timeline
+        .nodes
+        .keys()
+        .copied()
+        .filter(|&id| !timeline.node_visible(id, date))
+        .collect();
+    node_ids.sort();
+    let edge_ids = edges
+        .into_iter()
+        .filter(|&(id, source, target)| {
+            !timeline.edge_visible(id, date)
+                || !timeline.node_visible(source, date)
+                || !timeline.node_visible(target, date)
+        })
+        .map(|(id, _, _)| id)
+        .collect();
+    Ok(AsOfHidden { node_ids, edge_ids })
 }
