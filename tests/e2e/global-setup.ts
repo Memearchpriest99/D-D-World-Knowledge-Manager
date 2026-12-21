@@ -6,15 +6,17 @@ import path from "node:path";
 import { SCENARIOS } from "./scenarios";
 import { APP_EXE, SEED_DIR, SEED_EXE, SNAPSHOT_DIR } from "./paths";
 import { isStale } from "./lib/staleness";
+import { startedThroughLauncher } from "./lib/launch";
 
 function mtime(file: string): number | null {
   return existsSync(file) ? statSync(file).mtimeMs : null;
 }
 
 export default async function globalSetup(): Promise<void> {
-  // e2e runs are never seen on screen: npm run e2e runs the suite on a hidden desktop (scripts/lib/hidden-desktop.ps1).
-  // A suite started some other way would open its app windows on the user's screen, so it stops here.
-  if (process.platform === "win32" && !process.env.E2E_HIDDEN_DESKTOP && !process.env.E2E_SHOW_WINDOW) {
+  // e2e runs are never seen on screen: npm run e2e runs the suite on a hidden desktop (scripts/lib/hidden-desktop.ps1),
+  // and a CI runner (CI set) runs it on its own desktop. A suite started some other way would open its app windows on
+  // the user's screen, so it stops here.
+  if (!startedThroughLauncher(process.platform, process.env)) {
     throw new Error("Run the e2e suite with npm run e2e, which keeps its windows off screen. To watch a run, set E2E_SHOW_WINDOW=1.");
   }
   if (!existsSync(APP_EXE)) {
