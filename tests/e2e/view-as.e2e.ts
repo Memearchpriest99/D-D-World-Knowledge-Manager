@@ -81,7 +81,6 @@ test.describe("View as in Tree mode", () => {
   test("viewing as Aldric in Tree mode leaves out the Harbour the Cult alone reaches", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
-    await selectNode(page, "Aldric");
     await page.getByRole("radio", { name: "Tree", exact: true }).click();
     // The default range is one level, which shows only the roots; All shows the whole forest (as tree.e2e.ts does).
     await page.getByRole("radio", { name: "All", exact: true }).click();
