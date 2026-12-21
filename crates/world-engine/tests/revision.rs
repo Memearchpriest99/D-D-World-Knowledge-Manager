@@ -1,6 +1,7 @@
 //! World revision and undo: every public command is registered, writes bump the revision, and writes undo exactly.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
@@ -34,8 +35,9 @@ use world_engine::{
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
+#[derive(Clone)]
 struct Fixture {
-    _dir: TempDir,
+    _dir: Arc<TempDir>,
     dir: PathBuf,
     path: PathBuf,
     a: i64,
@@ -151,7 +153,7 @@ fn fixture() -> Fixture {
     )
     .unwrap();
     Fixture {
-        _dir: dir,
+        _dir: Arc::new(dir),
         dir: dir_path,
         path,
         a,
@@ -160,6 +162,21 @@ fn fixture() -> Fixture {
         edge,
         session,
         event,
+    }
+}
+
+/// A copy of `template`'s World file in a folder of its own. Building a fixture takes some twenty commits, so
+/// each table test builds one and copies it per command. A copy has the rows and ids, but no undo history.
+fn copy_of(template: &Fixture) -> Fixture {
+    let dir = tempdir().unwrap();
+    let dir_path = dir.path().to_path_buf();
+    let path = dir_path.join("campaign.world");
+    std::fs::copy(&template.path, &path).unwrap();
+    Fixture {
+        _dir: Arc::new(dir),
+        dir: dir_path,
+        path,
+        ..template.clone()
     }
 }
 
@@ -1189,8 +1206,14 @@ fn a_new_world_is_at_revision_zero() {
 
 #[test]
 fn every_registered_command_bumps_the_revision_only_if_it_writes_world_data() {
+    let template = fixture();
     for command in commands() {
-        let f = fixture();
+        // Undo and redo need the history that building a fixture leaves behind.
+        let f = if command.kind == Kind::History {
+            fixture()
+        } else {
+            copy_of(&template)
+        };
         let before = world_revision(&f.path).unwrap();
 
         (command.run)(&f);
@@ -1277,8 +1300,10 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
 
 #[test]
 fn every_writing_command_undoes_and_redoes_the_world_exactly() {
+    let template = fixture();
     for command in commands().into_iter().filter(|c| c.kind == Kind::Writes) {
-        let f = fixture();
+        // No history of its own, so the undo label below can only come from the command.
+        let f = copy_of(&template);
         let before = snapshot(&f.path);
 
         (command.run)(&f);
