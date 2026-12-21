@@ -17,6 +17,9 @@ use tempfile::TempDir;
 /// Wall-clock budgets and `best_of` for the scale tests (`tests/*scale*.rs`).
 pub mod timing;
 
+/// One-transaction seeding of the large graphs the query tests read.
+pub mod bulk;
+
 /// The name a frozen World is given (versions 2 and later store a name in `meta`).
 pub const FROZEN_NAME: &str = "Eldermarch";
 
