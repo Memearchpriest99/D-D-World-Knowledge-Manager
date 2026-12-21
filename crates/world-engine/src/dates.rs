@@ -52,6 +52,15 @@ pub enum DateEntry {
     YearsAgo {
         years: i64,
     },
+    /// A month given by its name: either the name it has from the start or any name a dated rename gives it. The
+    /// stored date keeps the month number.
+    Named {
+        year: Option<i64>,
+        month_name: String,
+        day: Option<u32>,
+        precision: DatePrecision,
+        about: bool,
+    },
 }
 
 /// A stored date with its display text, in the Era's notation and the month name in force.
@@ -133,8 +142,13 @@ pub fn set_node_dates(
 ) -> Result<NodeDates, EngineError> {
     let calendar = calendar::read_calendar(path)?
         .ok_or_else(|| refuse("This World has no calendar, so a Node cannot be dated."))?;
-    let start = start.map(|entry| resolve(&calendar, entry)).transpose()?;
-    let end = end.map(|entry| resolve(&calendar, entry)).transpose()?;
+    let renames = calendar::read_renames_on(&connect(path)?, path)?;
+    let start = start
+        .map(|entry| resolve(&calendar, &renames, entry))
+        .transpose()?;
+    let end = end
+        .map(|entry| resolve(&calendar, &renames, entry))
+        .transpose()?;
     if let (Some(start), Some(end)) = (start.as_ref(), end.as_ref()) {
         if let (Some(last), Some(first)) = (
             last_day(&calendar, end),
@@ -285,8 +299,32 @@ fn dated_label(
 
 /// Turns what the DM entered into a stored date, checked against the calendar. "N years ago" becomes an absolute
 /// "about" year counted from the present date; nothing about it refers to the present date afterwards.
-fn resolve(calendar: &Calendar, entry: DateEntry) -> Result<InWorldDate, EngineError> {
+fn resolve(
+    calendar: &Calendar,
+    renames: &[calendar::DatedRename],
+    entry: DateEntry,
+) -> Result<InWorldDate, EngineError> {
     match entry {
+        DateEntry::Named {
+            year,
+            month_name,
+            day,
+            precision,
+            about,
+        } => {
+            let month = month_number_for_name(calendar, renames, &month_name)?;
+            resolve(
+                calendar,
+                renames,
+                DateEntry::Exact {
+                    year,
+                    month: Some(month),
+                    day,
+                    precision,
+                    about,
+                },
+            )
+        }
         DateEntry::Exact {
             year,
             month,
@@ -325,6 +363,31 @@ fn resolve(calendar: &Calendar, entry: DateEntry) -> Result<InWorldDate, EngineE
             })
         }
     }
+}
+
+/// The month number a name stands for: any name the month has had, the calendar's own or a dated rename's, ignoring
+/// case. Names are unique across the calendar, so at most one month matches.
+fn month_number_for_name(
+    calendar: &Calendar,
+    renames: &[calendar::DatedRename],
+    name: &str,
+) -> Result<u32, EngineError> {
+    let key = name.trim().to_lowercase();
+    calendar
+        .months
+        .iter()
+        .enumerate()
+        .map(|(index, month)| (index as u32 + 1, month.name.as_str()))
+        .find(|(number, base)| {
+            base.to_lowercase() == key
+                || renames.iter().any(|r| {
+                    r.kind == calendar::RenameKind::Month
+                        && r.number == *number
+                        && r.name.to_lowercase() == key
+                })
+        })
+        .map(|(number, _)| number)
+        .ok_or_else(|| refuse(format!("The calendar has no month called {name}.")))
 }
 
 /// Checks a date's parts against the precision and the calendar. A year-precision date has no month or day.
@@ -399,10 +462,21 @@ fn last_day(calendar: &Calendar, date: &InWorldDate) -> Option<(i64, u32, u32)> 
 /// The text a date shows: its precision, "about" when set, the month name in force, and the year in the Era's
 /// primary notation (or as a plain number when no Epoch applies).
 fn display_of(path: &Path, calendar: &Calendar, date: InWorldDate) -> Result<String, EngineError> {
-    let month_name = date
-        .month
-        .and_then(|m| calendar.months.get(m as usize - 1))
-        .map(|m| m.name.clone());
+    let renames = calendar::read_renames_on(&connect(path)?, path)?;
+    let month_name = match date.month {
+        Some(month) => calendar::name_in_force(
+            calendar,
+            &renames,
+            calendar::RenameKind::Month,
+            month,
+            date.year.map(|year| CalendarDate {
+                year,
+                month,
+                day: date.day.unwrap_or(1),
+            }),
+        ),
+        None => None,
+    };
     let year_text = match date.year {
         Some(year) => {
             let probe = CalendarDate {

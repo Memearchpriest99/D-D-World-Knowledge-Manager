@@ -75,8 +75,9 @@ pub use conversations::{
 };
 mod calendar;
 pub use calendar::{
-    calendar_preset, read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate,
-    CalendarInput, CalendarMonth, CalendarPreset, LeapRule, MonthInput,
+    add_calendar_rename, calendar_preset, delete_calendar_rename, list_calendar_renames,
+    read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate, CalendarInput,
+    CalendarMonth, CalendarPreset, DatedRename, LeapRule, MonthInput, RenameInput, RenameKind,
 };
 mod dates;
 mod eras;

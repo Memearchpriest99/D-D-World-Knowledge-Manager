@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useWorldRevision } from "./WorldRevision";
 import { ErasSettings } from "./ErasSettings";
+import { RenameSettings } from "./RenameSettings";
 import {
   draftFromCalendar,
   draftWeeks,
@@ -276,6 +277,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
         )}
       </div>
       {saved && <ErasSettings worldPath={worldPath} />}
+      {saved && <RenameSettings worldPath={worldPath} />}
       {error && <p role="alert">{error}</p>}
     </div>
   );
