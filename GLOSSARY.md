@@ -132,7 +132,7 @@ _Avoid_: Era (an Era partitions the whole timeline; a Period is ordinary lore), 
 The third canvas mode, a horizontal axis of Eras, Epochs, Events and Periods. Not to be confused with Time State.
 _Avoid_: Chronology view
 
-**View as** (planned, ADR 0028):
+**View as** (ADR 0028):
 A canvas picker that shows the World as known to one chosen Audience; the DM can hide or ghost what that Audience does not know.
 _Avoid_: Player view, impersonate
 

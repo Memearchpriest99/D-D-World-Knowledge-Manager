@@ -17,6 +17,7 @@ use crate::{
 /// One Edge that has Audiences, and the Nodes that know it. Edges with no Audience are not listed: they are
 /// known to everyone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EdgeAudiences {
     pub edge_id: i64,
     /// The Audience Nodes, lowest id first.

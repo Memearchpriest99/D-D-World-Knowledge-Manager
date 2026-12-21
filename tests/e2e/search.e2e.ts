@@ -79,7 +79,8 @@ test.describe("title search and Label chips", () => {
   test("the Label filter is one group of chips, with no Label dropdown", async ({ app }) => {
     await openSeededWorld(app);
     await expect(app.page.getByRole("group", { name: "Filter by Label" })).toBeVisible();
-    await expect(app.page.getByRole("combobox")).toHaveCount(0);
+    // The View as picker (ticket 02) is a combobox too; only a Label dropdown is ruled out here.
+    await expect(app.page.getByRole("combobox", { name: /label/i })).toHaveCount(0);
   });
 });
 

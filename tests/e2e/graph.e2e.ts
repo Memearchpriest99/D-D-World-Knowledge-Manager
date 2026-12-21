@@ -162,7 +162,9 @@ test.describe("graph mode with 600 Nodes", () => {
     const page = app.page;
     await selectNode(page, "Hub");
     await page.getByRole("radio", { name: "All", exact: true }).click();
-    await expect(page.getByText("Showing 500 of 600")).toBeVisible();
+    // Laying out 600 Nodes at All takes longer than the default 5s when the whole suite runs at once (the other
+    // specs share the machine), so this one wait gets a longer timeout; the assertion is unchanged.
+    await expect(page.getByText("Showing 500 of 600")).toBeVisible({ timeout: 20_000 });
     await page.getByRole("button", { name: "Show more", exact: true }).click();
     await expect.poll(async () => (await readCanvas(page, "graph"))?.nodes.length ?? 0).toBe(600);
     const ids = (await readCanvas(page, "graph"))!.nodes.map((n) => n.id);

@@ -1,8 +1,6 @@
 # Edges can be known by an Audience, not only canon or rumor
 
-status: pending
-
-Not built yet; planned after ADR 0026 (it does not depend on it; the order only follows the implementation plan). Amended 2026-12-21 after a design review.
+status: built (audiences tickets 01 to 04). Edge Audiences (schema 16), the View as picker, the Proposal Audience and the close-out are built. Amended 2026-12-21 after a design review.
 
 Certainty (ADR 0004) is global. It says a fact is established or unconfirmed, not who knows it, and a DM Secret is per Node. Many Worlds turn on who knows what: only a ruling line knows where a relic is, the public knows six gods while a cult knows there were seven.
 
@@ -31,3 +29,14 @@ Until then, model a belief as a Faction Node with a rumor Edge ("believes").
 - Knowledge cannot change over time ("learned in session 12"). Edge since and until dates (ADR 0026) say when a fact is true, not when an Audience learned it, so this still waits for per-Edge versioning.
 - A secret Era's DM Secret (ADR 0026) has no Audience.
 - There is no Node merge in the engine yet, so "merging never widens who knows an Edge" has no rule behind it. When a merge is added, it must keep each Edge's Audiences and must never add a Node to them.
+
+## Built beyond the text
+
+Recorded at close-out (audiences ticket 04). Where this list and the text above differ, this list is what ships.
+
+- **"N hidden" count** covers the whole World: Nodes and Edges the view leaves out, not only Edges.
+- **The chip also clears the as-of date**: one click returns to everything, the date included.
+- **Hide-or-ghost control** appears in both the View as picker and the as-of scrubber. The two share one app preference, and the engine's hidden set (`hidden_in_view`) drives ghosting for both filters, so the canvas fades what either filter leaves out.
+- **Proposal Audience is checked against the notes.** The Audience's title must appear in the Session Log's own text, or the answer is rejected. A Proposal's Audience that names a Node not yet in the World creates its Stub at accept, in one undo step.
+- **Known gap: merging.** There is no Node merge in the engine, so "merging never widens who knows an Edge" has no rule behind it yet. When a merge is added it must keep each Edge's Audiences and must never add a Node to them.
+- **"What does X know" waits for the World Agent (ADR 0032).** The assistant does not answer it yet; the engine's audience filter is ready for it and applies the same rule (no inference, filter before the model sees anything).

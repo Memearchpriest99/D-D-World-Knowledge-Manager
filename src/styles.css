@@ -1412,6 +1412,23 @@ dialog.restore-dialog::backdrop {
   flex: 1 1 auto;
 }
 
+/* The editable "Known by" field on an AI-suggested Edge (ADR 0028, ticket 03): one line beside the text. */
+.proposal-ai-audience {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.proposal-ai-audience label {
+  margin-bottom: 0;
+}
+
+.proposal-ai-audience input {
+  width: auto;
+  min-width: 12rem;
+}
+
 /* Diagnostics: log switches, the bundle export and the offer after a crash (ticket P3-01). */
 .diagnostics {
   margin: var(--space-2) 0;
