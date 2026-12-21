@@ -24,8 +24,10 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    ChildNode, Edge, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodePage,
-    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
+    Calendar, CalendarDate, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode,
+    DatedRename, Edge, EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood,
+    Node, NodeContent, NodeDates, NodeOccurrences, NodePage, NodeTier, Occurrence, RecentWorld,
+    RenameInput, Repeat, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -246,6 +248,216 @@ fn list_needs_detail(world_path: String) -> Result<Vec<Node>, String> {
     Ok(list)
 }
 
+/// The World's calendar (ADR 0026), or nothing when the World has none.
+#[tauri::command]
+fn read_calendar(world_path: String) -> Result<Option<Calendar>, String> {
+    let calendar = world_engine::read_calendar(Path::new(&world_path)).map_err(to_message)?;
+    Ok(calendar)
+}
+
+/// Saves the whole calendar. A refused edit carries the Nodes, Edges and Eras it would break (ticket 08).
+#[tauri::command]
+fn save_calendar(
+    world_path: String,
+    input: CalendarInput,
+) -> Result<Calendar, world_engine::CalendarWriteError> {
+    world_engine::save_calendar(Path::new(&world_path), input).map_err(calendar_write_failure)
+}
+
+/// Records a failed calendar command for diagnostics, then sends the engine's wire form of it.
+fn calendar_write_failure(e: world_engine::EngineError) -> world_engine::CalendarWriteError {
+    diag::record_failure(&e);
+    world_engine::calendar_write_error(e)
+}
+
+/// The dated renames of month and weekday names, in order (ADR 0026, ticket 07).
+#[tauri::command]
+fn list_calendar_renames(world_path: String) -> Result<Vec<DatedRename>, String> {
+    let renames =
+        world_engine::list_calendar_renames(Path::new(&world_path)).map_err(to_message)?;
+    Ok(renames)
+}
+
+/// Records a dated rename; a refused rename is returned as the engine's message.
+#[tauri::command]
+fn add_calendar_rename(world_path: String, input: RenameInput) -> Result<DatedRename, String> {
+    let saved =
+        world_engine::add_calendar_rename(Path::new(&world_path), input).map_err(to_message)?;
+    Ok(saved)
+}
+
+/// Removes a dated rename. Stored dates are unaffected.
+#[tauri::command]
+fn delete_calendar_rename(world_path: String, id: i64) -> Result<(), String> {
+    world_engine::delete_calendar_rename(Path::new(&world_path), id).map_err(to_message)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn turn_off_calendar(world_path: String) -> Result<(), world_engine::CalendarWriteError> {
+    world_engine::turn_off_calendar(Path::new(&world_path)).map_err(calendar_write_failure)?;
+    Ok(())
+}
+
+/// Turns a switched-off calendar back on, with its Eras and dates (ticket 15).
+#[tauri::command]
+fn turn_on_calendar(
+    world_path: String,
+) -> Result<world_engine::Calendar, world_engine::CalendarWriteError> {
+    world_engine::turn_on_calendar(Path::new(&world_path)).map_err(calendar_write_failure)
+}
+
+/// Whether the World's calendar is switched off and kept (ticket 15).
+#[tauri::command]
+fn calendar_is_off(world_path: String) -> Result<bool, String> {
+    world_engine::calendar_is_off(Path::new(&world_path)).map_err(to_message)
+}
+
+/// The Eras in order (ADR 0026, ticket 02).
+#[tauri::command]
+fn list_eras(world_path: String) -> Result<Vec<Era>, String> {
+    let eras = world_engine::list_eras(Path::new(&world_path)).map_err(to_message)?;
+    Ok(eras)
+}
+
+/// Saves the whole Era list; a refused list is returned as the engine's message.
+#[tauri::command]
+fn save_eras(world_path: String, eras: Vec<EraInput>) -> Result<Vec<Era>, String> {
+    let saved = world_engine::save_eras(Path::new(&world_path), eras).map_err(to_message)?;
+    Ok(saved)
+}
+
+/// Deletes the Era at `position`; its span goes to the Era before it.
+#[tauri::command]
+fn delete_era(world_path: String, position: u32) -> Result<Vec<Era>, String> {
+    let remaining =
+        world_engine::delete_era(Path::new(&world_path), position).map_err(to_message)?;
+    Ok(remaining)
+}
+
+/// The dates of an Event or Period Node (ADR 0026, ticket 03), with their display text.
+#[tauri::command]
+fn node_dates(world_path: String, node_id: i64) -> Result<NodeDates, String> {
+    let dates = world_engine::node_dates(Path::new(&world_path), node_id).map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Sets the dates of an Event or Period Node; a refused date is returned as the engine's message.
+#[tauri::command]
+fn set_node_dates(
+    world_path: String,
+    node_id: i64,
+    start: Option<DateEntry>,
+    end: Option<DateEntry>,
+) -> Result<NodeDates, String> {
+    let dates = world_engine::set_node_dates(Path::new(&world_path), node_id, start, end)
+        .map_err(to_message)?;
+    Ok(dates)
+}
+
+/// The since and until dates of an Edge (ADR 0026, ticket 06), with their display text and the Time State warning.
+#[tauri::command]
+fn edge_dates(world_path: String, edge_id: i64) -> Result<EdgeDates, String> {
+    let dates = world_engine::edge_dates(Path::new(&world_path), edge_id).map_err(to_message)?;
+    Ok(dates)
+}
+
+/// The dates of every Edge of a Node, in one read, for the Edges list (ticket 06 follow-up).
+#[tauri::command]
+fn edge_dates_of_node(world_path: String, node_id: i64) -> Result<Vec<EdgeDates>, String> {
+    let dates =
+        world_engine::edge_dates_of_node(Path::new(&world_path), node_id).map_err(to_message)?;
+    Ok(dates)
+}
+
+/// The Audiences of every Edge of a Node that has any, in one read, for the Edges list and its badges (ADR 0028).
+#[tauri::command]
+fn edge_audiences_of_node(
+    world_path: String,
+    node_id: i64,
+) -> Result<Vec<world_engine::EdgeAudiences>, String> {
+    let found = world_engine::edge_audiences_of_node(Path::new(&world_path), node_id)
+        .map_err(to_message)?;
+    Ok(found)
+}
+
+/// Replaces the Audiences of an Edge with these Nodes; an empty list makes it known to everyone again.
+#[tauri::command]
+fn set_edge_audiences(
+    world_path: String,
+    edge_id: i64,
+    audience_ids: Vec<i64>,
+) -> Result<Vec<Node>, String> {
+    let nodes = world_engine::set_edge_audiences(Path::new(&world_path), edge_id, &audience_ids)
+        .map_err(to_message)?;
+    Ok(nodes)
+}
+
+/// Sets the since and until dates of an Edge; a refused date is returned as the engine's message.
+#[tauri::command]
+fn set_edge_dates(
+    world_path: String,
+    edge_id: i64,
+    since: Option<DateEntry>,
+    until: Option<DateEntry>,
+) -> Result<EdgeDates, String> {
+    let dates = world_engine::set_edge_dates(Path::new(&world_path), edge_id, since, until)
+        .map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Sets how an Event or Period Node repeats, or stops it with `None`; a refused repeat is the engine's message.
+#[tauri::command]
+fn set_node_repeat(
+    world_path: String,
+    node_id: i64,
+    repeat: Option<Repeat>,
+) -> Result<NodeDates, String> {
+    let dates = world_engine::set_node_repeat(Path::new(&world_path), node_id, repeat)
+        .map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Every dated Event and Period in calendar order, for the lists and, later, the timeline.
+#[tauri::command]
+fn list_dated(world_path: String) -> Result<Vec<DatedNode>, String> {
+    let nodes = world_engine::list_dated(Path::new(&world_path)).map_err(to_message)?;
+    Ok(nodes)
+}
+
+/// The occurrences of a dated Node that overlap the days from `from` to `to` (ADR 0026, ticket 04). Computed on
+/// demand; the Timeline asks for them at day and month zoom.
+#[tauri::command]
+fn repeat_occurrences(
+    world_path: String,
+    node_id: i64,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> Result<Vec<Occurrence>, String> {
+    let found = world_engine::repeat_occurrences(Path::new(&world_path), node_id, from, to)
+        .map_err(to_message)?;
+    Ok(found)
+}
+
+/// The occurrences of every repeating dated Node that overlap the days from `from` to `to`, in one call (the Timeline
+/// asks for them all at once at day and month zoom).
+#[tauri::command]
+fn repeat_occurrences_in_range(
+    world_path: String,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> Result<Vec<NodeOccurrences>, String> {
+    let found = world_engine::repeat_occurrences_in_range(Path::new(&world_path), from, to)
+        .map_err(to_message)?;
+    Ok(found)
+}
+
+/// The starting calendar for a preset, for the Settings editor to fill in.
+#[tauri::command]
+fn calendar_preset(preset: CalendarPreset) -> CalendarInput {
+    world_engine::calendar_preset(preset)
+}
+
 #[tauri::command]
 fn list_labels(world_path: String) -> Result<Vec<Label>, String> {
     let list = world_engine::list_labels(Path::new(&world_path)).map_err(to_message)?;
@@ -354,6 +566,26 @@ fn create_edge(
     Ok(edge)
 }
 
+/// Accepts a session Proposal's new Edge, naming its Audience when the DM kept one (ticket 03).
+#[tauri::command]
+fn accept_session_edge(
+    world_path: String,
+    source: i64,
+    target: i64,
+    predicate: String,
+    audience: Option<String>,
+) -> Result<Edge, String> {
+    let edge = world_engine::accept_session_edge(
+        Path::new(&world_path),
+        source,
+        target,
+        &predicate,
+        audience.as_deref(),
+    )
+    .map_err(to_message)?;
+    Ok(edge)
+}
+
 #[tauri::command]
 fn rename_edge(world_path: String, id: i64, predicate: String) -> Result<Edge, String> {
     let edge =
@@ -385,6 +617,8 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<world_engine::Node
 }
 
 #[tauri::command]
+// The Tauri command takes the UI's arguments by name; splitting them would change the contract the UI calls.
+#[allow(clippy::too_many_arguments)]
 fn neighbourhood(
     world_path: String,
     focus_id: i64,
@@ -392,13 +626,19 @@ fn neighbourhood(
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
+    as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<Neighbourhood, String> {
     let hood = world_engine::neighbourhood_page(
         Path::new(&world_path),
         focus_id,
         hops,
         offset.unwrap_or(0),
-        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
+        world_engine::EdgeFilter {
+            as_of,
+            audience,
+            ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
+        },
     )
     .map_err(to_message)?;
     Ok(hood)
@@ -406,6 +646,8 @@ fn neighbourhood(
 
 /// The tree under a focus (or the forest's top levels when focus_id is absent), one batch at a time.
 #[tauri::command]
+// The Tauri command takes the UI's arguments by name; splitting them would change the contract the UI calls.
+#[allow(clippy::too_many_arguments)]
 fn tree_view(
     world_path: String,
     focus_id: Option<i64>,
@@ -414,6 +656,8 @@ fn tree_view(
     include_other_links: Option<bool>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
+    as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<TreeView, String> {
     let view = world_engine::tree_view(
         Path::new(&world_path),
@@ -421,7 +665,11 @@ fn tree_view(
         levels,
         offset.unwrap_or(0),
         include_other_links.unwrap_or(false),
-        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
+        world_engine::EdgeFilter {
+            as_of,
+            audience,
+            ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
+        },
     )
     .map_err(to_message)?;
     Ok(view)
@@ -434,14 +682,39 @@ fn list_unplaced(
     offset: Option<usize>,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
+    as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<NodePage, String> {
     let page = world_engine::list_unplaced(
         Path::new(&world_path),
         offset.unwrap_or(0),
-        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
+        world_engine::EdgeFilter {
+            as_of,
+            audience,
+            ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
+        },
     )
     .map_err(to_message)?;
     Ok(page)
+}
+
+/// The Nodes and Edges the "View as" audience and the "as of a date" view leave out, for ghosting them instead of
+/// hiding them (ADR 0028, ADR 0031). Both filters go in one set, so the ghosts match what the queries drop.
+#[tauri::command]
+fn hidden_in_view(
+    world_path: String,
+    as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
+) -> Result<world_engine::AsOfHidden, String> {
+    world_engine::hidden_in_view(
+        Path::new(&world_path),
+        world_engine::EdgeFilter {
+            as_of,
+            audience,
+            ..world_engine::EdgeFilter::default()
+        },
+    )
+    .map_err(to_message)
 }
 
 #[tauri::command]
@@ -519,8 +792,11 @@ fn node_deletion_impact(world_path: String, id: i64) -> Result<usize, String> {
 }
 
 #[tauri::command]
-fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
-    world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
+fn delete_node(world_path: String, id: i64) -> Result<usize, world_engine::DeleteNodeRefusal> {
+    world_engine::delete_node(Path::new(&world_path), id).map_err(|e| {
+        diag::record_failure(&e);
+        world_engine::delete_node_refusal(e)
+    })
 }
 
 #[tauri::command]
@@ -748,6 +1024,7 @@ fn main() {
             set_node_labels,
             list_nodes_with_label,
             create_edge,
+            accept_session_edge,
             create_child_node,
             rename_edge,
             set_edge_containment,
@@ -759,6 +1036,7 @@ fn main() {
             delete_edge,
             node_edges,
             neighbourhood,
+            hidden_in_view,
             tree_view,
             list_unplaced,
             search_nodes,
@@ -768,6 +1046,29 @@ fn main() {
             set_node_text,
             list_stubs,
             list_needs_detail,
+            read_calendar,
+            save_calendar,
+            turn_off_calendar,
+            turn_on_calendar,
+            calendar_is_off,
+            list_calendar_renames,
+            add_calendar_rename,
+            delete_calendar_rename,
+            list_eras,
+            save_eras,
+            delete_era,
+            node_dates,
+            set_node_dates,
+            edge_dates,
+            edge_dates_of_node,
+            edge_audiences_of_node,
+            set_edge_audiences,
+            set_edge_dates,
+            set_node_repeat,
+            list_dated,
+            repeat_occurrences,
+            repeat_occurrences_in_range,
+            calendar_preset,
             list_tiers,
             assign_label_to_tier,
             unassign_label_from_tier,

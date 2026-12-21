@@ -5,23 +5,29 @@ use std::path::{Path, PathBuf};
 use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    add_hop_button, assign_label_to_tier, checkpoint_on_open, clear_undo_history, close_world,
-    create_child_node, create_edge, create_historical_event, create_label, create_node,
-    create_world, default_world_path, delete_edge, delete_label, delete_node, dismiss_proposal,
-    dismiss_proposals, edges_of_node, get_edge, get_node, history_labels, list_checkpoints,
-    list_hop_buttons, list_labels, list_needs_detail, list_nodes, list_nodes_with_label,
-    list_stubs, list_tiers, list_unplaced, neighbourhood, neighbourhood_page,
-    neighbourhood_uncapped, node_deletion_impact, open_world, pinned_context, recent_worlds,
-    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, resolve_tiers,
-    restore_checkpoint, reverse_edge, search_nodes, session_ai_request, session_proposals,
-    set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
-    unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
-    NodeContent, RestoreChats, TextField,
+    add_calendar_rename, add_hop_button, assign_label_to_tier, calendar_is_off, calendar_preset,
+    checkpoint_on_open, clear_undo_history, close_world, create_child_node, create_edge,
+    create_historical_event, create_label, create_node, create_world, default_world_path,
+    delete_calendar_rename, delete_edge, delete_era, delete_label, delete_node, dismiss_proposal,
+    dismiss_proposals, edges_of_node, era_of, get_edge, get_node, history_labels,
+    list_calendar_renames, list_checkpoints, list_dated, list_eras, list_hop_buttons, list_labels,
+    list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced,
+    neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
+    notations_for_date, open_world, pinned_context, read_calendar, recent_worlds,
+    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, repeat_occurrences,
+    repeat_occurrences_in_range, resolve_tiers, restore_checkpoint, reverse_edge, save_calendar,
+    save_eras, search_nodes, session_ai_request, session_proposals, set_checkpoint_dir,
+    set_edge_containment, set_node_dates, set_node_labels, set_node_repeat, set_node_text,
+    timeline_summary, tree_view, turn_off_calendar, turn_on_calendar, unassign_label_from_tier,
+    undo, update_node, world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
+    EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind, RenameInput, RenameKind,
+    Repeat, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
     ConversationKind, ConversationRecord,
 };
+use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
     embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
     VectorIndex, EMBEDDING_DIMENSIONS,
@@ -37,6 +43,7 @@ struct Fixture {
     label: i64,
     edge: i64,
     session: i64,
+    event: i64,
 }
 
 fn tier_named(path: &Path, name: &str) -> i64 {
@@ -48,11 +55,59 @@ fn tier_named(path: &Path, name: &str) -> i64 {
         .id
 }
 
+fn era_input(name: &str) -> EraInput {
+    EraInput {
+        name: name.to_string(),
+        start: None,
+        epoch: None,
+        primary: NotationKind::After,
+        hook: None,
+        secret: false,
+        dm_secret: None,
+    }
+}
+
 fn fixture() -> Fixture {
     let dir = tempdir().unwrap();
     let dir_path = dir.path().to_path_buf();
     let path = dir_path.join("campaign.world");
     create_world(&path, "Eldermarch").unwrap();
+    save_calendar(&path, calendar_preset(CalendarPreset::Simple12x30)).unwrap();
+    add_calendar_rename(
+        &path,
+        RenameInput {
+            kind: RenameKind::Month,
+            number: 2,
+            name: "Thawmonth".to_string(),
+            effective: CalendarDate {
+                year: 1,
+                month: 1,
+                day: 1,
+            },
+            note: None,
+        },
+    )
+    .unwrap();
+    save_eras(
+        &path,
+        vec![
+            era_input("Age of Ash"),
+            EraInput {
+                name: "Reign of Iron".to_string(),
+                start: Some(EraStart {
+                    year: 5,
+                    month: None,
+                    day: None,
+                }),
+                epoch: None,
+                primary: NotationKind::After,
+                hook: None,
+                secret: false,
+                dm_secret: None,
+            },
+        ],
+    )
+    .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
     let label = create_label(&path, "Ruin").unwrap().id;
@@ -74,6 +129,27 @@ fn fixture() -> Fixture {
         None,
     )
     .unwrap();
+    let event = create_node(&path, "Coronation").unwrap().id;
+    let event_label = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Event")
+        .unwrap()
+        .id;
+    set_node_labels(&path, event, &[event_label]).unwrap();
+    set_node_dates(
+        &path,
+        event,
+        Some(DateEntry::Exact {
+            year: Some(1),
+            month: Some(1),
+            day: Some(1),
+            precision: DatePrecision::Day,
+            about: false,
+        }),
+        None,
+    )
+    .unwrap();
     Fixture {
         _dir: dir,
         dir: dir_path,
@@ -83,6 +159,7 @@ fn fixture() -> Fixture {
         label,
         edge,
         session,
+        event,
     }
 }
 
@@ -254,6 +331,262 @@ fn commands() -> Vec<Command> {
             kind: Writes,
             run: |f| {
                 create_historical_event(&f.path, f.session, None).unwrap();
+            },
+        },
+        Command {
+            name: "read_calendar",
+            kind: Reads,
+            run: |f| {
+                read_calendar(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "save_calendar",
+            kind: Writes,
+            run: |f| {
+                save_calendar(&f.path, calendar_preset(CalendarPreset::EarthStyle)).unwrap();
+            },
+        },
+        Command {
+            name: "set_node_dates",
+            kind: Writes,
+            run: |f| {
+                set_node_dates(
+                    &f.path,
+                    f.event,
+                    Some(DateEntry::Exact {
+                        year: Some(1),
+                        month: Some(1),
+                        day: Some(2),
+                        precision: DatePrecision::Day,
+                        about: false,
+                    }),
+                    None,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "node_dates",
+            kind: Reads,
+            run: |f| {
+                node_dates(&f.path, f.event).unwrap();
+            },
+        },
+        Command {
+            name: "set_node_repeat",
+            kind: Writes,
+            run: |f| {
+                set_node_repeat(
+                    &f.path,
+                    f.event,
+                    Some(Repeat {
+                        every_years: 1,
+                        until: None,
+                    }),
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "repeat_occurrences",
+            kind: Reads,
+            run: |f| {
+                let day = CalendarDate {
+                    year: 1,
+                    month: 1,
+                    day: 1,
+                };
+                repeat_occurrences(&f.path, f.event, day, day).unwrap();
+            },
+        },
+        Command {
+            name: "repeat_occurrences_in_range",
+            kind: Reads,
+            run: |f| {
+                let day = CalendarDate {
+                    year: 1,
+                    month: 1,
+                    day: 1,
+                };
+                repeat_occurrences_in_range(&f.path, day, day).unwrap();
+            },
+        },
+        Command {
+            name: "set_edge_dates",
+            kind: Writes,
+            run: |f| {
+                set_edge_dates(
+                    &f.path,
+                    f.edge,
+                    Some(DateEntry::Exact {
+                        year: Some(1),
+                        month: Some(1),
+                        day: Some(2),
+                        precision: DatePrecision::Day,
+                        about: false,
+                    }),
+                    None,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "hidden_in_view",
+            kind: Reads,
+            run: |f| {
+                world_engine::hidden_in_view(
+                    &f.path,
+                    world_engine::EdgeFilter {
+                        as_of: Some(CalendarDate {
+                            year: 1,
+                            month: 1,
+                            day: 1,
+                        }),
+                        audience: None,
+                        ..world_engine::EdgeFilter::default()
+                    },
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "edge_dates",
+            kind: Reads,
+            run: |f| {
+                edge_dates(&f.path, f.edge).unwrap();
+            },
+        },
+        Command {
+            name: "edge_dates_of_node",
+            kind: Reads,
+            run: |f| {
+                edge_dates_of_node(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
+            name: "list_dated",
+            kind: Reads,
+            run: |f| {
+                list_dated(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "list_eras",
+            kind: Reads,
+            run: |f| {
+                list_eras(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "timeline_summary",
+            kind: Reads,
+            run: |f| {
+                timeline_summary(&f.path, true, 192).unwrap();
+            },
+        },
+        Command {
+            name: "save_eras",
+            kind: Writes,
+            run: |f| {
+                save_eras(&f.path, vec![era_input("Age of Ash")]).unwrap();
+            },
+        },
+        Command {
+            name: "delete_era",
+            kind: Writes,
+            run: |f| {
+                delete_era(&f.path, 2).unwrap();
+            },
+        },
+        Command {
+            name: "era_of",
+            kind: Reads,
+            run: |f| {
+                era_of(
+                    &f.path,
+                    CalendarDate {
+                        year: 1,
+                        month: 1,
+                        day: 1,
+                    },
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "notations_for_date",
+            kind: Reads,
+            run: |f| {
+                notations_for_date(
+                    &f.path,
+                    CalendarDate {
+                        year: 1,
+                        month: 1,
+                        day: 1,
+                    },
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "list_calendar_renames",
+            kind: Reads,
+            run: |f| {
+                list_calendar_renames(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "add_calendar_rename",
+            kind: Writes,
+            run: |f| {
+                add_calendar_rename(
+                    &f.path,
+                    RenameInput {
+                        kind: RenameKind::Month,
+                        number: 1,
+                        name: "Frostmonth".to_string(),
+                        effective: CalendarDate {
+                            year: 1,
+                            month: 1,
+                            day: 1,
+                        },
+                        note: None,
+                    },
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "delete_calendar_rename",
+            kind: Writes,
+            run: |f| {
+                let id = list_calendar_renames(&f.path).unwrap()[0].id;
+                delete_calendar_rename(&f.path, id).unwrap();
+            },
+        },
+        Command {
+            // The fixture has Eras and dated Nodes; turning the calendar off is always allowed (ticket 15).
+            name: "turn_off_calendar",
+            kind: Writes,
+            run: |f| {
+                turn_off_calendar(&f.path).unwrap();
+            },
+        },
+        Command {
+            // The fixture's calendar is on, so this changes nothing (ticket 15). Turning it on from off is
+            // checked with its undo in tests/calendar_off.rs.
+            name: "turn_on_calendar",
+            kind: Reads,
+            run: |f| {
+                turn_on_calendar(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "calendar_is_off",
+            kind: Reads,
+            run: |f| {
+                assert!(!calendar_is_off(&f.path).unwrap());
             },
         },
         Command {
@@ -676,6 +1009,28 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "set_edge_audiences",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_edge_audiences(&f.path, f.edge, &[f.a]).unwrap();
+            },
+        },
+        Command {
+            name: "accept_session_edge",
+            kind: Writes,
+            run: |f| {
+                world_engine::accept_session_edge(&f.path, f.b, f.a, "rules", Some("Harasia"))
+                    .unwrap();
+            },
+        },
+        Command {
+            name: "edge_audiences_of_node",
+            kind: Reads,
+            run: |f| {
+                world_engine::edge_audiences_of_node(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
             name: "set_edge_time_state",
             kind: Writes,
             run: |f| {
@@ -741,7 +1096,11 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 15] = [
+const ENGINE_SOURCES: [&str; 19] = [
+    include_str!("../src/audiences.rs"),
+    include_str!("../src/calendar.rs"),
+    include_str!("../src/dates.rs"),
+    include_str!("../src/eras.rs"),
     include_str!("../src/hop_buttons.rs"),
     include_str!("../src/tiers.rs"),
     include_str!("../src/conversations.rs"),
@@ -885,9 +1244,16 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "labels",
         "node_labels",
         "edges",
+        "edge_audiences",
         "tiers",
         "tier_labels",
         "dismissed_proposals",
+        "calendar",
+        "calendar_months",
+        "calendar_weekdays",
+        "calendar_renames",
+        "eras",
+        "node_dates",
     ]
     .iter()
     .map(|table| {

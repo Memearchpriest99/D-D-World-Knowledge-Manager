@@ -178,10 +178,102 @@ fn seed_world_rules_v13(conn: &Connection) {
     .unwrap();
 }
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=13;
+/// Schema version 14 (Needs detail, ADR 0030): the built-in Label, given as rows only. No DDL.
+fn seed_needs_detail_v14(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES ('Needs detail', 1)",
+        [],
+    )
+    .unwrap();
+}
 
-/// Builds a World file at `version` (1 to 13) in `dir`, named `<stem>.world`, and returns its path.
+/// Schema version 15 (in-world calendar, ADR 0026): the calendar (one row when on), its months and its
+/// weekday names. A World with no calendar has no rows here.
+const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         days_per_week INTEGER NOT NULL CHECK (days_per_week >= 1),
+         leap_every INTEGER,
+         leap_month INTEGER,
+         leap_days INTEGER,
+         present_year INTEGER NOT NULL,
+         present_month INTEGER NOT NULL,
+         present_day INTEGER NOT NULL,
+         enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
+     );
+     CREATE TABLE calendar_months (
+         number INTEGER PRIMARY KEY CHECK (number >= 1),
+         name TEXT NOT NULL,
+         days INTEGER NOT NULL CHECK (days >= 1),
+         outside_week INTEGER NOT NULL DEFAULT 0 CHECK (outside_week IN (0, 1))
+     );
+     CREATE TABLE calendar_weekdays (
+         position INTEGER PRIMARY KEY CHECK (position >= 1),
+         name TEXT NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS calendar_renames (
+         id INTEGER PRIMARY KEY,
+         kind TEXT NOT NULL CHECK (kind IN ('month', 'weekday')),
+         number INTEGER NOT NULL CHECK (number >= 1),
+         name TEXT NOT NULL,
+         effective_year INTEGER NOT NULL,
+         effective_month INTEGER NOT NULL CHECK (effective_month >= 1),
+         effective_day INTEGER NOT NULL CHECK (effective_day >= 1),
+         note TEXT
+     );
+     CREATE TABLE IF NOT EXISTS node_dates (
+         node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+         start_year INTEGER,
+         start_month INTEGER,
+         start_day INTEGER,
+         start_precision TEXT CHECK (start_precision IN ('day', 'month', 'year')),
+         start_about INTEGER NOT NULL DEFAULT 0 CHECK (start_about IN (0, 1)),
+         end_year INTEGER,
+         end_month INTEGER,
+         end_day INTEGER,
+         end_precision TEXT CHECK (end_precision IN ('day', 'month', 'year')),
+         end_about INTEGER NOT NULL DEFAULT 0 CHECK (end_about IN (0, 1)),
+         repeat_every INTEGER CHECK (repeat_every IS NULL OR repeat_every >= 1),
+         repeat_until_year INTEGER,
+         repeat_until_month INTEGER,
+         repeat_until_day INTEGER
+     );
+     CREATE TABLE IF NOT EXISTS eras (
+         position INTEGER PRIMARY KEY CHECK (position >= 1),
+         name TEXT NOT NULL,
+         start_year INTEGER,
+         start_month INTEGER,
+         start_day INTEGER,
+         epoch INTEGER NOT NULL DEFAULT 0 CHECK (epoch IN (0, 1)),
+         before_label TEXT,
+         after_label TEXT,
+         year_zero INTEGER NOT NULL DEFAULT 0 CHECK (year_zero IN (0, 1)),
+         primary_kind TEXT NOT NULL DEFAULT 'after' CHECK (primary_kind IN ('after', 'before')),
+         hook TEXT,
+         secret INTEGER NOT NULL DEFAULT 0 CHECK (secret IN (0, 1)),
+         dm_secret TEXT
+     );
+     ALTER TABLE edges ADD COLUMN since_year INTEGER;
+     ALTER TABLE edges ADD COLUMN since_month INTEGER;
+     ALTER TABLE edges ADD COLUMN since_day INTEGER;
+     ALTER TABLE edges ADD COLUMN since_precision TEXT CHECK (since_precision IN ('day', 'month', 'year'));
+     ALTER TABLE edges ADD COLUMN since_about INTEGER NOT NULL DEFAULT 0 CHECK (since_about IN (0, 1));
+     ALTER TABLE edges ADD COLUMN until_year INTEGER;
+     ALTER TABLE edges ADD COLUMN until_month INTEGER;
+     ALTER TABLE edges ADD COLUMN until_day INTEGER;
+     ALTER TABLE edges ADD COLUMN until_precision TEXT CHECK (until_precision IN ('day', 'month', 'year'));
+     ALTER TABLE edges ADD COLUMN until_about INTEGER NOT NULL DEFAULT 0 CHECK (until_about IN (0, 1));";
+
+/// Schema version 16 (Audiences, ADR 0028, ticket 01): the Edge-to-Audience relation. No rows are seeded.
+const STEP_16_EDGE_AUDIENCES: &str = "CREATE TABLE edge_audiences (
+         edge_id INTEGER NOT NULL REFERENCES edges(id) ON DELETE CASCADE,
+         node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         PRIMARY KEY (edge_id, node_id)
+     );";
+
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=16;
+
+/// Builds a World file at `version` (1 to 16) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -241,6 +333,9 @@ fn apply_step(conn: &Connection, to: u32) {
         11 => conn.execute_batch(STEP_11_CONVERSATIONS).unwrap(),
         12 => conn.execute_batch(STEP_12_CONVERSATION_KIND).unwrap(),
         13 => seed_world_rules_v13(conn),
+        14 => seed_needs_detail_v14(conn),
+        15 => conn.execute_batch(STEP_15_CALENDAR).unwrap(),
+        16 => conn.execute_batch(STEP_16_EDGE_AUDIENCES).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }

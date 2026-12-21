@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
@@ -11,6 +11,7 @@ import {
   aiFlipFor,
   aiPredicateFor,
   aiSuggestionsMessage,
+  acceptSessionEdgeArgs,
   canAskAi,
   canAccept,
   createEdgeArgs,
@@ -154,10 +155,10 @@ export function SessionProposalsSection({
                   proposal={p}
                   busy={busy}
                   ai={aiPredicateFor(ai, p.fingerprint, rejected)}
-                  onAcceptAi={(s) =>
+                  onAcceptAi={(s, audience) =>
                     act(async () => {
                       const draft = { sourceId: s.sourceId, sourceTitle: s.sourceTitle, targetId: s.targetId, targetTitle: s.targetTitle };
-                      await mutate("create_edge", createEdgeArgs(draft, s.predicate));
+                      await mutate("accept_session_edge", acceptSessionEdgeArgs(draft, s.predicate, audience));
                       return edgeCreatedMessage(s.sourceTitle, s.predicate, s.targetTitle);
                     })
                   }
@@ -252,7 +253,7 @@ function NewEdgeRow({
   proposal: NewEdgeProposal;
   busy: boolean;
   ai: AiPredicateSuggestion | null;
-  onAcceptAi: (s: AiPredicateSuggestion) => Promise<void>;
+  onAcceptAi: (s: AiPredicateSuggestion, audience: string) => Promise<void>;
   onRejectAi: (s: AiPredicateSuggestion) => void;
   onAccept: (draft: EdgeDraft, predicate: string) => Promise<void>;
   onDismiss: () => Promise<void>;
@@ -277,11 +278,11 @@ function NewEdgeRow({
         ))}
       </ul>
       {ai && (
-        <AiSuggestionRow
-          label={`AI-suggested Edge: ${aiEdgeLine(ai)}`}
-          text={aiEdgeLine(ai)}
+        <AiEdgeSuggestion
+          key={`${ai.fingerprints.join("|")}:${ai.audience ?? ""}`}
+          suggestion={ai}
           busy={busy}
-          onAccept={() => void onAcceptAi(ai)}
+          onAccept={(audience) => void onAcceptAi(ai, audience)}
           onReject={() => onRejectAi(ai)}
         />
       )}
@@ -394,6 +395,40 @@ function EndEdgeGroupView({
   );
 }
 
+// The AI's new Edge for a row. When the notes named an Audience, it shows as an editable "Known by" field the DM
+// can change or clear before accepting; the field's text is what the Edge is accepted with.
+function AiEdgeSuggestion({
+  suggestion,
+  busy,
+  onAccept,
+  onReject,
+}: {
+  suggestion: AiPredicateSuggestion;
+  busy: boolean;
+  onAccept: (audience: string) => void;
+  onReject: () => void;
+}) {
+  const audienceId = useId();
+  const [audience, setAudience] = useState(suggestion.audience ?? "");
+  const line = aiEdgeLine(suggestion);
+  return (
+    <AiSuggestionRow
+      label={`AI-suggested Edge: ${line}`}
+      text={line}
+      busy={busy}
+      onAccept={() => onAccept(audience)}
+      onReject={onReject}
+    >
+      {suggestion.audience !== null && (
+        <span className="proposal-ai-audience">
+          <label htmlFor={audienceId}>Known by</label>
+          <input id={audienceId} value={audience} disabled={busy} onChange={(e) => setAudience(e.target.value)} />
+        </span>
+      )}
+    </AiSuggestionRow>
+  );
+}
+
 // One AI-suggested change on a candidate row: labelled as AI-suggested, accepted or rejected by the DM.
 function AiSuggestionRow({
   label,
@@ -401,17 +436,20 @@ function AiSuggestionRow({
   busy,
   onAccept,
   onReject,
+  children,
 }: {
   label: string;
   text: string;
   busy: boolean;
   onAccept: () => void;
   onReject: () => void;
+  children?: ReactNode;
 }) {
   return (
     <div className="proposal-ai" role="group" aria-label={label}>
       <span className="proposal-ai-badge">AI-suggested</span>
       <span className="proposal-ai-text">{text}</span>
+      {children}
       <button type="button" disabled={busy} aria-label={`Accept ${label}`} onClick={onAccept}>
         Accept
       </button>

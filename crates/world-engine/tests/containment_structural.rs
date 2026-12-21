@@ -24,6 +24,8 @@ fn everything() -> EdgeFilter {
     EdgeFilter {
         include_past: true,
         include_rumors: true,
+        as_of: None,
+        audience: None,
     }
 }
 

@@ -14,7 +14,10 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 ## Before you start
 
 - Create your worktree before any work: `scripts/new-worktree.sh <name>`.
-- Run `scripts/check.sh` before reporting done. On a ticket branch, set `INTEGRATION=<integration branch>` first: the commit-trailer step checks the commits since it, and unset means `main`. `scripts/new-worktree.sh` does not set it; it only reads it as the default base.
+- Only the main (orchestrating) Claude runs the slow CI seam: `cargo test`, `scripts/check.sh` and `npm run e2e`. Subagents write tests, run fast scoped checks and report what they could not run (`docs/agents/implementer.md`).
+- Dev loop: grill-with-docs, to-spec, to-tickets, implement-spec (agents implement tickets, no CI), then loop (main runs the CI seam, agents fix failures) until green, then a code-review agent over the whole spec, then a retro agent updates standards and context files.
+- Before cutting an integration branch, check the schema number on its base. Two branches that both bump it must be merged first.
+- `scripts/check.sh` on a branch: set `INTEGRATION=<integration branch>` first. The commit-trailer step checks the commits since it, and unset means `main`. `scripts/new-worktree.sh` does not set it; it only reads it as the default base.
 - UI checks: `npm run e2e` drives the real app. On failure, follow `docs/agents/ui-failures.md`.
 - e2e runs must happen in the background and never appear on the user's screen. Always start them with `npm run e2e` (or `scripts/check.sh --e2e`), which runs the suite on a hidden Windows desktop. Never run `npx playwright test` directly or launch the app by hand for a test, and never set `E2E_SHOW_WINDOW` unless the user asks to watch a run.
 - Only one e2e run at a time on this machine: the app's debugging port is fixed.

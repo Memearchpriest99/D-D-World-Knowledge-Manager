@@ -320,6 +320,8 @@ fn a_rumoured_containment_edge_places_a_node_under_no_filter_until_it_is_canon()
         world_engine::EdgeFilter {
             include_past: false,
             include_rumors: false,
+            as_of: None,
+            audience: None,
         },
     ] {
         let t = world_engine::resolve_tiers(&path, f)

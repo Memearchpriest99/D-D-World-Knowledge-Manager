@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_edge, create_node, create_world, list_labels, session_ai_request, session_proposals,
-    set_node_labels, set_node_text, world_revision, AiSessionReply, TextField,
+    accept_session_edge, create_edge, create_node, create_world, edge_audiences_of_node, get_edge,
+    get_node, list_labels, list_stubs, session_ai_request, session_proposals, set_node_labels,
+    set_node_text, undo, world_revision, AiSessionReply, TextField,
 };
 
 struct World {
@@ -199,4 +200,117 @@ fn suggestions_carry_the_model_direction_and_predicate_and_the_candidate_fingerp
     assert_eq!(s.flips.len(), 1);
     assert_eq!(s.flips[0].edge_id, rules);
     assert_eq!(s.flips[0].fingerprints, end_fps);
+}
+
+/// The same bullet, now also saying who knows it; `Ashen Cult` is not a Node yet. The audience sentence sits in
+/// the bullet that mentions the pair, because only mention bullets are the notes the model sees.
+fn world_with_audience_bullet() -> World {
+    let (w, _) = world();
+    set_node_text(
+        &w.path,
+        w.session,
+        TextField::Trait(0),
+        &format!(
+            "{} lost the war to {}. Only the Ashen Cult knows this.",
+            mention(w.a, "Harasia"),
+            mention(w.b, "The Sapphire Empire")
+        ),
+        None,
+    )
+    .unwrap();
+    w
+}
+
+#[test]
+fn an_audience_the_notes_do_not_name_is_rejected() {
+    let (w, _) = world();
+    let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
+
+    let guessed = reply(json!({
+        "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": "Ashen Cult" }],
+        "flips": []
+    }));
+    assert!(request.check(&guessed).is_err());
+}
+
+#[test]
+fn an_explicit_audience_is_suggested_and_an_absent_one_is_not() {
+    let w = world_with_audience_bullet();
+    let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
+
+    let named = request.suggestions(&reply(json!({
+        "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": "Ashen Cult" }],
+        "flips": []
+    })));
+    assert_eq!(named.predicates[0].audience.as_deref(), Some("Ashen Cult"));
+    assert_eq!(request.check(&reply(json!({
+        "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": "Ashen Cult" }],
+        "flips": []
+    }))), Ok(()));
+
+    let silent = request.suggestions(&reply(json!({
+        "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": null }],
+        "flips": []
+    })));
+    assert_eq!(silent.predicates[0].audience, None);
+    let omitted = request.suggestions(&reply(json!({
+        "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered" }],
+        "flips": []
+    })));
+    assert_eq!(omitted.predicates[0].audience, None);
+}
+
+#[test]
+fn accepting_with_an_audience_makes_the_edge_known_by_that_node() {
+    let (w, _) = world();
+    let nodes_before = list_stubs(&w.path).unwrap().len();
+
+    let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", Some("harasia")).unwrap();
+
+    let known = edge_audiences_of_node(&w.path, w.a).unwrap();
+    let mine = known.iter().find(|e| e.edge_id == edge.id).unwrap();
+    assert_eq!(mine.audiences.len(), 1);
+    assert_eq!(
+        mine.audiences[0].id, w.a,
+        "the existing Node is named, not copied"
+    );
+    assert_eq!(list_stubs(&w.path).unwrap().len(), nodes_before);
+}
+
+#[test]
+fn accepting_with_an_unknown_audience_creates_a_stub_for_it() {
+    let w = world_with_audience_bullet();
+
+    let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", Some("Ashen Cult")).unwrap();
+
+    let stubs = list_stubs(&w.path).unwrap();
+    let cult = stubs.iter().find(|n| n.title == "Ashen Cult").unwrap();
+    let known = edge_audiences_of_node(&w.path, w.a).unwrap();
+    let mine = known.iter().find(|e| e.edge_id == edge.id).unwrap();
+    assert_eq!(
+        mine.audiences.iter().map(|n| n.id).collect::<Vec<_>>(),
+        vec![cult.id]
+    );
+    assert!(get_node(&w.path, cult.id).unwrap().stub);
+}
+
+#[test]
+fn accepting_without_an_audience_is_a_plain_edge_and_one_undo_removes_the_edge_with_its_stub() {
+    let w = world_with_audience_bullet();
+
+    let plain = accept_session_edge(&w.path, w.b, w.a, "conquered", None).unwrap();
+    let blank = accept_session_edge(&w.path, w.b, w.a, "shattered", Some("   ")).unwrap();
+    assert!(edge_audiences_of_node(&w.path, w.a)
+        .unwrap()
+        .iter()
+        .all(|e| e.edge_id != plain.id && e.edge_id != blank.id));
+
+    let with_stub = accept_session_edge(&w.path, w.b, w.a, "hid", Some("Ashen Cult")).unwrap();
+    undo(&w.path).unwrap();
+    assert!(get_edge(&w.path, with_stub.id).is_err());
+    assert!(list_stubs(&w.path)
+        .unwrap()
+        .iter()
+        .all(|n| n.title != "Ashen Cult"));
+    assert!(get_edge(&w.path, blank.id).is_ok());
 }

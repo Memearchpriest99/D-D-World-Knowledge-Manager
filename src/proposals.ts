@@ -104,6 +104,8 @@ export interface AiPredicateSuggestion {
   targetId: number;
   targetTitle: string;
   predicate: string;
+  // The Audience title the notes name, shown in an editable field before the DM accepts; null when none.
+  audience: string | null;
 }
 
 export interface AiFlipSuggestion {
@@ -153,6 +155,18 @@ export function canAskAi(aiState: string | null, proposals: SessionProposals | n
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// The accept_session_edge arguments for an AI-suggested Edge: the review's Audience field, trimmed, or null when
+// the DM cleared it (or never had one). A blank field makes a plain Edge, as the mention-based row does.
+export function acceptSessionEdgeArgs(draft: EdgeDraft, predicate: string, audience: string) {
+  const named = audience.trim();
+  return {
+    source: draft.sourceId,
+    target: draft.targetId,
+    predicate: predicate.trim(),
+    audience: named === "" ? null : named,
+  };
+}
 
 export function aiSuggestionsMessage(s: AiSessionSuggestions): string {
   if (s.predicates.length === 0 && s.flips.length === 0) return "AI had no suggestions.";

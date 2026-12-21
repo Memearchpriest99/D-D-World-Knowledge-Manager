@@ -15,9 +15,11 @@ use std::process::ExitCode;
 mod support;
 
 use world_engine::{
-    create_child_node, create_edge, create_node, create_world, list_labels, record_recent_world,
-    set_edge_certainty, set_edge_time_state, set_node_labels, set_node_text, update_node,
-    Certainty, EngineError, NodeContent, TextField, TimeState, WorldInfo,
+    calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
+    list_labels, record_recent_world, save_calendar, set_edge_audiences, set_edge_certainty,
+    set_edge_dates, set_edge_time_state, set_node_dates, set_node_labels, set_node_text,
+    update_node, CalendarDate, CalendarInput, CalendarPreset, Certainty, DateEntry, DatePrecision,
+    EngineError, NodeContent, TextField, TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -62,13 +64,16 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "small" => Some(small(&out)?),
         "large" => Some(large(&out)?),
         "rules" => Some(rules(&out)?),
+        "calendar" => Some(calendar(&out)?),
+        "audiences" => Some(audiences(&out)?),
+        "audiences-tree" => Some(audiences_tree(&out)?),
         "frozen" => {
             frozen(&out)?;
             None
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, audiences, audiences-tree or frozen"
             ))
         }
     };
@@ -243,6 +248,99 @@ fn small(out: &Path) -> Seeded<WorldInfo> {
     edge(p, alpha, beta, "allied with", false)?;
     edge(p, beta, gamma, "trades with", false)?;
     Ok(info)
+}
+
+/// A World with a calendar (ADR 0026), present on 1 June, year 1000. One Edge runs from year 100 to 140, one Node is an
+/// Event on 2 March, year 500, and one Edge is undated. The Timeline (ADR 0031) also has a Herald, a Siege Period and an
+/// undated Event. The as-of view (ADR 0031) hides the first and the Event at a
+/// year such as 200, and the undated Edge always shows.
+fn calendar(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Calendar World"))?;
+    let p = out;
+    let mut input: CalendarInput = calendar_preset(CalendarPreset::EarthStyle);
+    input.present = CalendarDate {
+        year: 1000,
+        month: 6,
+        day: 1,
+    };
+    ok(save_calendar(p, input))?;
+    let aldric = node(p, "Aldric", &["Person"])?;
+    let harbour = node(p, "Harbour", &["Town/Village"])?;
+    let market = node(p, "Market", &[])?;
+    let coronation = node(p, "Coronation", &["Event"])?;
+    let rules = edge(p, aldric, harbour, "rules", false)?;
+    ok(set_edge_dates(
+        p,
+        rules,
+        Some(exact_day(100, 1, 1)),
+        Some(exact_day(140, 12, 31)),
+    ))?;
+    edge(p, aldric, market, "trades at", false)?;
+    edge(p, aldric, coronation, "crowned at", false)?;
+    ok(set_node_dates(
+        p,
+        coronation,
+        Some(exact_day(500, 3, 2)),
+        None,
+    ))?;
+    // Timeline (ADR 0031, ticket 11): a Herald one day after the Coronation, so the two stack at era zoom; a Siege
+    // Period that spans 480 to 510; and an Event with no date, which waits in the Unplaced tray.
+    let herald = node(p, "Herald", &["Event"])?;
+    ok(set_node_dates(p, herald, Some(exact_day(500, 3, 3)), None))?;
+    ok(create_label(p, "Battle"))?;
+    let siege = node(p, "Siege", &["Period", "Battle"])?;
+    ok(set_node_dates(
+        p,
+        siege,
+        Some(exact_day(480, 1, 1)),
+        Some(exact_day(510, 12, 31)),
+    ))?;
+    node(p, "Unsung Feast", &["Event"])?;
+    Ok(info)
+}
+
+/// Audiences (ADR 0028, ticket 02): Aldric's `rules` Edge to Harbour is known only by the Cult, and `trades at` to
+/// Market is known to everyone. Viewed as Aldric, Harbour and its Edge are left out.
+fn audiences(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Audience World"))?;
+    let p = out;
+    let aldric = node(p, "Aldric", &["Person"])?;
+    let harbour = node(p, "Harbour", &["Town/Village"])?;
+    let market = node(p, "Market", &[])?;
+    let cult = node(p, "Cult of the Seven", &["Faction"])?;
+    let rules = edge(p, aldric, harbour, "rules", false)?;
+    ok(set_edge_audiences(p, rules, &[cult]))?;
+    edge(p, aldric, market, "trades at", false)?;
+    Ok(info)
+}
+
+/// The Tree-mode View as scenario (ADR 0018, ADR 0028). Tree mode draws containment only, so every Node here is placed by
+/// a containment Edge: Aldric and Market lie in Marches for everyone, but Harbour's containment Edge is known only by
+/// the Cult. Viewing as Aldric leaves Harbour out of the tree. Kept apart from `audiences`, whose Graph-mode counts
+/// (the `rules` Edge and Harbour) must not shift.
+fn audiences_tree(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Audience Tree World"))?;
+    let p = out;
+    let aldric = node(p, "Aldric", &["Person"])?;
+    let harbour = node(p, "Harbour", &["Town/Village"])?;
+    let market = node(p, "Market", &[])?;
+    let marches = node(p, "Marches", &["Kingdom"])?;
+    let cult = node(p, "Cult of the Seven", &["Faction"])?;
+    edge(p, aldric, marches, "lives in", true)?;
+    edge(p, market, marches, "part of", true)?;
+    let part = edge(p, harbour, marches, "part of", true)?;
+    ok(set_edge_audiences(p, part, &[cult]))?;
+    Ok(info)
+}
+
+fn exact_day(year: i64, month: u32, day: u32) -> DateEntry {
+    DateEntry::Exact {
+        year: Some(year),
+        month: Some(month),
+        day: Some(day),
+        precision: DatePrecision::Day,
+        about: false,
+    }
 }
 
 /// Eight World Rules with full 200-character hooks: more than either tier's budget holds (ADR 0027), so the Label

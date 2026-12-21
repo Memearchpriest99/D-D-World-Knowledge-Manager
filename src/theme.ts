@@ -86,6 +86,9 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     { selector: "edge:selected", style: { width: 3, "line-color": accent, "target-arrow-color": accent } },
     { selector: "node.far", style: { opacity: 0.35 } },
     { selector: "edge.far", style: { opacity: 0.3 } },
+    // Ghosted by the "as of a date" view (ADR 0031): faded with a dashed outline and dashed line, so the cue is not colour alone.
+    { selector: "node.as-of-ghost", style: { opacity: 0.3, "border-style": "dashed" } as cytoscape.Css.Node },
+    { selector: "edge.as-of-ghost", style: { opacity: 0.3, "line-style": "dashed" } },
     // Hovering a dimmed Node restores it, with its neighbours and their Edges.
     { selector: "node.far.lit, edge.far.lit", style: { opacity: 1 } },
     // A Node that blocks a Label delete: a steady red ring and halo (no animation), plus a text badge (labelBlock.ts).

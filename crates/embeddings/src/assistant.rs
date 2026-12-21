@@ -37,6 +37,9 @@ pub const NOT_IN_WORLD: &str = "I don't have that in your world.";
 /// Earlier turns sent with each question, most recent last.
 const HISTORY_TURNS: usize = 3;
 const MAX_TOKENS: u32 = 512;
+/// The estimated tokens the timeline summary may take in the system message (ADR 0031, ticket 13): the present
+/// date and as many Eras as fit. Small beside the pinned rules' budget.
+pub const TIMELINE_BUDGET_TOKENS: usize = 192;
 
 const SYSTEM_PROMPT: &str = "You answer a Dungeon Master's questions about their own campaign world. \
 Use only the World Rules and the lore entries given with the question; never add names, places or facts that \
@@ -337,9 +340,16 @@ pub fn ask(
                 .filter(|id| !pinned_ids.contains(id))
                 .collect();
             let context = lore_context(world, &ids, include_secrets)?;
+            let timeline =
+                world_engine::timeline_summary(world, include_secrets, TIMELINE_BUDGET_TOKENS)?;
             let request = GenerateRequest::chat(
                 ASSISTANT_KIND,
-                messages(conversation, &pinned.text, &context, question),
+                messages(
+                    conversation,
+                    &pinned_and_timeline(&pinned.text, &timeline.text),
+                    &context,
+                    question,
+                ),
                 MAX_TOKENS,
             );
             let reply = ai
@@ -412,6 +422,16 @@ fn citable(context: &LoreContext, pinned: &PinnedContext) -> Vec<Citation> {
         }
     }
     citable
+}
+
+/// The pinned World Rules, then the timeline summary, as one block at the start of the system message (ADR 0027,
+/// ADR 0031). Either may be empty; the block is empty when both are.
+fn pinned_and_timeline(pinned: &str, timeline: &str) -> String {
+    match (pinned.is_empty(), timeline.is_empty()) {
+        (_, true) => pinned.to_string(),
+        (true, false) => timeline.to_string(),
+        (false, false) => format!("{pinned}\n\n{timeline}"),
+    }
 }
 
 /// The system prompt, with the pinned World Rules in front, then the last few turns (a turn that read secrets

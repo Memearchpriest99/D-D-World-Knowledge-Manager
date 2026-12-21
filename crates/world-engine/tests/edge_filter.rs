@@ -16,18 +16,26 @@ const ALL_FOUR: [EdgeFilter; 4] = [
     EdgeFilter {
         include_past: false,
         include_rumors: false,
+        as_of: None,
+        audience: None,
     },
     EdgeFilter {
         include_past: false,
         include_rumors: true,
+        as_of: None,
+        audience: None,
     },
     EdgeFilter {
         include_past: true,
         include_rumors: false,
+        as_of: None,
+        audience: None,
     },
     EdgeFilter {
         include_past: true,
         include_rumors: true,
+        as_of: None,
+        audience: None,
     },
 ];
 
@@ -35,6 +43,8 @@ fn filter(include_past: bool, include_rumors: bool) -> EdgeFilter {
     EdgeFilter {
         include_past,
         include_rumors,
+        as_of: None,
+        audience: None,
     }
 }
 

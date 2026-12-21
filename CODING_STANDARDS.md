@@ -17,3 +17,8 @@ Judgement calls for review. A rule that a test or script enforces names it on it
 - An ADR statement lives in one place. When a later decision changes it, edit the ADR rather than adding a second statement that disagrees.
 - Docs do not restate `package.json` scripts or the directory layout. Link to the file instead.
 - Three promises to users hold (ADR 0006; end-user agreement, clause 5): no World content leaves the machine; the only network request is the model and engine download from the project's model release; a diagnostic bundle is written to disk and never uploaded. A change that adds a network call, a download source or an upload (a crash report included) is refused until the ADR and the agreement change. Enforced in part by `npm run check:network` and `tests/e2e/csp.e2e.ts`; nothing yet checks the download source.
+- Every serde type on the Tauri wire is camelCase and listed in `wire_names.rs`. Enforced by `crates/world-engine/tests/wire_names.rs` for the types it lists; a new wire type must be added.
+- A component rendered per list row issues no request of its own. The parent reads shared data once and batches per-row reads.
+- Read a shared fact (the calendar, as-of, Audience) through one loader or hook, and keep its pure helpers (`meanYearDays`) in a `.ts` module, not a component.
+- When two parameters travel together through several commands (`as_of` and `audience`), pass them as one struct so adding a third touches one place.
+- A component past about 300 lines splits its pure logic and sub-views into modules (`TimelineMode.tsx` reached 515).

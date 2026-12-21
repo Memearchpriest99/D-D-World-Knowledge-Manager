@@ -21,6 +21,8 @@
 //! - recent_worlds.json: recent_worlds, RecentWorld[] in src/App.tsx.
 //! - hook_length.json: hook_length, HookLength in src/Nodes.tsx.
 //! - delete_label_refusal.json: delete_label, the refusal read by src/LabelCatalogue.tsx.
+//! - calendar.json: save_calendar, Calendar in src/calendar.ts (the Settings Calendar section).
+//! - eras.json: save_eras, Era in src/eras.ts (the Eras and Epochs editor).
 
 use std::path::{Path, PathBuf};
 
@@ -183,6 +185,8 @@ fn a_tree_view_with_a_number_of_levels_matches_the_golden_fixture() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .unwrap();
     check("tree_view", &s, view);
@@ -195,6 +199,8 @@ fn a_tree_view_with_all_levels_matches_the_golden_fixture() {
         s.world.clone(),
         Some(node_id(&s, "Kessel")),
         serde_json::from_value(json!("all")).unwrap(),
+        None,
+        None,
         None,
         None,
         None,
@@ -214,6 +220,8 @@ fn a_neighbourhood_with_a_number_of_hops_matches_the_golden_fixture() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .unwrap();
     check("neighbourhood", &s, hood);
@@ -229,6 +237,8 @@ fn a_neighbourhood_with_all_hops_matches_the_golden_fixture() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .unwrap();
     check("neighbourhood_all", &s, hood);
@@ -240,8 +250,16 @@ fn the_unplaced_page_matches_the_golden_fixture() {
     check(
         "node_page",
         &s,
-        crate::list_unplaced(s.world.clone(), None, None, None).unwrap(),
+        crate::list_unplaced(s.world.clone(), None, None, None, None, None).unwrap(),
     );
+}
+
+#[test]
+fn a_saved_calendar_matches_the_golden_fixture() {
+    let s = sample();
+    let input = crate::calendar_preset(world_engine::CalendarPreset::Simple12x30);
+    let saved = crate::save_calendar(s.world.clone(), input).unwrap();
+    check("calendar", &s, saved);
 }
 
 #[test]
@@ -300,4 +318,44 @@ fn the_in_use_label_refusal_matches_the_golden_fixture() {
         .id;
     let refusal = crate::delete_label(s.world.clone(), ruin).unwrap_err();
     check("delete_label_refusal", &s, refusal);
+}
+
+#[test]
+fn a_saved_era_list_matches_the_golden_fixture() {
+    let s = sample();
+    crate::save_calendar(
+        s.world.clone(),
+        crate::calendar_preset(world_engine::CalendarPreset::Simple12x30),
+    )
+    .unwrap();
+    let eras = vec![
+        world_engine::EraInput {
+            name: "Age of Ash".to_string(),
+            start: None,
+            epoch: None,
+            primary: world_engine::NotationKind::After,
+            hook: None,
+            secret: false,
+            dm_secret: None,
+        },
+        world_engine::EraInput {
+            name: "Reign of Iron".to_string(),
+            start: Some(world_engine::EraStart {
+                year: 1,
+                month: None,
+                day: None,
+            }),
+            epoch: Some(world_engine::EpochInput {
+                before_label: None,
+                after_label: None,
+                year_zero: false,
+            }),
+            primary: world_engine::NotationKind::After,
+            hook: None,
+            secret: false,
+            dm_secret: None,
+        },
+    ];
+    let saved = crate::save_eras(s.world.clone(), eras).unwrap();
+    check("eras", &s, saved);
 }

@@ -689,6 +689,25 @@ body.pane-dragging .pane {
   gap: var(--space-1);
 }
 
+.view-as-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.view-as-picker fieldset {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 var(--space-2);
+}
+
+.hidden-chip {
+  border-radius: var(--radius-lg);
+}
+
 .child-creator {
   padding: var(--space-3);
   border: 1px solid var(--border);
@@ -1393,6 +1412,23 @@ dialog.restore-dialog::backdrop {
   flex: 1 1 auto;
 }
 
+/* The editable "Known by" field on an AI-suggested Edge (ADR 0028, ticket 03): one line beside the text. */
+.proposal-ai-audience {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.proposal-ai-audience label {
+  margin-bottom: 0;
+}
+
+.proposal-ai-audience input {
+  width: auto;
+  min-width: 12rem;
+}
+
 /* Diagnostics: log switches, the bundle export and the offer after a crash (ticket P3-01). */
 .diagnostics {
   margin: var(--space-2) 0;
@@ -1726,3 +1762,29 @@ dialog.restore-dialog::backdrop {
   border: 1px solid var(--border-control);
   border-radius: var(--radius-lg);
 }
+
+/* Timeline mode (ADR 0031): the axis scrolls when it is longer than the pane; secret Eras are hatched. */
+.timeline-toolbar { display: flex; gap: 0.5rem; align-items: center; margin: 0.25rem 0; }
+.timeline-scroll { position: relative; min-height: 220px; border: 1px solid var(--border-control); }
+.timeline-era { border-right: 1px solid var(--border-control); overflow: hidden; }
+/* A secret Era is hatched (ADR 0026): wide diagonal bars in the muted content colour, so it reads without colour. */
+.timeline-era[data-band="hatched"] {
+  background: repeating-linear-gradient(45deg, transparent 0 8px, var(--content-muted) 8px 11px);
+}
+.timeline-era-name { font-weight: 600; padding: 0 4px; white-space: nowrap; }
+.timeline-break { background: repeating-linear-gradient(-30deg, var(--border-control) 0 2px, transparent 2px 6px); }
+.timeline-marker { font-size: 0.8rem; white-space: nowrap; }
+.timeline-epoch { font-weight: 600; }
+.timeline-event, .timeline-period {
+  font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;
+}
+.timeline-period { border-left: 3px solid currentColor; padding-left: 2px; }
+.timeline-tick { border-left: 1px dotted currentColor; opacity: 0.45; }
+
+/* Timeline tray, chips, stacked-Node badges (ticket 11) */
+.timeline-chips,
+.timeline-tray { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; margin: 4px 0; }
+.timeline-tray-list,
+.timeline-stack-list { list-style: none; margin: 0; padding: 4px; background: var(--surface-raised); border: 1px solid var(--border); }
+.timeline-tray-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.timeline-badge { min-width: 20px; min-height: 20px; border-radius: 10px; }

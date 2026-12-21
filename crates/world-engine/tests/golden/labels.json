@@ -26,6 +26,11 @@
   },
   {
     "builtin": true,
+    "id": 20,
+    "name": "Event"
+  },
+  {
+    "builtin": true,
     "id": 10,
     "name": "Faction"
   },
@@ -61,6 +66,11 @@
   },
   {
     "builtin": true,
+    "id": 21,
+    "name": "Period"
+  },
+  {
+    "builtin": true,
     "id": 8,
     "name": "Person"
   },
@@ -71,7 +81,7 @@
   },
   {
     "builtin": false,
-    "id": 20,
+    "id": 22,
     "name": "Ruin"
   },
   {

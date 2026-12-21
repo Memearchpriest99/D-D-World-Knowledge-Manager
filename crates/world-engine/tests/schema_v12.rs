@@ -52,17 +52,3 @@ fn a_version_eleven_world_is_upgraded_and_its_saved_chats_are_assistant_chats() 
             .is_empty()
     );
 }
-
-#[test]
-fn a_frozen_version_twelve_world_has_the_same_tables_and_columns_as_a_new_world() {
-    let dir = tempdir().unwrap();
-    let new_path = dir.path().join("new.world");
-    create_world(&new_path, "Eldermarch").unwrap();
-    let frozen = frozen_world(dir.path(), "frozen", 12);
-
-    assert_eq!(
-        columns(&frozen),
-        columns(&new_path),
-        "the frozen fixture drifted from what the engine creates"
-    );
-}

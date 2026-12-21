@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 mod graph;
 mod mentions;
 pub use graph::{
-    graph_cache_loads, graph_cache_size, list_unplaced, neighbourhood,
+    graph_cache_loads, graph_cache_size, hidden_in_view, list_unplaced, neighbourhood,
     neighbourhood_node_rows_loaded, neighbourhood_page, neighbourhood_uncapped, tree_view,
     EdgeFilter, HopLimit, NeighbourNode, Neighbourhood, NodePage, TreeNode, TreeView, NODE_CAP,
 };
@@ -73,6 +73,31 @@ pub use conversations::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
+mod audiences;
+pub use audiences::{
+    accept_session_edge, delete_node_refusal, edge_audiences_of_node, set_edge_audiences,
+    DeleteNodeRefusal, EdgeAudiences,
+};
+mod calendar;
+pub use calendar::{
+    add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
+    delete_calendar_rename, list_calendar_renames, read_calendar, save_calendar, turn_off_calendar,
+    turn_on_calendar, Calendar, CalendarBlock, CalendarDate, CalendarInput, CalendarMonth,
+    CalendarPreset, CalendarWriteError, DatedRename, LeapRule, MonthInput, RenameInput, RenameKind,
+};
+mod dates;
+mod eras;
+pub use dates::{
+    edge_dates, edge_dates_of_node, list_dated, node_dates, repeat_occurrences,
+    repeat_occurrences_in_range, set_edge_dates, set_node_dates, set_node_repeat, AsOfHidden,
+    DateEntry, DatePrecision, DatedKind, DatedNode, DatedView, EdgeDates, InWorldDate, NodeDates,
+    NodeOccurrences, Occurrence, Repeat, EVENT_LABEL, PERIOD_LABEL,
+};
+pub use eras::{
+    delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras,
+    timeline_summary, Epoch, EpochInput, Era, EraInput, EraStart, Notation, NotationKind,
+    TimelineSummary,
+};
 mod world_rules;
 pub use world_rules::{
     estimate_tokens, pinned_context, PinnedContext, PinnedRule, WORLD_RULES_LABEL,
@@ -80,14 +105,14 @@ pub use world_rules::{
 mod session_ai;
 pub use session_ai::{
     session_ai_request, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion, AiPredicateSuggestion,
-    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_PREDICATE_MAX_CHARS,
-    SESSION_AI_SYSTEM,
+    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_AUDIENCE_MAX_CHARS,
+    AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
 };
 use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 14;
+pub const CURRENT_SCHEMA_VERSION: u32 = 16;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -175,12 +200,39 @@ pub enum EngineError {
     DuplicateLabel(String),
     /// A built-in Label (such as City or Session Log) is recognised by name and cannot be renamed.
     BuiltInLabel(String),
+    /// A calendar that is not valid. Carries the reason in words for the DM.
+    InvalidCalendar(String),
+    /// An Era list that is not valid, or an Era that cannot be deleted. Carries the reason in words for the DM.
+    InvalidEra(String),
+    /// A date was given to a Node that carries neither the Event nor the Period Label (ADR 0026).
+    NotDatable(i64),
+    /// A date does not fit the World's calendar or its own shape. The reason is shown and nothing is saved.
+    InvalidDate(String),
     /// A custom Label that is still on Nodes cannot be deleted. Carries its name, how many Nodes use it, and every such Node id.
     LabelInUse {
         name: String,
         count: usize,
         node_ids: Vec<i64>,
     },
+    /// A Node that is the only Audience of some Edges cannot be deleted while those Edges would stay (ADR 0028).
+    /// Carries the Node's title, how many Edges it would leave unknown to anyone else, each Edge id, and each Edge
+    /// as "Source —predicate→ Target" in the same order.
+    SoleAudience {
+        name: String,
+        count: usize,
+        edge_ids: Vec<i64>,
+        edge_names: Vec<String>,
+    },
+    /// A session Edge names an Audience title that more than one Node has, so the engine will not pick one. Carries
+    /// the title and the candidate Node ids, lowest first.
+    AmbiguousAudience {
+        title: String,
+        node_ids: Vec<i64>,
+    },
+    /// A calendar edit, or turning the calendar off, that would break stored dates (ADR 0026, ticket 08). Lists the
+    /// Nodes, Edges and Eras that hold them. Nothing is saved.
+    /// Boxed so the error type stays small (clippy result_large_err).
+    CalendarInUse(Box<calendar::CalendarBlock>),
     LabelNotFound(i64),
     /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
     NodeNeedsLabel,
@@ -273,7 +325,14 @@ impl EngineError {
             EngineError::DuplicateLabel(_) => "DuplicateLabel",
             EngineError::LabelNotFound(_) => "LabelNotFound",
             EngineError::BuiltInLabel(_) => "BuiltInLabel",
+            EngineError::InvalidCalendar(_) => "InvalidCalendar",
+            EngineError::InvalidEra(_) => "InvalidEra",
+            EngineError::NotDatable(_) => "NotDatable",
+            EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
+            EngineError::SoleAudience { .. } => "SoleAudience",
+            EngineError::AmbiguousAudience { .. } => "AmbiguousAudience",
+            EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
@@ -347,6 +406,10 @@ impl fmt::Display for EngineError {
             EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
             EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
             EngineError::DuplicateLabel(_) => write!(f, "Label already exists."),
+            EngineError::InvalidCalendar(reason) => write!(f, "{reason} Nothing was saved."),
+            EngineError::InvalidEra(reason) => write!(f, "{reason} Nothing was saved."),
+            EngineError::NotDatable(id) => write!(f, "Node {id} needs the Event or Period Label before it can have a date. Nothing was saved."),
+            EngineError::InvalidDate(reason) => write!(f, "{reason} Nothing was saved."),
             EngineError::BuiltInLabel(name) => write!(
                 f,
                 "The built-in Label \"{name}\" cannot be renamed or deleted. Nothing was saved."
@@ -356,6 +419,22 @@ impl fmt::Display for EngineError {
                 "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
                 if *count == 1 { "Node" } else { "Nodes" }
             ),
+            EngineError::SoleAudience { name, count, edge_names, .. } => write!(
+                f,
+                "\"{name}\" is the only Audience of {count} {}: {}. Give {} another Audience or clear it first. Nothing was saved.",
+                if *count == 1 { "Edge" } else { "Edges" },
+                edge_names.join("; "),
+                if *count == 1 { "that Edge" } else { "those Edges" }
+            ),
+            EngineError::AmbiguousAudience { title, node_ids } => {
+                let ids: Vec<String> = node_ids.iter().map(|id| format!("Node {id}")).collect();
+                write!(
+                    f,
+                    "More than one Node is titled \"{title}\" ({}). Rename or merge them, then accept the Edge again. Nothing was saved.",
+                    ids.join(", ")
+                )
+            }
+            EngineError::CalendarInUse(block) => write!(f, "{} Nothing was saved.", block.reason),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
             EngineError::NodeNeedsLabel => {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
@@ -667,6 +746,8 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             11 => upgrade_11_to_12(&tx, path)?,
             12 => upgrade_12_to_13(&tx, path)?,
             13 => upgrade_13_to_14(&tx, path)?,
+            14 => calendar::upgrade_14_to_15(&tx, path)?,
+            15 => audiences::upgrade_15_to_16(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1238,13 +1319,20 @@ fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineErr
 pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
     let title = validate_title(title)?;
     write_world(path, None, |tx| {
-        tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
-            .map_err(|e| classify(path, e))?;
-        let id = tx.last_insert_rowid();
-        give_default_label(tx, path, id)?;
+        let id = insert_stub(tx, path, &title)?;
         let node = load_node(tx, path, id)?;
         Ok((node, format!("Create Node {title}")))
     })
+}
+
+/// Inserts a Node with only a title and gives it the default Label. The caller validates the title and runs
+/// inside a write. Shared by every path that creates a Stub (create_node, accept_session_edge).
+pub(crate) fn insert_stub(tx: &Transaction, path: &Path, title: &str) -> Result<i64, EngineError> {
+    tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+        .map_err(|e| classify(path, e))?;
+    let id = tx.last_insert_rowid();
+    give_default_label(tx, path, id)?;
+    Ok(id)
 }
 
 /// The Node with this id.
@@ -1276,6 +1364,7 @@ fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize
 pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     write_world(path, None, |tx| {
         let title = title_of(tx, path, id)?;
+        audiences::refuse_sole_audience(tx, path, id, &title)?;
         let removed = count_edges_touching(tx, path, id)?;
         mentions::show_as_plain_text(tx, path, id, &title)?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
@@ -1857,14 +1946,27 @@ pub fn create_edge(
                 chain: vec![title],
             });
         }
-        tx.execute(
-            "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
-            params![source, target, predicate, containment],
-        )
-        .map_err(|e| classify(path, e))?;
-        let edge = load_edge(tx, path, tx.last_insert_rowid())?;
+        let edge = insert_edge(tx, path, source, target, &predicate, containment)?;
         Ok((edge, format!("Create Edge {predicate}")))
     })
+}
+
+/// Inserts a current, canon Edge and returns it. The caller has checked the Nodes and the Predicate and runs inside
+/// a write. Shared by create_edge and accept_session_edge.
+pub(crate) fn insert_edge(
+    tx: &Transaction,
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+    containment: bool,
+) -> Result<Edge, EngineError> {
+    tx.execute(
+        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+        params![source, target, predicate, containment],
+    )
+    .map_err(|e| classify(path, e))?;
+    load_edge(tx, path, tx.last_insert_rowid())
 }
 
 /// A child Node and the Edge from its parent to it, created together.

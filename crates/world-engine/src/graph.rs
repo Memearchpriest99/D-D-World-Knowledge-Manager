@@ -14,6 +14,8 @@ use std::time::SystemTime;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::calendar::CalendarDate;
+use crate::dates::{self, Timeline};
 use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
     classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
@@ -22,6 +24,10 @@ use crate::{
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
 const MAX_CACHED_WORLDS: usize = 4;
+
+/// How many filtered Views one cached graph keeps: those of a filter with an "as of" date or an audience. A scrubbed
+/// date or an audience change adds one, and the oldest is dropped first, so the cache stays small.
+const MAX_FILTERED_VIEWS: usize = 8;
 
 /// The most Nodes one neighbourhood request returns. Ask for the next batch with an offset.
 pub const NODE_CAP: usize = 500;
@@ -151,7 +157,8 @@ fn neighbourhood_batch(
     let mut conn = connect(path)?;
     require_node(&conn, path, focus_id)?;
     let graph = cached_graph(path, &mut conn)?;
-    let (distance, walked) = graph.walk(graph.view(filter), focus_id, limit);
+    let view = graph.view(filter);
+    let (distance, walked) = graph.walk(&view, focus_id, limit);
 
     let total = distance.len();
     let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
@@ -309,6 +316,12 @@ pub fn graph_cache_size() -> usize {
 pub struct EdgeFilter {
     pub include_past: bool,
     pub include_rumors: bool,
+    /// The "as of a date" view (ADR 0031): when set, an Edge outside its since and until, an Event after the date
+    /// and a Period not covering it are left out, and so are the Edges touching them. None when no date is set.
+    pub as_of: Option<CalendarDate>,
+    /// The "View as" audience (ADR 0028, ticket 01): when set, an Edge is shown only if it has no Audience or its
+    /// Audience includes this Node, and a Node with Edges is shown only if some Edge knows it. None shows everything.
+    pub audience: Option<i64>,
 }
 
 impl Default for EdgeFilter {
@@ -316,6 +329,8 @@ impl Default for EdgeFilter {
         EdgeFilter {
             include_past: false,
             include_rumors: true,
+            as_of: None,
+            audience: None,
         }
     }
 }
@@ -328,6 +343,8 @@ impl EdgeFilter {
         EdgeFilter {
             include_past: include_past.unwrap_or(default.include_past),
             include_rumors: include_rumors.unwrap_or(default.include_rumors),
+            as_of: None,
+            audience: None,
         }
     }
 }
@@ -351,11 +368,23 @@ struct Graph {
     edges: Vec<Edge>,
     /// Every Node id, ascending.
     node_ids: Vec<i64>,
-    views: [OnceLock<View>; 4],
+    /// The dates the "as of" view reads; None when the World has no calendar.
+    timeline: Option<Timeline>,
+    /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
+    /// known to everyone.
+    audiences: HashMap<i64, Vec<i64>>,
+    /// Every Node that touches at least one Edge, whatever the Edge's state. A Node outside this set has no Edges.
+    nodes_with_edges: HashSet<i64>,
+    /// The traversal index of each plain filter (no "as of" date, no audience), built once.
+    views: [OnceLock<Arc<View>>; 4],
+    /// The traversal index of each filter with an "as of" date or an audience, oldest first, at most
+    /// MAX_FILTERED_VIEWS. Dropped with the graph, so a write (a new revision) empties it.
+    filtered: Mutex<Vec<(EdgeFilter, Arc<View>)>>,
 }
 
 /// The traversal indexes for one filter: the Edges it admits, by the Nodes they touch, and the
 /// containment relationships among them.
+#[derive(Clone)]
 struct View {
     incident: HashMap<i64, Vec<usize>>,
     /// Containment children of each container (the sources), oldest Edge first.
@@ -389,21 +418,146 @@ impl Graph {
             rows.collect::<rusqlite::Result<Vec<i64>>>()
                 .map_err(|e| classify(path, e))?
         };
+        let timeline = dates::load_timeline(conn, path)?;
+        let mut audiences: HashMap<i64, Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT edge_id, node_id FROM edge_audiences ORDER BY edge_id, node_id")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+                .map_err(|e| classify(path, e))?;
+            for row in rows {
+                let (edge_id, node_id) = row.map_err(|e| classify(path, e))?;
+                audiences.entry(edge_id).or_default().push(node_id);
+            }
+        }
+        let nodes_with_edges: HashSet<i64> =
+            edges.iter().flat_map(|e| [e.source, e.target]).collect();
         Ok(Graph {
             edges,
             node_ids,
+            timeline,
+            audiences,
+            nodes_with_edges,
             views: std::array::from_fn(|_| OnceLock::new()),
+            filtered: Mutex::new(Vec::new()),
         })
     }
 
-    fn view(&self, filter: EdgeFilter) -> &View {
-        self.views[filter.slot()].get_or_init(|| View::build(&self.edges, &self.node_ids, filter))
+    /// The date the filter's "as of" view applies, when the World has dates to apply it to.
+    fn as_of_for(&self, filter: EdgeFilter) -> Option<(&Timeline, CalendarDate)> {
+        Some((self.timeline.as_ref()?, filter.as_of?))
+    }
+
+    /// Whether the filter shows the Edge: its Time State and Certainty pass, and the view shows it (see `shown_by_view`).
+    fn admits(&self, edge: &Edge, filter: EdgeFilter) -> bool {
+        filter.admits(edge) && self.shown_by_view(edge, filter)
+    }
+
+    /// Whether the "View as" audience and the "as of" date (if set) show the Edge and both its Nodes. The Edge filters
+    /// (Time State, Certainty) are not part of this, so the hidden set is about the view alone.
+    fn shown_by_view(&self, edge: &Edge, filter: EdgeFilter) -> bool {
+        self.known_to(edge.id, filter.audience)
+            && self.as_of_for(filter).is_none_or(|(t, at)| {
+                t.edge_visible(edge.id, at)
+                    && t.node_visible(edge.source, at)
+                    && t.node_visible(edge.target, at)
+            })
+    }
+
+    /// What the view leaves out, by id (ADR 0028, ADR 0031): an Edge the view does not show, and a Node the date hides
+    /// or that has Edges and none of them shown. The last rule matches a filtered query, which reaches a Node only
+    /// through a shown Edge, so ghosting the hidden set fades exactly what the query drops.
+    fn hidden_under(&self, filter: EdgeFilter) -> dates::AsOfHidden {
+        // Each Edge is judged once: the shown flags give both the Edges left out and the Nodes the shown Edges reach.
+        let shown: Vec<bool> = self
+            .edges
+            .iter()
+            .map(|e| self.shown_by_view(e, filter))
+            .collect();
+        let reached: HashSet<i64> = self
+            .edges
+            .iter()
+            .zip(&shown)
+            .filter(|(_, &is_shown)| is_shown)
+            .flat_map(|(e, _)| [e.source, e.target])
+            .collect();
+        let edge_ids = self
+            .edges
+            .iter()
+            .zip(&shown)
+            .filter(|(_, &is_shown)| !is_shown)
+            .map(|(e, _)| e.id)
+            .collect();
+        let node_ids = self
+            .node_ids
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let dated = self
+                    .as_of_for(filter)
+                    .is_some_and(|(t, at)| !t.node_visible(id, at));
+                dated || (self.nodes_with_edges.contains(&id) && !reached.contains(&id))
+            })
+            .collect();
+        dates::AsOfHidden { node_ids, edge_ids }
+    }
+
+    /// The Nodes at the ends of the Edges that `keep` admits, in any state. Both the audience's known set and the
+    /// hidden set's reached set are this.
+    fn ends_of(&self, keep: impl Fn(&Edge) -> bool) -> HashSet<i64> {
+        self.edges
+            .iter()
+            .filter(|e| keep(e))
+            .flat_map(|e| [e.source, e.target])
+            .collect()
+    }
+
+    /// Whether an Edge is known to the audience (ADR 0028): an Edge with no Audience is known to everyone, and
+    /// otherwise its Audience has to include the Node. With no audience, every Edge is shown.
+    fn known_to(&self, edge_id: i64, audience: Option<i64>) -> bool {
+        match audience {
+            None => true,
+            Some(node) => self
+                .audiences
+                .get(&edge_id)
+                .is_none_or(|ids| ids.contains(&node)),
+        }
+    }
+
+    /// The traversal indexes under `filter`. A filter with an "as of" date or an audience changes what is left out,
+    /// so its View is kept in the bounded filtered cache; the plain filters are built once per cached graph.
+    fn view(&self, filter: EdgeFilter) -> Arc<View> {
+        if self.as_of_for(filter).is_none() && filter.audience.is_none() {
+            return Arc::clone(
+                self.views[filter.slot()].get_or_init(|| Arc::new(View::build(self, filter))),
+            );
+        }
+        let lock = || {
+            self.filtered
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        if let Some((_, view)) = lock().iter().find(|(key, _)| *key == filter) {
+            return Arc::clone(view);
+        }
+        // Built outside the lock: a concurrent query may build the same View, and either result is the same.
+        let view = Arc::new(View::build(self, filter));
+        let mut cache = lock();
+        if cache.iter().all(|(key, _)| *key != filter) {
+            if cache.len() == MAX_FILTERED_VIEWS {
+                cache.remove(0);
+            }
+            cache.push((filter, Arc::clone(&view)));
+        }
+        view
     }
 
     /// The first container of each contained Node under `filter`.
     fn first_containers(&self, filter: EdgeFilter) -> HashMap<i64, i64> {
-        self.view(filter)
-            .containers
+        let view = self.view(filter);
+        view.containers
             .iter()
             .map(|(&id, cs)| (id, cs[0]))
             .collect()
@@ -439,12 +593,12 @@ impl Graph {
 }
 
 impl View {
-    fn build(edges: &[Edge], node_ids: &[i64], filter: EdgeFilter) -> View {
+    fn build(graph: &Graph, filter: EdgeFilter) -> View {
         let mut incident: HashMap<i64, Vec<usize>> = HashMap::new();
         let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
         let mut containers: HashMap<i64, Vec<i64>> = HashMap::new();
-        for (i, edge) in edges.iter().enumerate() {
-            if !filter.admits(edge) {
+        for (i, edge) in graph.edges.iter().enumerate() {
+            if !graph.admits(edge, filter) {
                 continue;
             }
             incident.entry(edge.source).or_default().push(i);
@@ -454,10 +608,25 @@ impl View {
                 containers.entry(edge.source).or_default().push(edge.target);
             }
         }
-        let unplaced = node_ids
+        // The Nodes an audience knows: the ends of every Edge it knows, in any state.
+        let known_nodes: Option<HashSet<i64>> = filter
+            .audience
+            .map(|_| graph.ends_of(|e| graph.known_to(e.id, filter.audience)));
+        let unplaced = graph
+            .node_ids
             .iter()
             .copied()
             .filter(|id| !children.contains_key(id) && !containers.contains_key(id))
+            .filter(|&id| {
+                graph
+                    .as_of_for(filter)
+                    .is_none_or(|(t, at)| t.node_visible(id, at))
+            })
+            .filter(|id| {
+                known_nodes
+                    .as_ref()
+                    .is_none_or(|known| !graph.nodes_with_edges.contains(id) || known.contains(id))
+            })
             .collect();
         View {
             incident,
@@ -466,6 +635,15 @@ impl View {
             unplaced,
         }
     }
+}
+
+/// What the "View as" audience and the "as of a date" view leave out of the World, by id, for ghosting them
+/// (ADR 0028, ADR 0031). Only `as_of` and `audience` of the filter are read: the Edge filters do not change it.
+/// Filtering a query by the same `EdgeFilter` leaves out exactly these Edges and Nodes.
+pub fn hidden_in_view(path: &Path, filter: EdgeFilter) -> Result<dates::AsOfHidden, EngineError> {
+    let mut conn = connect(path)?;
+    let graph = cached_graph(path, &mut conn)?;
+    Ok(graph.hidden_under(filter))
 }
 
 /// One Node in a tree view, with its depth and its Tier.
@@ -622,7 +800,7 @@ fn tree_view_batch(
     // An Edge is shown in the batch where its later end (in the global order) first appears.
     let mut edges = Vec::new();
     for edge in &graph.edges {
-        if !filter.admits(edge) || !(edge.is_structural() || include_other_links) {
+        if !graph.admits(edge, filter) || !(edge.is_structural() || include_other_links) {
             continue;
         }
         let (Some(&a), Some(&b)) = (position.get(&edge.source), position.get(&edge.target)) else {
@@ -656,7 +834,8 @@ pub fn list_unplaced(
 ) -> Result<NodePage, EngineError> {
     let mut conn = connect(path)?;
     let graph = cached_graph(path, &mut conn)?;
-    let unplaced = &graph.view(filter).unplaced;
+    let view = graph.view(filter);
+    let unplaced = &view.unplaced;
     let total = unplaced.len();
     let end = offset.saturating_add(NODE_CAP).min(total);
     let ids: Vec<i64> = unplaced[offset.min(end)..end].to_vec();

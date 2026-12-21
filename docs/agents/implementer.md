@@ -12,11 +12,10 @@ Shared preamble for implementer subagents. Your task brief names the ticket and 
    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
    ```
 
-   `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. `scripts/new-worktree.sh` does not set `INTEGRATION`; it only reads it as the default base. Set it yourself on your ticket branch, to the integration branch, before each check.
+   The orchestrator's `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. The orchestrator sets `INTEGRATION` to the integration branch when it checks a ticket branch.
    A commit the DM writes by hand is not an agent commit: it carries the line `Authored-By: human` instead of the trailer, and the check exempts it unless the commit also names a Claude model. Do not use that line on an agent commit. The expected trailer can be overridden with `CHECK_TRAILER` (its default is the line above); the check's fix text prints both.
 4. Merge the integration tip into your branch.
-5. Run `INTEGRATION=<integration branch> scripts/check.sh` and fix until it passes. The shell tests in `tests/scripts/` run as one step of it. A check run in the background (`scripts/run-check-bg.sh`) counts only when its output holds the `RESULT:` line, which is printed last; a completed notification without that line means the check is still running or died.
-6. Report in the shape below.
+5. Run only fast scoped checks (see Slow CI seam), fix what they show, then report in the shape below.
 
 Process steps for the whole spec (overlap check, review gate, worktree removal, the `RESULT:` line) are in `docs/agents/implement-spec.md`, the tracked copy of the implement-spec skill.
 
@@ -44,13 +43,26 @@ Raising the World schema takes these steps and no others:
 4. Recapture the goldens with `GOLDEN_CAPTURE=1` (for example `crates/world-engine/tests/golden/world_info.json`, which records the version).
 5. Nothing else. The guard (`crates/world-engine/tests/schema_guard.rs` and `tests/ui/schemaGuard.test.ts`) fails on any other hard-coded number and names the file and line. A line that must keep an old version (a frozen World, a Checkpoint copy from before an upgrade) takes the marker `schema-guard: frozen`.
 
-## UI checks
+## Slow CI seam: the main Claude runs it, you do not
 
-UI checks: `npm run e2e` drives the real app; do not launch it by hand. It runs in the background on a hidden desktop and must never appear on the user's screen, so never start the suite another way. Run only one e2e at a time on the machine. When it fails, follow `docs/agents/ui-failures.md`.
+Only the orchestrating (main) Claude runs `cargo test`, `scripts/check.sh` and `npm run e2e`. You write the tests, including e2e specs, and run only fast scoped checks:
+
+- UI logic: `node --test tests/ui/<file>.test.ts`; typecheck: `npm run build`.
+- Rust: `cargo check -p <crate>` and `cargo clippy -p <crate> --all-targets -- -D warnings` on the crates you touched.
+
+Tests you wrote but could not run are reported as such. The orchestrator's first CI run is their first run, so write them with that in mind. When the orchestrator sends you a failure, follow `docs/agents/ui-failures.md`.
 
 ## Test hygiene
 
 Bug-fix tickets are red-first: write the test that reproduces the bug, run it and see it fail, then fix the code. The report quotes the failing assertion from that run. Feature tickets list which tests were seen failing before the code existed. Say which tests you wrote red first and saw fail, and which you wrote after the code. Do not describe a test as red-first unless you saw it fail.
+
+Test first, as the `tdd` skill says. In your report, name each test as red-first (you saw it fail), written after the code, or written but not run. Rust and e2e tests you cannot run are never red-first.
+
+- Every serde type that crosses the Tauri wire is camelCase and is added to `crates/world-engine/tests/wire_names.rs`. A missing rename reads as `undefined` in the UI, and only e2e shows it.
+- Define wire types in the engine. `scan.rs` forbids a serde type in `src-tauri/` for an engine value.
+- A component mounted per list row reads no data of its own. Read shared data once in the parent (a hook such as `useCalendar`) and batch per-row reads into one command. One-per-row requests once sent about 1,200 requests for a 599-Edge Node and starved the canvas.
+- e2e specs: seed the structure the mode draws (Tree draws containment only and opens on one level, so click All). Start from a fresh view; depend on an earlier selection only when it is the subject.
+- Schema: extend the version that is still unreleased in place instead of adding one per ticket. Golden and frozen-fixture changes are deliberate and reviewed.
 
 ## Build cache
 
@@ -68,5 +80,5 @@ Keep it short, in this order:
 
 1. Branch and commit list.
 2. What changed, by file.
-3. `scripts/check.sh` result, and the red-first note from Test hygiene.
+3. Which fast checks you ran, and the test note from Test hygiene (red-first, after the code, not run).
 4. Judgement calls, and anything you could not verify.
