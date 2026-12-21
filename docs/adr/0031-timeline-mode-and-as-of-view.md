@@ -24,7 +24,7 @@ Scale is linear inside each Era, but each Era has a minimum visible width, with 
 A date scrubber for Graph and Tree mode, off by default and shown only when the World has a calendar. Given a date:
 
 - An Edge shows if its since is on or before the date and its until is on or after it; an open end counts as open. An undated Edge always shows.
-- An Event is hidden if it is after the date, a Period if it does not cover the date. Nodes without these Labels always show.
+- An Event is hidden if it is after the date, a Period if it does not cover the date. A Node without these Labels is hidden only when it has Edges and none of them shows at the date, so a Person whose only Edge ended before the date is hidden with it. A Node with no Edges always shows, and so does one that still has a shown Edge. This is the same rule the audience "View as" applies (ADR 0028).
 - Hidden or ghosted follows the same app preference as the audience "View as" choice (ADR 0028), and the two filters combine.
 - The World Agent answers "who lives in Erebor in year 500" from the same filter (ADR 0032); until that lands, the current Lore Assistant does not.
 
