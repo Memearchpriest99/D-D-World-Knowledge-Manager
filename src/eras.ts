@@ -18,6 +18,9 @@ export interface Era {
   start: CalendarDate | null;
   epoch: Epoch | null;
   primary: NotationKind;
+  hook: string | null;
+  secret: boolean;
+  dmSecret: string | null;
 }
 
 // What the editor holds for one Era row. Text fields stay text until they are sent, so a half-typed number is kept.
@@ -32,6 +35,9 @@ export interface EraDraft {
   afterLabel: string;
   yearZero: boolean;
   primary: NotationKind;
+  hook: string;
+  secret: boolean;
+  dmSecret: string;
 }
 
 // The shape the engine takes for one Era (EraInput).
@@ -40,6 +46,14 @@ export interface EraPayload {
   start: { year: number; month: number | null; day: number | null } | null;
   epoch: { beforeLabel: string | null; afterLabel: string | null; yearZero: boolean } | null;
   primary: NotationKind;
+  hook: string | null;
+  secret: boolean;
+  dmSecret: string | null;
+}
+
+// Text left blank is sent as null, so the engine stores no hook or DM Secret.
+function blankToNull(text: string): string | null {
+  return text.trim() === "" ? null : text;
 }
 
 // A whole number as typed, or null when the text is not one. A year may be negative.
@@ -60,6 +74,9 @@ export function draftsFromEras(eras: Era[]): EraDraft[] {
     afterLabel: era.epoch?.afterLabel ?? "",
     yearZero: era.epoch?.yearZero ?? false,
     primary: era.primary,
+    hook: era.hook ?? "",
+    secret: era.secret,
+    dmSecret: era.dmSecret ?? "",
   }));
 }
 
@@ -76,6 +93,9 @@ export function newEraDraft(position: number): EraDraft {
     afterLabel: "",
     yearZero: false,
     primary: "after",
+    hook: "",
+    secret: false,
+    dmSecret: "",
   };
 }
 
@@ -100,6 +120,9 @@ export function draftsToInput(drafts: EraDraft[]): EraPayload[] {
               yearZero: draft.yearZero,
             },
       primary: draft.primary,
+      hook: blankToNull(draft.hook),
+      secret: draft.secret,
+      dmSecret: blankToNull(draft.dmSecret),
     };
   });
 }

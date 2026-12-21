@@ -366,6 +366,9 @@ fn an_upgraded_calendar_shows_a_year_in_the_primary_notation_of_its_era() {
                 start: None,
                 epoch: None,
                 primary: world_engine::NotationKind::After,
+                hook: None,
+                secret: false,
+                dm_secret: None,
             },
             world_engine::EraInput {
                 name: "Reign".to_string(),
@@ -380,6 +383,9 @@ fn an_upgraded_calendar_shows_a_year_in_the_primary_notation_of_its_era() {
                     year_zero: false,
                 }),
                 primary: world_engine::NotationKind::After,
+                hook: None,
+                secret: false,
+                dm_secret: None,
             },
         ],
     )

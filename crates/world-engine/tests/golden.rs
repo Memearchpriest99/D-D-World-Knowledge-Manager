@@ -257,6 +257,9 @@ fn a_saved_era_list_serialises_to_the_golden_fixture() {
                 start: None,
                 epoch: None,
                 primary: world_engine::NotationKind::After,
+                hook: None,
+                secret: false,
+                dm_secret: None,
             },
             world_engine::EraInput {
                 name: "Reign of Iron".to_string(),
@@ -271,6 +274,9 @@ fn a_saved_era_list_serialises_to_the_golden_fixture() {
                     year_zero: false,
                 }),
                 primary: world_engine::NotationKind::After,
+                hook: None,
+                secret: false,
+                dm_secret: None,
             },
         ],
     )

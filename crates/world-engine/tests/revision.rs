@@ -57,6 +57,9 @@ fn era_input(name: &str) -> EraInput {
         start: None,
         epoch: None,
         primary: NotationKind::After,
+        hook: None,
+        secret: false,
+        dm_secret: None,
     }
 }
 
@@ -79,6 +82,9 @@ fn fixture() -> Fixture {
                 }),
                 epoch: None,
                 primary: NotationKind::After,
+                hook: None,
+                secret: false,
+                dm_secret: None,
             },
         ],
     )
