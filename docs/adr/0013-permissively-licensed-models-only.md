@@ -53,6 +53,6 @@ This reading is the project's working interpretation of NVIDIA's text, not legal
 
 - Nothing re-checks a pinned model's upstream licence after it is pinned; a later upstream licence change is noticed only by review.
 - Nothing re-checks the CUDA EULA after it is pinned. NVIDIA may revise it, and the Attachment A file list changes between CUDA versions. Each CUDA bump needs the file list and Attachment B notices re-read.
-- Condition 4 (user terms): the licence screen exists (ticket 32) and its Terms section shows the DM's `end-user-terms.txt` when present. The wording is the DM's and is not written. Also open: the screen does not link NVIDIA's licence, because the NVIDIA EULA and Attachment B notices carry no source URL in `data/ai/model-assets.json`; the URL is the one above, and adding it to the manifest is a DM decision.
+- Condition 4 (user terms): the licence screen exists (ticket 32) and its Terms section shows the DM's `end-user-terms.txt` when present. The wording is the DM's and is not written. The manifest entries for NVIDIA's licence text and the Attachment B notices now carry the source URL above (`data/ai/model-assets.json`, 2026-12-21), so the licence screen can show where they come from.
 - Condition 5 (a named owner for reports to NVIDIA): the DM named Guy Chen as the owner on 2026-12-21.
 - The licence screen reads the installer's notices from the app's resource folder. A dev build reads them from `target/` because Tauri copies the resources at build time, so after editing a notice file rebuild the app before checking the screen.
