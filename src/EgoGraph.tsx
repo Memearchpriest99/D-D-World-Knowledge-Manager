@@ -462,7 +462,7 @@ export function EgoGraph({
           ghost={ghost}
         />
       ) : mode === "timeline" ? (
-        <TimelineMode worldPath={worldPath} />
+        <TimelineMode worldPath={worldPath} focusId={focusId} onOpenCard={onOpenCard} onRecentre={onRecentre} />
       ) : (
       <>
       {hood?.truncated && pagingCurrent && (

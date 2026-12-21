@@ -4,6 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BREAK_PX,
+  dayAtX,
+  requestRange,
+  rangeCovers,
+  visibleDays,
   dayIndex,
   daysInYear,
   fitAvailable,
@@ -133,4 +137,47 @@ test("the axis ends clamp to the edges and keep an in-between day linear", () =>
   assert.equal(xForDay(layout, -5), 0);
   assert.equal(xForDay(layout, 10), 100);
   assert.equal(xForDay(layout, 5), 50);
+});
+
+// ---- Visible range (ticket 11): repeat ticks are requested only for the days on screen ----
+
+test("dayAtX reads the day under an x position, inside an Era", () => {
+  const layout = layoutAxis([{ name: "A", startDay: 0, endDay: 100, secret: false }], 1, 0);
+  assert.equal(dayAtX(layout, 25), 25);
+});
+
+test("dayAtX on a break mark reads the start of the next Era", () => {
+  const layout = layoutAxis(
+    [
+      { name: "A", startDay: 0, endDay: 100, secret: false },
+      { name: "B", startDay: 100, endDay: 200, secret: false },
+    ],
+    1,
+    0,
+  );
+  // Era A ends at x=100, the break runs 100 to 112, Era B starts at 112 and day 100.
+  assert.equal(dayAtX(layout, 106), 100);
+});
+
+test("dayAtX clamps a position past the axis to its last day", () => {
+  const layout = layoutAxis([{ name: "A", startDay: 0, endDay: 100, secret: false }], 1, 0);
+  assert.equal(dayAtX(layout, 5000), 100);
+});
+
+test("visibleDays spans from the left edge to the right edge of the viewport", () => {
+  const layout = layoutAxis([{ name: "A", startDay: 0, endDay: 1000, secret: false }], 1, 0);
+  assert.deepEqual(visibleDays(layout, 200, 300), { from: 200, to: 500 });
+});
+
+test("requestRange pads the visible days by the given days on each side", () => {
+  const range = requestRange({ from: 200, to: 500 }, 300);
+  assert.deepEqual(range, { from: -100, to: 800 });
+});
+
+test("rangeCovers is true while the visible days stay inside the requested range", () => {
+  assert.equal(rangeCovers({ from: 0, to: 800 }, { from: 100, to: 700 }), true);
+});
+
+test("rangeCovers is false once the visible days leave the requested range", () => {
+  assert.equal(rangeCovers({ from: 0, to: 800 }, { from: 100, to: 900 }), false);
 });

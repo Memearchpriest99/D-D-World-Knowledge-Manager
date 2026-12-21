@@ -1743,3 +1743,11 @@ dialog.restore-dialog::backdrop {
 }
 .timeline-period { border-left: 3px solid currentColor; padding-left: 2px; }
 .timeline-tick { border-left: 1px dotted currentColor; opacity: 0.45; }
+
+/* Timeline tray, chips, stacked-Node badges (ticket 11) */
+.timeline-chips,
+.timeline-tray { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; margin: 4px 0; }
+.timeline-tray-list,
+.timeline-stack-list { list-style: none; margin: 0; padding: 4px; background: var(--surface-raised); border: 1px solid var(--border); }
+.timeline-tray-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.timeline-badge { min-width: 20px; min-height: 20px; border-radius: 10px; }

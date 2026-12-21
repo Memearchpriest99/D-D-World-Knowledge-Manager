@@ -334,3 +334,40 @@ export function xForDay(layout: AxisLayout, day: number): number {
   if (day >= last.endDay) return layout.width;
   return dayToX(layout, day) ?? layout.width;
 }
+
+// ---- Visible range (ticket 11): the day under an x position, and the days on screen ----
+
+export interface DayRange {
+  from: number;
+  to: number;
+}
+
+// The day under an x position. A position in a break mark reads the start of the Era after it; past the axis it reads
+// the axis end, so the clamp matches xForDay.
+export function dayAtX(layout: AxisLayout, x: number): number {
+  const eras = layout.eras;
+  if (eras.length === 0) return 0;
+  if (x <= eras[0].x0) return eras[0].startDay;
+  for (const era of eras) {
+    if (x < era.x0) return era.startDay;
+    if (x <= era.x0 + era.width) {
+      return era.startDay + Math.floor(((x - era.x0) / era.width) * (era.endDay - era.startDay));
+    }
+  }
+  return eras[eras.length - 1].endDay;
+}
+
+// The days under the scrolled viewport: from its left edge to its right edge.
+export function visibleDays(layout: AxisLayout, scrollLeft: number, viewportPx: number): DayRange {
+  return { from: dayAtX(layout, scrollLeft), to: dayAtX(layout, scrollLeft + viewportPx) };
+}
+
+// The days asked of the engine: the visible days padded on each side, so a small scroll needs no new request.
+export function requestRange(visible: DayRange, padDays: number): DayRange {
+  return { from: visible.from - padDays, to: visible.to + padDays };
+}
+
+// True while the visible days lie inside the days already requested.
+export function rangeCovers(requested: DayRange, visible: DayRange): boolean {
+  return visible.from >= requested.from && visible.to <= requested.to;
+}

@@ -249,7 +249,8 @@ fn small(out: &Path) -> Seeded<WorldInfo> {
 }
 
 /// A World with a calendar (ADR 0026), present on 1 June, year 1000. One Edge runs from year 100 to 140, one Node is an
-/// Event on 2 March, year 500, and one Edge is undated. The as-of view (ADR 0031) hides the first and the Event at a
+/// Event on 2 March, year 500, and one Edge is undated. The Timeline (ADR 0031) also has a Herald, a Siege Period and an
+/// undated Event. The as-of view (ADR 0031) hides the first and the Event at a
 /// year such as 200, and the undated Edge always shows.
 fn calendar(out: &Path) -> Seeded<WorldInfo> {
     let info = ok(create_world(out, "Calendar World"))?;
@@ -280,6 +281,18 @@ fn calendar(out: &Path) -> Seeded<WorldInfo> {
         Some(exact_day(500, 3, 2)),
         None,
     ))?;
+    // Timeline (ADR 0031, ticket 11): a Herald one day after the Coronation, so the two stack at era zoom; a Siege
+    // Period that spans 480 to 510; and an Event with no date, which waits in the Unplaced tray.
+    let herald = node(p, "Herald", &["Event"])?;
+    ok(set_node_dates(p, herald, Some(exact_day(500, 3, 3)), None))?;
+    let siege = node(p, "Siege", &["Period", "Battle"])?;
+    ok(set_node_dates(
+        p,
+        siege,
+        Some(exact_day(480, 1, 1)),
+        Some(exact_day(510, 12, 31)),
+    ))?;
+    node(p, "Unsung Feast", &["Event"])?;
     Ok(info)
 }
 
