@@ -22,6 +22,7 @@
 //! - hook_length.json: hook_length, HookLength in src/Nodes.tsx.
 //! - delete_label_refusal.json: delete_label, the refusal read by src/LabelCatalogue.tsx.
 //! - calendar.json: save_calendar, Calendar in src/calendar.ts (the Settings Calendar section).
+//! - eras.json: save_eras, Era in src/eras.ts (the Eras and Epochs editor).
 
 use std::path::{Path, PathBuf};
 
@@ -309,4 +310,38 @@ fn the_in_use_label_refusal_matches_the_golden_fixture() {
         .id;
     let refusal = crate::delete_label(s.world.clone(), ruin).unwrap_err();
     check("delete_label_refusal", &s, refusal);
+}
+
+#[test]
+fn a_saved_era_list_matches_the_golden_fixture() {
+    let s = sample();
+    crate::save_calendar(
+        s.world.clone(),
+        crate::calendar_preset(world_engine::CalendarPreset::Simple12x30),
+    )
+    .unwrap();
+    let eras = vec![
+        world_engine::EraInput {
+            name: "Age of Ash".to_string(),
+            start: None,
+            epoch: None,
+            primary: world_engine::NotationKind::After,
+        },
+        world_engine::EraInput {
+            name: "Reign of Iron".to_string(),
+            start: Some(world_engine::EraStart {
+                year: 1,
+                month: None,
+                day: None,
+            }),
+            epoch: Some(world_engine::EpochInput {
+                before_label: None,
+                after_label: None,
+                year_zero: false,
+            }),
+            primary: world_engine::NotationKind::After,
+        },
+    ];
+    let saved = crate::save_eras(s.world.clone(), eras).unwrap();
+    check("eras", &s, saved);
 }

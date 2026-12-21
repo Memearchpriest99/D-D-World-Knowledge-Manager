@@ -208,6 +208,18 @@ const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
      CREATE TABLE calendar_weekdays (
          position INTEGER PRIMARY KEY CHECK (position >= 1),
          name TEXT NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS eras (
+         position INTEGER PRIMARY KEY CHECK (position >= 1),
+         name TEXT NOT NULL,
+         start_year INTEGER,
+         start_month INTEGER,
+         start_day INTEGER,
+         epoch INTEGER NOT NULL DEFAULT 0 CHECK (epoch IN (0, 1)),
+         before_label TEXT,
+         after_label TEXT,
+         year_zero INTEGER NOT NULL DEFAULT 0 CHECK (year_zero IN (0, 1)),
+         primary_kind TEXT NOT NULL DEFAULT 'after' CHECK (primary_kind IN ('after', 'before'))
      );";
 
 /// The schema versions a frozen World can be built at.

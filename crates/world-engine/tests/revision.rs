@@ -7,17 +7,18 @@ use tempfile::{tempdir, TempDir};
 use world_engine::{
     add_hop_button, assign_label_to_tier, calendar_preset, checkpoint_on_open, clear_undo_history,
     close_world, create_child_node, create_edge, create_historical_event, create_label,
-    create_node, create_world, default_world_path, delete_edge, delete_label, delete_node,
-    dismiss_proposal, dismiss_proposals, edges_of_node, get_edge, get_node, history_labels,
-    list_checkpoints, list_hop_buttons, list_labels, list_needs_detail, list_nodes,
-    list_nodes_with_label, list_stubs, list_tiers, list_unplaced, neighbourhood,
-    neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, open_world, pinned_context,
-    read_calendar, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
-    rename_label, resolve_tiers, restore_checkpoint, reverse_edge, save_calendar, search_nodes,
-    session_ai_request, session_proposals, set_checkpoint_dir, set_edge_containment,
-    set_node_labels, set_node_text, tree_view, turn_off_calendar, unassign_label_from_tier, undo,
-    update_node, world_revision, CalendarPreset, EngineError, HopLimit, NodeContent, RestoreChats,
-    TextField,
+    create_node, create_world, default_world_path, delete_edge, delete_era, delete_label,
+    delete_node, dismiss_proposal, dismiss_proposals, edges_of_node, era_of, get_edge, get_node,
+    history_labels, list_checkpoints, list_eras, list_hop_buttons, list_labels, list_needs_detail,
+    list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced, neighbourhood,
+    neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, notations_for_date,
+    open_world, pinned_context, read_calendar, recent_worlds, record_recent_world, redo,
+    remove_hop_button, rename_edge, rename_label, resolve_tiers, restore_checkpoint, reverse_edge,
+    save_calendar, save_eras, search_nodes, session_ai_request, session_proposals,
+    set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
+    turn_off_calendar, unassign_label_from_tier, undo, update_node, world_revision, CalendarDate,
+    CalendarPreset, EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind,
+    RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -49,12 +50,38 @@ fn tier_named(path: &Path, name: &str) -> i64 {
         .id
 }
 
+fn era_input(name: &str) -> EraInput {
+    EraInput {
+        name: name.to_string(),
+        start: None,
+        epoch: None,
+        primary: NotationKind::After,
+    }
+}
+
 fn fixture() -> Fixture {
     let dir = tempdir().unwrap();
     let dir_path = dir.path().to_path_buf();
     let path = dir_path.join("campaign.world");
     create_world(&path, "Eldermarch").unwrap();
     save_calendar(&path, calendar_preset(CalendarPreset::Simple12x30)).unwrap();
+    save_eras(
+        &path,
+        vec![
+            era_input("Age of Ash"),
+            EraInput {
+                name: "Reign of Iron".to_string(),
+                start: Some(EraStart {
+                    year: 5,
+                    month: None,
+                    day: None,
+                }),
+                epoch: None,
+                primary: NotationKind::After,
+            },
+        ],
+    )
+    .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
     let label = create_label(&path, "Ruin").unwrap().id;
@@ -270,6 +297,57 @@ fn commands() -> Vec<Command> {
             kind: Writes,
             run: |f| {
                 save_calendar(&f.path, calendar_preset(CalendarPreset::EarthStyle)).unwrap();
+            },
+        },
+        Command {
+            name: "list_eras",
+            kind: Reads,
+            run: |f| {
+                list_eras(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "save_eras",
+            kind: Writes,
+            run: |f| {
+                save_eras(&f.path, vec![era_input("Age of Ash")]).unwrap();
+            },
+        },
+        Command {
+            name: "delete_era",
+            kind: Writes,
+            run: |f| {
+                delete_era(&f.path, 2).unwrap();
+            },
+        },
+        Command {
+            name: "era_of",
+            kind: Reads,
+            run: |f| {
+                era_of(
+                    &f.path,
+                    CalendarDate {
+                        year: 1,
+                        month: 1,
+                        day: 1,
+                    },
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "notations_for_date",
+            kind: Reads,
+            run: |f| {
+                notations_for_date(
+                    &f.path,
+                    CalendarDate {
+                        year: 1,
+                        month: 1,
+                        day: 1,
+                    },
+                )
+                .unwrap();
             },
         },
         Command {
@@ -764,8 +842,9 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 16] = [
+const ENGINE_SOURCES: [&str; 17] = [
     include_str!("../src/calendar.rs"),
+    include_str!("../src/eras.rs"),
     include_str!("../src/hop_buttons.rs"),
     include_str!("../src/tiers.rs"),
     include_str!("../src/conversations.rs"),
@@ -915,6 +994,7 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "calendar",
         "calendar_months",
         "calendar_weekdays",
+        "eras",
     ]
     .iter()
     .map(|table| {

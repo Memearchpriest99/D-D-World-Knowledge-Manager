@@ -24,9 +24,9 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Calendar, CalendarInput, CalendarPreset, ChildNode, Edge, HistoricalEvent, HopLimit, Label,
-    Neighbourhood, Node, NodeContent, NodePage, NodeTier, RecentWorld, SearchHit, TextChange,
-    TextField, Tier, TreeView, WorldInfo,
+    Calendar, CalendarInput, CalendarPreset, ChildNode, Edge, Era, EraInput, HistoricalEvent,
+    HopLimit, Label, Neighbourhood, Node, NodeContent, NodePage, NodeTier, RecentWorld, SearchHit,
+    TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -266,6 +266,28 @@ fn save_calendar(world_path: String, input: CalendarInput) -> Result<Calendar, S
 fn turn_off_calendar(world_path: String) -> Result<(), String> {
     world_engine::turn_off_calendar(Path::new(&world_path)).map_err(to_message)?;
     Ok(())
+}
+
+/// The Eras in order (ADR 0026, ticket 02).
+#[tauri::command]
+fn list_eras(world_path: String) -> Result<Vec<Era>, String> {
+    let eras = world_engine::list_eras(Path::new(&world_path)).map_err(to_message)?;
+    Ok(eras)
+}
+
+/// Saves the whole Era list; a refused list is returned as the engine's message.
+#[tauri::command]
+fn save_eras(world_path: String, eras: Vec<EraInput>) -> Result<Vec<Era>, String> {
+    let saved = world_engine::save_eras(Path::new(&world_path), eras).map_err(to_message)?;
+    Ok(saved)
+}
+
+/// Deletes the Era at `position`; its span goes to the Era before it.
+#[tauri::command]
+fn delete_era(world_path: String, position: u32) -> Result<Vec<Era>, String> {
+    let remaining =
+        world_engine::delete_era(Path::new(&world_path), position).map_err(to_message)?;
+    Ok(remaining)
 }
 
 /// The starting calendar for a preset, for the Settings editor to fill in.
@@ -799,6 +821,9 @@ fn main() {
             read_calendar,
             save_calendar,
             turn_off_calendar,
+            list_eras,
+            save_eras,
+            delete_era,
             calendar_preset,
             list_tiers,
             assign_label_to_tier,

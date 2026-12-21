@@ -112,11 +112,11 @@ _Avoid_: Viewer, permission
 A World's optional system for in-world dates: months with names and lengths in days, days per week, one optional leap rule, and the World's present date. Dated renames of months and weekdays are planned. Without a Calendar, a World has no dates.
 _Avoid_: Date system, timeline (that is the canvas mode, ADR 0031)
 
-**Era** (planned, ADR 0026):
+**Era** (ADR 0026; the Era list is built, secret Eras are not yet):
 A named span of a World's history that starts at a date and ends where the next Era starts. Every date is in exactly one Era. An Era may be secret: its name and span show, but what happened in it is a DM Secret.
 _Avoid_: Age, period (a Period is a Node)
 
-**Epoch** (planned, ADR 0026):
+**Epoch** (ADR 0026; built: a boundary with before and after labels and a year-zero setting):
 An Era boundary that years count from, with a before and an after label such as BE1 and AE1. An Era between two Epochs can be written in either notation.
 _Avoid_: Anchor, origin, reference event
 

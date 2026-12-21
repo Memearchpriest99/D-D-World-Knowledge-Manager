@@ -78,6 +78,11 @@ pub use calendar::{
     calendar_preset, read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate,
     CalendarInput, CalendarMonth, CalendarPreset, LeapRule, MonthInput,
 };
+mod eras;
+pub use eras::{
+    delete_era, era_of, list_eras, notations_for_date, save_eras, Epoch, EpochInput, Era, EraInput,
+    EraStart, Notation, NotationKind,
+};
 mod world_rules;
 pub use world_rules::{
     estimate_tokens, pinned_context, PinnedContext, PinnedRule, WORLD_RULES_LABEL,
@@ -182,6 +187,8 @@ pub enum EngineError {
     BuiltInLabel(String),
     /// A calendar that is not valid. Carries the reason in words for the DM.
     InvalidCalendar(String),
+    /// An Era list that is not valid, or an Era that cannot be deleted. Carries the reason in words for the DM.
+    InvalidEra(String),
     /// A custom Label that is still on Nodes cannot be deleted. Carries its name, how many Nodes use it, and every such Node id.
     LabelInUse {
         name: String,
@@ -281,6 +288,7 @@ impl EngineError {
             EngineError::LabelNotFound(_) => "LabelNotFound",
             EngineError::BuiltInLabel(_) => "BuiltInLabel",
             EngineError::InvalidCalendar(_) => "InvalidCalendar",
+            EngineError::InvalidEra(_) => "InvalidEra",
             EngineError::LabelInUse { .. } => "LabelInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
@@ -356,6 +364,7 @@ impl fmt::Display for EngineError {
             EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
             EngineError::DuplicateLabel(_) => write!(f, "Label already exists."),
             EngineError::InvalidCalendar(reason) => write!(f, "{reason} Nothing was saved."),
+            EngineError::InvalidEra(reason) => write!(f, "{reason} Nothing was saved."),
             EngineError::BuiltInLabel(name) => write!(
                 f,
                 "The built-in Label \"{name}\" cannot be renamed or deleted. Nothing was saved."

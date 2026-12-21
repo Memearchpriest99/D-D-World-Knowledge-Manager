@@ -44,8 +44,9 @@ pub struct LeapRule {
     pub days: u32,
 }
 
-/// A date on the calendar: a year (one continuous count, possibly negative), a month number and a day.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A date on the calendar: a year (one continuous count, possibly negative), a month number and a day. Dates order
+/// by year, then month, then day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarDate {
     pub year: i64,
@@ -249,7 +250,10 @@ pub fn turn_off_calendar(path: &Path) -> Result<(), EngineError> {
     })
 }
 
-fn read_on(conn: &rusqlite::Connection, path: &Path) -> Result<Option<Calendar>, EngineError> {
+pub(crate) fn read_on(
+    conn: &rusqlite::Connection,
+    path: &Path,
+) -> Result<Option<Calendar>, EngineError> {
     let row = conn
         .query_row(
             "SELECT days_per_week, leap_every, leap_month, leap_days,
@@ -336,6 +340,19 @@ fn length_in(input: &CalendarInput, year: i64, month: u32) -> u32 {
             base + rule.days
         }
         _ => base,
+    }
+}
+
+/// Days in `month` of `year` on `calendar`, with the leap rule applied. A month number the calendar lacks has none.
+pub(crate) fn days_in_month(calendar: &Calendar, year: i64, month: u32) -> u32 {
+    let Some(base) = calendar.months.get(month.wrapping_sub(1) as usize) else {
+        return 0;
+    };
+    match calendar.leap {
+        Some(rule) if rule.month == month && year.rem_euclid(rule.every as i64) == 0 => {
+            base.days + rule.days
+        }
+        _ => base.days,
     }
 }
 
@@ -428,8 +445,9 @@ fn normalise(mut input: CalendarInput) -> CalendarInput {
 
 /// Schema version 15: the calendar tables (empty; a World has no calendar until the DM saves one).
 pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    crate::eras::create_tables(tx, path)?;
     tx.execute_batch(
-        "CREATE TABLE calendar (
+        "CREATE TABLE IF NOT EXISTS calendar (
              id INTEGER PRIMARY KEY CHECK (id = 1),
              days_per_week INTEGER NOT NULL CHECK (days_per_week >= 1),
              leap_every INTEGER,
@@ -439,13 +457,13 @@ pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), Engi
              present_month INTEGER NOT NULL,
              present_day INTEGER NOT NULL
          );
-         CREATE TABLE calendar_months (
+         CREATE TABLE IF NOT EXISTS calendar_months (
              number INTEGER PRIMARY KEY CHECK (number >= 1),
              name TEXT NOT NULL,
              days INTEGER NOT NULL CHECK (days >= 1),
              outside_week INTEGER NOT NULL DEFAULT 0 CHECK (outside_week IN (0, 1))
          );
-         CREATE TABLE calendar_weekdays (
+         CREATE TABLE IF NOT EXISTS calendar_weekdays (
              position INTEGER PRIMARY KEY CHECK (position >= 1),
              name TEXT NOT NULL
          );",

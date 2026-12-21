@@ -240,3 +240,40 @@ fn a_saved_calendar_serialises_to_the_golden_fixture() {
     .unwrap();
     check("calendar", &dir, saved);
 }
+
+#[test]
+fn a_saved_era_list_serialises_to_the_golden_fixture() {
+    let (dir, path) = sample();
+    world_engine::save_calendar(
+        &path,
+        world_engine::calendar_preset(world_engine::CalendarPreset::Simple12x30),
+    )
+    .unwrap();
+    let saved = world_engine::save_eras(
+        &path,
+        vec![
+            world_engine::EraInput {
+                name: "Age of Ash".to_string(),
+                start: None,
+                epoch: None,
+                primary: world_engine::NotationKind::After,
+            },
+            world_engine::EraInput {
+                name: "Reign of Iron".to_string(),
+                start: Some(world_engine::EraStart {
+                    year: 1,
+                    month: None,
+                    day: None,
+                }),
+                epoch: Some(world_engine::EpochInput {
+                    before_label: None,
+                    after_label: None,
+                    year_zero: false,
+                }),
+                primary: world_engine::NotationKind::After,
+            },
+        ],
+    )
+    .unwrap();
+    check("eras", &dir, saved);
+}
