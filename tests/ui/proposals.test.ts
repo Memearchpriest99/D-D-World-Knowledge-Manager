@@ -10,6 +10,7 @@ import {
   aiSuggestionsMessage,
   canAskAi,
   canAccept,
+  acceptSessionEdgeArgs,
   createEdgeArgs,
   edgeCreatedMessage,
   historicalEventMessage,
@@ -161,3 +162,28 @@ test("the view's field names match what the panel reads, and the helpers run ove
   assert.equal(canAskAi("ready", view), true);
   assert.equal(aiFlipFor(null, view.endEdgeGroups[0].rows[0].edgeId, new Set()), null);
 });
+
+test("accepting an AI-suggested Edge with an Audience sends the Audience's title, trimmed", () => {
+  assert.deepEqual(acceptSessionEdgeArgs(draft, " conquered ", "  Ashen Cult "), {
+    source: 3,
+    target: 9,
+    predicate: "conquered",
+    audience: "Ashen Cult",
+  });
+});
+
+test("a cleared or blank Audience field accepts the Edge with no Audience, as before", () => {
+  assert.deepEqual(acceptSessionEdgeArgs(draft, "conquered", "   "), {
+    source: 3,
+    target: 9,
+    predicate: "conquered",
+    audience: null,
+  });
+  assert.deepEqual(acceptSessionEdgeArgs(draft, "conquered", ""), {
+    source: 3,
+    target: 9,
+    predicate: "conquered",
+    audience: null,
+  });
+});
+
