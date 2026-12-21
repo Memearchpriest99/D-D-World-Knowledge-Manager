@@ -105,3 +105,63 @@ export function withoutMonth(draft: CalendarInput, index: number): CalendarInput
 export function monthNumbers(count: number): number[] {
   return Array.from({ length: Math.max(1, count) }, (_, i) => i + 1);
 }
+
+// Dated renames (ADR 0026, ticket 07): "from this date, month 8 is called August". The engine checks every rename and
+// refuses a bad one; the editor only shapes the draft it sends.
+export type RenameKind = "month" | "weekday";
+
+export interface DatedRename {
+  id: number;
+  kind: RenameKind;
+  number: number;
+  name: string;
+  effective: CalendarDate;
+  note: string | null;
+}
+
+export interface RenameInput {
+  kind: RenameKind;
+  number: number;
+  name: string;
+  effective: CalendarDate;
+  note: string | null;
+}
+
+export interface RenameDraft {
+  kind: RenameKind;
+  number: string;
+  name: string;
+  year: string;
+  month: string;
+  day: string;
+  note: string;
+}
+
+export function emptyRenameDraft(): RenameDraft {
+  return { kind: "month", number: "1", name: "", year: "1", month: "1", day: "1", note: "" };
+}
+
+// The draft as the engine takes it. Blank text stays a value the engine refuses with its own message, so nothing is
+// silently changed here; an empty note is sent as none.
+export function renameFromDraft(draft: RenameDraft): RenameInput {
+  const note = draft.note.trim();
+  return {
+    kind: draft.kind,
+    number: Number(draft.number),
+    name: draft.name,
+    effective: { year: Number(draft.year), month: Number(draft.month), day: Number(draft.day) },
+    note: note === "" ? null : note,
+  };
+}
+
+// The date a rename takes effect on, in words: "year 60, month 1, day 1".
+export function effectiveText(date: CalendarDate): string {
+  return `year ${date.year}, month ${date.month}, day ${date.day}`;
+}
+
+// One line for the rename list: the thing renamed, its new name, and when. `current` is the calendar's own name.
+export function describeRename(rename: DatedRename, current: string): string {
+  const what = rename.kind === "month" ? `Month ${rename.number}` : `Weekday ${rename.number}`;
+  const note = rename.note ? ` (${rename.note})` : "";
+  return `${what} (${current}) is called ${rename.name} from ${effectiveText(rename.effective)}${note}`;
+}

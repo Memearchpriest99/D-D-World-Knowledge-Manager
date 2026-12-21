@@ -7,7 +7,12 @@ import {
   parseYearsAgo,
   yearsAgoEntry,
   entryFromForm,
+  emptyRepeatForm,
+  repeatFormFrom,
+  repeatFromForm,
+  repeatSummary,
   type DateForm,
+  type RepeatForm,
 } from "../../src/inWorldDate.ts";
 
 function form(overrides: Partial<DateForm>): DateForm {
@@ -77,5 +82,57 @@ test("the field shows the engine's display text, or says there is no date", () =
   assert.equal(
     dateFieldDisplay({ date: { year: 1000, month: 3, day: 12, precision: "day", about: false }, display: "12 March 1000" }),
     "12 March 1000",
+  );
+});
+
+function repeatForm(overrides: Partial<RepeatForm>): RepeatForm {
+  return { ...emptyRepeatForm(), ...overrides };
+}
+
+test("a repeat form defaults to no repeat, every 1 year, and no end", () => {
+  const empty = emptyRepeatForm();
+  assert.equal(empty.enabled, false);
+  assert.equal(empty.every, "1");
+  assert.equal(empty.untilEnabled, false);
+});
+
+test("a stored repeat fills the repeat form back in", () => {
+  const form = repeatFormFrom({ everyYears: 3, until: { year: 1020, month: 6, day: 1 } });
+  assert.equal(form.enabled, true);
+  assert.equal(form.every, "3");
+  assert.equal(form.untilEnabled, true);
+  assert.equal(form.untilYear, "1020");
+  assert.equal(form.untilMonth, 6);
+  assert.equal(form.untilDay, "1");
+  assert.equal(repeatFormFrom(null).enabled, false);
+});
+
+test("a repeat form becomes a repeat, with an end only when one is set", () => {
+  const yearly = repeatFromForm(repeatForm({ enabled: true, every: "1" }));
+  assert.deepEqual(yearly, { repeat: { everyYears: 1, until: null } });
+
+  const bounded = repeatFromForm(
+    repeatForm({ enabled: true, every: "2", untilEnabled: true, untilYear: "1020", untilMonth: 6, untilDay: "1" }),
+  );
+  assert.deepEqual(bounded, { repeat: { everyYears: 2, until: { year: 1020, month: 6, day: 1 } } });
+});
+
+test("a repeat form that is off stops the repeat, and a bad interval or end is refused", () => {
+  assert.deepEqual(repeatFromForm(repeatForm({ enabled: false })), { repeat: null });
+  assert.ok("message" in repeatFromForm(repeatForm({ enabled: true, every: "0" })));
+  assert.ok("message" in repeatFromForm(repeatForm({ enabled: true, every: "two" })));
+  assert.ok(
+    "message" in
+      repeatFromForm(repeatForm({ enabled: true, every: "1", untilEnabled: true, untilYear: "1020", untilMonth: null })),
+  );
+});
+
+test("the repeat summary says what the Node does in plain words", () => {
+  assert.equal(repeatSummary(null), "Does not repeat");
+  assert.equal(repeatSummary({ everyYears: 1, until: null }), "Repeats every year");
+  assert.equal(repeatSummary({ everyYears: 3, until: null }), "Repeats every 3 years");
+  assert.equal(
+    repeatSummary({ everyYears: 1, until: { year: 1020, month: 6, day: 1 } }, ["January", "February", "March", "April", "May", "June"]),
+    "Repeats every year until 1 June 1020",
   );
 });

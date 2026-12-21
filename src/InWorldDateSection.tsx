@@ -9,12 +9,18 @@ import {
   entryFromForm,
   formFromDate,
   emptyDateForm,
+  emptyRepeatForm,
   parseYearsAgo,
+  repeatFormFrom,
+  repeatFromForm,
+  repeatSummary,
   yearsAgoEntry,
   type DateEntry,
   type DateForm,
   type DatedView,
   type DatePrecisionWord,
+  type Repeat,
+  type RepeatForm,
 } from "./inWorldDate";
 
 // The In-world date section of an index card (ADR 0026). Shown only when the World has a calendar and the Node
@@ -26,6 +32,7 @@ interface NodeDates {
   nodeId: number;
   start: DatedView | null;
   end: DatedView | null;
+  repeat: Repeat | null;
 }
 
 export function InWorldDateSection({
@@ -42,6 +49,7 @@ export function InWorldDateSection({
   const [startForm, setStartForm] = useState<DateForm>(emptyDateForm());
   const [endForm, setEndForm] = useState<DateForm>(emptyDateForm());
   const [yearsText, setYearsText] = useState("");
+  const [repeatForm, setRepeatForm] = useState<RepeatForm>(emptyRepeatForm());
   const [error, setError] = useState("");
 
   const isPeriod = node.labels.some((l) => l.name.toLowerCase() === "period");
@@ -72,6 +80,7 @@ export function InWorldDateSection({
   useEffect(() => {
     setStartForm(formFromDate(dates?.start?.date ?? null));
     setEndForm(formFromDate(dates?.end?.date ?? null));
+    setRepeatForm(repeatFormFrom(dates?.repeat ?? null));
   }, [dates]);
 
   if (!isDatable || !calendar) return null;
@@ -98,6 +107,18 @@ export function InWorldDateSection({
       end = parsed.entry;
     }
     await save(start.entry, end);
+  }
+
+  async function saveRepeat() {
+    const parsed = repeatFromForm(repeatForm);
+    if ("message" in parsed) return setError(parsed.message);
+    try {
+      const saved = await mutate<NodeDates>("set_node_repeat", { nodeId: node.id, repeat: parsed.repeat });
+      setDates(saved);
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    }
   }
 
   async function useYearsAgo() {
@@ -162,6 +183,89 @@ export function InWorldDateSection({
             Set from years ago
           </button>
         </div>
+        {dates?.start && (
+          <fieldset id="in-world-repeat">
+            <legend>Repeat</legend>
+            <p>{repeatSummary(dates.repeat, calendar.months.map((m) => m.name))}</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={repeatForm.enabled}
+                onChange={(e) => setRepeatForm({ ...repeatForm, enabled: e.target.checked })}
+              />{" "}
+              Repeats
+            </label>{" "}
+            <label>
+              Every (years){" "}
+              <input
+                id="in-world-repeat-every"
+                type="text"
+                inputMode="numeric"
+                value={repeatForm.every}
+                disabled={!repeatForm.enabled}
+                onChange={(e) => setRepeatForm({ ...repeatForm, every: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void saveRepeat();
+                  }
+                }}
+              />
+            </label>{" "}
+            <label>
+              <input
+                type="checkbox"
+                checked={repeatForm.untilEnabled}
+                disabled={!repeatForm.enabled}
+                onChange={(e) => setRepeatForm({ ...repeatForm, untilEnabled: e.target.checked })}
+              />{" "}
+              Ends on
+            </label>{" "}
+            <label>
+              Year{" "}
+              <input
+                type="text"
+                inputMode="numeric"
+                value={repeatForm.untilYear}
+                disabled={!repeatForm.enabled || !repeatForm.untilEnabled}
+                onChange={(e) => setRepeatForm({ ...repeatForm, untilYear: e.target.value })}
+              />
+            </label>{" "}
+            <label>
+              Month{" "}
+              <select
+                value={repeatForm.untilMonth ?? ""}
+                disabled={!repeatForm.enabled || !repeatForm.untilEnabled}
+                onChange={(e) =>
+                  setRepeatForm({
+                    ...repeatForm,
+                    untilMonth: e.target.value === "" ? null : Number(e.target.value),
+                  })
+                }
+              >
+                <option value="">Choose</option>
+                {calendar.months.map((m) => (
+                  <option key={m.number} value={m.number}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>{" "}
+            <label>
+              Day{" "}
+              <input
+                type="text"
+                inputMode="numeric"
+                value={repeatForm.untilDay}
+                disabled={!repeatForm.enabled || !repeatForm.untilEnabled}
+                onChange={(e) => setRepeatForm({ ...repeatForm, untilDay: e.target.value })}
+              />
+            </label>{" "}
+            <button type="button" onClick={() => void saveRepeat()}>
+              Save repeat
+            </button>
+          </fieldset>
+        )}
         {error && <p role="alert">{error}</p>}
       </form>
     </CardSection>

@@ -24,9 +24,10 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Calendar, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode, Edge, EdgeDates, Era,
-    EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodeDates,
-    NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
+    Calendar, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode, DatedRename, Edge,
+    EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent,
+    NodeDates, NodePage, NodeTier, RecentWorld, RenameInput, Repeat, SearchHit, TextChange,
+    TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -262,6 +263,29 @@ fn save_calendar(world_path: String, input: CalendarInput) -> Result<Calendar, S
     Ok(calendar)
 }
 
+/// The dated renames of month and weekday names, in order (ADR 0026, ticket 07).
+#[tauri::command]
+fn list_calendar_renames(world_path: String) -> Result<Vec<DatedRename>, String> {
+    let renames =
+        world_engine::list_calendar_renames(Path::new(&world_path)).map_err(to_message)?;
+    Ok(renames)
+}
+
+/// Records a dated rename; a refused rename is returned as the engine's message.
+#[tauri::command]
+fn add_calendar_rename(world_path: String, input: RenameInput) -> Result<DatedRename, String> {
+    let saved =
+        world_engine::add_calendar_rename(Path::new(&world_path), input).map_err(to_message)?;
+    Ok(saved)
+}
+
+/// Removes a dated rename. Stored dates are unaffected.
+#[tauri::command]
+fn delete_calendar_rename(world_path: String, id: i64) -> Result<(), String> {
+    world_engine::delete_calendar_rename(Path::new(&world_path), id).map_err(to_message)?;
+    Ok(())
+}
+
 #[tauri::command]
 fn turn_off_calendar(world_path: String) -> Result<(), String> {
     world_engine::turn_off_calendar(Path::new(&world_path)).map_err(to_message)?;
@@ -326,6 +350,18 @@ fn set_edge_dates(
     until: Option<DateEntry>,
 ) -> Result<EdgeDates, String> {
     let dates = world_engine::set_edge_dates(Path::new(&world_path), edge_id, since, until)
+        .map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Sets how an Event or Period Node repeats, or stops it with `None`; a refused repeat is the engine's message.
+#[tauri::command]
+fn set_node_repeat(
+    world_path: String,
+    node_id: i64,
+    repeat: Option<Repeat>,
+) -> Result<NodeDates, String> {
+    let dates = world_engine::set_node_repeat(Path::new(&world_path), node_id, repeat)
         .map_err(to_message)?;
     Ok(dates)
 }
@@ -868,6 +904,9 @@ fn main() {
             read_calendar,
             save_calendar,
             turn_off_calendar,
+            list_calendar_renames,
+            add_calendar_rename,
+            delete_calendar_rename,
             list_eras,
             save_eras,
             delete_era,
@@ -875,6 +914,7 @@ fn main() {
             set_node_dates,
             edge_dates,
             set_edge_dates,
+            set_node_repeat,
             list_dated,
             calendar_preset,
             list_tiers,
