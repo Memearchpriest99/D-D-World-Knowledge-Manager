@@ -441,16 +441,50 @@ impl Graph {
         Some((self.timeline.as_ref()?, filter.as_of?))
     }
 
-    /// Whether the filter shows the Edge: its Time State and Certainty pass, and the "as of" view (if set)
-    /// shows it and both its Nodes.
+    /// Whether the filter shows the Edge: its Time State and Certainty pass, and the view shows it (see `shown_by_view`).
     fn admits(&self, edge: &Edge, filter: EdgeFilter) -> bool {
-        filter.admits(edge)
-            && self.known_to(edge.id, filter.audience)
+        filter.admits(edge) && self.shown_by_view(edge, filter)
+    }
+
+    /// Whether the "View as" audience and the "as of" date (if set) show the Edge and both its Nodes. The Edge filters
+    /// (Time State, Certainty) are not part of this, so the hidden set is about the view alone.
+    fn shown_by_view(&self, edge: &Edge, filter: EdgeFilter) -> bool {
+        self.known_to(edge.id, filter.audience)
             && self.as_of_for(filter).is_none_or(|(t, at)| {
                 t.edge_visible(edge.id, at)
                     && t.node_visible(edge.source, at)
                     && t.node_visible(edge.target, at)
             })
+    }
+
+    /// What the view leaves out, by id (ADR 0028, ADR 0031): an Edge the view does not show, and a Node the date hides
+    /// or that has Edges and none of them shown. The last rule matches a filtered query, which reaches a Node only
+    /// through a shown Edge, so ghosting the hidden set fades exactly what the query drops.
+    fn hidden_under(&self, filter: EdgeFilter) -> dates::AsOfHidden {
+        let reached: HashSet<i64> = self
+            .edges
+            .iter()
+            .filter(|e| self.shown_by_view(e, filter))
+            .flat_map(|e| [e.source, e.target])
+            .collect();
+        let edge_ids = self
+            .edges
+            .iter()
+            .filter(|e| !self.shown_by_view(e, filter))
+            .map(|e| e.id)
+            .collect();
+        let node_ids = self
+            .node_ids
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let dated = self
+                    .as_of_for(filter)
+                    .is_some_and(|(t, at)| !t.node_visible(id, at));
+                dated || (self.edged.contains(&id) && !reached.contains(&id))
+            })
+            .collect();
+        dates::AsOfHidden { node_ids, edge_ids }
     }
 
     /// Whether an Edge is known to the audience (ADR 0028): an Edge with no Audience is known to everyone, and
@@ -560,6 +594,15 @@ impl View {
             unplaced,
         }
     }
+}
+
+/// What the "View as" audience and the "as of a date" view leave out of the World, by id, for ghosting them
+/// (ADR 0028, ADR 0031). Only `as_of` and `audience` of the filter are read: the Edge filters do not change it.
+/// Filtering a query by the same `EdgeFilter` leaves out exactly these Edges and Nodes.
+pub fn hidden_in_view(path: &Path, filter: EdgeFilter) -> Result<dates::AsOfHidden, EngineError> {
+    let mut conn = connect(path)?;
+    let graph = cached_graph(path, &mut conn)?;
+    Ok(graph.hidden_under(filter))
 }
 
 /// One Node in a tree view, with its depth and its Tier.

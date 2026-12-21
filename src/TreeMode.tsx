@@ -203,6 +203,7 @@ export function TreeMode({
   range,
   filter,
   asOf,
+  audience,
   ghost,
   blank,
   onCreateFirst,
@@ -215,6 +216,9 @@ export function TreeMode({
   filter: EdgeFilter;
   // The "as of a date" date the engine filters by (null when off or ghosted), and the Nodes and Edges ghosted at it.
   asOf: AsOfDate | null;
+  // The "View as" Audience the engine filters by (null for DM (everything), or when ghosted), and the Nodes and Edges
+  // ghosted at the view.
+  audience: number | null;
   ghost: GhostSet | null;
   // True in a blank World: the tree shows the first-step prompt instead of its containment message.
   blank: boolean;
@@ -243,8 +247,8 @@ export function TreeMode({
   const rowRefs = useRef<(HTMLLIElement | null)[]>([]);
   const callbacks = useRef({ onSelect, onSelectEdge });
   callbacks.current = { onSelect, onSelectEdge };
-  const asOfText = JSON.stringify(asOf);
-  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}|${filter.includePast}|${filter.includeRumors}|${asOfText}`;
+  const viewText = JSON.stringify({ asOf, audience });
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}|${filter.includePast}|${filter.includeRumors}|${viewText}`;
   const data = loaded?.data ?? null;
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const model = useMemo(() => (data ? buildBands(data.nodes) : null), [data]);
@@ -259,7 +263,7 @@ export function TreeMode({
     const current = generation.current;
     setLoadingMore(false);
     const key = requestKey;
-    invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther, ...filterParams(filter), asOf })
+    invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther, ...filterParams(filter), asOf, audience })
       .then((result) => {
         if (current !== generation.current) return;
         setLoaded({ key, data: result });
@@ -268,7 +272,7 @@ export function TreeMode({
       .catch((e) => {
         if (current === generation.current) setError(String(e));
       });
-  }, [worldPath, focusId, range, revision, includeOther, filter.includePast, filter.includeRumors, asOfText]);
+  }, [worldPath, focusId, range, revision, includeOther, filter.includePast, filter.includeRumors, viewText]);
 
   // Show more: the next batch, offset by the Nodes already loaded, unioned in by id.
   function loadMore() {
@@ -282,6 +286,8 @@ export function TreeMode({
       levels: range,
       includeOtherLinks: includeOther,
       ...filterParams(filter),
+      asOf,
+      audience,
       offset: data.nodes.length,
     })
       .then((batch) => {
@@ -307,7 +313,7 @@ export function TreeMode({
   useEffect(() => {
     if (!unplacedOpen) return;
     let live = true;
-    invoke<UnplacedPage>("list_unplaced", { worldPath, ...filterParams(filter), asOf })
+    invoke<UnplacedPage>("list_unplaced", { worldPath, ...filterParams(filter), asOf, audience })
       .then((page) => {
         if (live) setUnplaced(page);
       })
@@ -317,11 +323,11 @@ export function TreeMode({
     return () => {
       live = false;
     };
-  }, [unplacedOpen, revision, worldPath, filter.includePast, filter.includeRumors, asOfText]);
+  }, [unplacedOpen, revision, worldPath, filter.includePast, filter.includeRumors, viewText]);
 
   function loadMoreUnplaced() {
     if (!unplaced) return;
-    invoke<UnplacedPage>("list_unplaced", { worldPath, offset: unplaced.nodes.length, ...filterParams(filter), asOf })
+    invoke<UnplacedPage>("list_unplaced", { worldPath, offset: unplaced.nodes.length, ...filterParams(filter), asOf, audience })
       .then((page) =>
         setUnplaced((prev) =>
           prev ? { ...page, nodes: [...prev.nodes, ...page.nodes], returned: prev.nodes.length + page.nodes.length } : page,

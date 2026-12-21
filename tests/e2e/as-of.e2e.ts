@@ -45,8 +45,8 @@ test.describe("the as-of view", () => {
     await scrubber(page).getByLabel("Year").fill("200");
     await scrubber(page).getByRole("radio", { name: /^Ghosted/ }).check();
 
-    // Coronation is an Event after year 200, so the ghosted view keeps it on the canvas and marks it. Harbour is undated,
-    // and undated Nodes always show (ADR 0031), so it is never ghosted.
+    // Coronation is an Event after year 200, so the ghosted view keeps it on the canvas and marks it. Harbour is reached
+    // only by its dated Edge, so the ghosted view fades it too (the shared hidden set, ticket 02).
     await expect.poll(async () => (await readCanvas(page, "graph"))?.nodes.some((n) => n.title === "Coronation") ?? false).toBe(true);
     const coronation = (await readCanvas(page, "graph"))!.nodes.find((n) => n.title === "Coronation")!;
     expect(coronation.classes).toContain("as-of-ghost");

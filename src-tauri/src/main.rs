@@ -604,6 +604,8 @@ fn node_edges(world_path: String, node_id: i64) -> Result<Vec<world_engine::Node
 }
 
 #[tauri::command]
+// The Tauri command takes the UI's arguments by name; splitting them would change the contract the UI calls.
+#[allow(clippy::too_many_arguments)]
 fn neighbourhood(
     world_path: String,
     focus_id: i64,
@@ -612,6 +614,7 @@ fn neighbourhood(
     include_past: Option<bool>,
     include_rumors: Option<bool>,
     as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<Neighbourhood, String> {
     let hood = world_engine::neighbourhood_page(
         Path::new(&world_path),
@@ -620,6 +623,7 @@ fn neighbourhood(
         offset.unwrap_or(0),
         world_engine::EdgeFilter {
             as_of,
+            audience,
             ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
         },
     )
@@ -640,6 +644,7 @@ fn tree_view(
     include_past: Option<bool>,
     include_rumors: Option<bool>,
     as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<TreeView, String> {
     let view = world_engine::tree_view(
         Path::new(&world_path),
@@ -649,6 +654,7 @@ fn tree_view(
         include_other_links.unwrap_or(false),
         world_engine::EdgeFilter {
             as_of,
+            audience,
             ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
         },
     )
@@ -664,12 +670,14 @@ fn list_unplaced(
     include_past: Option<bool>,
     include_rumors: Option<bool>,
     as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<NodePage, String> {
     let page = world_engine::list_unplaced(
         Path::new(&world_path),
         offset.unwrap_or(0),
         world_engine::EdgeFilter {
             as_of,
+            audience,
             ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
         },
     )
@@ -677,13 +685,23 @@ fn list_unplaced(
     Ok(page)
 }
 
-/// The Nodes and Edges the "as of a date" view leaves out at a date, for ghosting them instead of hiding them.
+/// The Nodes and Edges the "View as" audience and the "as of a date" view leave out, for ghosting them instead of
+/// hiding them (ADR 0028, ADR 0031). Both filters go in one set, so the ghosts match what the queries drop.
 #[tauri::command]
-fn hidden_at(
+fn hidden_in_view(
     world_path: String,
-    date: world_engine::CalendarDate,
+    as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<world_engine::AsOfHidden, String> {
-    world_engine::hidden_at(Path::new(&world_path), date).map_err(to_message)
+    world_engine::hidden_in_view(
+        Path::new(&world_path),
+        world_engine::EdgeFilter {
+            as_of,
+            audience,
+            ..world_engine::EdgeFilter::default()
+        },
+    )
+    .map_err(to_message)
 }
 
 #[tauri::command]
@@ -1002,7 +1020,7 @@ fn main() {
             delete_edge,
             node_edges,
             neighbourhood,
-            hidden_at,
+            hidden_in_view,
             tree_view,
             list_unplaced,
             search_nodes,
