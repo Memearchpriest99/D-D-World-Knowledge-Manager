@@ -1726,3 +1726,20 @@ dialog.restore-dialog::backdrop {
   border: 1px solid var(--border-control);
   border-radius: var(--radius-lg);
 }
+
+/* Timeline mode (ADR 0031): the axis scrolls when it is longer than the pane; secret Eras are hatched. */
+.timeline-toolbar { display: flex; gap: 0.5rem; align-items: center; margin: 0.25rem 0; }
+.timeline-scroll { position: relative; min-height: 220px; border: 1px solid var(--border-control); }
+.timeline-era { border-right: 1px solid var(--border-control); overflow: hidden; }
+.timeline-era-secret {
+  background: repeating-linear-gradient(45deg, transparent 0 6px, var(--content-muted) 6px 8px);
+}
+.timeline-era-name { font-weight: 600; padding: 0 4px; white-space: nowrap; }
+.timeline-break { background: repeating-linear-gradient(-30deg, var(--border-control) 0 2px, transparent 2px 6px); }
+.timeline-marker { font-size: 0.8rem; white-space: nowrap; }
+.timeline-epoch { font-weight: 600; }
+.timeline-event, .timeline-period {
+  font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;
+}
+.timeline-period { border-left: 3px solid currentColor; padding-left: 2px; }
+.timeline-tick { border-left: 1px dotted currentColor; opacity: 0.45; }

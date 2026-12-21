@@ -1,23 +1,31 @@
 import { useRef, type KeyboardEvent } from "react";
 import { moveRadioIndex } from "./hopRange";
-import { VIEW_MODES, modeLabel, type ViewMode } from "./viewMode";
+import { modeLabel, type ViewMode } from "./viewMode";
 
-// Graph / Tree: a labelled two-option segmented control with radio semantics. Arrow keys move between
+// Graph / Tree (/ Timeline when there is a calendar): a labelled segmented control with radio semantics. Arrow keys move between
 // the options and select them, as the hop switcher does.
-export function ModeToggle({ mode, onModeChange }: { mode: ViewMode; onModeChange: (mode: ViewMode) => void }) {
+export function ModeToggle({
+  mode,
+  modes,
+  onModeChange,
+}: {
+  mode: ViewMode;
+  modes: readonly ViewMode[];
+  onModeChange: (mode: ViewMode) => void;
+}) {
   const radios = useRef<(HTMLButtonElement | null)[]>([]);
 
   function onKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const next = moveRadioIndex(index, VIEW_MODES.length, event.key);
+    const next = moveRadioIndex(index, modes.length, event.key);
     if (next === null) return;
     event.preventDefault();
-    onModeChange(VIEW_MODES[next]);
+    onModeChange(modes[next]);
     radios.current[next]?.focus();
   }
 
   return (
     <div role="radiogroup" aria-label="View mode" className="hop-segments mode-toggle">
-      {VIEW_MODES.map((option, index) => {
+      {modes.map((option, index) => {
         const checked = option === mode;
         return (
           <button

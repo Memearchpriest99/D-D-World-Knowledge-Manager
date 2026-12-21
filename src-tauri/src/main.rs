@@ -24,10 +24,10 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Calendar, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode, DatedRename, Edge,
-    EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent,
-    NodeDates, NodePage, NodeTier, RecentWorld, RenameInput, Repeat, SearchHit, TextChange,
-    TextField, Tier, TreeView, WorldInfo,
+    Calendar, CalendarDate, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode,
+    DatedRename, Edge, EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood,
+    Node, NodeContent, NodeDates, NodePage, NodeTier, Occurrence, RecentWorld, RenameInput, Repeat,
+    SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -371,6 +371,20 @@ fn set_node_repeat(
 fn list_dated(world_path: String) -> Result<Vec<DatedNode>, String> {
     let nodes = world_engine::list_dated(Path::new(&world_path)).map_err(to_message)?;
     Ok(nodes)
+}
+
+/// The occurrences of a dated Node that overlap the days from `from` to `to` (ADR 0026, ticket 04). Computed on
+/// demand; the Timeline asks for them at day and month zoom.
+#[tauri::command]
+fn repeat_occurrences(
+    world_path: String,
+    node_id: i64,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> Result<Vec<Occurrence>, String> {
+    let found = world_engine::repeat_occurrences(Path::new(&world_path), node_id, from, to)
+        .map_err(to_message)?;
+    Ok(found)
 }
 
 /// The starting calendar for a preset, for the Settings editor to fill in.
@@ -916,6 +930,7 @@ fn main() {
             set_edge_dates,
             set_node_repeat,
             list_dated,
+            repeat_occurrences,
             calendar_preset,
             list_tiers,
             assign_label_to_tier,
