@@ -479,32 +479,29 @@ fn as_calendar(input: &CalendarInput) -> Calendar {
 
 /// When months are added or removed, the month numbers after the first changed position refer to other months, so
 /// the dates in them would silently change meaning. Returns that first 0-based position; None when the count holds.
+/// Months of equal length are told apart by name: another old month's name at a position means it moved there.
 fn shifted_from(old: &[CalendarMonth], new: &[MonthInput]) -> Option<usize> {
     if old.len() == new.len() {
         return None;
     }
-    let first_change = old
-        .iter()
-        .zip(new)
-        .position(|(o, n)| o.days != n.days || o.outside_week != n.outside_week);
+    let first_change = old.iter().zip(new).position(|(o, n)| {
+        o.days != n.days
+            || o.outside_week != n.outside_week
+            || (o.name != n.name && old.iter().any(|other| other.name == n.name))
+    });
     Some(first_change.unwrap_or(old.len().min(new.len())))
 }
 
-/// Every stored date that would not survive a calendar change to `new`. Renames are not dates that a Node holds, so
-/// they never block. Turning the calendar off never calls this: it is always allowed (ticket 15).
+/// Every stored date and dated month rename that would not survive a calendar change to `new`. Turning the calendar off never calls this: it is always allowed (ticket 15).
 fn blockers_of(
     conn: &rusqlite::Connection,
     path: &Path,
     new: &Calendar,
     shift: Option<usize>,
 ) -> Result<Blockers, EngineError> {
+    let shifted = |month: u32| shift.is_some_and(|from| (month as usize).saturating_sub(1) >= from);
     let breaks = |date: &InWorldDate| -> bool {
-        if let (Some(from), Some(month)) = (shift, date.month) {
-            if (month as usize).saturating_sub(1) >= from {
-                return true;
-            }
-        }
-        dates::check(new, date).is_err()
+        date.month.is_some_and(shifted) || dates::check(new, date).is_err()
     };
     let any = |dates: &[Option<InWorldDate>]| dates.iter().flatten().any(breaks);
     let mut blockers = Blockers::default();
@@ -576,8 +573,8 @@ fn blockers_of(
         }
     }
 
-    // A month rename names a month by its number, so a removed month (or one the new calendar cannot hold the
-    // rename's date in) strands it (ticket 14).
+    // A month rename names a month by its number and takes effect on a date, so a removed or shifted month (or a
+    // date the new calendar cannot hold) strands it (ticket 14).
     let mut stmt = conn
         .prepare(
             "SELECT name, number, effective_year, effective_month, effective_day
@@ -602,7 +599,7 @@ fn blockers_of(
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| classify(path, e))?;
     for (name, number, effective) in renames {
-        if number as usize > new.months.len() || dates::check(new, &effective).is_err() {
+        if number as usize > new.months.len() || shifted(number) || breaks(&effective) {
             blockers.rename_names.push(name);
         }
     }
