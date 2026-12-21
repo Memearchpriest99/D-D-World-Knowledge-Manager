@@ -296,10 +296,10 @@ fn a_cuda_engine_that_fails_at_load_falls_back_to_the_vulkan_sidecar() {
 }
 
 #[test]
-fn a_port_taken_before_the_engine_binds_it_makes_the_engine_exit_two_and_say_why() {
+fn the_fake_reports_a_taken_port_as_llama_server_does() {
     // Ticket 11: the sidecar picks a port by binding port 0 and releasing it, so another socket can take it
-    // before the engine binds it. The engine then exits with code 2 and prints why. Here the port is held
-    // first, so the race is forced.
+    // before the engine binds it. llama-server b12900 then exits with code 1 and prints that it couldn't bind.
+    // Here the port is held first, so the race is forced.
     let machine = Machine::new();
     let dir = machine.engine_dir("vulkan");
     engine::install(&dir, "");
@@ -311,12 +311,54 @@ fn a_port_taken_before_the_engine_binds_it_makes_the_engine_exit_two_and_say_why
         .output()
         .unwrap();
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains(&format!("cannot listen on {port}")),
+        stderr.contains(&format!(
+            "couldn't bind HTTP server socket, hostname: 127.0.0.1, port: {port}"
+        )),
         "{stderr}"
     );
+}
+
+/// Loads the large tier on Vulkan from an engine with this config, and counts the engine starts it took.
+fn load_counting_starts(config: &str) -> (Result<(), BackendError>, usize) {
+    let machine = Machine::new();
+    let dir = machine.engine_dir("vulkan");
+    engine::install(&dir, config);
+    let backend = machine.vulkan();
+    let plan = machine.plan("vulkan", "large");
+    let result = backend.load(&plan, &Cancel::new()).map(|_| ());
+    (result, engine::starts(&dir))
+}
+
+#[test]
+fn an_engine_that_finds_its_port_taken_is_started_again_up_to_three_times() {
+    // Ticket 11. The embedding engine loses its port three times and gets one on the fourth start; the
+    // generation engine is the fifth start.
+    let (result, starts) = load_counting_starts("port_taken 3\n");
+    assert_eq!(result, Ok(()));
+    assert_eq!(starts, 5);
+}
+
+#[test]
+fn an_engine_whose_port_is_always_taken_is_reported_after_three_retries() {
+    let (result, starts) = load_counting_starts("port_taken 100\n");
+    assert!(
+        matches!(&result, Err(BackendError::Crashed { exit: Some(1), output }) if output.contains("couldn't bind")),
+        "{result:?}"
+    );
+    assert_eq!(starts, 4);
+}
+
+#[test]
+fn an_engine_that_fails_for_another_reason_is_not_started_again() {
+    let (result, starts) = load_counting_starts("crash_after_ms 300\n");
+    assert!(
+        matches!(&result, Err(BackendError::Crashed { exit: Some(3), .. })),
+        "{result:?}"
+    );
+    assert_eq!(starts, 1);
 }
 
 #[test]

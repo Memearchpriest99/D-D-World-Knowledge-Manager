@@ -35,6 +35,12 @@ const READY_LIMIT: Duration = Duration::from_secs(180);
 /// How long to wait for the next streamed token, or for an embedding.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How often an engine that could not get its port is started again, on a new one.
+const PORT_RETRIES: u32 = 3;
+/// What llama-server (b12900) prints, before it loads the model, when it cannot bind its port; it then exits
+/// with code 1.
+const BIND_FAILURE: &str = "couldn't bind HTTP server socket";
+
 /// The load parameters the tier footprints were measured with (data/ai/model-tiers.json
 /// `measuredWith`). The compute buffer depends on the batch sizes, so the app must load with these for
 /// the budget to hold; a test pins them to the data file. `device` is the backend's server device argument.
@@ -329,7 +335,9 @@ impl SidecarBackend {
 }
 
 impl SidecarBackend {
-    /// Starts one model's server on the plan's GPU and waits until it answers, or until `cancel` fires.
+    /// Starts one model's server on the plan's GPU and waits until it answers, or until `cancel` fires. The port
+    /// is picked before the engine binds it, so another program can take it in between: an engine that exits
+    /// saying it could not bind is started again, at most PORT_RETRIES times. Any other exit is a crash.
     #[allow(clippy::too_many_arguments)]
     fn load_one(
         &self,
@@ -343,8 +351,19 @@ impl SidecarBackend {
     ) -> Result<(Server, LoadedModel), BackendError> {
         let (path, sha) = checked;
         let started = Instant::now();
-        let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
-        server.wait_ready(self.ready_limit, cancel)?;
+        let mut retries = 0;
+        let server = loop {
+            let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
+            match server.wait_ready(self.ready_limit, cancel) {
+                Ok(()) => break server,
+                Err(BackendError::Crashed { output, .. })
+                    if retries < PORT_RETRIES && output.contains(BIND_FAILURE) =>
+                {
+                    retries += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        };
         Ok((
             server,
             LoadedModel {
