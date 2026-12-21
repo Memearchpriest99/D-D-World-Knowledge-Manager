@@ -16,10 +16,10 @@ mod support;
 
 use world_engine::{
     calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
-    list_labels, record_recent_world, save_calendar, set_edge_certainty, set_edge_dates,
-    set_edge_time_state, set_node_dates, set_node_labels, set_node_text, update_node, CalendarDate,
-    CalendarInput, CalendarPreset, Certainty, DateEntry, DatePrecision, EngineError, NodeContent,
-    TextField, TimeState, WorldInfo,
+    list_labels, record_recent_world, save_calendar, set_edge_audiences, set_edge_certainty,
+    set_edge_dates, set_edge_time_state, set_node_dates, set_node_labels, set_node_text,
+    update_node, CalendarDate, CalendarInput, CalendarPreset, Certainty, DateEntry, DatePrecision,
+    EngineError, NodeContent, TextField, TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -65,13 +65,14 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "large" => Some(large(&out)?),
         "rules" => Some(rules(&out)?),
         "calendar" => Some(calendar(&out)?),
+        "audiences" => Some(audiences(&out)?),
         "frozen" => {
             frozen(&out)?;
             None
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, audiences or frozen"
             ))
         }
     };
@@ -294,6 +295,21 @@ fn calendar(out: &Path) -> Seeded<WorldInfo> {
         Some(exact_day(510, 12, 31)),
     ))?;
     node(p, "Unsung Feast", &["Event"])?;
+    Ok(info)
+}
+
+/// Audiences (ADR 0028, ticket 02): Aldric's `rules` Edge to Harbour is known only by the Cult, and `trades at` to
+/// Market is known to everyone. Viewed as Aldric, Harbour and its Edge are left out.
+fn audiences(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Audience World"))?;
+    let p = out;
+    let aldric = node(p, "Aldric", &["Person"])?;
+    let harbour = node(p, "Harbour", &["Town/Village"])?;
+    let market = node(p, "Market", &[])?;
+    let cult = node(p, "Cult of the Seven", &["Faction"])?;
+    let rules = edge(p, aldric, harbour, "rules", false)?;
+    ok(set_edge_audiences(p, rules, &[cult]))?;
+    edge(p, aldric, market, "trades at", false)?;
     Ok(info)
 }
 

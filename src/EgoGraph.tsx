@@ -27,7 +27,9 @@ import { filterForWorld, filterParams, rememberFilter, setToggle, type EdgeFilte
 import { edgeClasses, edgeLabel } from "./edgeState";
 import { EdgeActionBar, type SelectedEdge } from "./EdgeActionBar";
 import { AsOfScrubber } from "./AsOfScrubber";
-import { AS_OF_PREFERENCE_KEY, asOfKey, asOfParam, ghostClass, ghostSet, parseAsOfPreference, type AsOfDate, type AsOfPreference, type GhostSet } from "./asOf";
+import { AS_OF_PREFERENCE_KEY, asOfParam, ghostClass, ghostSet, parseAsOfPreference, type AsOfDate, type AsOfPreference, type GhostSet } from "./asOf";
+import { ViewAsPicker, type AudienceChoice } from "./ViewAsPicker";
+import { audienceParam, DM_EVERYTHING, ghostingActive, viewActive, viewKey, type HiddenInView, type ViewAs } from "./viewAs";
 import { useCalendar } from "./useCalendar";
 import { E2E, setCanvasProbe } from "./e2eProbe";
 
@@ -115,10 +117,18 @@ export function EgoGraph({
   const [asOfPreference, setAsOfPreferenceState] = useState<AsOfPreference>(() =>
     parseAsOfPreference(window.localStorage.getItem(AS_OF_PREFERENCE_KEY)),
   );
-  const [ghostHidden, setGhostHidden] = useState<{ node_ids: number[]; edge_ids: number[] } | null>(null);
+  // "View as" (ADR 0028): the Audience the canvas is seen through (null for DM (everything)), the Nodes it can name, and
+  // the Nodes and Edges the view leaves out, as the engine names them. Ghosting fades that set; hiding only counts it.
+  const [viewAs, setViewAs] = useState<ViewAs>(DM_EVERYTHING);
+  const [hiddenInView, setHiddenInView] = useState<HiddenInView | null>(null);
+  const [nodeChoices, setNodeChoices] = useState<AudienceChoice[]>([]);
   const asOf = asOfParam(asOfDate, asOfPreference);
-  const asOfRequest = asOfKey(asOfDate, asOfPreference);
-  const ghost: GhostSet | null = useMemo(() => ghostSet(ghostHidden), [ghostHidden]);
+  const audience = audienceParam(viewAs, asOfPreference);
+  const viewRequest = viewKey(asOfDate, viewAs, asOfPreference);
+  const ghost: GhostSet | null = useMemo(
+    () => (ghostingActive(asOfDate, viewAs, asOfPreference) ? ghostSet(hiddenInView) : null),
+    [hiddenInView, asOfDate, viewAs, asOfPreference],
+  );
   // The Edge tapped on the canvas, for the action bar. Cleared when the focus moves.
   const [selectedEdge, setSelectedEdge] = useState<SelectedEdge | null>(null);
   // Graph or tree. The range and the focus are kept when the mode changes.
@@ -135,7 +145,7 @@ export function EgoGraph({
   const [loadingMore, setLoadingMore] = useState(false);
   // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
   const generation = useRef(0);
-  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${filterKey}|${asOfRequest}`;
+  const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${filterKey}|${viewRequest}`;
   const hood = loaded?.data ?? null;
   // Show more only applies while the loaded batches answer the current request.
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
@@ -165,7 +175,7 @@ export function EgoGraph({
       return;
     }
     const key = requestKey;
-    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, ...filterParams(filter), asOf })
+    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, ...filterParams(filter), asOf, audience })
       .then((result) => {
         if (current !== generation.current) return;
         setLoaded({ key, data: result });
@@ -174,23 +184,45 @@ export function EgoGraph({
       .catch((e) => {
         if (current === generation.current) setError(String(e));
       });
-  }, [worldPath, focusId, range, revision, mode, filterKey, asOfRequest]);
+  }, [worldPath, focusId, range, revision, mode, filterKey, viewRequest]);
 
-  // A different World starts with the scrubber off.
+  // A different World starts with the scrubber off and the View as on everything.
   useEffect(() => {
     setAsOfDate(null);
+    setViewAs(DM_EVERYTHING);
   }, [worldPath]);
 
-  // Ghosted: the engine names the Nodes and Edges the date leaves out, and the canvas fades them. Hidden needs no list.
+  // The Nodes "View as" can name, reloaded after each write so a new Node is offered at once.
   useEffect(() => {
-    if (!asOfDate || asOfPreference !== "ghosted") {
-      setGhostHidden(null);
+    let live = true;
+    invoke<{ id: number; title: string }[]>("list_nodes", { worldPath })
+      .then((all) => {
+        if (live) setNodeChoices(all.map((n) => ({ id: n.id, title: n.title })).sort((a, b) => a.title.localeCompare(b.title)));
+      })
+      .catch((e) => {
+        if (live) setError(String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [worldPath, revision]);
+
+  // The Nodes and Edges the view leaves out, as the engine names them. Ghosting fades them; hiding needs them for the chip.
+  useEffect(() => {
+    if (!viewActive(asOfDate, viewAs)) {
+      setHiddenInView(null);
       return;
     }
-    invoke<{ node_ids: number[]; edge_ids: number[] }>("hidden_at", { worldPath, date: asOfDate })
-      .then(setGhostHidden)
+    invoke<HiddenInView>("hidden_in_view", { worldPath, asOf: asOfDate, audience: viewAs })
+      .then(setHiddenInView)
       .catch((e) => setError(String(e)));
-  }, [worldPath, revision, asOfDate, asOfPreference]);
+  }, [worldPath, revision, asOfDate, viewAs]);
+
+  // The chip: back to everything, in one click (the Audience and the date both go).
+  function returnToEverything() {
+    setViewAs(DM_EVERYTHING);
+    setAsOfDate(null);
+  }
 
   function setAsOfPreference(next: AsOfPreference) {
     window.localStorage.setItem(AS_OF_PREFERENCE_KEY, next);
@@ -219,6 +251,7 @@ export function EgoGraph({
       offset: hood.nodes.length,
       ...filterParams(filter),
       asOf,
+      audience,
     })
       .then((batch) => {
         if (current !== generation.current) return;
@@ -415,6 +448,16 @@ export function EgoGraph({
             Show rumors
           </label>
         </div>
+        <ViewAsPicker
+          nodes={nodeChoices}
+          view={viewAs}
+          onView={setViewAs}
+          date={asOfDate}
+          hidden={hiddenInView}
+          onReturnToEverything={returnToEverything}
+          preference={asOfPreference}
+          onPreference={setAsOfPreference}
+        />
         {calendar && (
           <AsOfScrubber
             calendar={calendar}
@@ -439,6 +482,7 @@ export function EgoGraph({
           onSelect={onRecentre}
           onSelectEdge={setSelectedEdge}
           asOf={asOf}
+          audience={audience}
           ghost={ghost}
         />
       ) : mode === "timeline" ? (

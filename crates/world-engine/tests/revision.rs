@@ -435,6 +435,25 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "hidden_in_view",
+            kind: Reads,
+            run: |f| {
+                world_engine::hidden_in_view(
+                    &f.path,
+                    world_engine::EdgeFilter {
+                        as_of: Some(CalendarDate {
+                            year: 1,
+                            month: 1,
+                            day: 1,
+                        }),
+                        audience: None,
+                        ..world_engine::EdgeFilter::default()
+                    },
+                )
+                .unwrap();
+            },
+        },
+        Command {
             name: "edge_dates",
             kind: Reads,
             run: |f| {

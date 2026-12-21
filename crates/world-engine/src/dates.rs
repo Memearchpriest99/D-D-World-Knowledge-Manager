@@ -1235,36 +1235,12 @@ impl Timeline {
 
 /// The Nodes and Edges the as-of view hides at `date`, by id: what a ghosted view fades instead of removing.
 pub fn hidden_at(path: &Path, date: CalendarDate) -> Result<AsOfHidden, EngineError> {
-    let conn = connect(path)?;
-    let Some(timeline) = load_timeline(&conn, path)? else {
-        return Ok(AsOfHidden {
-            node_ids: Vec::new(),
-            edge_ids: Vec::new(),
-        });
-    };
-    let mut stmt = conn
-        .prepare("SELECT id, source, target FROM edges ORDER BY id")
-        .map_err(|e| classify(path, e))?;
-    let edges: Vec<(i64, i64, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .map_err(|e| classify(path, e))?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(|e| classify(path, e))?;
-    let mut node_ids: Vec<i64> = timeline
-        .nodes
-        .keys()
-        .copied()
-        .filter(|&id| !timeline.node_visible(id, date))
-        .collect();
-    node_ids.sort();
-    let edge_ids = edges
-        .into_iter()
-        .filter(|&(id, source, target)| {
-            !timeline.edge_visible(id, date)
-                || !timeline.node_visible(source, date)
-                || !timeline.node_visible(target, date)
-        })
-        .map(|(id, _, _)| id)
-        .collect();
-    Ok(AsOfHidden { node_ids, edge_ids })
+    // The date-only view of the shared hidden set (ADR 0028, ticket 02), so ghosting and filtering agree.
+    crate::graph::hidden_in_view(
+        path,
+        crate::EdgeFilter {
+            as_of: Some(date),
+            ..crate::EdgeFilter::default()
+        },
+    )
 }
