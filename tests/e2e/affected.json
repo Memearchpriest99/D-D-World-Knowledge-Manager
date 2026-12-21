@@ -118,6 +118,12 @@
       "specs": ["undo-text.e2e.ts"] },
     { "why": "Checkpoints: the restore dialog, the World menu and closing with unsaved text.",
       "paths": ["src/RestoreDialog.tsx", "src/checkpointLabel.ts", "src/WorldMenu.tsx", "src/CloseFlush.tsx", "src/flush.ts", "src/FlushContext.tsx", "crates/world-engine/src/checkpoint.rs", "tests/e2e/checkpoints.e2e.ts"],
-      "specs": ["checkpoints.e2e.ts", "undo.e2e.ts"] }
+      "specs": ["checkpoints.e2e.ts", "undo.e2e.ts"] },
+    { "why": "The as-of view and the Timeline (ADR 0031).",
+      "paths": ["src/AsOfScrubber.tsx", "src/TimelineMode.tsx", "src/asOf.ts", "src/timelineAxis.ts", "src/timelineLanes.ts", "src/timelineStacks.ts", "src/timelineTray.ts", "tests/e2e/as-of.e2e.ts", "tests/e2e/timeline.e2e.ts"],
+      "specs": ["as-of.e2e.ts", "timeline.e2e.ts"] },
+    { "why": "Audiences: Known by and View as (ADR 0028).",
+      "paths": ["src/KnownByPicker.tsx", "src/ViewAsPicker.tsx", "src/audiences.ts", "src/soleAudience.ts", "src/viewAs.ts", "crates/world-engine/src/audiences.rs", "tests/e2e/known-by.e2e.ts", "tests/e2e/view-as.e2e.ts"],
+      "specs": ["known-by.e2e.ts", "view-as.e2e.ts", "edges.e2e.ts"] }
   ]
 }
