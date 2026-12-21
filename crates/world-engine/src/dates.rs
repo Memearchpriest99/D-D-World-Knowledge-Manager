@@ -1059,8 +1059,10 @@ pub(crate) struct Timeline {
     nodes: HashMap<i64, (InWorldDate, Option<InWorldDate>, Option<Repeat>)>,
 }
 
-/// The Nodes and Edges the "as of" view leaves out at a date (ghosting asks for these).
+/// The Nodes and Edges the "View as" audience and the "as of" date leave out (ghosting asks for these). Serialised
+/// camelCase, like its neighbours on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AsOfHidden {
     pub node_ids: Vec<i64>,
     pub edge_ids: Vec<i64>,
@@ -1231,16 +1233,4 @@ impl Timeline {
             }
         }
     }
-}
-
-/// The Nodes and Edges the as-of view hides at `date`, by id: what a ghosted view fades instead of removing.
-pub fn hidden_at(path: &Path, date: CalendarDate) -> Result<AsOfHidden, EngineError> {
-    // The date-only view of the shared hidden set (ADR 0028, ticket 02), so ghosting and filtering agree.
-    crate::graph::hidden_in_view(
-        path,
-        crate::EdgeFilter {
-            as_of: Some(date),
-            ..crate::EdgeFilter::default()
-        },
-    )
 }

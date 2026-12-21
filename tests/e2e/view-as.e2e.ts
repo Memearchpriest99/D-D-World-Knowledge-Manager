@@ -73,3 +73,20 @@ test.describe("View as in Graph mode", () => {
     expect((await titles(page)).includes("Market")).toBe(true);
   });
 });
+
+test.describe("View as in Tree mode", () => {
+  test("viewing as Aldric in Tree mode leaves out the Harbour the Cult alone reaches", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Aldric");
+    await page.getByRole("radio", { name: "Tree", exact: true }).click();
+    await expect.poll(async () => ((await readCanvas(page, "tree"))?.nodes ?? []).length).toBeGreaterThan(3);
+
+    await viewAsSelect(page).selectOption({ label: "Aldric" });
+
+    await expect
+      .poll(async () => ((await readCanvas(page, "tree"))?.nodes ?? []).map((n) => n.title).includes("Harbour"))
+      .toBe(false);
+    await expect(viewAs(page).getByRole("button", { name: /hidden$/ })).toBeVisible();
+  });
+});

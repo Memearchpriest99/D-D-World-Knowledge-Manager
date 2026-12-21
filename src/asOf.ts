@@ -51,9 +51,9 @@ export interface GhostSet {
   edges: ReadonlySet<number>;
 }
 
-export function ghostSet(hidden: { node_ids: number[]; edge_ids: number[] } | null): GhostSet | null {
+export function ghostSet(hidden: { nodeIds: number[]; edgeIds: number[] } | null): GhostSet | null {
   if (!hidden) return null;
-  return { nodes: new Set(hidden.node_ids), edges: new Set(hidden.edge_ids) };
+  return { nodes: new Set(hidden.nodeIds), edges: new Set(hidden.edgeIds) };
 }
 
 // The canvas class of a ghosted Node or Edge: faded and dashed, so it does not rely on colour alone.

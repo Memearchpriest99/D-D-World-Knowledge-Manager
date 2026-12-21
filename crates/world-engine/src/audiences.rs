@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::undo::write_world;
 use crate::{
-    classify, connect, give_default_label, load_edge, load_nodes, require_node, validate_predicate,
+    classify, connect, insert_edge, insert_stub, load_nodes, require_node, validate_predicate,
     validate_title, Edge, EngineError, Node,
 };
 
@@ -63,9 +63,10 @@ pub fn set_edge_audiences(
 
 /// Accepts a session Proposal's new Edge with an optional Audience (ticket 03, ADR 0028). The Edge is made as
 /// `create_edge` makes it (current, canon, not containment). The Audience is the Node whose title matches
-/// `audience` (case ignored); when no Node has that title, a Stub with that title is created to be it. A
-/// missing or blank Audience makes a plain Edge. All of it is one write, so one undo removes the Edge and any
-/// Stub it created.
+/// `audience` (case ignored); when no Node has that title, a Stub with that title is created to be it. When more
+/// than one Node has the title, nothing is saved and the refusal names the candidates, so the DM picks by renaming
+/// or merging them. A missing or blank Audience makes a plain Edge. All of it is one write, so one undo removes the
+/// Edge and any Stub it created.
 pub fn accept_session_edge(
     path: &Path,
     source: i64,
@@ -84,40 +85,43 @@ pub fn accept_session_edge(
     write_world(path, None, |tx| {
         require_node(tx, path, source)?;
         require_node(tx, path, target)?;
-        tx.execute(
-            "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, 0)",
-            params![source, target, predicate],
-        )
-        .map_err(|e| classify(path, e))?;
-        let edge_id = tx.last_insert_rowid();
-        if let Some(title) = &audience {
-            let existing: Option<i64> = tx
-                .query_row(
-                    "SELECT id FROM nodes WHERE title = ?1 COLLATE NOCASE ORDER BY id LIMIT 1",
-                    params![title],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|e| classify(path, e))?;
-            let audience_id = match existing {
-                Some(id) => id,
-                None => {
-                    tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
-                        .map_err(|e| classify(path, e))?;
-                    let id = tx.last_insert_rowid();
-                    give_default_label(tx, path, id)?;
-                    id
-                }
-            };
+        let audience_id = match &audience {
+            Some(title) => Some(audience_node(tx, path, title)?),
+            None => None,
+        };
+        let edge = insert_edge(tx, path, source, target, &predicate, false)?;
+        if let Some(id) = audience_id {
             tx.execute(
                 "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
-                params![edge_id, audience_id],
+                params![edge.id, id],
             )
             .map_err(|e| classify(path, e))?;
         }
-        let edge = load_edge(tx, path, edge_id)?;
         Ok((edge, format!("Create Edge {predicate}")))
     })
+}
+
+/// The Node that is the Audience titled `title` (ignoring case): the one Node with that title, or a new Stub when
+/// none has it. More than one Node with the title is refused, naming each candidate.
+fn audience_node(tx: &Transaction, path: &Path, title: &str) -> Result<i64, EngineError> {
+    let candidates: Vec<i64> = {
+        let mut stmt = tx
+            .prepare("SELECT id FROM nodes WHERE title = ?1 COLLATE NOCASE ORDER BY id")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![title], |row| row.get(0))
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<rusqlite::Result<Vec<i64>>>()
+            .map_err(|e| classify(path, e))?
+    };
+    match candidates.as_slice() {
+        [] => insert_stub(tx, path, title),
+        [only] => Ok(*only),
+        _ => Err(EngineError::AmbiguousAudience {
+            title: title.to_string(),
+            node_ids: candidates,
+        }),
+    }
 }
 
 /// Every Edge touching a Node that has Audiences, with those Audience Nodes. One call serves the whole Edges list,
@@ -184,18 +188,21 @@ pub(crate) fn upgrade_15_to_16(tx: &Transaction, path: &Path) -> Result<(), Engi
 }
 
 /// Refuses to delete a Node that is the only Audience of an Edge the deletion leaves in place. Such an Edge would
-/// become known to everyone by accident. Edges that touch the Node are deleted with it, so they do not count.
+/// become known to everyone by accident. Edges that touch the Node are deleted with it, so they do not count. The
+/// refusal names each blocking Edge as "Source —predicate→ Target", in the same order as its id.
 pub(crate) fn refuse_sole_audience(
     conn: &Connection,
     path: &Path,
     node_id: i64,
     title: &str,
 ) -> Result<(), EngineError> {
-    let edge_ids: Vec<i64> = {
+    let blockers: Vec<(i64, String)> = {
         let mut stmt = conn
             .prepare(
-                "SELECT e.id
+                "SELECT e.id, s.title, e.predicate, t.title
                  FROM edges e
+                 JOIN nodes s ON s.id = e.source
+                 JOIN nodes t ON t.id = e.target
                  JOIN edge_audiences a ON a.edge_id = e.id AND a.node_id = ?1
                  WHERE e.source <> ?1 AND e.target <> ?1
                    AND NOT EXISTS (
@@ -206,18 +213,28 @@ pub(crate) fn refuse_sole_audience(
             )
             .map_err(|e| classify(path, e))?;
         let rows = stmt
-            .query_map(params![node_id], |row| row.get(0))
+            .query_map(params![node_id], |row| {
+                let name = format!(
+                    "{} —{}→ {}",
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?
+                );
+                Ok((row.get::<_, i64>(0)?, name))
+            })
             .map_err(|e| classify(path, e))?;
-        rows.collect::<rusqlite::Result<Vec<i64>>>()
+        rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
             .map_err(|e| classify(path, e))?
     };
-    if edge_ids.is_empty() {
+    if blockers.is_empty() {
         return Ok(());
     }
+    let (edge_ids, edge_names): (Vec<i64>, Vec<String>) = blockers.into_iter().unzip();
     Err(EngineError::SoleAudience {
         name: title.to_string(),
         count: edge_ids.len(),
         edge_ids,
+        edge_names,
     })
 }
 

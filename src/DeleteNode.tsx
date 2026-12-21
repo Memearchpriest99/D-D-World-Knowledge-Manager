@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
+import { soleAudienceRefusal, soleAudienceRows, soleAudienceText } from "./soleAudience";
 
 // Deleting a Node is two steps: the engine reports how many Edges would go with it,
 // and nothing is deleted until the DM confirms that count.
@@ -16,7 +17,7 @@ export function DeleteNode({
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
-  const { highlight, blocked } = useLabelHighlight();
+  const { highlight, blocked, reportSoleAudience, soleAudience } = useLabelHighlight();
   const [edgeCount, setEdgeCount] = useState<number | null>(null);
   const [error, setError] = useState("");
 
@@ -33,9 +34,13 @@ export function DeleteNode({
     try {
       await mutate<number>("delete_node", { id: node.id });
       setEdgeCount(null);
+      reportSoleAudience(null);
       await onDeleted();
     } catch (e) {
-      setError(String(e));
+      // A sole-Audience refusal names the Edges it would leave unknown; they are marked in the Edge list.
+      const refusal = soleAudienceRefusal(e);
+      reportSoleAudience(refusal);
+      setError(soleAudienceText(e));
     }
   }
 
@@ -66,10 +71,23 @@ export function DeleteNode({
         Delete &quot;{node.title}&quot;? {edgeText}
         {labelText} This cannot be undone.
       </p>
+      {soleAudience && soleAudienceRows(soleAudience).length > 0 && (
+        <ul aria-label="Edges that would lose their only Audience">
+          {soleAudienceRows(soleAudience).map((row) => (
+            <li key={row.key}>{row.text}</li>
+          ))}
+        </ul>
+      )}
       <button type="button" className="danger" onClick={() => void confirm()}>
         Yes, Delete Node
       </button>{" "}
-      <button type="button" onClick={() => setEdgeCount(null)}>
+      <button
+        type="button"
+        onClick={() => {
+          setEdgeCount(null);
+          reportSoleAudience(null);
+        }}
+      >
         Cancel
       </button>
       {error && <p role="alert">{error}</p>}

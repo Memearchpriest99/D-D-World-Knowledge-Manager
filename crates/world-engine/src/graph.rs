@@ -371,7 +371,7 @@ struct Graph {
     /// known to everyone.
     audiences: HashMap<i64, Vec<i64>>,
     /// Every Node that touches at least one Edge, whatever the Edge's state. A Node outside this set has no Edges.
-    edged: HashSet<i64>,
+    nodes_with_edges: HashSet<i64>,
     views: [OnceLock<View>; 4],
 }
 
@@ -425,13 +425,14 @@ impl Graph {
                 audiences.entry(edge_id).or_default().push(node_id);
             }
         }
-        let edged: HashSet<i64> = edges.iter().flat_map(|e| [e.source, e.target]).collect();
+        let nodes_with_edges: HashSet<i64> =
+            edges.iter().flat_map(|e| [e.source, e.target]).collect();
         Ok(Graph {
             edges,
             node_ids,
             timeline,
             audiences,
-            edged,
+            nodes_with_edges,
             views: std::array::from_fn(|_| OnceLock::new()),
         })
     }
@@ -461,12 +462,7 @@ impl Graph {
     /// or that has Edges and none of them shown. The last rule matches a filtered query, which reaches a Node only
     /// through a shown Edge, so ghosting the hidden set fades exactly what the query drops.
     fn hidden_under(&self, filter: EdgeFilter) -> dates::AsOfHidden {
-        let reached: HashSet<i64> = self
-            .edges
-            .iter()
-            .filter(|e| self.shown_by_view(e, filter))
-            .flat_map(|e| [e.source, e.target])
-            .collect();
+        let reached = self.ends_of(|e| self.shown_by_view(e, filter));
         let edge_ids = self
             .edges
             .iter()
@@ -481,10 +477,20 @@ impl Graph {
                 let dated = self
                     .as_of_for(filter)
                     .is_some_and(|(t, at)| !t.node_visible(id, at));
-                dated || (self.edged.contains(&id) && !reached.contains(&id))
+                dated || (self.nodes_with_edges.contains(&id) && !reached.contains(&id))
             })
             .collect();
         dates::AsOfHidden { node_ids, edge_ids }
+    }
+
+    /// The Nodes at the ends of the Edges that `keep` admits, in any state. Both the audience's known set and the
+    /// hidden set's reached set are this.
+    fn ends_of(&self, keep: impl Fn(&Edge) -> bool) -> HashSet<i64> {
+        self.edges
+            .iter()
+            .filter(|e| keep(e))
+            .flat_map(|e| [e.source, e.target])
+            .collect()
     }
 
     /// Whether an Edge is known to the audience (ADR 0028): an Edge with no Audience is known to everyone, and
@@ -563,14 +569,9 @@ impl View {
             }
         }
         // The Nodes an audience knows: the ends of every Edge it knows, in any state.
-        let known_nodes: Option<HashSet<i64>> = filter.audience.map(|_| {
-            graph
-                .edges
-                .iter()
-                .filter(|e| graph.known_to(e.id, filter.audience))
-                .flat_map(|e| [e.source, e.target])
-                .collect()
-        });
+        let known_nodes: Option<HashSet<i64>> = filter
+            .audience
+            .map(|_| graph.ends_of(|e| graph.known_to(e.id, filter.audience)));
         let unplaced = graph
             .node_ids
             .iter()
@@ -584,7 +585,7 @@ impl View {
             .filter(|id| {
                 known_nodes
                     .as_ref()
-                    .is_none_or(|known| !graph.edged.contains(id) || known.contains(id))
+                    .is_none_or(|known| !graph.nodes_with_edges.contains(id) || known.contains(id))
             })
             .collect();
         View {

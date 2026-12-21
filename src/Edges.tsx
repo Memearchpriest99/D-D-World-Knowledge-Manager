@@ -45,7 +45,7 @@ export function Edges({
   onToggle: () => void;
 }) {
   const { revision, mutate } = useWorldRevision();
-  const { blockedEdges } = useLabelHighlight();
+  const { blockedEdges, audienceEdges } = useLabelHighlight();
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
   // Read once for the whole list; each Edge's date fields get it as a prop.
@@ -148,6 +148,7 @@ export function Edges({
             onDelete={() => run("delete_edge", { id: e.id })}
             onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
             blocked={blockedEdges.has(e.id)}
+            blockedByDelete={audienceEdges.has(e.id)}
             audiences={audienceByEdge.get(e.id) ?? []}
             nodes={others}
             onSaveAudiences={(ids) => run("set_edge_audiences", { edgeId: e.id, audienceIds: ids })}
@@ -203,6 +204,7 @@ function EdgeRow({
   onDelete,
   onContainmentChange,
   blocked,
+  blockedByDelete,
   audiences,
   nodes,
   onSaveAudiences,
@@ -217,6 +219,8 @@ function EdgeRow({
   onContainmentChange: (containment: boolean) => Promise<boolean>;
   // True when a refused calendar edit would break this Edge's dates (ticket 14).
   blocked: boolean;
+  // True when a refused Node delete would leave this Edge with no Audience (ADR 0028).
+  blockedByDelete: boolean;
   // Who knows this Edge (ADR 0028); none means everyone.
   audiences: AudienceNode[];
   nodes: AudienceNode[];
@@ -228,12 +232,13 @@ function EdgeRow({
   const to = outgoing ? edge.other_title : ownTitle;
 
   return (
-    <li className={blocked ? "edge-row blocked-by-calendar" : "edge-row"}>
+    <li className={blocked || blockedByDelete ? "edge-row blocked-by-calendar" : "edge-row"}>
       <span>{outgoing ? "Outgoing" : "Incoming"}: </span>
       <span>
         {from} —{edge.predicate}→ {to}
       </span>
       {blocked && <span> [Blocks calendar edit]</span>}
+      {blockedByDelete && <span> [Blocks delete]</span>}
       {knownByBadge(audiences) && <span className="audience-badge"> [{knownByBadge(audiences)}]</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}
       <label>

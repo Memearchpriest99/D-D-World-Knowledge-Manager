@@ -10,8 +10,8 @@ use support::{label_id, label_node};
 use tempfile::tempdir;
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, hidden_in_view, neighbourhood_page,
-    save_calendar, set_edge_audiences, set_edge_dates, set_node_dates, CalendarDate, CalendarInput,
-    CalendarPreset, DateEntry, DatePrecision, EdgeFilter, HopLimit,
+    save_calendar, set_edge_audiences, set_edge_dates, set_node_dates, set_node_text, CalendarDate,
+    CalendarInput, CalendarPreset, DateEntry, DatePrecision, EdgeFilter, HopLimit, TextField,
 };
 
 fn world_with_calendar() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -207,4 +207,42 @@ fn with_neither_filter_or_an_audience_that_knows_every_edge_nothing_is_hidden() 
     let cult = hidden_in_view(&s.path, view(None, Some(s.cult))).unwrap();
     assert!(cult.edge_ids.is_empty());
     assert!(cult.node_ids.is_empty());
+}
+
+// --- Node text is shown as it is saved in View as: a viewed Node keeps its hook and traits, unchanged ---
+
+#[test]
+fn a_node_shown_in_view_as_keeps_its_hook_and_traits_exactly() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("campaign.world");
+    create_world(&path, "Eldermarch").unwrap();
+    let aldric = create_node(&path, "Aldric").unwrap().id;
+    let market = create_node(&path, "Market").unwrap().id;
+    create_edge(&path, aldric, market, "trades at", false).unwrap();
+    let hook = "A grey-eyed smith — who *never* forgets a debt";
+    let trait_text = "Sworn to the Cult; hums when nervous (see \"Ledger\")";
+    set_node_text(&path, aldric, TextField::Hook, hook, None).unwrap();
+    set_node_text(&path, aldric, TextField::Trait(0), trait_text, None).unwrap();
+
+    let as_dm = neighbourhood_page(&path, aldric, HopLimit::All, 0, EdgeFilter::default()).unwrap();
+    let as_aldric =
+        neighbourhood_page(&path, aldric, HopLimit::All, 0, view(None, Some(aldric))).unwrap();
+
+    let dm_focus = as_dm.nodes.iter().find(|n| n.node.id == aldric).unwrap();
+    let viewed = as_aldric
+        .nodes
+        .iter()
+        .find(|n| n.node.id == aldric)
+        .unwrap();
+    assert_eq!(viewed.node.hook, hook, "the hook is shown as saved");
+    assert_eq!(
+        viewed.node.traits,
+        vec![trait_text.to_string()],
+        "the trait is shown as saved"
+    );
+    assert_eq!(
+        viewed.node.hook, dm_focus.node.hook,
+        "the view changes what is shown, not the text"
+    );
+    assert_eq!(viewed.node.traits, dm_focus.node.traits);
 }

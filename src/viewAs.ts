@@ -8,10 +8,10 @@ export type ViewAs = number | null;
 
 export const DM_EVERYTHING: ViewAs = null;
 
-// The Nodes and Edges the view leaves out, by id, as the engine names them (hidden_in_view).
+// The Nodes and Edges the view leaves out, by id, as the engine names them (hidden_in_view, camelCase on the wire).
 export interface HiddenInView {
-  node_ids: number[];
-  edge_ids: number[];
+  nodeIds: number[];
+  edgeIds: number[];
 }
 
 // The Audience the engine filters by: the Audience when hiding, none when ghosting (the canvas fades what is hidden).
@@ -31,7 +31,7 @@ export function ghostingActive(date: AsOfDate | null, view: ViewAs, preference: 
 
 // The number of Nodes and Edges the view leaves out.
 export function hiddenCount(hidden: HiddenInView | null): number {
-  return hidden ? hidden.node_ids.length + hidden.edge_ids.length : 0;
+  return hidden ? hidden.nodeIds.length + hidden.edgeIds.length : 0;
 }
 
 // The "N hidden" chip text, or null when no view is on (there is nothing to return from).

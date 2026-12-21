@@ -7,7 +7,7 @@ mod support;
 use support::{label_id, label_node};
 use tempfile::tempdir;
 use world_engine::{
-    calendar_preset, create_edge, create_node, create_world, edge_dates, get_edge, hidden_at,
+    calendar_preset, create_edge, create_node, create_world, edge_dates, get_edge, hidden_in_view,
     neighbourhood_page, save_calendar, set_edge_dates, set_edge_time_state, set_node_dates,
     set_node_repeat, tree_view, CalendarDate, CalendarInput, CalendarPreset, DateEntry,
     DatePrecision, EdgeFilter, HopLimit, Repeat, TimeState,
@@ -283,7 +283,7 @@ fn the_tree_view_applies_the_date_filter_to_containment() {
 }
 
 #[test]
-fn hidden_at_lists_the_nodes_and_edges_the_date_filter_leaves_out() {
+fn hidden_in_view_lists_the_nodes_and_edges_the_date_filter_leaves_out() {
     let (_dir, path) = world_with_calendar();
     let (focus, other, edge) = pair_with_edge(&path, "rules");
     set_edge_dates(&path, edge, Some(day(100, 1, 1)), Some(day(140, 1, 1))).unwrap();
@@ -291,7 +291,14 @@ fn hidden_at_lists_the_nodes_and_edges_the_date_filter_leaves_out() {
     label_node(&path, event, label_id(&path, "Event"));
     set_node_dates(&path, event, Some(day(500, 1, 1)), None).unwrap();
 
-    let hidden = hidden_at(&path, at(200, 1, 1)).unwrap();
+    let hidden = hidden_in_view(
+        &path,
+        EdgeFilter {
+            as_of: Some(at(200, 1, 1)),
+            ..EdgeFilter::default()
+        },
+    )
+    .unwrap();
 
     // The shared hidden set (ticket 02): the Edge's two Nodes have no other Edge the date shows, so they are left out too.
     assert_eq!(hidden.edge_ids, vec![edge]);

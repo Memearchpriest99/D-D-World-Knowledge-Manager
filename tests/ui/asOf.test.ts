@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  AS_OF_PREFERENCE_KEY,
   asOfKey,
   asOfParam,
   DEFAULT_AS_OF_PREFERENCE,
@@ -63,9 +64,24 @@ test("stepping a month wraps the year forwards and backwards", () => {
 });
 
 test("a ghosted node or edge is marked, and one that is not outside the date is not", () => {
-  const ghost = ghostSet({ node_ids: [7], edge_ids: [3] });
+  const ghost = ghostSet({ nodeIds: [7], edgeIds: [3] });
   assert.equal(ghostClass(ghost, 7, "nodes"), "as-of-ghost");
   assert.equal(ghostClass(ghost, 3, "edges"), "as-of-ghost");
   assert.equal(ghostClass(ghost, 8, "nodes"), "");
   assert.equal(ghostClass(null, 7, "nodes"), "");
+});
+
+// The hide-or-ghost preference is an app preference, remembered across sessions (not per World). What is saved under
+// the key reads back as the same choice, and anything else falls back to hidden.
+test("the hide-or-ghost preference survives a reload: what is saved reads back as the same choice", () => {
+  const saved = new Map<string, string>();
+  const storage = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) };
+  for (const choice of ["ghosted", "hidden"] as const) {
+    storage.setItem(AS_OF_PREFERENCE_KEY, choice);
+    // A reload reads the stored value back through the same parser the canvas uses.
+    assert.equal(parseAsOfPreference(storage.getItem(AS_OF_PREFERENCE_KEY)), choice);
+  }
+  assert.equal(parseAsOfPreference(saved.get(AS_OF_PREFERENCE_KEY) ?? null), "hidden");
+  storage.setItem(AS_OF_PREFERENCE_KEY, "edited by hand");
+  assert.equal(parseAsOfPreference(storage.getItem(AS_OF_PREFERENCE_KEY)), "hidden");
 });

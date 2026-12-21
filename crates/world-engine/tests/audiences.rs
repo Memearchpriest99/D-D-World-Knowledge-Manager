@@ -8,7 +8,7 @@ use std::path::Path;
 use support::use_temp_checkpoints;
 use tempfile::tempdir;
 use world_engine::{
-    checkpoint_on_open, create_edge, create_node, create_world, delete_node,
+    accept_session_edge, checkpoint_on_open, create_edge, create_node, create_world, delete_node,
     edge_audiences_of_node, get_node, list_checkpoints, list_unplaced, neighbourhood_page, redo,
     restore_checkpoint, set_edge_audiences, set_node_text, undo, EdgeFilter, EngineError, HopLimit,
     RestoreChats, TextField,
@@ -189,10 +189,12 @@ fn deleting_the_only_audience_of_a_surviving_edge_is_refused_and_lists_the_edges
             name,
             count,
             edge_ids,
+            edge_names,
         }) => {
             assert_eq!(name, "Cult of the Seven");
             assert_eq!(count, 1);
             assert_eq!(edge_ids, vec![edge]);
+            assert_eq!(edge_names, vec!["Harasia —hides→ Relic".to_string()]);
         }
         other => panic!("expected the sole-Audience refusal, got {other:?}"),
     }
@@ -290,4 +292,56 @@ fn a_checkpoint_restore_brings_the_audiences_back() {
         edge_audiences_of_node(&path, harasia).unwrap()[0].audiences[0].id,
         cult
     );
+}
+
+// --- Story 29: a session Edge whose Audience title matches more than one Node is refused, not guessed ---
+
+#[test]
+fn accepting_an_edge_whose_audience_title_matches_two_nodes_is_refused_and_names_both() {
+    let (_dir, path) = world();
+    let harasia = node(&path, "Harasia");
+    let kazan = node(&path, "Kazan");
+    let first = node(&path, "The Cult");
+    let second = node(&path, "the cult");
+
+    match accept_session_edge(&path, harasia, kazan, "rules", Some("THE CULT")) {
+        Err(EngineError::AmbiguousAudience { title, node_ids }) => {
+            assert_eq!(title, "THE CULT");
+            assert_eq!(node_ids, vec![first, second]);
+        }
+        other => panic!("expected the ambiguous-Audience refusal, got {other:?}"),
+    }
+    let message = accept_session_edge(&path, harasia, kazan, "rules", Some("the cult"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains(&format!("Node {first}")) && message.contains(&format!("Node {second}"))
+    );
+    assert!(
+        edge_audiences_of_node(&path, harasia).unwrap().is_empty(),
+        "nothing was saved: no Edge was made"
+    );
+}
+
+#[test]
+fn accepting_an_edge_with_one_matching_audience_uses_that_node_and_a_new_title_makes_a_stub() {
+    let (_dir, path) = world();
+    let harasia = node(&path, "Harasia");
+    let kazan = node(&path, "Kazan");
+    let cult = node(&path, "The Cult");
+
+    let edge = accept_session_edge(&path, harasia, kazan, "rules", Some("the CULT")).unwrap();
+    let known = edge_audiences_of_node(&path, harasia).unwrap();
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].edge_id, edge.id);
+    assert_eq!(known[0].audiences[0].id, cult);
+
+    accept_session_edge(&path, harasia, kazan, "fears", Some("Brand New Faction")).unwrap();
+    let stubs: Vec<String> = edge_audiences_of_node(&path, harasia)
+        .unwrap()
+        .into_iter()
+        .flat_map(|e| e.audiences)
+        .map(|n| n.title)
+        .collect();
+    assert!(stubs.contains(&"Brand New Faction".to_string()));
 }

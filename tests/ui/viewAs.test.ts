@@ -50,14 +50,14 @@ test("a date alone is a view on, with or without an Audience", () => {
 
 test("the hidden count is the Nodes and Edges the view leaves out, and zero when there is no set", () => {
   assert.equal(hiddenCount(null), 0);
-  assert.equal(hiddenCount({ node_ids: [3, 4], edge_ids: [9] }), 3);
-  assert.equal(hiddenCount({ node_ids: [], edge_ids: [] }), 0);
+  assert.equal(hiddenCount({ nodeIds: [3, 4], edgeIds: [9] }), 3);
+  assert.equal(hiddenCount({ nodeIds: [], edgeIds: [] }), 0);
 });
 
 test("the N hidden chip shows only while a view is on, and counts what the engine left out", () => {
   assert.equal(hiddenChipLabel(null, DM_EVERYTHING, null), null);
-  assert.equal(hiddenChipLabel(null, 7, { node_ids: [1], edge_ids: [2, 3] }), "3 hidden");
-  assert.equal(hiddenChipLabel(JUNE_1, DM_EVERYTHING, { node_ids: [], edge_ids: [] }), "0 hidden");
+  assert.equal(hiddenChipLabel(null, 7, { nodeIds: [1], edgeIds: [2, 3] }), "3 hidden");
+  assert.equal(hiddenChipLabel(JUNE_1, DM_EVERYTHING, { nodeIds: [], edgeIds: [] }), "0 hidden");
 });
 
 test("the view key changes with the date, the Audience and the preference", () => {

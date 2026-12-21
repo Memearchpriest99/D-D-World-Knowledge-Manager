@@ -87,10 +87,9 @@ pub use calendar::{
 mod dates;
 mod eras;
 pub use dates::{
-    edge_dates, edge_dates_of_node, hidden_at, list_dated, node_dates, repeat_occurrences,
-    set_edge_dates, set_node_dates, set_node_repeat, AsOfHidden, DateEntry, DatePrecision,
-    DatedNode, DatedView, EdgeDates, InWorldDate, NodeDates, Occurrence, Repeat, EVENT_LABEL,
-    PERIOD_LABEL,
+    edge_dates, edge_dates_of_node, list_dated, node_dates, repeat_occurrences, set_edge_dates,
+    set_node_dates, set_node_repeat, AsOfHidden, DateEntry, DatePrecision, DatedNode, DatedView,
+    EdgeDates, InWorldDate, NodeDates, Occurrence, Repeat, EVENT_LABEL, PERIOD_LABEL,
 };
 pub use eras::{
     delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras,
@@ -214,11 +213,19 @@ pub enum EngineError {
         node_ids: Vec<i64>,
     },
     /// A Node that is the only Audience of some Edges cannot be deleted while those Edges would stay (ADR 0028).
-    /// Carries the Node's title, how many Edges it would leave unknown to anyone else, and each Edge id.
+    /// Carries the Node's title, how many Edges it would leave unknown to anyone else, each Edge id, and each Edge
+    /// as "Source —predicate→ Target" in the same order.
     SoleAudience {
         name: String,
         count: usize,
         edge_ids: Vec<i64>,
+        edge_names: Vec<String>,
+    },
+    /// A session Edge names an Audience title that more than one Node has, so the engine will not pick one. Carries
+    /// the title and the candidate Node ids, lowest first.
+    AmbiguousAudience {
+        title: String,
+        node_ids: Vec<i64>,
     },
     /// A calendar edit, or turning the calendar off, that would break stored dates (ADR 0026, ticket 08). Lists the
     /// Nodes, Edges and Eras that hold them. Nothing is saved.
@@ -322,6 +329,7 @@ impl EngineError {
             EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
             EngineError::SoleAudience { .. } => "SoleAudience",
+            EngineError::AmbiguousAudience { .. } => "AmbiguousAudience",
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
@@ -409,12 +417,21 @@ impl fmt::Display for EngineError {
                 "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
                 if *count == 1 { "Node" } else { "Nodes" }
             ),
-            EngineError::SoleAudience { name, count, .. } => write!(
+            EngineError::SoleAudience { name, count, edge_names, .. } => write!(
                 f,
-                "\"{name}\" is the only Audience of {count} {}. Give {} another Audience or clear it first. Nothing was saved.",
+                "\"{name}\" is the only Audience of {count} {}: {}. Give {} another Audience or clear it first. Nothing was saved.",
                 if *count == 1 { "Edge" } else { "Edges" },
+                edge_names.join("; "),
                 if *count == 1 { "that Edge" } else { "those Edges" }
             ),
+            EngineError::AmbiguousAudience { title, node_ids } => {
+                let ids: Vec<String> = node_ids.iter().map(|id| format!("Node {id}")).collect();
+                write!(
+                    f,
+                    "More than one Node is titled \"{title}\" ({}). Rename or merge them, then accept the Edge again. Nothing was saved.",
+                    ids.join(", ")
+                )
+            }
             EngineError::CalendarInUse(block) => write!(f, "{} Nothing was saved.", block.reason),
             EngineError::LabelNotFound(id) => write!(f, "No Label with id {id} in this World."),
             EngineError::NodeNeedsLabel => {
@@ -1300,13 +1317,20 @@ fn title_of(conn: &Connection, path: &Path, id: i64) -> Result<String, EngineErr
 pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
     let title = validate_title(title)?;
     write_world(path, None, |tx| {
-        tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
-            .map_err(|e| classify(path, e))?;
-        let id = tx.last_insert_rowid();
-        give_default_label(tx, path, id)?;
+        let id = insert_stub(tx, path, &title)?;
         let node = load_node(tx, path, id)?;
         Ok((node, format!("Create Node {title}")))
     })
+}
+
+/// Inserts a Node with only a title and gives it the default Label. The caller validates the title and runs
+/// inside a write. Shared by every path that creates a Stub (create_node, accept_session_edge).
+pub(crate) fn insert_stub(tx: &Transaction, path: &Path, title: &str) -> Result<i64, EngineError> {
+    tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+        .map_err(|e| classify(path, e))?;
+    let id = tx.last_insert_rowid();
+    give_default_label(tx, path, id)?;
+    Ok(id)
 }
 
 /// The Node with this id.
@@ -1920,14 +1944,27 @@ pub fn create_edge(
                 chain: vec![title],
             });
         }
-        tx.execute(
-            "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
-            params![source, target, predicate, containment],
-        )
-        .map_err(|e| classify(path, e))?;
-        let edge = load_edge(tx, path, tx.last_insert_rowid())?;
+        let edge = insert_edge(tx, path, source, target, &predicate, containment)?;
         Ok((edge, format!("Create Edge {predicate}")))
     })
+}
+
+/// Inserts a current, canon Edge and returns it. The caller has checked the Nodes and the Predicate and runs inside
+/// a write. Shared by create_edge and accept_session_edge.
+pub(crate) fn insert_edge(
+    tx: &Transaction,
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+    containment: bool,
+) -> Result<Edge, EngineError> {
+    tx.execute(
+        "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, ?4)",
+        params![source, target, predicate, containment],
+    )
+    .map_err(|e| classify(path, e))?;
+    load_edge(tx, path, tx.last_insert_rowid())
 }
 
 /// A child Node and the Edge from its parent to it, created together.
