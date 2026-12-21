@@ -284,7 +284,7 @@ fn the_tree_view_applies_the_date_filter_to_containment() {
 #[test]
 fn hidden_at_lists_the_nodes_and_edges_the_date_filter_leaves_out() {
     let (_dir, path) = world_with_calendar();
-    let (focus, _other, edge) = pair_with_edge(&path, "rules");
+    let (_focus, _other, edge) = pair_with_edge(&path, "rules");
     set_edge_dates(&path, edge, Some(day(100, 1, 1)), Some(day(140, 1, 1))).unwrap();
     let event = create_node(&path, "Coronation").unwrap().id;
     label_node(&path, event, label_id(&path, "Event"));

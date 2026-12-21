@@ -15,9 +15,11 @@ use std::process::ExitCode;
 mod support;
 
 use world_engine::{
-    create_child_node, create_edge, create_node, create_world, list_labels, record_recent_world,
-    set_edge_certainty, set_edge_time_state, set_node_labels, set_node_text, update_node,
-    Certainty, EngineError, NodeContent, TextField, TimeState, WorldInfo,
+    calendar_preset, create_child_node, create_edge, create_node, create_world, list_labels,
+    record_recent_world, save_calendar, set_edge_certainty, set_edge_dates, set_edge_time_state,
+    set_node_dates, set_node_labels, set_node_text, update_node, CalendarDate, CalendarInput,
+    CalendarPreset, Certainty, DateEntry, DatePrecision, EngineError, NodeContent, TextField,
+    TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -62,13 +64,14 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "small" => Some(small(&out)?),
         "large" => Some(large(&out)?),
         "rules" => Some(rules(&out)?),
+        "calendar" => Some(calendar(&out)?),
         "frozen" => {
             frozen(&out)?;
             None
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar or frozen"
             ))
         }
     };
@@ -243,6 +246,51 @@ fn small(out: &Path) -> Seeded<WorldInfo> {
     edge(p, alpha, beta, "allied with", false)?;
     edge(p, beta, gamma, "trades with", false)?;
     Ok(info)
+}
+
+/// A World with a calendar (ADR 0026), present on 1 June, year 1000. One Edge runs from year 100 to 140, one Node is an
+/// Event on 2 March, year 500, and one Edge is undated. The as-of view (ADR 0031) hides the first and the Event at a
+/// year such as 200, and the undated Edge always shows.
+fn calendar(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Calendar World"))?;
+    let p = out;
+    let mut input: CalendarInput = calendar_preset(CalendarPreset::EarthStyle);
+    input.present = CalendarDate {
+        year: 1000,
+        month: 6,
+        day: 1,
+    };
+    ok(save_calendar(p, input))?;
+    let aldric = node(p, "Aldric", &["Person"])?;
+    let harbour = node(p, "Harbour", &["Town/Village"])?;
+    let market = node(p, "Market", &[])?;
+    let coronation = node(p, "Coronation", &["Event"])?;
+    let rules = edge(p, aldric, harbour, "rules", false)?;
+    ok(set_edge_dates(
+        p,
+        rules,
+        Some(exact_day(100, 1, 1)),
+        Some(exact_day(140, 12, 31)),
+    ))?;
+    edge(p, aldric, market, "trades at", false)?;
+    edge(p, aldric, coronation, "crowned at", false)?;
+    ok(set_node_dates(
+        p,
+        coronation,
+        Some(exact_day(500, 3, 2)),
+        None,
+    ))?;
+    Ok(info)
+}
+
+fn exact_day(year: i64, month: u32, day: u32) -> DateEntry {
+    DateEntry::Exact {
+        year: Some(year),
+        month: Some(month),
+        day: Some(day),
+        precision: DatePrecision::Day,
+        about: false,
+    }
 }
 
 /// Eight World Rules with full 200-character hooks: more than either tier's budget holds (ADR 0027), so the Label

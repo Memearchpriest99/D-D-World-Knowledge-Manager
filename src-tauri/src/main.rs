@@ -543,6 +543,8 @@ fn neighbourhood(
 
 /// The tree under a focus (or the forest's top levels when focus_id is absent), one batch at a time.
 #[tauri::command]
+// The Tauri command takes the UI's arguments by name; splitting them would change the contract the UI calls.
+#[allow(clippy::too_many_arguments)]
 fn tree_view(
     world_path: String,
     focus_id: Option<i64>,
