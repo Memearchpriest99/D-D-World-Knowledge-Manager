@@ -60,6 +60,12 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
+/** The branch --affected diffs against: E2E_AFFECTED_BASE, else $INTEGRATION, else main. Not the upstream branch: a
+ * pushed branch's upstream holds its own commits, so the diff would miss them. */
+export function diffBase(env: Record<string, string | undefined>): string {
+  return env.E2E_AFFECTED_BASE || env.INTEGRATION || "main";
+}
+
 export function selectE2eSpecs(changed: string[], table: AffectedTable, allSpecs: string[]): Selection {
   const matchers = table.rules.map((rule) => ({ rule, globs: rule.paths.map(globToRegExp) }));
   const chosen = new Set<string>();

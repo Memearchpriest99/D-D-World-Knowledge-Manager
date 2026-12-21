@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-// Runs the end-to-end suite against the real app. Builds the app first when it is missing or older than
-// its sources, then runs Playwright with one worker. Extra arguments go to Playwright, e.g.
+// Runs the end-to-end suite against the real app. Builds the app first unless the built one is from this worktree's
+// sources (tests/e2e/lib/buildStamp.ts), then runs Playwright with one worker. Only one run at a time on this machine.
+// Extra arguments go to Playwright, e.g.
 //   npm run e2e -- -g "Show more"
 // Failures leave snapshots in test-results/e2e/; npm run e2e:bundle gathers them for an agent.
 //   npm run e2e -- --affected            runs only the files the changed paths need (tests/e2e/affected.json)
 //   npm run e2e -- --affected --dry-run  prints that choice and stops; nothing is built or started
-// The changes are those since the merge base with the base branch: E2E_AFFECTED_BASE, else $INTEGRATION, else the
-// current branch's upstream, else main. Plus uncommitted and new files. A change of only ignored paths (docs,
-// tickets, markdown: tests/e2e/affected.json "ignore") runs nothing and says so.
+// The changes are those since the merge base with the base branch: E2E_AFFECTED_BASE, else $INTEGRATION, else main.
+// Plus uncommitted and new files. A change of only ignored paths (docs, tickets, markdown: tests/e2e/affected.json
+// "ignore") runs nothing and says so.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,7 +19,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const target = process.env.CARGO_TARGET_DIR || path.join(root, "target");
 const exe = path.join(target, "debug", "dm-world-app.exe");
 const seedExe = path.join(target, "debug", "examples", "seed_world.exe");
-const { isStale } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "staleness.ts")).href);
+const { isCurrentBuild, sourceStamp } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "buildStamp.ts")).href);
+const { acquireRunLock } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "runLock.ts")).href);
+const { DEBUG_PORT } = await import(pathToFileURL(path.join(root, "tests", "e2e", "paths.ts")).href);
 const { runsOnHiddenDesktop } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "launch.ts")).href);
 const started = Date.now();
 
@@ -43,12 +46,6 @@ function changedPaths(base) {
   return [...diff.stdout.split("\n"), ...untracked.stdout.split("\n")].map((line) => line.trim()).filter(Boolean);
 }
 
-/** The current branch's upstream branch, or null when it has none. */
-function upstreamBranch() {
-  const upstream = spawnSync("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { cwd: root, encoding: "utf8" });
-  return upstream.status === 0 ? upstream.stdout.trim() || null : null;
-}
-
 /** True when something already listens on the app's fixed debugging port: another e2e run, or an app left open. */
 function debugPortBusy(port) {
   return new Promise((resolve) => {
@@ -64,12 +61,10 @@ function debugPortBusy(port) {
 let affectedFiles = [];
 if (affectedMode) {
   const testsDir = path.join(root, "tests", "e2e");
-  const { selectE2eSpecs } = await import(pathToFileURL(path.join(testsDir, "lib", "affected.ts")).href);
-  const { DEBUG_PORT } = await import(pathToFileURL(path.join(testsDir, "paths.ts")).href);
+  const { diffBase, selectE2eSpecs } = await import(pathToFileURL(path.join(testsDir, "lib", "affected.ts")).href);
   const table = JSON.parse(readFileSync(path.join(testsDir, "affected.json"), "utf8"));
   const allSpecs = readdirSync(testsDir).filter((name) => name.endsWith(".e2e.ts")).sort();
-  const base = process.env.E2E_AFFECTED_BASE || process.env.INTEGRATION || upstreamBranch() || "main";
-  const selection = selectE2eSpecs(changedPaths(base), table, allSpecs);
+  const selection = selectE2eSpecs(changedPaths(diffBase(process.env)), table, allSpecs);
   const unnamed = selection.reasons.filter((reason) => reason.specs === null).map((reason) => reason.path);
   for (const reason of selection.reasons.filter((reason) => reason.specs !== null && !reason.ignored)) {
     console.log(`e2e: ${reason.path} -> ${reason.specs.join(", ")}`);
@@ -93,33 +88,21 @@ if (affectedMode) {
     affectedFiles = selection.files.map((file) => `tests/e2e/${file}`);
   }
   if (dryRun) process.exit(0);
-  if (await debugPortBusy(DEBUG_PORT)) {
-    console.error(`e2e: port ${DEBUG_PORT} is in use, so another e2e run or an open app holds it. Not starting. Wait for it to finish, then rerun.`);
-    process.exit(1);
-  }
 }
 
-// Inputs the app and the seed tool are built from.
-const inputs = ["src", "src-tauri/src", "crates/world-engine/src", "crates/diagnostics/src", "crates/inference/src", "crates/embeddings/src", "crates/model-delivery/src", "data/ai", "data/onboarding", "crates/world-engine/examples", "index.html", "vite.config.ts", "src-tauri/tauri.conf.json", "scripts/e2e-tauri-config.json", "Cargo.lock"];
-
-function newestMtime(entry) {
-  const full = path.join(root, entry);
-  if (!existsSync(full)) return 0;
-  const stat = statSync(full);
-  if (!stat.isDirectory()) return stat.mtimeMs;
-  let newest = 0;
-  for (const name of readdirSync(full)) newest = Math.max(newest, newestMtime(path.join(entry, name)));
-  return newest;
+// Held until this process ends, so a second run cannot build over this one's app or take its port.
+if (!(await acquireRunLock())) {
+  console.error("e2e: another e2e run holds the lock. Not starting. Wait for it to finish, then rerun.");
+  process.exit(1);
+}
+if (await debugPortBusy(DEBUG_PORT)) {
+  console.error(`e2e: port ${DEBUG_PORT} is in use, so an open app or another e2e run holds it. Not starting. Close it, then rerun.`);
+  process.exit(1);
 }
 
-function mtimeOf(file) {
-  return existsSync(file) ? statSync(file).mtimeMs : null;
-}
-
-const inputTime = Math.max(...inputs.map(newestMtime));
-const stale = isStale(mtimeOf(exe), [inputTime]) || isStale(mtimeOf(seedExe), [inputTime]);
+const stale = !isCurrentBuild(`${exe}.stamp.json`, sourceStamp(root), [exe, seedExe]);
 if (stale) {
-  console.log("e2e: the app is missing or older than its sources; building it first");
+  console.log("e2e: the built app is missing or not from these sources; building it first");
   // process.execPath, not "node" under a shell: the repo path contains spaces.
   const build = spawnSync(process.execPath, [path.join(root, "scripts", "e2e-build.mjs")], { cwd: root, stdio: "inherit" });
   if (build.status !== 0) process.exit(build.status ?? 1);

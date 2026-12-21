@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { globToRegExp, selectE2eSpecs, type AffectedTable } from "./affected.ts";
+import { diffBase, globToRegExp, selectE2eSpecs, type AffectedTable } from "./affected.ts";
 
 const specsDir = fileURLToPath(new URL("..", import.meta.url));
 const allSpecs = readdirSync(specsDir)
@@ -121,4 +121,22 @@ test("every literal path in the committed table is a real file or folder", () =>
     .filter((glob) => !/[*?]/.test(glob))
     .filter((path) => !existsSync(join(repo, path)));
   assert.deepEqual(missing, [], "each path a rule names exists in the repo");
+});
+
+const committed: AffectedTable = JSON.parse(readFileSync(new URL("../affected.json", import.meta.url), "utf8"));
+
+test("the files everything runs through select the whole suite", () => {
+  for (const path of ["crates/world-engine/src/lib.rs", "crates/world-engine/src/undo.rs", "src/App.tsx"]) {
+    assert.equal(selectE2eSpecs([path], committed, allSpecs).runAll, true, path);
+  }
+});
+
+test("the tree view runs the View as spec", () => {
+  assert.ok(selectE2eSpecs(["src/TreeMode.tsx"], committed, allSpecs).files.includes("view-as.e2e.ts"));
+});
+
+test("the diff base is E2E_AFFECTED_BASE, else INTEGRATION, else main", () => {
+  assert.equal(diffBase({ E2E_AFFECTED_BASE: "a", INTEGRATION: "b" }), "a");
+  assert.equal(diffBase({ INTEGRATION: "b" }), "b");
+  assert.equal(diffBase({}), "main");
 });
