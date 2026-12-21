@@ -16,3 +16,4 @@ Judgement calls for review. A rule that a test or script enforces names it on it
 - Formatting and lints: rustfmt and clippy with `-D warnings`, enforced by `scripts/check.sh`.
 - An ADR statement lives in one place. When a later decision changes it, edit the ADR rather than adding a second statement that disagrees.
 - Docs do not restate `package.json` scripts or the directory layout. Link to the file instead.
+- Three promises to users hold (ADR 0006; end-user agreement, clause 5): no World content leaves the machine; the only network request is the model and engine download from the project's model release; a diagnostic bundle is written to disk and never uploaded. A change that adds a network call, a download source or an upload (a crash report included) is refused until the ADR and the agreement change. Enforced in part by `npm run check:network` and `tests/e2e/csp.e2e.ts`; nothing yet checks the download source.

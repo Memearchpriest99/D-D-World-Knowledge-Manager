@@ -34,6 +34,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 - `src-tauri/src/main.rs` only wraps engine functions as Tauri commands and owns window/close handling. Put no rules there.
 - `src/` is React plus Cytoscape. Pure logic lives in plain `.ts` modules (`treeModel.ts`, `edgeFilter.ts`, `undo.ts`, ...) so it is testable under `tests/ui/`; components are the `.tsx` files. `src/e2eProbe.ts` exists only in e2e builds and must not reach the production bundle.
 - AI features are local-only and every AI suggestion needs DM approval (ADRs 0006, 0009).
+- Three promises to users (ADR 0006): no content leaves the machine, the only download source is the project's model release, and diagnostic bundles are never uploaded. Add no network call, download source or upload without an ADR and a change to the end-user agreement.
 
 ## Gotchas
 
