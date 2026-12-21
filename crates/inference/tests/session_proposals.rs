@@ -233,3 +233,22 @@ fn the_fake_with_nothing_scripted_answers_within_the_schema() {
     assert_eq!(s.flips.len(), 1);
     assert_eq!(s.flips[0].edge_id, w.rules);
 }
+
+#[test]
+fn an_audience_the_model_names_from_the_notes_comes_back_as_a_suggestion() {
+    let rig = Rig::new(vec![rtx(7131)]);
+    let w = world(&rig);
+    let ai = rig.ai();
+    ai.start();
+    rig.fake.push_reply(Scripted::Reply(
+        json!({
+            "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": "Harasia" }],
+            "flips": []
+        })
+        .to_string(),
+    ));
+
+    let s = suggest_session_proposals(&ai, &w.path, w.session).unwrap();
+
+    assert_eq!(s.predicates[0].audience.as_deref(), Some("Harasia"));
+}

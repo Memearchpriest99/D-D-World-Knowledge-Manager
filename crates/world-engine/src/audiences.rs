@@ -5,11 +5,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::undo::write_world;
-use crate::{classify, connect, load_nodes, require_node, EngineError, Node};
+use crate::{
+    classify, connect, give_default_label, load_edge, load_nodes, require_node, validate_predicate,
+    validate_title, Edge, EngineError, Node,
+};
 
 /// One Edge that has Audiences, and the Nodes that know it. Edges with no Audience are not listed: they are
 /// known to everyone.
@@ -54,6 +57,65 @@ pub fn set_edge_audiences(
         let mut nodes = load_nodes(tx, path, &ids)?;
         nodes.sort_by_key(|n| n.id);
         Ok((nodes, format!("Set who knows {predicate}")))
+    })
+}
+
+/// Accepts a session Proposal's new Edge with an optional Audience (ticket 03, ADR 0028). The Edge is made as
+/// `create_edge` makes it (current, canon, not containment). The Audience is the Node whose title matches
+/// `audience` (case ignored); when no Node has that title, a Stub with that title is created to be it. A
+/// missing or blank Audience makes a plain Edge. All of it is one write, so one undo removes the Edge and any
+/// Stub it created.
+pub fn accept_session_edge(
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+    audience: Option<&str>,
+) -> Result<Edge, EngineError> {
+    let predicate = validate_predicate(predicate)?;
+    if source == target {
+        return Err(EngineError::SelfLoop);
+    }
+    let audience = match audience.map(str::trim).filter(|a| !a.is_empty()) {
+        Some(title) => Some(validate_title(title)?),
+        None => None,
+    };
+    write_world(path, None, |tx| {
+        require_node(tx, path, source)?;
+        require_node(tx, path, target)?;
+        tx.execute(
+            "INSERT INTO edges (source, target, predicate, containment) VALUES (?1, ?2, ?3, 0)",
+            params![source, target, predicate],
+        )
+        .map_err(|e| classify(path, e))?;
+        let edge_id = tx.last_insert_rowid();
+        if let Some(title) = &audience {
+            let existing: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM nodes WHERE title = ?1 COLLATE NOCASE ORDER BY id LIMIT 1",
+                    params![title],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| classify(path, e))?;
+            let audience_id = match existing {
+                Some(id) => id,
+                None => {
+                    tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
+                        .map_err(|e| classify(path, e))?;
+                    let id = tx.last_insert_rowid();
+                    give_default_label(tx, path, id)?;
+                    id
+                }
+            };
+            tx.execute(
+                "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
+                params![edge_id, audience_id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        let edge = load_edge(tx, path, edge_id)?;
+        Ok((edge, format!("Create Edge {predicate}")))
     })
 }
 

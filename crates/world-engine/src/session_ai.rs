@@ -22,6 +22,9 @@ use super::{get_node, EngineError};
 /// The longest Predicate the model may suggest, in characters.
 pub const AI_PREDICATE_MAX_CHARS: usize = 40;
 
+/// The longest Audience title the model may name, in characters.
+pub const AI_AUDIENCE_MAX_CHARS: usize = 80;
+
 /// The system message of the call.
 pub const SESSION_AI_SYSTEM: &str = "You help a Dungeon Master turn session notes into changes to their world's \
 knowledge graph. You only suggest; the Dungeon Master decides. Suggest only what the notes clearly support, and \
@@ -53,6 +56,9 @@ pub struct AiEdgeChoice {
     pub source: i64,
     pub target: i64,
     pub predicate: String,
+    /// The title of the Node the notes explicitly say knows this Edge, or None (the default: known to everyone).
+    #[serde(default)]
+    pub audience: Option<String>,
 }
 
 /// A current Edge the model thinks the session ended (to be marked past).
@@ -92,6 +98,8 @@ pub struct AiPredicateSuggestion {
     pub target_id: i64,
     pub target_title: String,
     pub predicate: String,
+    /// The Audience the notes name, as the title they give; None when they name none (ADR 0028).
+    pub audience: Option<String>,
 }
 
 /// A suggested flip of a current Edge to past.
@@ -146,6 +154,11 @@ fn session_ai_schema(proposals: &Candidates) -> Value {
     let edges = end_edges(proposals);
     let predicate =
         json!({ "type": "string", "minLength": 1, "maxLength": AI_PREDICATE_MAX_CHARS });
+    let audience = json!({
+        "type": ["string", "null"],
+        "minLength": 1,
+        "maxLength": AI_AUDIENCE_MAX_CHARS,
+    });
     let edge_items: Vec<Value> = pairs
         .iter()
         .flat_map(|p| [(p.a.0, p.b.0), (p.b.0, p.a.0)])
@@ -156,8 +169,9 @@ fn session_ai_schema(proposals: &Candidates) -> Value {
                     "source": { "const": source },
                     "target": { "const": target },
                     "predicate": predicate,
+                    "audience": audience,
                 },
-                "required": ["source", "target", "predicate"],
+                "required": ["source", "target", "predicate", "audience"],
                 "additionalProperties": false,
             })
         })
@@ -238,7 +252,9 @@ pub fn session_ai_request(
     prompt.push_str(
         "\nAnswer in JSON. Under \"edges\", for each pair the notes say how they relate, give source, target and \
          a short Predicate so that \"source Predicate target\" reads as a sentence; prefer a Predicate the world \
-         already uses. Under \"flips\", give each edge the notes show has ended. Leave out anything the notes do \
+         already uses. Give audience only when the notes explicitly say who knows that relationship (for example \
+         \"only the cult knows this\"), as the exact title of the Node named; otherwise null. Never guess who knows \
+         from tone. Under \"flips\", give each edge the notes show has ended. Leave out anything the notes do \
          not support; empty lists are fine.\n",
     );
     let schema = session_ai_schema(&candidates);
@@ -256,6 +272,14 @@ impl SessionAiRequest {
     pub fn check(&self, reply: &AiSessionReply) -> Result<(), String> {
         let pairs = pairs(&self.candidates);
         let edges = end_edges(&self.candidates);
+        // An Audience must be named in the Session Log's own words, never inferred.
+        let notes = self
+            .candidates
+            .notes
+            .iter()
+            .map(|n| visible_text(n).to_lowercase())
+            .collect::<Vec<_>>()
+            .join("\n");
         for choice in &reply.edges {
             if !pairs
                 .iter()
@@ -269,6 +293,15 @@ impl SessionAiRequest {
             let predicate = choice.predicate.trim();
             if predicate.is_empty() || predicate.chars().count() > AI_PREDICATE_MAX_CHARS {
                 return Err("the Predicate is blank or too long".to_string());
+            }
+            if let Some(audience) = &choice.audience {
+                let title = audience.trim();
+                if title.is_empty() || title.chars().count() > AI_AUDIENCE_MAX_CHARS {
+                    return Err("the Audience is blank or too long".to_string());
+                }
+                if !notes.contains(&title.to_lowercase()) {
+                    return Err(format!("the notes do not name {title} as knowing the Edge"));
+                }
             }
         }
         for flip in &reply.flips {
@@ -310,6 +343,11 @@ impl SessionAiRequest {
                 target_id,
                 target_title,
                 predicate: choice.predicate.trim().to_string(),
+                audience: choice
+                    .audience
+                    .as_ref()
+                    .map(|a| a.trim().to_string())
+                    .filter(|a| !a.is_empty()),
             });
         }
         let mut seen: HashSet<i64> = HashSet::new();

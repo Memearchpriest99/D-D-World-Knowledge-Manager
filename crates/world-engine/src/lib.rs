@@ -74,7 +74,9 @@ pub use conversations::{
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
 mod audiences;
-pub use audiences::{edge_audiences_of_node, set_edge_audiences, EdgeAudiences};
+pub use audiences::{
+    accept_session_edge, edge_audiences_of_node, set_edge_audiences, EdgeAudiences,
+};
 mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
@@ -102,8 +104,8 @@ pub use world_rules::{
 mod session_ai;
 pub use session_ai::{
     session_ai_request, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion, AiPredicateSuggestion,
-    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_PREDICATE_MAX_CHARS,
-    SESSION_AI_SYSTEM,
+    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_AUDIENCE_MAX_CHARS,
+    AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
 };
 use undo::write_world;
 

@@ -1000,6 +1000,14 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "accept_session_edge",
+            kind: Writes,
+            run: |f| {
+                world_engine::accept_session_edge(&f.path, f.b, f.a, "rules", Some("Harasia"))
+                    .unwrap();
+            },
+        },
+        Command {
             name: "edge_audiences_of_node",
             kind: Reads,
             run: |f| {
