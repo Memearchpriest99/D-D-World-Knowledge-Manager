@@ -3,10 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  describeRename,
   draftFromCalendar,
   draftWeeks,
+  emptyRenameDraft,
   monthNumbers,
   parseWeekdays,
+  renameFromDraft,
   weeksLabel,
   withoutMonth,
   type Calendar,
@@ -112,4 +115,24 @@ test("removing a month keeps the present date and the leap month within the cale
 test("the month numbers offered for a calendar run from one to its length", () => {
   assert.deepEqual(monthNumbers(3), [1, 2, 3]);
   assert.deepEqual(monthNumbers(0), [1]);
+});
+
+test("a rename draft is sent with its numbers, a trimmed name and no note when it is blank", () => {
+  const draft = { ...emptyRenameDraft(), kind: "month" as const, number: "8", name: "Augustus", year: "60", month: "1", day: "1", note: "  " };
+  assert.deepEqual(renameFromDraft(draft), {
+    kind: "month",
+    number: 8,
+    name: "Augustus",
+    effective: { year: 60, month: 1, day: 1 },
+    note: null,
+  });
+  assert.equal(renameFromDraft({ ...draft, note: " Augustus names it " }).note, "Augustus names it");
+});
+
+test("a rename lists the calendar's own name, the new name and the date it takes effect", () => {
+  const line = describeRename(
+    { id: 1, kind: "month", number: 8, name: "Augustus", effective: { year: 60, month: 1, day: 1 }, note: "by decree" },
+    "August",
+  );
+  assert.equal(line, "Month 8 (August) is called Augustus from year 60, month 1, day 1 (by decree)");
 });

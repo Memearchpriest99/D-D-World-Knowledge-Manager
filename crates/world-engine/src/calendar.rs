@@ -244,6 +244,8 @@ pub fn turn_off_calendar(path: &Path) -> Result<(), EngineError> {
             .map_err(|e| classify(path, e))?;
         tx.execute("DELETE FROM calendar_weekdays", [])
             .map_err(|e| classify(path, e))?;
+        tx.execute("DELETE FROM calendar_renames", [])
+            .map_err(|e| classify(path, e))?;
         tx.execute("DELETE FROM calendar", [])
             .map_err(|e| classify(path, e))?;
         Ok(((), "Turn off the calendar".to_string()))
@@ -443,6 +445,233 @@ fn normalise(mut input: CalendarInput) -> CalendarInput {
     input
 }
 
+/// Whether a dated rename changes a month's name or a weekday's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RenameKind {
+    Month,
+    Weekday,
+}
+
+/// "From this date, month 8 is called August." The effective date is a calendar date; the name in force on a date is
+/// the latest rename at or before it, or the calendar's own name when none applies yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameInput {
+    pub kind: RenameKind,
+    /// The month number, or the weekday's position in the week (the first is 1).
+    pub number: u32,
+    pub name: String,
+    pub effective: CalendarDate,
+    pub note: Option<String>,
+}
+
+/// A saved dated rename.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatedRename {
+    pub id: i64,
+    pub kind: RenameKind,
+    pub number: u32,
+    pub name: String,
+    pub effective: CalendarDate,
+    pub note: Option<String>,
+}
+
+/// The dated renames of this World, in order of kind, number and effective date.
+pub fn list_calendar_renames(path: &Path) -> Result<Vec<DatedRename>, EngineError> {
+    let conn = connect(path)?;
+    read_renames_on(&conn, path)
+}
+
+/// Records a dated rename. Refused, and nothing written, when the World has no calendar, the month or weekday does not
+/// exist, the name is empty or already used by another month or weekday, or the effective date is not a day of the
+/// calendar. Two renames of one month cannot share an effective date.
+pub fn add_calendar_rename(path: &Path, input: RenameInput) -> Result<DatedRename, EngineError> {
+    let calendar = read_calendar(path)?
+        .ok_or_else(|| refuse("This World has no calendar, so nothing can be renamed."))?;
+    let renames = list_calendar_renames(path)?;
+    let input = RenameInput {
+        name: input.name.trim().to_string(),
+        note: input
+            .note
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty()),
+        ..input
+    };
+    if input.name.is_empty() {
+        return Err(refuse("A rename needs a name."));
+    }
+    let key = input.name.to_lowercase();
+    let (count, base_names, kind_word) = match input.kind {
+        RenameKind::Month => (
+            calendar.months.len() as u32,
+            calendar
+                .months
+                .iter()
+                .map(|m| m.name.clone())
+                .collect::<Vec<_>>(),
+            "month",
+        ),
+        RenameKind::Weekday => (
+            calendar.weekdays.len() as u32,
+            calendar.weekdays.clone(),
+            "weekday",
+        ),
+    };
+    if input.number == 0 || input.number > count {
+        return Err(refuse(format!(
+            "The calendar has no {kind_word} {}.",
+            input.number
+        )));
+    }
+    let effective = input.effective;
+    if input.kind == RenameKind::Month {
+        if effective.month == 0 || effective.month > calendar.months.len() as u32 {
+            return Err(refuse(format!(
+                "The rename's date names month {}, which the calendar does not have.",
+                effective.month
+            )));
+        }
+        let longest = days_in_month(&calendar, effective.year, effective.month);
+        if effective.day == 0 || effective.day > longest {
+            return Err(refuse(format!(
+                "The rename's date must have a day between 1 and {longest} for that month."
+            )));
+        }
+    }
+    let taken = |name: &String| name.to_lowercase() == key;
+    let same_kind_other: Vec<&DatedRename> = renames
+        .iter()
+        .filter(|r| r.kind == input.kind && r.number != input.number)
+        .collect();
+    let used_by_base = base_names
+        .iter()
+        .enumerate()
+        .any(|(i, name)| i as u32 + 1 != input.number && taken(name));
+    let used_by_rename = same_kind_other.iter().any(|r| taken(&r.name));
+    if used_by_base || used_by_rename {
+        return Err(refuse(format!(
+            "Another {kind_word} is already called {}.",
+            input.name
+        )));
+    }
+    if renames
+        .iter()
+        .any(|r| r.kind == input.kind && r.number == input.number && r.effective == effective)
+    {
+        return Err(refuse(format!(
+            "That {kind_word} already has a rename on that date."
+        )));
+    }
+    let label = format!("Rename {kind_word} {} to {}", input.number, input.name);
+    let kind_text = match input.kind {
+        RenameKind::Month => "month",
+        RenameKind::Weekday => "weekday",
+    };
+    let id = write_world(path, None, |tx| {
+        tx.execute(
+            "INSERT INTO calendar_renames (kind, number, name, effective_year, effective_month,
+                 effective_day, note)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                kind_text,
+                input.number as i64,
+                input.name,
+                effective.year,
+                effective.month as i64,
+                effective.day as i64,
+                input.note,
+            ],
+        )
+        .map_err(|e| classify(path, e))?;
+        Ok((tx.last_insert_rowid(), label))
+    })?;
+    list_calendar_renames(path)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| refuse("The rename was not saved."))
+}
+
+/// Removes a dated rename. Stored dates are unaffected: they keep their month numbers.
+pub fn delete_calendar_rename(path: &Path, id: i64) -> Result<(), EngineError> {
+    write_world(path, None, |tx| {
+        let removed = tx
+            .execute("DELETE FROM calendar_renames WHERE id = ?1", params![id])
+            .map_err(|e| classify(path, e))?;
+        if removed == 0 {
+            return Err(refuse("That rename no longer exists."));
+        }
+        Ok(((), "Remove a rename".to_string()))
+    })
+}
+
+pub(crate) fn read_renames_on(
+    conn: &rusqlite::Connection,
+    path: &Path,
+) -> Result<Vec<DatedRename>, EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, kind, number, name, effective_year, effective_month, effective_day, note
+             FROM calendar_renames ORDER BY kind, number, effective_year, effective_month, effective_day, id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map([], |r| {
+            let kind: String = r.get(1)?;
+            Ok(DatedRename {
+                id: r.get(0)?,
+                kind: if kind == "weekday" {
+                    RenameKind::Weekday
+                } else {
+                    RenameKind::Month
+                },
+                number: r.get::<_, i64>(2)? as u32,
+                name: r.get(3)?,
+                effective: CalendarDate {
+                    year: r.get(4)?,
+                    month: r.get::<_, i64>(5)? as u32,
+                    day: r.get::<_, i64>(6)? as u32,
+                },
+                note: r.get(7)?,
+            })
+        })
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| classify(path, e))?;
+    Ok(rows)
+}
+
+/// The name a month or weekday has on a date: the latest rename effective on or before it, else the calendar's own
+/// name. A date with no year has no date to compare with, so it shows the calendar's own name.
+pub(crate) fn name_in_force(
+    calendar: &Calendar,
+    renames: &[DatedRename],
+    kind: RenameKind,
+    number: u32,
+    on: Option<CalendarDate>,
+) -> Option<String> {
+    let base = match kind {
+        RenameKind::Month => calendar
+            .months
+            .get(number.wrapping_sub(1) as usize)
+            .map(|m| m.name.clone()),
+        RenameKind::Weekday => calendar
+            .weekdays
+            .get(number.wrapping_sub(1) as usize)
+            .cloned(),
+    };
+    let Some(on) = on else {
+        return base;
+    };
+    renames
+        .iter()
+        .filter(|r| r.kind == kind && r.number == number && r.effective <= on)
+        .max_by_key(|r| r.effective)
+        .map(|r| r.name.clone())
+        .or(base)
+}
+
 /// Schema version 15: the calendar tables (empty; a World has no calendar until the DM saves one).
 pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     crate::eras::create_tables(tx, path)?;
@@ -467,6 +696,16 @@ pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), Engi
          CREATE TABLE IF NOT EXISTS calendar_weekdays (
              position INTEGER PRIMARY KEY CHECK (position >= 1),
              name TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS calendar_renames (
+             id INTEGER PRIMARY KEY,
+             kind TEXT NOT NULL CHECK (kind IN ('month', 'weekday')),
+             number INTEGER NOT NULL CHECK (number >= 1),
+             name TEXT NOT NULL,
+             effective_year INTEGER NOT NULL,
+             effective_month INTEGER NOT NULL CHECK (effective_month >= 1),
+             effective_day INTEGER NOT NULL CHECK (effective_day >= 1),
+             note TEXT
          );",
     )
     .map_err(|e| classify(path, e))
