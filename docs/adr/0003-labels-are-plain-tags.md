@@ -2,7 +2,7 @@
 
 status: completed
 
-A Node has one or more Labels stored in a join table, and every Node shares the same index-card shape. Labels carry no required fields and no behaviour, except that built-in Labels such as `Session Log` are recognised by name. `Event` and `Period` (planned, ADR 0026) are built-in Labels that gate in-world date fields; a Node without one has no date. Users may create their own Labels. This is deliberately not a per-class schema: it keeps relabelling free (Town to City) at the cost of no per-class validation. Typed fields (an Element or Government field per Node, say) were reviewed against a large setting and declined for now: use Labels (such as one per element) and trait bullets, and reopen this only if a World cannot be modelled without them.
+A Node has one or more Labels stored in a join table, and every Node shares the same index-card shape. Labels carry no required fields and no behaviour, except that built-in Labels such as `Session Log` are recognised by name. `Event` and `Period` (built, ADR 0026) are built-in Labels that gate in-world date fields; a Node without one has no date. Users may create their own Labels. This is deliberately not a per-class schema: it keeps relabelling free (Town to City) at the cost of no per-class validation. Typed fields (an Element or Government field per Node, say) were reviewed against a large setting and declined for now: use Labels (such as one per element) and trait bullets, and reopen this only if a World cannot be modelled without them.
 
 ## Rename, delete, and at least one Label
 

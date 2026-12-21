@@ -1,8 +1,6 @@
 # The canvas gets a timeline mode and an "as of a date" view
 
-status: pending
-
-Not built yet; planned after the data model in ADR 0026 (slices 6 and 7 of that work).
+status: built (calendar-and-timeline tickets 09 to 13; ticket 09 was the throwaway Khazan prototype, ticket 11 the filters and interaction). Built after the data model in ADR 0026.
 
 ## Timeline mode
 

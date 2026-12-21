@@ -108,11 +108,11 @@ _Avoid_: Constraints, validation
 A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone. The DM always sees everything.
 _Avoid_: Viewer, permission
 
-**Calendar** (ADR 0026; the definition is built, dated renames and dates on Nodes are not yet):
-A World's optional system for in-world dates: months with names and lengths in days, days per week, one optional leap rule, and the World's present date. Dated renames of months and weekdays are planned. Without a Calendar, a World has no dates.
+**Calendar** (ADR 0026, built):
+A World's optional system for in-world dates: months with names and lengths in days, days per week, one optional leap rule, the World's present date, and dated renames of months and weekdays. Without a Calendar, a World has no dates.
 _Avoid_: Date system, timeline (that is the canvas mode, ADR 0031)
 
-**Era** (ADR 0026; the Era list is built, secret Eras are not yet):
+**Era** (ADR 0026, built):
 A named span of a World's history that starts at a date and ends where the next Era starts. Every date is in exactly one Era. An Era may be secret: its name and span show, but what happened in it is a DM Secret.
 _Avoid_: Age, period (a Period is a Node)
 
@@ -120,15 +120,15 @@ _Avoid_: Age, period (a Period is a Node)
 An Era boundary that years count from, with a before and an after label such as BE1 and AE1. An Era between two Epochs can be written in either notation.
 _Avoid_: Anchor, origin, reference event
 
-**Event** (planned, ADR 0026):
+**Event** (built, ADR 0026):
 A built-in Label for a Node that happened on one day. It can carry an in-world date and can repeat yearly.
 _Avoid_: Historical Event (a Node made from a session Proposal, with its own Label)
 
-**Period** (planned, ADR 0026):
+**Period** (built, ADR 0026):
 A built-in Label for a Node that lasted longer than a day, with a start and an optional end (open end means ongoing). It need not match any Era and can repeat yearly.
 _Avoid_: Era (an Era partitions the whole timeline; a Period is ordinary lore), duration
 
-**Timeline** (planned, ADR 0031):
+**Timeline** (built, ADR 0031):
 The third canvas mode, a horizontal axis of Eras, Epochs, Events and Periods. Not to be confused with Time State.
 _Avoid_: Chronology view
 
