@@ -6,6 +6,10 @@ members = ["crates/world-engine", "crates/diagnostics", "crates/inference", "cra
 [profile.dev.package.sha2]
 opt-level = 3
 
+# The bundled SQLite is C built at the profile's level. Unoptimised, it slowed every write the tests make.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
 # Keep build folders small: backtraces still show file and line, but full debuginfo and incremental caches
 # (which grew `target` to tens of GB) are off.
 [profile.dev]
