@@ -2,7 +2,7 @@
 
 status: pending
 
-What is missing: the end-user terms wording (condition 4) and a named owner for reports to NVIDIA (condition 5). Both need the DM's wording and choice, so they are not written. The licence screen is built (ticket 32, see Status after ticket 32). Also open: the legal reading of the CUDA set and its upload (see Status after ticket 20). The Qwen generation models' licence texts are pinned and placed beside them (ticket 17). Model licence checks are built (`crates/world-engine/src/model_tiers.rs`, `crates/model-delivery/src/manifest.rs`).
+What is missing: the end-user terms wording (condition 4), which needs the DM's wording and is not written. The owner for reports to NVIDIA (condition 5) is named: Guy Chen. The licence screen is built (ticket 32, see Status after ticket 32). Also open: the legal reading of the CUDA set and its upload (see Status after ticket 20). The Qwen generation models' licence texts are pinned and placed beside them (ticket 17). Model licence checks are built (`crates/world-engine/src/model_tiers.rs`, `crates/model-delivery/src/manifest.rs`).
 
 We host the model files as release assets of a public Apache-2.0 project and our installer redistributes them, so the model list may only contain Apache-2.0 or MIT licensed models, with the licence recorded beside each entry. Models with custom licences that restrict redistribution or demand attribution UI are excluded, even if stronger.
 
@@ -54,5 +54,5 @@ This reading is the project's working interpretation of NVIDIA's text, not legal
 - Nothing re-checks a pinned model's upstream licence after it is pinned; a later upstream licence change is noticed only by review.
 - Nothing re-checks the CUDA EULA after it is pinned. NVIDIA may revise it, and the Attachment A file list changes between CUDA versions. Each CUDA bump needs the file list and Attachment B notices re-read.
 - Condition 4 (user terms): the licence screen exists (ticket 32) and its Terms section shows the DM's `end-user-terms.txt` when present. The wording is the DM's and is not written. Also open: the screen does not link NVIDIA's licence, because the NVIDIA EULA and Attachment B notices carry no source URL in `data/ai/model-assets.json`; the URL is the one above, and adding it to the manifest is a DM decision.
-- Condition 5 (a named owner for reports to NVIDIA) needs the DM's choice of owner; none is named.
+- Condition 5 (a named owner for reports to NVIDIA): the DM named Guy Chen as the owner on 2026-12-21.
 - The licence screen reads the installer's notices from the app's resource folder. A dev build reads them from `target/` because Tauri copies the resources at build time, so after editing a notice file rebuild the app before checking the screen.
