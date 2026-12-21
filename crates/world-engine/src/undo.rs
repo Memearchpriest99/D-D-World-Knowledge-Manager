@@ -35,7 +35,7 @@ struct TableSpec {
 
 /// The tables that hold World content. Hop buttons (view preferences), the meta table (which holds
 /// the revision) and the full-text index (kept by its own triggers) are not journaled.
-const JOURNALED: [TableSpec; 7] = [
+const JOURNALED: [TableSpec; 10] = [
     TableSpec {
         name: "nodes",
         columns: &["id", "title", "hook", "traits", "secrets"],
@@ -79,6 +79,30 @@ const JOURNALED: [TableSpec; 7] = [
         name: "dismissed_proposals",
         columns: &["session_node_id", "fingerprint"],
         key: &["session_node_id", "fingerprint"],
+    },
+    TableSpec {
+        name: "calendar",
+        columns: &[
+            "id",
+            "days_per_week",
+            "leap_every",
+            "leap_month",
+            "leap_days",
+            "present_year",
+            "present_month",
+            "present_day",
+        ],
+        key: &["id"],
+    },
+    TableSpec {
+        name: "calendar_months",
+        columns: &["number", "name", "days", "outside_week"],
+        key: &["number"],
+    },
+    TableSpec {
+        name: "calendar_weekdays",
+        columns: &["position", "name"],
+        key: &["position"],
     },
 ];
 

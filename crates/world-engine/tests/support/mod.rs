@@ -178,10 +178,42 @@ fn seed_world_rules_v13(conn: &Connection) {
     .unwrap();
 }
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=13;
+/// Schema version 14 (Needs detail, ADR 0030): the built-in Label, given as rows only. No DDL.
+fn seed_needs_detail_v14(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES ('Needs detail', 1)",
+        [],
+    )
+    .unwrap();
+}
 
-/// Builds a World file at `version` (1 to 13) in `dir`, named `<stem>.world`, and returns its path.
+/// Schema version 15 (in-world calendar, ADR 0026): the calendar (one row when on), its months and its
+/// weekday names. A World with no calendar has no rows here.
+const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         days_per_week INTEGER NOT NULL CHECK (days_per_week >= 1),
+         leap_every INTEGER,
+         leap_month INTEGER,
+         leap_days INTEGER,
+         present_year INTEGER NOT NULL,
+         present_month INTEGER NOT NULL,
+         present_day INTEGER NOT NULL
+     );
+     CREATE TABLE calendar_months (
+         number INTEGER PRIMARY KEY CHECK (number >= 1),
+         name TEXT NOT NULL,
+         days INTEGER NOT NULL CHECK (days >= 1),
+         outside_week INTEGER NOT NULL DEFAULT 0 CHECK (outside_week IN (0, 1))
+     );
+     CREATE TABLE calendar_weekdays (
+         position INTEGER PRIMARY KEY CHECK (position >= 1),
+         name TEXT NOT NULL
+     );";
+
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=15;
+
+/// Builds a World file at `version` (1 to 15) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -241,6 +273,8 @@ fn apply_step(conn: &Connection, to: u32) {
         11 => conn.execute_batch(STEP_11_CONVERSATIONS).unwrap(),
         12 => conn.execute_batch(STEP_12_CONVERSATION_KIND).unwrap(),
         13 => seed_world_rules_v13(conn),
+        14 => seed_needs_detail_v14(conn),
+        15 => conn.execute_batch(STEP_15_CALENDAR).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }

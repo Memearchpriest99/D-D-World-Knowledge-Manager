@@ -73,6 +73,11 @@ pub use conversations::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
+mod calendar;
+pub use calendar::{
+    calendar_preset, read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate,
+    CalendarInput, CalendarMonth, CalendarPreset, LeapRule, MonthInput,
+};
 mod world_rules;
 pub use world_rules::{
     estimate_tokens, pinned_context, PinnedContext, PinnedRule, WORLD_RULES_LABEL,
@@ -87,7 +92,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 14;
+pub const CURRENT_SCHEMA_VERSION: u32 = 15;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -175,6 +180,8 @@ pub enum EngineError {
     DuplicateLabel(String),
     /// A built-in Label (such as City or Session Log) is recognised by name and cannot be renamed.
     BuiltInLabel(String),
+    /// A calendar that is not valid. Carries the reason in words for the DM.
+    InvalidCalendar(String),
     /// A custom Label that is still on Nodes cannot be deleted. Carries its name, how many Nodes use it, and every such Node id.
     LabelInUse {
         name: String,
@@ -273,6 +280,7 @@ impl EngineError {
             EngineError::DuplicateLabel(_) => "DuplicateLabel",
             EngineError::LabelNotFound(_) => "LabelNotFound",
             EngineError::BuiltInLabel(_) => "BuiltInLabel",
+            EngineError::InvalidCalendar(_) => "InvalidCalendar",
             EngineError::LabelInUse { .. } => "LabelInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
@@ -347,6 +355,7 @@ impl fmt::Display for EngineError {
             EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
             EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
             EngineError::DuplicateLabel(_) => write!(f, "Label already exists."),
+            EngineError::InvalidCalendar(reason) => write!(f, "{reason} Nothing was saved."),
             EngineError::BuiltInLabel(name) => write!(
                 f,
                 "The built-in Label \"{name}\" cannot be renamed or deleted. Nothing was saved."
@@ -667,6 +676,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             11 => upgrade_11_to_12(&tx, path)?,
             12 => upgrade_12_to_13(&tx, path)?,
             13 => upgrade_13_to_14(&tx, path)?,
+            14 => calendar::upgrade_14_to_15(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;

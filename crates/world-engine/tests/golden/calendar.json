@@ -1,0 +1,108 @@
+{
+  "daysPerWeek": 6,
+  "leap": null,
+  "months": [
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 1",
+      "number": 1,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 2",
+      "number": 2,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 3",
+      "number": 3,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 4",
+      "number": 4,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 5",
+      "number": 5,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 6",
+      "number": 6,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 7",
+      "number": 7,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 8",
+      "number": 8,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 9",
+      "number": 9,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 10",
+      "number": 10,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 11",
+      "number": 11,
+      "outsideWeek": false,
+      "weeks": 5
+    },
+    {
+      "days": 30,
+      "leftoverDays": 0,
+      "name": "Month 12",
+      "number": 12,
+      "outsideWeek": false,
+      "weeks": 5
+    }
+  ],
+  "present": {
+    "day": 1,
+    "month": 1,
+    "year": 1
+  },
+  "weekdays": []
+}

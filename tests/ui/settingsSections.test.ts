@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { labelFilterAfter, settingsSections } from "../../src/settingsSections.ts";
 
 test("a World screen offers every settings section, in dialog order", () => {
-  assert.deepEqual(settingsSections(true), ["tiers", "ai", "diagnostics", "licences", "labels", "summaries", "shortcuts"]);
+  assert.deepEqual(settingsSections(true), ["tiers", "ai", "diagnostics", "licences", "labels", "calendar", "summaries", "shortcuts"]);
 });
 
 test("the start screen offers only AI and GPU, Diagnostics and Licences", () => {

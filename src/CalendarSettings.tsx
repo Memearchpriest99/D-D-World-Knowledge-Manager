@@ -1,0 +1,280 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useWorldRevision } from "./WorldRevision";
+import {
+  draftFromCalendar,
+  draftWeeks,
+  formatWeekdays,
+  monthNumbers,
+  newMonth,
+  parseWeekdays,
+  weeksLabel,
+  withoutMonth,
+  type Calendar,
+  type CalendarInput,
+  type CalendarPreset,
+} from "./calendar";
+
+const PRESETS: { preset: CalendarPreset; label: string }[] = [
+  { preset: "earthStyle", label: "Earth-style" },
+  { preset: "simple12x30", label: "Simple 12 x 30" },
+  { preset: "blank", label: "Blank" },
+];
+
+// The Calendar section of Settings (ticket 01). A World without a calendar shows presets to start from; a World with one
+// shows its months, week, leap rule and present date to edit. Saving goes through the World's write path, so it undoes.
+// The engine refuses a calendar that does not hold together, and its reason is shown as it is.
+export function CalendarSettings({ worldPath }: { worldPath: string }) {
+  const { revision, mutate } = useWorldRevision();
+  const [saved, setSaved] = useState<Calendar | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [draft, setDraft] = useState<CalendarInput | null>(null);
+  const [weekdayText, setWeekdayText] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let current = true;
+    invoke<Calendar | null>("read_calendar", { worldPath })
+      .then((calendar) => {
+        if (!current) return;
+        setSaved(calendar);
+        setLoaded(true);
+        if (calendar) {
+          const next = draftFromCalendar(calendar);
+          setDraft(next);
+          setWeekdayText(formatWeekdays(next.weekdays));
+        }
+      })
+      .catch((e) => {
+        if (current) setError(String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [worldPath, revision]);
+
+  function setPreset(preset: CalendarPreset) {
+    setError("");
+    invoke<CalendarInput>("calendar_preset", { preset })
+      .then((start) => {
+        setDraft(start);
+        setWeekdayText(formatWeekdays(start.weekdays));
+      })
+      .catch((e) => setError(String(e)));
+  }
+
+  async function save() {
+    if (!draft) return;
+    setError("");
+    const input = { ...draft, weekdays: parseWeekdays(weekdayText) };
+    try {
+      const calendar = await mutate<Calendar>("save_calendar", { input });
+      setSaved(calendar);
+      setDraft(draftFromCalendar(calendar));
+      setWeekdayText(formatWeekdays(calendar.weekdays));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function turnOff() {
+    setError("");
+    try {
+      await mutate("turn_off_calendar");
+      setSaved(null);
+      setDraft(null);
+      setWeekdayText("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  if (!loaded) return <p className="muted">Reading the calendar.</p>;
+
+  if (!draft) {
+    return (
+      <div className="calendar-settings">
+        <p className="muted">This World has no calendar. Its history has no dates until one is set.</p>
+        <p>Start a calendar from a preset:</p>
+        <div role="group" aria-label="Calendar presets" className="calendar-presets">
+          {PRESETS.map(({ preset, label }) => (
+            <button key={preset} type="button" onClick={() => setPreset(preset)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  }
+
+  const months = draft.months;
+  const update = (next: CalendarInput) => setDraft(next);
+
+  return (
+    <div className="calendar-settings">
+      <fieldset>
+        <legend>Months</legend>
+        <ol className="calendar-months">
+          {months.map((month, index) => {
+            const number = index + 1;
+            const { weeks, leftoverDays } = draftWeeks(month.days, draft.daysPerWeek);
+            return (
+              <li key={number}>
+                <label>
+                  Name of month {number}
+                  <input
+                    type="text"
+                    value={month.name}
+                    onChange={(e) => update({ ...draft, months: months.map((m, i) => (i === index ? { ...m, name: e.target.value } : m)) })}
+                  />
+                </label>
+                <label>
+                  Days in month {number}
+                  <input
+                    type="number"
+                    min={0}
+                    value={month.days}
+                    onChange={(e) =>
+                      update({ ...draft, months: months.map((m, i) => (i === index ? { ...m, days: Number(e.target.value) } : m)) })
+                    }
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={month.outsideWeek}
+                    onChange={(e) =>
+                      update({ ...draft, months: months.map((m, i) => (i === index ? { ...m, outsideWeek: e.target.checked } : m)) })
+                    }
+                  />
+                  Outside the week
+                </label>
+                <span className="muted">{weeksLabel({ outsideWeek: month.outsideWeek, weeks, leftoverDays })}</span>
+                <button type="button" onClick={() => update(withoutMonth(draft, index))} disabled={months.length === 1}>
+                  Remove month {number}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <button type="button" onClick={() => update({ ...draft, months: [...months, newMonth(months.length + 1)] })}>
+          Add month
+        </button>
+      </fieldset>
+
+      <fieldset>
+        <legend>Week</legend>
+        <label>
+          Days in the week
+          <input
+            type="number"
+            min={1}
+            value={draft.daysPerWeek}
+            onChange={(e) => update({ ...draft, daysPerWeek: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          Weekday names
+          <input type="text" value={weekdayText} onChange={(e) => setWeekdayText(e.target.value)} />
+        </label>
+        <p className="muted">Comma-separated, one for each day of the week. Leave empty to name no days.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Leap rule</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={draft.leap !== null}
+            onChange={(e) =>
+              update({ ...draft, leap: e.target.checked ? { every: 4, month: 1, days: 1 } : null })
+            }
+          />
+          Use a leap rule
+        </label>
+        {draft.leap && (
+          <>
+            <label>
+              Every how many years
+              <input
+                type="number"
+                min={1}
+                value={draft.leap.every}
+                onChange={(e) => update({ ...draft, leap: { ...draft.leap!, every: Number(e.target.value) } })}
+              />
+            </label>
+            <label>
+              Month that gains days
+              <select
+                value={draft.leap.month}
+                onChange={(e) => update({ ...draft, leap: { ...draft.leap!, month: Number(e.target.value) } })}
+              >
+                {monthNumbers(months.length).map((n) => (
+                  <option key={n} value={n}>
+                    {months[n - 1]?.name || `Month ${n}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Extra days
+              <input
+                type="number"
+                min={1}
+                value={draft.leap.days}
+                onChange={(e) => update({ ...draft, leap: { ...draft.leap!, days: Number(e.target.value) } })}
+              />
+            </label>
+          </>
+        )}
+      </fieldset>
+
+      <fieldset>
+        <legend>Present date</legend>
+        <label>
+          Year
+          <input
+            type="number"
+            value={draft.present.year}
+            onChange={(e) => update({ ...draft, present: { ...draft.present, year: Number(e.target.value) } })}
+          />
+        </label>
+        <label>
+          Month
+          <select
+            value={draft.present.month}
+            onChange={(e) => update({ ...draft, present: { ...draft.present, month: Number(e.target.value) } })}
+          >
+            {monthNumbers(months.length).map((n) => (
+              <option key={n} value={n}>
+                {months[n - 1]?.name || `Month ${n}`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Day
+          <input
+            type="number"
+            min={1}
+            value={draft.present.day}
+            onChange={(e) => update({ ...draft, present: { ...draft.present, day: Number(e.target.value) } })}
+          />
+        </label>
+      </fieldset>
+
+      <div className="calendar-actions">
+        <button type="button" onClick={save}>
+          {saved ? "Save calendar" : "Turn on calendar"}
+        </button>
+        {saved && (
+          <button type="button" onClick={turnOff}>
+            Turn off calendar
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

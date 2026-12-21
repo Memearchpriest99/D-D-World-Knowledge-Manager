@@ -229,3 +229,14 @@ fn the_unplaced_page_serialises_to_the_golden_fixture() {
     let page = world_engine::list_unplaced(&path, 0, world_engine::EdgeFilter::default()).unwrap();
     check("node_page", &dir, page);
 }
+
+#[test]
+fn a_saved_calendar_serialises_to_the_golden_fixture() {
+    let (dir, path) = sample();
+    let saved = world_engine::save_calendar(
+        &path,
+        world_engine::calendar_preset(world_engine::CalendarPreset::Simple12x30),
+    )
+    .unwrap();
+    check("calendar", &dir, saved);
+}

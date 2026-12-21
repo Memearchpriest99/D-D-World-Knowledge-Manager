@@ -88,7 +88,7 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 35] = [
+const TAURI_ONLY: [(&str, &str); 36] = [
     (
         "world_rules_status",
         "returns the pinned World Rules text and its budget for the Label catalogue (world_rules.rs); reads the World only, through the AI supervisor's budget",
@@ -212,6 +212,10 @@ const TAURI_ONLY: [(&str, &str); 35] = [
     (
         "licence_text",
         "returns one licence text, read only from an installer key or a manifest notice (licences.rs); reads files only, no World",
+    ),
+    (
+        "calendar_preset",
+        "returns the starting months, week and leap rule for a calendar preset (calendar.rs); a pure function of the preset, so it reads and writes no World",
     ),
     (
         "end_user_terms",

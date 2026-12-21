@@ -21,6 +21,7 @@
 //! - recent_worlds.json: recent_worlds, RecentWorld[] in src/App.tsx.
 //! - hook_length.json: hook_length, HookLength in src/Nodes.tsx.
 //! - delete_label_refusal.json: delete_label, the refusal read by src/LabelCatalogue.tsx.
+//! - calendar.json: save_calendar, Calendar in src/calendar.ts (the Settings Calendar section).
 
 use std::path::{Path, PathBuf};
 
@@ -242,6 +243,14 @@ fn the_unplaced_page_matches_the_golden_fixture() {
         &s,
         crate::list_unplaced(s.world.clone(), None, None, None).unwrap(),
     );
+}
+
+#[test]
+fn a_saved_calendar_matches_the_golden_fixture() {
+    let s = sample();
+    let input = crate::calendar_preset(world_engine::CalendarPreset::Simple12x30);
+    let saved = crate::save_calendar(s.world.clone(), input).unwrap();
+    check("calendar", &s, saved);
 }
 
 #[test]

@@ -24,8 +24,9 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    ChildNode, Edge, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodePage,
-    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
+    Calendar, CalendarInput, CalendarPreset, ChildNode, Edge, HistoricalEvent, HopLimit, Label,
+    Neighbourhood, Node, NodeContent, NodePage, NodeTier, RecentWorld, SearchHit, TextChange,
+    TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -244,6 +245,33 @@ fn list_stubs(world_path: String) -> Result<Vec<Node>, String> {
 fn list_needs_detail(world_path: String) -> Result<Vec<Node>, String> {
     let list = world_engine::list_needs_detail(Path::new(&world_path)).map_err(to_message)?;
     Ok(list)
+}
+
+/// The World's calendar (ADR 0026), or nothing when the World has none.
+#[tauri::command]
+fn read_calendar(world_path: String) -> Result<Option<Calendar>, String> {
+    let calendar = world_engine::read_calendar(Path::new(&world_path)).map_err(to_message)?;
+    Ok(calendar)
+}
+
+/// Saves the whole calendar; a refused calendar is returned as the engine's message.
+#[tauri::command]
+fn save_calendar(world_path: String, input: CalendarInput) -> Result<Calendar, String> {
+    let calendar =
+        world_engine::save_calendar(Path::new(&world_path), input).map_err(to_message)?;
+    Ok(calendar)
+}
+
+#[tauri::command]
+fn turn_off_calendar(world_path: String) -> Result<(), String> {
+    world_engine::turn_off_calendar(Path::new(&world_path)).map_err(to_message)?;
+    Ok(())
+}
+
+/// The starting calendar for a preset, for the Settings editor to fill in.
+#[tauri::command]
+fn calendar_preset(preset: CalendarPreset) -> CalendarInput {
+    world_engine::calendar_preset(preset)
 }
 
 #[tauri::command]
@@ -768,6 +796,10 @@ fn main() {
             set_node_text,
             list_stubs,
             list_needs_detail,
+            read_calendar,
+            save_calendar,
+            turn_off_calendar,
+            calendar_preset,
             list_tiers,
             assign_label_to_tier,
             unassign_label_from_tier,

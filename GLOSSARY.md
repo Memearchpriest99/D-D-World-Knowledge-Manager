@@ -108,8 +108,8 @@ _Avoid_: Constraints, validation
 A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone. The DM always sees everything.
 _Avoid_: Viewer, permission
 
-**Calendar** (planned, ADR 0026):
-A World's optional system for in-world dates: months with names and lengths in days, days per week, one optional leap rule, and dated renames of months and weekdays. Without one, a World has no dates.
+**Calendar** (ADR 0026; the definition is built, dated renames and dates on Nodes are not yet):
+A World's optional system for in-world dates: months with names and lengths in days, days per week, one optional leap rule, and the World's present date. Dated renames of months and weekdays are planned. Without a Calendar, a World has no dates.
 _Avoid_: Date system, timeline (that is the canvas mode, ADR 0031)
 
 **Era** (planned, ADR 0026):

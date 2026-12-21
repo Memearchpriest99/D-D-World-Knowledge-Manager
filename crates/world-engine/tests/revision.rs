@@ -5,18 +5,19 @@ use std::path::{Path, PathBuf};
 use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    add_hop_button, assign_label_to_tier, checkpoint_on_open, clear_undo_history, close_world,
-    create_child_node, create_edge, create_historical_event, create_label, create_node,
-    create_world, default_world_path, delete_edge, delete_label, delete_node, dismiss_proposal,
-    dismiss_proposals, edges_of_node, get_edge, get_node, history_labels, list_checkpoints,
-    list_hop_buttons, list_labels, list_needs_detail, list_nodes, list_nodes_with_label,
-    list_stubs, list_tiers, list_unplaced, neighbourhood, neighbourhood_page,
-    neighbourhood_uncapped, node_deletion_impact, open_world, pinned_context, recent_worlds,
-    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, resolve_tiers,
-    restore_checkpoint, reverse_edge, search_nodes, session_ai_request, session_proposals,
-    set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
-    unassign_label_from_tier, undo, update_node, world_revision, EngineError, HopLimit,
-    NodeContent, RestoreChats, TextField,
+    add_hop_button, assign_label_to_tier, calendar_preset, checkpoint_on_open, clear_undo_history,
+    close_world, create_child_node, create_edge, create_historical_event, create_label,
+    create_node, create_world, default_world_path, delete_edge, delete_label, delete_node,
+    dismiss_proposal, dismiss_proposals, edges_of_node, get_edge, get_node, history_labels,
+    list_checkpoints, list_hop_buttons, list_labels, list_needs_detail, list_nodes,
+    list_nodes_with_label, list_stubs, list_tiers, list_unplaced, neighbourhood,
+    neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, open_world, pinned_context,
+    read_calendar, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
+    rename_label, resolve_tiers, restore_checkpoint, reverse_edge, save_calendar, search_nodes,
+    session_ai_request, session_proposals, set_checkpoint_dir, set_edge_containment,
+    set_node_labels, set_node_text, tree_view, turn_off_calendar, unassign_label_from_tier, undo,
+    update_node, world_revision, CalendarPreset, EngineError, HopLimit, NodeContent, RestoreChats,
+    TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -53,6 +54,7 @@ fn fixture() -> Fixture {
     let dir_path = dir.path().to_path_buf();
     let path = dir_path.join("campaign.world");
     create_world(&path, "Eldermarch").unwrap();
+    save_calendar(&path, calendar_preset(CalendarPreset::Simple12x30)).unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
     let label = create_label(&path, "Ruin").unwrap().id;
@@ -254,6 +256,27 @@ fn commands() -> Vec<Command> {
             kind: Writes,
             run: |f| {
                 create_historical_event(&f.path, f.session, None).unwrap();
+            },
+        },
+        Command {
+            name: "read_calendar",
+            kind: Reads,
+            run: |f| {
+                read_calendar(&f.path).unwrap();
+            },
+        },
+        Command {
+            name: "save_calendar",
+            kind: Writes,
+            run: |f| {
+                save_calendar(&f.path, calendar_preset(CalendarPreset::EarthStyle)).unwrap();
+            },
+        },
+        Command {
+            name: "turn_off_calendar",
+            kind: Writes,
+            run: |f| {
+                turn_off_calendar(&f.path).unwrap();
             },
         },
         Command {
@@ -741,7 +764,8 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 15] = [
+const ENGINE_SOURCES: [&str; 16] = [
+    include_str!("../src/calendar.rs"),
     include_str!("../src/hop_buttons.rs"),
     include_str!("../src/tiers.rs"),
     include_str!("../src/conversations.rs"),
@@ -888,6 +912,9 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "tiers",
         "tier_labels",
         "dismissed_proposals",
+        "calendar",
+        "calendar_months",
+        "calendar_weekdays",
     ]
     .iter()
     .map(|table| {

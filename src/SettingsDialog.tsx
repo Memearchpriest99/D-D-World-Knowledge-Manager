@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AiSettings, useAi } from "./AiPanel";
 import { Diagnostics } from "./DiagnosticsPanel";
+import { CalendarSettings } from "./CalendarSettings";
 import { LabelCatalogue } from "./LabelCatalogue";
 import { LicenceSettings } from "./LicenceSettings";
 import { OnboardingSummaries } from "./OnboardingSummaries";
@@ -135,6 +136,11 @@ export function SettingsDialog({
           {has("labels") && worldPath !== undefined && (
             <Titled id="labels" title="Labels">
               <LabelCatalogue worldPath={worldPath} onFilterTo={(filter) => onFilterLabel?.(filter)} />
+            </Titled>
+          )}
+          {has("calendar") && worldPath !== undefined && (
+            <Titled id="calendar" title="Calendar">
+              <CalendarSettings worldPath={worldPath} />
             </Titled>
           )}
           {has("summaries") && worldPath !== undefined && (
