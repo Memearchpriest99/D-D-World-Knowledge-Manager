@@ -7,7 +7,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::{self, CalendarDate};
+use crate::calendar::{self, Calendar, CalendarDate};
 use crate::undo::write_world;
 use crate::{classify, connect, EngineError};
 
@@ -440,4 +440,107 @@ pub(crate) fn create_tables(tx: &Transaction, path: &Path) -> Result<(), EngineE
          );",
     )
     .map_err(|e| classify(path, e))
+}
+
+/// The timeline summary for the Lore Assistant's prompt (ADR 0031, ticket 13): the present date and the Eras, within
+/// a token budget. Empty when the World has no calendar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineSummary {
+    pub text: String,
+    pub tokens: usize,
+    pub budget_tokens: usize,
+}
+
+/// The timeline summary for the Lore Assistant's prompt (ADR 0031, ticket 13). Empty when the World has no calendar.
+/// The first line is the present date; then one line per Era in order, cut at the budget. Eras that do not fit are
+/// named by count, so the model knows the list is partial. A secret Era's DM Secret appears only when
+/// `include_secrets` is on (ADR 0012).
+pub fn timeline_summary(
+    path: &Path,
+    include_secrets: bool,
+    budget_tokens: usize,
+) -> Result<TimelineSummary, EngineError> {
+    let Some(calendar) = calendar::read_calendar(path)? else {
+        return Ok(TimelineSummary {
+            text: String::new(),
+            tokens: 0,
+            budget_tokens,
+        });
+    };
+    let eras = list_eras(path)?;
+    let mut lines = vec![format!(
+        "Timeline. The present date is {}.",
+        format_date(&calendar, calendar.present)
+    )];
+    let mut shown = 0;
+    for index in 0..eras.len() {
+        let line = era_line(&calendar, &eras, index, include_secrets);
+        let mut candidate = format!("{}\n{line}", lines.join("\n"));
+        if index + 1 < eras.len() {
+            // Reserve the count line that follows if this is the last Era that fits.
+            candidate.push_str(&format!("\n{}", not_shown(eras.len())));
+        }
+        if crate::estimate_tokens(&candidate) > budget_tokens {
+            break;
+        }
+        lines.push(line);
+        shown += 1;
+    }
+    let left_out = eras.len() - shown;
+    if left_out > 0 {
+        lines.push(not_shown(left_out));
+    }
+    let text = lines.join("\n");
+    Ok(TimelineSummary {
+        tokens: crate::estimate_tokens(&text),
+        text,
+        budget_tokens,
+    })
+}
+
+fn not_shown(count: usize) -> String {
+    format!("{count} later Eras are not shown.")
+}
+
+/// One Era as a line: its name, its date range, its hook, its Epoch labels and, for a secret Era with secrets on,
+/// its DM Secret.
+fn era_line(calendar: &Calendar, eras: &[Era], index: usize, include_secrets: bool) -> String {
+    let era = &eras[index];
+    let from = match era.start {
+        Some(start) => format!("from {}", format_date(calendar, start)),
+        None => "from the start".to_string(),
+    };
+    let until = match eras.get(index + 1).and_then(|next| next.start) {
+        Some(next) => format!("until {}", format_date(calendar, next)),
+        None => "onward".to_string(),
+    };
+    let mut line = format!("- {} ({from} {until}).", era.name);
+    if let Some(hook) = &era.hook {
+        line.push_str(&format!(" {hook}"));
+    }
+    if let Some(epoch) = &era.epoch {
+        line.push_str(&format!(
+            " Years count {} from its start and {} back from it.",
+            epoch.after_label, epoch.before_label
+        ));
+    }
+    if era.secret {
+        line.push_str(" Secret Era.");
+        if let (true, Some(secret)) = (include_secrets, &era.dm_secret) {
+            line.push_str(&format!(" DM Secret: {secret}."));
+        }
+    }
+    line
+}
+
+/// A date as "3 Thaw 1204", with the calendar's month name.
+fn format_date(calendar: &Calendar, date: CalendarDate) -> String {
+    let month = calendar
+        .months
+        .iter()
+        .find(|m| m.number == date.month)
+        .map(|m| m.name.clone())
+        .unwrap_or_else(|| format!("month {}", date.month));
+    format!("{} {} {}", date.day, month, date.year)
 }
