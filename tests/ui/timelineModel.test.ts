@@ -8,6 +8,7 @@ import {
   epochMarkers,
   renameMarkers,
   tickSpans,
+  tickSpansByItem,
 } from "../../src/timelineAxis.ts";
 import type { AxisCalendar } from "../../src/timelineAxis.ts";
 
@@ -119,4 +120,26 @@ test("a repeat tick is every occurrence except the Node's own first day", () => 
     { startDay: 11 * YEAR, endDay: 11 * YEAR + 1 },
     { startDay: 12 * YEAR, endDay: 12 * YEAR + 3 },
   ]);
+});
+
+test("the bulk answer gives each repeating item its own ticks, and leaves out an item not on the axis", () => {
+  const items = [
+    { id: 7, title: "Festival", kind: "event" as const, startDay: 10 * YEAR, endDay: 10 * YEAR + 1 },
+  ];
+  const spans = tickSpansByItem(
+    cal,
+    items,
+    [
+      {
+        nodeId: 7,
+        occurrences: [
+          { start: { year: 10, month: 1, day: 1 }, end: null },
+          { start: { year: 11, month: 1, day: 1 }, end: null },
+        ],
+      },
+      { nodeId: 99, occurrences: [{ start: { year: 11, month: 1, day: 1 }, end: null }] },
+    ],
+  );
+  assert.deepEqual([...spans.keys()], [7]);
+  assert.deepEqual(spans.get(7), [{ startDay: 11 * YEAR, endDay: 11 * YEAR + 1 }]);
 });

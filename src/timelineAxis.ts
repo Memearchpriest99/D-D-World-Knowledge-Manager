@@ -160,12 +160,21 @@ export interface DatedViewLike {
   display: string;
 }
 
-// The engine's DatedNode: an Event or Period with a start, and an end only on a Period.
+// The engine's DatedNode: an Event or Period with a start, and an end only on a Period. The repeat is set on a
+// Node that repeats; the Timeline asks for occurrences only of those.
 export interface DatedNodeLike {
   nodeId: number;
   title: string;
+  kind: "event" | "period";
   start: DatedViewLike | null;
   end: DatedViewLike | null;
+  repeat: { everyYears: number; until: { year: number; month: number; day: number } | null } | null;
+}
+
+// The engine's answer to the bulk occurrences request: the occurrences of one repeating Node in the range.
+export interface NodeOccurrencesLike {
+  nodeId: number;
+  occurrences: { start: AxisDate; end: AxisDate | null }[];
 }
 
 export interface TimelineItem {
@@ -289,6 +298,23 @@ export function renameMarkers(calendar: AxisCalendar, renames: RenameLike[]): Ma
       day: dayIndex(calendar, rename.effective),
       label: `Month ${rename.number} is ${rename.name}`,
     }));
+}
+
+// The repeat ticks of every repeating item, by item id, from the engine's one bulk answer. An answer entry for an item
+// not on the axis is left out.
+export function tickSpansByItem(
+  calendar: AxisCalendar,
+  items: TimelineItem[],
+  found: NodeOccurrencesLike[],
+): Map<number, Span[]> {
+  const ownStart = new Map(items.map((item) => [item.id, item.startDay] as const));
+  const spans = new Map<number, Span[]>();
+  for (const node of found) {
+    const own = ownStart.get(node.nodeId);
+    if (own === undefined) continue;
+    spans.set(node.nodeId, tickSpans(calendar, node.occurrences, own));
+  }
+  return spans;
 }
 
 // The repeat ticks for one Node: every occurrence from the engine except the Node's own first day, which is already

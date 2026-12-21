@@ -109,40 +109,78 @@ pub struct Occurrence {
 pub struct DatedNode {
     pub node_id: i64,
     pub title: String,
+    /// Whether the Node is an Event (one day) or a Period (spans to its end). Read from its date Label.
+    pub kind: DatedKind,
     pub start: DatedView,
     pub end: Option<DatedView>,
+    /// The Node's repeat rule, when it repeats (ADR 0026). The Timeline asks for occurrences of repeating Nodes only.
+    pub repeat: Option<Repeat>,
 }
 
-/// Every Event and Period Node with a start date, in calendar order.
+/// The date Label a dated Node carries (ADR 0026): an Event happens on one day, a Period spans a start and an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DatedKind {
+    Event,
+    Period,
+}
+
+/// Every Event and Period Node with a start date, in calendar order. The calendar, the renames and the Eras are read
+/// once for the whole list.
 pub fn list_dated(path: &Path) -> Result<Vec<DatedNode>, EngineError> {
     let conn = connect(path)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT n.id, n.title FROM nodes n
-             JOIN node_dates d ON d.node_id = n.id
-             WHERE d.start_precision IS NOT NULL
-               AND EXISTS (SELECT 1 FROM node_labels nl JOIN labels l ON l.id = nl.label_id
-                           WHERE nl.node_id = n.id AND l.name IN ('Event', 'Period') COLLATE NOCASE)
-             ORDER BY n.id",
-        )
-        .map_err(|e| classify(path, e))?;
-    let rows: Vec<(i64, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(|e| classify(path, e))?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(|e| classify(path, e))?;
-    drop(stmt);
+    let rows: Vec<DatedRow> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT n.id, n.title,
+                        d.start_year, d.start_month, d.start_day, d.start_precision, d.start_about,
+                        d.end_year, d.end_month, d.end_day, d.end_precision, d.end_about,
+                        d.repeat_every, d.repeat_until_year, d.repeat_until_month, d.repeat_until_day,
+                        (SELECT MIN(l.name) FROM node_labels nl JOIN labels l ON l.id = nl.label_id
+                         WHERE nl.node_id = n.id AND l.name IN ('Event', 'Period') COLLATE NOCASE)
+                 FROM nodes n
+                 JOIN node_dates d ON d.node_id = n.id
+                 WHERE d.start_precision IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM node_labels nl JOIN labels l ON l.id = nl.label_id
+                               WHERE nl.node_id = n.id AND l.name IN ('Event', 'Period') COLLATE NOCASE)
+                 ORDER BY n.id",
+            )
+            .map_err(|e| classify(path, e))?;
+        let mapped = stmt
+            .query_map([], |r| {
+                Ok(DatedRow {
+                    node_id: r.get(0)?,
+                    title: r.get(1)?,
+                    start: stored(r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?),
+                    end: stored(r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?),
+                    repeat: repeat_of(r.get(12)?, r.get(13)?, r.get(14)?, r.get(15)?),
+                    label: r.get(16)?,
+                })
+            })
+            .map_err(|e| classify(path, e))?;
+        mapped
+            .collect::<rusqlite::Result<_>>()
+            .map_err(|e| classify(path, e))?
+    };
+    let context = DateContext::load(&conn, path)?;
     let mut nodes = Vec::new();
-    for (node_id, title) in rows {
-        let dates = node_dates(path, node_id)?;
-        if let Some(start) = dates.start {
-            nodes.push(DatedNode {
-                node_id,
-                title,
-                start,
-                end: dates.end,
-            });
-        }
+    for row in rows {
+        // Without a calendar a date has no text, so the Node is left out (as node_dates leaves its date out).
+        let Some(start) = row.start.and_then(|date| context.view(date)) else {
+            continue;
+        };
+        let kind = match row.label.as_deref() {
+            Some(name) if name.eq_ignore_ascii_case(PERIOD_LABEL) => DatedKind::Period,
+            _ => DatedKind::Event,
+        };
+        nodes.push(DatedNode {
+            node_id: row.node_id,
+            title: row.title,
+            kind,
+            start,
+            end: row.end.and_then(|date| context.view(date)),
+            repeat: row.repeat,
+        });
     }
     nodes.sort_by(|a, b| {
         first_key(&a.start.date)
@@ -261,22 +299,48 @@ pub fn node_dates(path: &Path, node_id: i64) -> Result<NodeDates, EngineError> {
         .optional()
         .map_err(|e| classify(path, e))?;
     let (start, end, repeat) = row.unwrap_or((None, None, None));
-    let calendar = calendar::read_calendar(path)?;
-    let view = |date: Option<InWorldDate>| -> Result<Option<DatedView>, EngineError> {
-        match (date, calendar.as_ref()) {
-            (Some(date), Some(calendar)) => Ok(Some(DatedView {
-                date,
-                display: display_of(path, calendar, date)?,
-            })),
-            _ => Ok(None),
-        }
-    };
+    let context = DateContext::load(&conn, path)?;
     Ok(NodeDates {
         node_id,
-        start: view(start)?,
-        end: view(end)?,
+        start: start.and_then(|date| context.view(date)),
+        end: end.and_then(|date| context.view(date)),
         repeat,
     })
+}
+
+/// The calendar, the renames and the Eras that a date's text reads, loaded once on one connection. A list of dates
+/// shares one of these, so it costs one read of each rather than several connections per date.
+pub(crate) struct DateContext {
+    calendar: Option<Calendar>,
+    renames: Vec<calendar::DatedRename>,
+    eras: Vec<eras::Era>,
+}
+
+impl DateContext {
+    /// Reads the calendar, and when there is one, its renames and Eras, all on `conn`.
+    pub(crate) fn load(conn: &rusqlite::Connection, path: &Path) -> Result<Self, EngineError> {
+        let Some(calendar) = calendar::read_on(conn, path)? else {
+            return Ok(DateContext {
+                calendar: None,
+                renames: Vec::new(),
+                eras: Vec::new(),
+            });
+        };
+        Ok(DateContext {
+            renames: calendar::read_renames_on(conn, path)?,
+            eras: eras::read_on(conn, path)?,
+            calendar: Some(calendar),
+        })
+    }
+
+    /// The stored date with its display text. None when the World has no calendar, as a date has no text without one.
+    pub(crate) fn view(&self, date: InWorldDate) -> Option<DatedView> {
+        let calendar = self.calendar.as_ref()?;
+        Some(DatedView {
+            date,
+            display: display_text(calendar, &self.renames, &self.eras, date),
+        })
+    }
 }
 
 /// Sets how a dated Node repeats, or stops it when `repeat` is `None`. The Node needs a day-precision start with a
@@ -366,6 +430,88 @@ pub fn repeat_occurrences(
     let Some(start) = dates.start.as_ref().map(|v| v.date) else {
         return Ok(Vec::new());
     };
+    occurrences_of(
+        &calendar,
+        start,
+        dates.end.as_ref().map(|v| v.date),
+        dates.repeat,
+        from,
+        to,
+    )
+}
+
+/// The occurrences of every repeating dated Node that overlap the days from `from` to `to`, in one read: the calendar
+/// and the stored dates are loaded once. Each entry holds the occurrences of one Node, in calendar order; a Node with
+/// none in the range is left out. The same occurrences `repeat_occurrences` gives for each of those Nodes.
+pub fn repeat_occurrences_in_range(
+    path: &Path,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> Result<Vec<NodeOccurrences>, EngineError> {
+    let conn = connect(path)?;
+    let calendar = calendar::read_on(&conn, path)?
+        .ok_or_else(|| refuse("This World has no calendar, so a Node cannot repeat."))?;
+    check(&calendar, &whole_day(from))?;
+    check(&calendar, &whole_day(to))?;
+    /// A repeating row: its Node, its start and end, and its repeat.
+    type RepeatRow = (
+        i64,
+        Option<InWorldDate>,
+        Option<InWorldDate>,
+        Option<Repeat>,
+    );
+    let rows: Vec<RepeatRow> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT d.node_id, d.start_year, d.start_month, d.start_day, d.start_precision, d.start_about,
+                        d.end_year, d.end_month, d.end_day, d.end_precision, d.end_about,
+                        d.repeat_every, d.repeat_until_year, d.repeat_until_month, d.repeat_until_day
+                 FROM node_dates d WHERE d.start_precision IS NOT NULL AND d.repeat_every IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM node_labels nl JOIN labels l ON l.id = nl.label_id
+                               WHERE nl.node_id = d.node_id AND l.name IN ('Event', 'Period') COLLATE NOCASE)
+                 ORDER BY d.node_id",
+            )
+            .map_err(|e| classify(path, e))?;
+        let mapped = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    stored(r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?),
+                    stored(r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?),
+                    repeat_of(r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?),
+                ))
+            })
+            .map_err(|e| classify(path, e))?;
+        mapped
+            .collect::<rusqlite::Result<_>>()
+            .map_err(|e| classify(path, e))?
+    };
+    let mut found = Vec::new();
+    for (node_id, start, end, repeat) in rows {
+        let Some(start) = start else {
+            continue;
+        };
+        let occurrences = occurrences_of(&calendar, start, end, repeat, from, to)?;
+        if !occurrences.is_empty() {
+            found.push(NodeOccurrences {
+                node_id,
+                occurrences,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// The occurrences of one dated Node from its stored start and end and its repeat (none for a Node that does not
+/// repeat, whose own date is its only occurrence). Pure: the calendar is read by the caller.
+fn occurrences_of(
+    calendar: &Calendar,
+    start: InWorldDate,
+    end: Option<InWorldDate>,
+    repeat: Option<Repeat>,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> Result<Vec<Occurrence>, EngineError> {
     let (Some(year), Some(month), Some(day)) = (start.year, start.month, start.day) else {
         return Ok(Vec::new());
     };
@@ -373,30 +519,35 @@ pub fn repeat_occurrences(
         return Ok(Vec::new());
     }
     let first = CalendarDate { year, month, day };
-    let span = match dates.end.as_ref().map(|v| v.date) {
+    let span = match end {
         Some(end) => {
-            let last = last_day(&calendar, &end)
+            let last = last_day(calendar, &end)
                 .map(|(y, m, d)| CalendarDate {
                     year: y,
                     month: m,
                     day: d,
                 })
                 .ok_or_else(|| refuse("The end of a Period needs a known year."))?;
-            Some(days_between(&calendar, first, last) + 1)
+            Some(days_between(calendar, first, last) + 1)
         }
         None => None,
     };
-    let every = dates.repeat.map_or(1, |r| r.every_years as i64);
-    let until = dates.repeat.and_then(|r| r.until);
+    let every = repeat.map_or(1, |r| r.every_years as i64);
+    let until = repeat.and_then(|r| r.until);
+    // An occurrence starting before `from.year - span_years` ends before `from`, so the steps before it are skipped.
+    // A Node that does not repeat has one step only.
+    let mut step = match repeat {
+        Some(_) => first_step(first.year, every, from.year, span_years(calendar, span)),
+        None => 0,
+    };
     let mut found = Vec::new();
-    let mut step = 0i64;
     loop {
         let occurrence_year = first.year + step * every;
-        if occurrence_year > to.year || (dates.repeat.is_none() && step > 0) {
+        if occurrence_year > to.year || (repeat.is_none() && step > 0) {
             break;
         }
         step += 1;
-        if day > calendar::days_in_month(&calendar, occurrence_year, month) {
+        if day > calendar::days_in_month(calendar, occurrence_year, month) {
             continue;
         }
         let start = CalendarDate {
@@ -407,13 +558,59 @@ pub fn repeat_occurrences(
         if until.is_some_and(|until| start > until) || start > to {
             break;
         }
-        let end = span.map(|days| advance(&calendar, start, days - 1));
+        let end = span.map(|days| advance(calendar, start, days - 1));
         if end.unwrap_or(start) < from {
             continue;
         }
         found.push(Occurrence { start, end });
     }
     Ok(found)
+}
+
+/// The first step of a repeat (step 0 is the Node's own year) whose occurrence can still reach `target_year`: an
+/// occurrence that starts before `target_year - span_years` ends before the target. Integer arithmetic, so a target
+/// far from the origin costs no more than a near one.
+fn first_step(first_year: i64, every: i64, target_year: i64, span_years: i64) -> i64 {
+    let gap = target_year - span_years - first_year;
+    if gap <= 0 {
+        0
+    } else {
+        (gap + every - 1) / every
+    }
+}
+
+/// How many years after its start year an occurrence of `span` days can end, at most. The shortest year sets the
+/// bound: a span crosses the most years when those years are the shortest, so `ceil(days / shortest) + 1` covers every
+/// case (the extra year is the start's own). Zero for an open end, which occupies its start day only.
+fn span_years(calendar: &Calendar, span: Option<i64>) -> i64 {
+    let Some(days) = span else {
+        return 0;
+    };
+    let shortest: i64 = calendar
+        .months
+        .iter()
+        .map(|m| i64::from(m.days))
+        .sum::<i64>()
+        .max(1);
+    (days + shortest - 1) / shortest + 1
+}
+
+/// The occurrences of a repeat, as stored on a dated Node (ADR 0026). Its own date is the first occurrence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeOccurrences {
+    pub node_id: i64,
+    pub occurrences: Vec<Occurrence>,
+}
+
+/// The stored date parts of one dated row, as `list_dated` reads them.
+struct DatedRow {
+    node_id: i64,
+    title: String,
+    start: Option<InWorldDate>,
+    end: Option<InWorldDate>,
+    repeat: Option<Repeat>,
+    label: Option<String>,
 }
 
 fn whole_day(date: CalendarDate) -> InWorldDate {
@@ -958,11 +1155,23 @@ fn last_day(calendar: &Calendar, date: &InWorldDate) -> Option<(i64, u32, u32)> 
 /// The text a date shows: its precision, "about" when set, the month name in force, and the year in the Era's
 /// primary notation (or as a plain number when no Epoch applies).
 fn display_of(path: &Path, calendar: &Calendar, date: InWorldDate) -> Result<String, EngineError> {
-    let renames = calendar::read_renames_on(&connect(path)?, path)?;
+    let conn = connect(path)?;
+    let renames = calendar::read_renames_on(&conn, path)?;
+    let eras = eras::read_on(&conn, path)?;
+    Ok(display_text(calendar, &renames, &eras, date))
+}
+
+/// The display text of a date, from the calendar, the renames and the Eras already loaded (see `DateContext`).
+fn display_text(
+    calendar: &Calendar,
+    renames: &[calendar::DatedRename],
+    eras: &[eras::Era],
+    date: InWorldDate,
+) -> String {
     let month_name = match date.month {
         Some(month) => calendar::name_in_force(
             calendar,
-            &renames,
+            renames,
             calendar::RenameKind::Month,
             month,
             date.year.map(|year| CalendarDate {
@@ -980,7 +1189,7 @@ fn display_of(path: &Path, calendar: &Calendar, date: InWorldDate) -> Result<Str
                 month: date.month.unwrap_or(1),
                 day: date.day.unwrap_or(1),
             };
-            eras::notations_for_date(path, probe)?
+            eras::notations_in(eras, probe)
                 .first()
                 .map(|n| n.text.clone())
                 .unwrap_or_else(|| year.to_string())
@@ -1006,7 +1215,7 @@ fn display_of(path: &Path, calendar: &Calendar, date: InWorldDate) -> Result<Str
     if date.about {
         text = format!("about {text}");
     }
-    Ok(text)
+    text
 }
 
 /// Schema version 15: the date table and the built-in Event and Period Labels (ADR 0026). Adds the Labels by name
@@ -1206,7 +1415,11 @@ impl Timeline {
             ) + 1
         });
         let every = i64::from(rule.every_years.max(1));
-        let mut step = 0i64;
+        // An open end (no known last day) is open from its first occurrence on, so every step is read from the first.
+        let mut step = match span {
+            Some(days) => first_step(year, every, at.year, span_years(&self.calendar, Some(days))),
+            None => 0,
+        };
         loop {
             let occurrence_year = year + step * every;
             if occurrence_year > at.year {

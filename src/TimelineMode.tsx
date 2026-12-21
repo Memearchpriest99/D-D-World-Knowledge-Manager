@@ -22,14 +22,14 @@ import {
   requestRange,
   rangeCovers,
   showsRepeatTicks,
-  tickSpans,
+  tickSpansByItem,
   timelineItems,
   visibleDays,
   xForDay,
   zoomPxPerDay,
-  type AxisDate,
   type DatedNodeLike,
   type DayRange,
+  type NodeOccurrencesLike,
   type Span,
   type TimelineItem,
   type ZoomLevel,
@@ -47,11 +47,6 @@ import {
 // The part of a neighbourhood the switch needs: the Nodes within one hop of the focus.
 interface Neighbours {
   nodes: { node: { id: number } }[];
-}
-
-interface Occurrence {
-  start: AxisDate;
-  end: AxisDate | null;
 }
 
 // The engine's Node list as this view reads it: the Label names are what the chips and the tray need.
@@ -192,23 +187,19 @@ export function TimelineMode({
 
   const requestedFrom = requested?.from ?? null;
   const requestedTo = requested?.to ?? null;
+  // One call for every repeating Node in the requested days. Nothing is asked when no dated Node repeats.
   useEffect(() => {
-    if (!loaded || !model || !ticksOn || requestedFrom === null || requestedTo === null) {
+    const anyRepeats = loaded?.dated.some((node) => node.repeat !== null) ?? false;
+    if (!loaded || !model || !ticksOn || !anyRepeats || requestedFrom === null || requestedTo === null) {
       setTicks(new Map());
       return;
     }
     let stale = false;
     const from = dateFromDay(loaded.calendar, requestedFrom);
     const to = dateFromDay(loaded.calendar, requestedTo);
-    Promise.all(
-      model.items.map((item) =>
-        invoke<Occurrence[]>("repeat_occurrences", { worldPath, nodeId: item.id, from, to }).then(
-          (found) => [item, tickSpans(loaded.calendar, found, item.startDay)] as const,
-        ),
-      ),
-    )
-      .then((rows) => {
-        if (!stale) setTicks(new Map(rows.map(([item, spans]) => [item.id, spans])));
+    invoke<NodeOccurrencesLike[]>("repeat_occurrences_in_range", { worldPath, from, to })
+      .then((found) => {
+        if (!stale) setTicks(tickSpansByItem(loaded.calendar, model.items, found));
       })
       .catch((e) => {
         if (!stale) setError(String(e));

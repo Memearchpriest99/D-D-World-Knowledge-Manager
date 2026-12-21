@@ -3,8 +3,11 @@
 
 use tempfile::tempdir;
 use world_engine::{
-    create_edge, create_node, create_world, delete_node_refusal, edge_audiences_of_node,
-    hidden_in_view, set_edge_audiences, AiPredicateSuggestion, EdgeFilter, EngineError,
+    calendar_preset, create_edge, create_node, create_world, delete_node_refusal,
+    edge_audiences_of_node, hidden_in_view, list_dated, list_labels, repeat_occurrences_in_range,
+    save_calendar, set_edge_audiences, set_node_dates, set_node_labels, set_node_repeat,
+    AiPredicateSuggestion, CalendarDate, CalendarPreset, DateEntry, DatePrecision, EdgeFilter,
+    EngineError, Repeat,
 };
 
 /// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
@@ -89,4 +92,67 @@ fn the_sole_audience_delete_refusal_serialises_with_the_keys_the_dialog_reads() 
         "the sole-Audience delete refusal",
     );
     assert_eq!(value["kind"], "sole_audience");
+}
+
+#[test]
+fn a_dated_node_and_its_occurrences_serialise_under_camel_case_names() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("wire.world");
+    create_world(&path, "Wire").unwrap();
+    save_calendar(&path, calendar_preset(CalendarPreset::EarthStyle)).unwrap();
+    let id = create_node(&path, "Harvest Fair").unwrap().id;
+    let event = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Event")
+        .unwrap()
+        .id;
+    set_node_labels(&path, id, &[event]).unwrap();
+    let day = |year: i64, month: u32, day: u32| DateEntry::Exact {
+        year: Some(year),
+        month: Some(month),
+        day: Some(day),
+        precision: DatePrecision::Day,
+        about: false,
+    };
+    set_node_dates(&path, id, Some(day(1000, 3, 12)), None).unwrap();
+    set_node_repeat(
+        &path,
+        id,
+        Some(Repeat {
+            every_years: 1,
+            until: None,
+        }),
+    )
+    .unwrap();
+
+    let listed = list_dated(&path).unwrap();
+    let value = serde_json::to_value(&listed[0]).unwrap();
+    assert_keys(
+        &value,
+        &["nodeId", "title", "kind", "start", "end", "repeat"],
+        "a DatedNode",
+    );
+    assert_eq!(value["kind"], "event");
+    assert_keys(&value["start"], &["date", "display"], "a DatedView");
+    assert_keys(&value["repeat"], &["everyYears", "until"], "a Repeat");
+
+    let from = CalendarDate {
+        year: 1000,
+        month: 1,
+        day: 1,
+    };
+    let to = CalendarDate {
+        year: 1000,
+        month: 12,
+        day: 31,
+    };
+    let bulk = repeat_occurrences_in_range(&path, from, to).unwrap();
+    let value = serde_json::to_value(&bulk[0]).unwrap();
+    assert_keys(
+        &value,
+        &["nodeId", "occurrences"],
+        "a NodeOccurrences entry",
+    );
+    assert_keys(&value["occurrences"][0], &["start", "end"], "an Occurrence");
 }

@@ -4,7 +4,6 @@
 //! Time State and Certainty; each query applies an `EdgeFilter`, and each filter's index is built
 //! once per cached graph.
 
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -25,6 +24,10 @@ use crate::{
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
 const MAX_CACHED_WORLDS: usize = 4;
+
+/// How many filtered Views one cached graph keeps: those of a filter with an "as of" date or an audience. A scrubbed
+/// date or an audience change adds one, and the oldest is dropped first, so the cache stays small.
+const MAX_FILTERED_VIEWS: usize = 8;
 
 /// The most Nodes one neighbourhood request returns. Ask for the next batch with an offset.
 pub const NODE_CAP: usize = 500;
@@ -372,7 +375,11 @@ struct Graph {
     audiences: HashMap<i64, Vec<i64>>,
     /// Every Node that touches at least one Edge, whatever the Edge's state. A Node outside this set has no Edges.
     nodes_with_edges: HashSet<i64>,
-    views: [OnceLock<View>; 4],
+    /// The traversal index of each plain filter (no "as of" date, no audience), built once.
+    views: [OnceLock<Arc<View>>; 4],
+    /// The traversal index of each filter with an "as of" date or an audience, oldest first, at most
+    /// MAX_FILTERED_VIEWS. Dropped with the graph, so a write (a new revision) empties it.
+    filtered: Mutex<Vec<(EdgeFilter, Arc<View>)>>,
 }
 
 /// The traversal indexes for one filter: the Edges it admits, by the Nodes they touch, and the
@@ -434,6 +441,7 @@ impl Graph {
             audiences,
             nodes_with_edges,
             views: std::array::from_fn(|_| OnceLock::new()),
+            filtered: Mutex::new(Vec::new()),
         })
     }
 
@@ -462,12 +470,25 @@ impl Graph {
     /// or that has Edges and none of them shown. The last rule matches a filtered query, which reaches a Node only
     /// through a shown Edge, so ghosting the hidden set fades exactly what the query drops.
     fn hidden_under(&self, filter: EdgeFilter) -> dates::AsOfHidden {
-        let reached = self.ends_of(|e| self.shown_by_view(e, filter));
+        // Each Edge is judged once: the shown flags give both the Edges left out and the Nodes the shown Edges reach.
+        let shown: Vec<bool> = self
+            .edges
+            .iter()
+            .map(|e| self.shown_by_view(e, filter))
+            .collect();
+        let reached: HashSet<i64> = self
+            .edges
+            .iter()
+            .zip(&shown)
+            .filter(|(_, &is_shown)| is_shown)
+            .flat_map(|(e, _)| [e.source, e.target])
+            .collect();
         let edge_ids = self
             .edges
             .iter()
-            .filter(|e| !self.shown_by_view(e, filter))
-            .map(|e| e.id)
+            .zip(&shown)
+            .filter(|(_, &is_shown)| !is_shown)
+            .map(|(e, _)| e.id)
             .collect();
         let node_ids = self
             .node_ids
@@ -505,13 +526,32 @@ impl Graph {
         }
     }
 
-    /// The traversal indexes under `filter`. A filter with an "as of" date or an audience is built fresh, since
-    /// either changes what is left out; the others are built once per cached graph.
-    fn view(&self, filter: EdgeFilter) -> Cow<'_, View> {
-        if self.as_of_for(filter).is_some() || filter.audience.is_some() {
-            return Cow::Owned(View::build(self, filter));
+    /// The traversal indexes under `filter`. A filter with an "as of" date or an audience changes what is left out,
+    /// so its View is kept in the bounded filtered cache; the plain filters are built once per cached graph.
+    fn view(&self, filter: EdgeFilter) -> Arc<View> {
+        if self.as_of_for(filter).is_none() && filter.audience.is_none() {
+            return Arc::clone(
+                self.views[filter.slot()].get_or_init(|| Arc::new(View::build(self, filter))),
+            );
         }
-        Cow::Borrowed(self.views[filter.slot()].get_or_init(|| View::build(self, filter)))
+        let lock = || {
+            self.filtered
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        if let Some((_, view)) = lock().iter().find(|(key, _)| *key == filter) {
+            return Arc::clone(view);
+        }
+        // Built outside the lock: a concurrent query may build the same View, and either result is the same.
+        let view = Arc::new(View::build(self, filter));
+        let mut cache = lock();
+        if cache.iter().all(|(key, _)| *key != filter) {
+            if cache.len() == MAX_FILTERED_VIEWS {
+                cache.remove(0);
+            }
+            cache.push((filter, Arc::clone(&view)));
+        }
+        view
     }
 
     /// The first container of each contained Node under `filter`.

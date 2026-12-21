@@ -350,3 +350,55 @@ fn a_repeating_period_shows_in_every_year_it_covers_the_date() {
         "before the first occurrence it is hidden"
     );
 }
+
+/// Whether a Period of 1 to 3 January, repeating every `every` years from `first`, covers `at`: a brute-force loop
+/// over the occurrence years, with no jump.
+fn january_period_covers_reference(first: i64, every: i64, at: CalendarDate) -> bool {
+    let mut year = first;
+    while year <= at.year {
+        if year == at.year && at.month == 1 && (1..=3).contains(&at.day) {
+            return true;
+        }
+        year += every;
+    }
+    false
+}
+
+#[test]
+fn a_repeating_period_far_from_its_origin_shows_exactly_where_a_reference_loop_covers_the_date() {
+    let (_dir, path) = world_with_calendar();
+    let (focus, _other, _edge) = pair_with_edge(&path, "rules");
+    let festival = create_node(&path, "Old Festival").unwrap().id;
+    label_node(&path, festival, label_id(&path, "Period"));
+    create_edge(&path, focus, festival, "held at", false).unwrap();
+    set_node_dates(&path, festival, Some(day(1, 1, 1)), Some(day(1, 1, 3))).unwrap();
+    set_node_repeat(
+        &path,
+        festival,
+        Some(Repeat {
+            every_years: 7,
+            until: None,
+        }),
+    )
+    .unwrap();
+
+    for year in [39997, 39998, 39999, 40000, 40001, 40006] {
+        for month in [1, 6] {
+            let when = at(year, month, 2);
+            let shown = reach(&path, focus, 1, as_of(when)).contains(&festival);
+            assert_eq!(
+                shown,
+                january_period_covers_reference(1, 7, when),
+                "the festival on {year}-{month}-2"
+            );
+        }
+    }
+    assert!(
+        reach(&path, focus, 1, as_of(at(39999, 1, 2))).contains(&festival),
+        "39999 is on the step of seven from year 1"
+    );
+    assert!(
+        !reach(&path, focus, 1, as_of(at(40000, 1, 2))).contains(&festival),
+        "40000 is not on the step, so nothing covers it"
+    );
+}

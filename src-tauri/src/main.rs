@@ -26,8 +26,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
     Calendar, CalendarDate, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode,
     DatedRename, Edge, EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood,
-    Node, NodeContent, NodeDates, NodePage, NodeTier, Occurrence, RecentWorld, RenameInput, Repeat,
-    SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
+    Node, NodeContent, NodeDates, NodeOccurrences, NodePage, NodeTier, Occurrence, RecentWorld,
+    RenameInput, Repeat, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -435,6 +435,19 @@ fn repeat_occurrences(
     to: CalendarDate,
 ) -> Result<Vec<Occurrence>, String> {
     let found = world_engine::repeat_occurrences(Path::new(&world_path), node_id, from, to)
+        .map_err(to_message)?;
+    Ok(found)
+}
+
+/// The occurrences of every repeating dated Node that overlap the days from `from` to `to`, in one call (the Timeline
+/// asks for them all at once at day and month zoom).
+#[tauri::command]
+fn repeat_occurrences_in_range(
+    world_path: String,
+    from: CalendarDate,
+    to: CalendarDate,
+) -> Result<Vec<NodeOccurrences>, String> {
+    let found = world_engine::repeat_occurrences_in_range(Path::new(&world_path), from, to)
         .map_err(to_message)?;
     Ok(found)
 }
@@ -1054,6 +1067,7 @@ fn main() {
             set_node_repeat,
             list_dated,
             repeat_occurrences,
+            repeat_occurrences_in_range,
             calendar_preset,
             list_tiers,
             assign_label_to_tier,

@@ -225,8 +225,13 @@ pub fn list_eras(path: &Path) -> Result<Vec<Era>, EngineError> {
 /// its start year ("before"), and gives no "before" notation in its own year.
 pub fn notations_for_date(path: &Path, date: CalendarDate) -> Result<Vec<Notation>, EngineError> {
     let eras = list_eras(path)?;
-    let Some(index) = index_of(&eras, date) else {
-        return Ok(Vec::new());
+    Ok(notations_in(&eras, date))
+}
+
+/// The notations of a date among Eras already loaded (`notations_for_date` reads them first). Pure.
+pub(crate) fn notations_in(eras: &[Era], date: CalendarDate) -> Vec<Notation> {
+    let Some(index) = index_of(eras, date) else {
+        return Vec::new();
     };
     let era = &eras[index];
     let mut after = None;
@@ -251,7 +256,7 @@ pub fn notations_for_date(path: &Path, date: CalendarDate) -> Result<Vec<Notatio
     }
     let mut notations: Vec<Notation> = [after, before].into_iter().flatten().collect();
     notations.sort_by_key(|n| n.kind != era.primary);
-    Ok(notations)
+    notations
 }
 
 /// The position in `eras` of the Era a date falls in: the last one that has begun by then.
