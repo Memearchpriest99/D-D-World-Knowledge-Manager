@@ -172,7 +172,7 @@ function endIsFilled(form: DateForm): boolean {
   return form.unknownYear || form.year.trim() !== "" || form.month !== null;
 }
 
-function DateGroup({
+export function DateGroup({
   id,
   label,
   form,

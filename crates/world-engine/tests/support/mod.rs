@@ -236,7 +236,17 @@ const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
          hook TEXT,
          secret INTEGER NOT NULL DEFAULT 0 CHECK (secret IN (0, 1)),
          dm_secret TEXT
-     );";
+     );
+     ALTER TABLE edges ADD COLUMN since_year INTEGER;
+     ALTER TABLE edges ADD COLUMN since_month INTEGER;
+     ALTER TABLE edges ADD COLUMN since_day INTEGER;
+     ALTER TABLE edges ADD COLUMN since_precision TEXT CHECK (since_precision IN ('day', 'month', 'year'));
+     ALTER TABLE edges ADD COLUMN since_about INTEGER NOT NULL DEFAULT 0 CHECK (since_about IN (0, 1));
+     ALTER TABLE edges ADD COLUMN until_year INTEGER;
+     ALTER TABLE edges ADD COLUMN until_month INTEGER;
+     ALTER TABLE edges ADD COLUMN until_day INTEGER;
+     ALTER TABLE edges ADD COLUMN until_precision TEXT CHECK (until_precision IN ('day', 'month', 'year'));
+     ALTER TABLE edges ADD COLUMN until_about INTEGER NOT NULL DEFAULT 0 CHECK (until_about IN (0, 1));";
 
 /// The schema versions a frozen World can be built at.
 pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=15;

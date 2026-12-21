@@ -95,6 +95,31 @@ export function dateFieldDisplay(view: DatedView | null): string {
   return view ? view.display : "No date set";
 }
 
+/** A form with nothing typed in it: that date is left out rather than sent. */
+export function isBlankDateForm(form: DateForm): boolean {
+  return !form.unknownYear && form.year.trim() === "" && form.month === null && form.day.trim() === "";
+}
+
+type Parsed = { entry: DateEntry | null } | { message: string };
+
+function parseOptional(form: DateForm, label: string): Parsed {
+  if (isBlankDateForm(form)) return { entry: null };
+  const parsed = entryFromForm(form);
+  return "message" in parsed ? { message: `${label}: ${parsed.message}` } : { entry: parsed.entry };
+}
+
+/** Builds the since and until entries from the two forms. A blank form means no date for that side. */
+export function edgeDateEntries(
+  since: DateForm,
+  until: DateForm,
+): { entries: { since: DateEntry | null; until: DateEntry | null } } | { message: string } {
+  const start = parseOptional(since, "Since");
+  if ("message" in start) return start;
+  const end = parseOptional(until, "Until");
+  if ("message" in end) return end;
+  return { entries: { since: start.entry, until: end.entry } };
+}
+
 function parseWhole(text: string): number | null {
   const trimmed = text.trim();
   return /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;

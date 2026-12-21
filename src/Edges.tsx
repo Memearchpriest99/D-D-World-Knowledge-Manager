@@ -5,6 +5,7 @@ import { containmentHint } from "./containment";
 import { useWorldRevision } from "./WorldRevision";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeStateWords } from "./edgeState";
+import { EdgeDateFields } from "./EdgeDateFields";
 import { CardSection } from "./CardSection";
 import { VocabHint } from "./VocabHint";
 
@@ -92,6 +93,7 @@ export function Edges({
           <EdgeRow
             key={e.id}
             edge={e}
+            worldPath={worldPath}
             ownTitle={node.title}
             onRename={(p) => run("rename_edge", { id: e.id, predicate: p })}
             onDelete={() => run("delete_edge", { id: e.id })}
@@ -140,12 +142,14 @@ export function Edges({
 
 function EdgeRow({
   edge,
+  worldPath,
   ownTitle,
   onRename,
   onDelete,
   onContainmentChange,
 }: {
   edge: EdgeData;
+  worldPath: string;
   ownTitle: string;
   onRename: (predicate: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
@@ -175,6 +179,7 @@ function EdgeRow({
       <VocabHint term="Containment">?</VocabHint>{" "}
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
+      <EdgeDateFields edgeId={edge.id} worldPath={worldPath} />{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

@@ -24,9 +24,9 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Calendar, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode, Edge, Era, EraInput,
-    HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodeDates, NodePage,
-    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
+    Calendar, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode, Edge, EdgeDates, Era,
+    EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodeDates,
+    NodePage, NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -306,6 +306,26 @@ fn set_node_dates(
     end: Option<DateEntry>,
 ) -> Result<NodeDates, String> {
     let dates = world_engine::set_node_dates(Path::new(&world_path), node_id, start, end)
+        .map_err(to_message)?;
+    Ok(dates)
+}
+
+/// The since and until dates of an Edge (ADR 0026, ticket 06), with their display text and the Time State warning.
+#[tauri::command]
+fn edge_dates(world_path: String, edge_id: i64) -> Result<EdgeDates, String> {
+    let dates = world_engine::edge_dates(Path::new(&world_path), edge_id).map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Sets the since and until dates of an Edge; a refused date is returned as the engine's message.
+#[tauri::command]
+fn set_edge_dates(
+    world_path: String,
+    edge_id: i64,
+    since: Option<DateEntry>,
+    until: Option<DateEntry>,
+) -> Result<EdgeDates, String> {
+    let dates = world_engine::set_edge_dates(Path::new(&world_path), edge_id, since, until)
         .map_err(to_message)?;
     Ok(dates)
 }
@@ -853,6 +873,8 @@ fn main() {
             delete_era,
             node_dates,
             set_node_dates,
+            edge_dates,
+            set_edge_dates,
             list_dated,
             calendar_preset,
             list_tiers,

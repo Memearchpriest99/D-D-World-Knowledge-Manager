@@ -216,6 +216,153 @@ pub fn node_dates(path: &Path, node_id: i64) -> Result<NodeDates, EngineError> {
     })
 }
 
+/// The dates of an Edge (ADR 0026, ticket 06): its since and until, each with its display text, and whether its
+/// Time State disagrees with them. A current Edge whose until has passed is flagged; nothing is changed for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeDates {
+    pub edge_id: i64,
+    pub since: Option<DatedView>,
+    pub until: Option<DatedView>,
+    pub time_state_warning: bool,
+}
+
+/// Sets the since and until dates of an Edge. Passing neither clears them. The write is refused, and nothing is
+/// written, when the World has no calendar, the Edge does not exist, a date does not fit the calendar, or the
+/// until falls before the since. An Edge's dates are its own; the Nodes' dates are not touched.
+pub fn set_edge_dates(
+    path: &Path,
+    edge_id: i64,
+    since: Option<DateEntry>,
+    until: Option<DateEntry>,
+) -> Result<EdgeDates, EngineError> {
+    let calendar = calendar::read_calendar(path)?
+        .ok_or_else(|| refuse("This World has no calendar, so an Edge cannot be dated."))?;
+    let since = since.map(|entry| resolve(&calendar, entry)).transpose()?;
+    let until = until.map(|entry| resolve(&calendar, entry)).transpose()?;
+    if let (Some(since), Some(until)) = (since.as_ref(), until.as_ref()) {
+        if since.year.is_some() {
+            let first = first_key(since);
+            if last_day(&calendar, until).is_some_and(|last| last < (first.1, first.2, first.3)) {
+                return Err(refuse("The until is before the since."));
+            }
+        }
+    }
+    write_world(path, None, |tx| {
+        let predicate: String = tx
+            .query_row(
+                "SELECT predicate FROM edges WHERE id = ?1",
+                params![edge_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| classify(path, e))?
+            .ok_or(EngineError::EdgeNotFound(edge_id))?;
+        let row = |date: Option<InWorldDate>| {
+            (
+                date.and_then(|d| d.year),
+                date.and_then(|d| d.month),
+                date.and_then(|d| d.day),
+                date.map(|d| precision_word(d.precision)),
+                date.map_or(0, |d| d.about as i64),
+            )
+        };
+        let (sy, sm, sd, sp, sa) = row(since);
+        let (uy, um, ud, up, ua) = row(until);
+        tx.execute(
+            "UPDATE edges SET since_year = ?2, since_month = ?3, since_day = ?4, since_precision = ?5,
+                 since_about = ?6, until_year = ?7, until_month = ?8, until_day = ?9, until_precision = ?10,
+                 until_about = ?11
+             WHERE id = ?1",
+            params![edge_id, sy, sm, sd, sp, sa, uy, um, ud, up, ua],
+        )
+        .map_err(|e| classify(path, e))?;
+        Ok(((), format!("Set the dates of Edge {predicate}")))
+    })?;
+    edge_dates(path, edge_id)
+}
+
+/// The dates of an Edge, with the Time State warning. Empty dates when none are set.
+pub fn edge_dates(path: &Path, edge_id: i64) -> Result<EdgeDates, EngineError> {
+    let conn = connect(path)?;
+    let (since, until, time_state) = conn
+        .query_row(
+            "SELECT since_year, since_month, since_day, since_precision, since_about,
+                    until_year, until_month, until_day, until_precision, until_about, time_state
+             FROM edges WHERE id = ?1",
+            params![edge_id],
+            |r| {
+                Ok((
+                    stored(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
+                    stored(r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
+                    r.get::<_, String>(10)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| classify(path, e))?
+        .ok_or(EngineError::EdgeNotFound(edge_id))?;
+    let calendar = calendar::read_calendar(path)?;
+    let view = |date: Option<InWorldDate>| -> Result<Option<DatedView>, EngineError> {
+        match (date, calendar.as_ref()) {
+            (Some(date), Some(calendar)) => Ok(Some(DatedView {
+                date,
+                display: display_of(path, calendar, date)?,
+            })),
+            _ => Ok(None),
+        }
+    };
+    let time_state_warning = match (calendar.as_ref(), until.as_ref()) {
+        (Some(calendar), Some(until)) => {
+            let present = &calendar.present;
+            time_state == "current"
+                && last_day(calendar, until)
+                    .is_some_and(|last| last < (present.year, present.month, present.day))
+        }
+        _ => false,
+    };
+    Ok(EdgeDates {
+        edge_id,
+        since: view(since)?,
+        until: view(until)?,
+        time_state_warning,
+    })
+}
+
+/// Schema version 15, Edge dates (ticket 06): the since and until columns on `edges`, added to the same step as the
+/// calendar. Idempotent: a column that is already there is left as it is.
+fn add_edge_date_columns(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    for column in EDGE_DATE_COLUMNS {
+        let name = column.split(' ').next().unwrap_or(column);
+        let present: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('edges') WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
+            .map_err(|e| classify(path, e))?;
+        if present == 0 {
+            tx.execute_batch(&format!("ALTER TABLE edges ADD COLUMN {column};"))
+                .map_err(|e| classify(path, e))?;
+        }
+    }
+    Ok(())
+}
+
+/// The ten Edge date columns, in the order the frozen schema 15 fixture adds them.
+const EDGE_DATE_COLUMNS: [&str; 10] = [
+    "since_year INTEGER",
+    "since_month INTEGER",
+    "since_day INTEGER",
+    "since_precision TEXT CHECK (since_precision IN ('day', 'month', 'year'))",
+    "since_about INTEGER NOT NULL DEFAULT 0 CHECK (since_about IN (0, 1))",
+    "until_year INTEGER",
+    "until_month INTEGER",
+    "until_day INTEGER",
+    "until_precision TEXT CHECK (until_precision IN ('day', 'month', 'year'))",
+    "until_about INTEGER NOT NULL DEFAULT 0 CHECK (until_about IN (0, 1))",
+];
+
 fn stored(
     year: Option<i64>,
     month: Option<u32>,
@@ -471,5 +618,5 @@ pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), Engi
         )
         .map_err(|e| classify(path, e))?;
     }
-    Ok(())
+    add_edge_date_columns(tx, path)
 }
