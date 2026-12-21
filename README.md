@@ -78,7 +78,7 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 
 **Not in v1:** map drawing or battlemaps, monster stat blocks and combat trackers, random name generators.
 
-**Later (v1.5+):** custom calendars with in-universe dates and edge version history (ADR 0026); per-audience knowledge, meaning who knows an Edge (ADR 0028); maps as an image with Node pins (ADR 0029). For v1, use free-text era labels such as "Age of Ash".
+**Later (v1.5+):** custom calendars with in-universe dates, Eras, Events, Periods and Edge since/until dates (ADR 0026); a timeline canvas mode and an "as of a date" view (ADR 0031); the World Agent (ADR 0032); per-audience knowledge, meaning who knows an Edge (ADR 0028); maps as an image with Node pins (ADR 0029). For v1, use free-text era labels such as "Age of Ash".
 
 ## Roadmap
 

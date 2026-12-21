@@ -1,20 +1,57 @@
-# Events and Edges carry in-world dates on a per-World calendar
+# In-world dates sit on a per-World calendar
 
 status: pending
 
-Not built yet; planned for v1.5+. Until then, eras are free-text labels and nothing orders events.
+Not built yet; planned for v1.5+. Until then, eras are free-text labels and nothing orders events. Rewritten 2026-12-21 after a design review; the timeline canvas and the "as of" view are ADR 0031.
 
-A World defines an ordered list of Eras and, optionally, a calendar (year numbering, month names). A Node, typically an event, may carry an in-world date: an Era, an optional year within it, and a precision (exact, about or unknown). Fuzzy dates are first-class because most lore is vague ("about 3,000 years ago"). An Edge in the `past` Time State may carry an "until" date (ADR 0004). Dates order by Era order, then year, and never by real time. A Node without a date is simply unplaced. The canvas gets a timeline built from these dates.
+A World may define a calendar and then date its Events, Periods and Edges on it. Dates order by the calendar, never by real time. The calendar is opt-in: a World without one shows no date fields anywhere, and its free-text era labels stay as they are, with no automatic migration. Fuzzy dates are first-class because most lore is vague ("about 3,000 years ago").
 
-Until then, eras are free-text labels on a Node (the README's "Age of Ash"). A World that wants grouping can also model an era as a Node with a "happened during" Edge from each event, which groups events but gives no order within an era; that is the gap this decision closes.
+## The calendar
 
-Per-Edge version history stays deferred and ships with this calendar work.
+Defined in Settings, from a preset (Earth-style with 12 months, a simple 12 x 30, or Blank).
 
-The date is one optional field available on every Node, the same shape for all, so it does not make Nodes typed (ADR 0003). A Node's date is not an Edge's "until" date.
+- **Months** are an ordered list; each has a name and a length in days. A month may be one day long (a festival day) and may be flagged "outside the week", so it takes no weekday.
+- **Week:** days per week, with optional weekday names. Weeks in a month are derived (length divided by days per week); a partial last week is allowed.
+- **Leap rule:** at most one, "every N years, month X gains D days".
+- **Years** form one continuous count. Years before the first Era boundary are allowed and negative.
+- **Now:** the World has a present date, set by hand. It serves relative entry and answers "what is the date now" (ADR 0032).
+- **Structure is fixed** for the whole timeline: month lengths, month count, leap rule and week length do not change from a date. A calendar reform that does is a known gap.
+
+### Dated renames
+
+The calendar holds a dated list of renames: a month or weekday, its new name, an effective date and an optional note ("Augustus names month 8 August"). A date always displays the name in force on that date, so year 50 can read "Sextilis" and year 60 "August". A date is stored as a month number, so a rename never changes a stored date. The DM may type either name when entering a date.
+
+### Editing the calendar
+
+Renaming is always allowed. Any edit that would invalidate a stored date (removing a month, shortening one below a used day, shrinking a leap rule) is refused and lists the Nodes and Edges affected, so the DM fixes them first.
+
+## Eras and Epochs
+
+An **Era** is a name and a start date. It ends where the next Era starts. The first Era is open at the start and the last at the end, so every date is in exactly one Era, and an Era is never stored on a date but derived. The Era list is ordered by date, so there is nothing to reorder. Deleting an Era hands its span to the previous Era (the first Era's span goes to the next). A boundary entered as only a year means that year's first day.
+
+An Era boundary may be marked an **Epoch**: years count from it. An Epoch has a before and an after label, written by the DM and defaulting to "BE1/AE1", "BE2/AE2" and so on. Every Era has up to two notations from its edges, counted forward from its start Epoch (AE) and backward from its end Epoch (BE). The DM picks the primary one and the others show beside it. So Era 1 reads "500 BE1", Era 2 "12 AE1" and also "988 BE2", Era 3 "40 AE2". There is no year zero by default, so 1 BE1 is followed by 1 AE1; the DM can allow zero per Epoch. An Epoch is always an Era boundary. Ordering never uses a notation.
+
+An Era may be a **secret Era**. It has a name, an optional one-line hook and an optional DM Secret (what really happened), under the same rule as a Node's DM Secret (ADR 0012). Its span and name stay visible, drawn as a hatched band. The Nodes dated inside it are not hidden by that; each keeps its own DM Secrets. Hiding the name is not offered. Who in the World knows the secret (ADR 0028) is a known gap.
+
+## Dated Nodes: `Event` and `Period`
+
+`Event` and `Period` are built-in Labels (ADR 0003) that gate the date fields. Only a Node carrying one of them has a date. A person's birth or a planet's formation is an Event Node joined by an Edge. A custom Label already named `Event` or `Period` is adopted as the built-in, keeping its Nodes (as in ADR 0030).
+
+- **Event** is one day.
+- **Period** has a start and an optional end; an empty end means ongoing. It need not relate to any Era and may span several.
+- **Precision:** day, month, year, an "about" flag, or unknown (an Era with no year, sorted after dated ones). A month-precision date sorts at the month's first day, a year-precision one at the year's first. Ties keep a stable alphabetical order. Nothing is stored as a range, and "about" does not widen it.
+- **Entry:** one "In-world date" field on the card. "N years ago" is only an entry helper; it converts to an absolute "about" date when typed, so moving "now" never shifts stored dates.
+- **Repeating:** an Event or a Period may repeat every N years (default 1) on the same month and day, until an optional end date. Its own date is the first occurrence. A repeating Period keeps its length, so a 6-day holiday is 6 days every year, and it may cross a year boundary. A Period with no end cannot repeat. Only fixed month and day are supported ("first Monday" is deferred). An occurrence falling on a day missing that year, such as a leap day, is skipped. Occurrences are computed, never stored.
+- **Not dated:** Session Log Nodes order by the real order of sessions and take no date. A Historical Event Node made from a session Proposal keeps its own Label and gets no date; the DM adds `Event` and a date afterward.
+
+## Edges: since and until
+
+An Edge may carry a **since** and an **until** date, both optional, using the same picker, so "ruled from X to Y" can be said. These are two dates, not version history: per-Edge change history stays a separate later decision. Time State stays manual (ADR 0004) and still decides what the Time State filters hide. When it disagrees with the dates (a `current` Edge whose until is before the World's present date), the Edge editor shows a gentle warning and changes nothing. A `past` Edge keeps its rule of carrying an until. An Edge's dates are not a Node's date.
 
 ## Known gaps
 
-- "About 3,000 years ago" is relative to now. The World needs a "now" (a date setting) for relative dates, and the ordering of an Era that counts down or restarts its numbering is not decided.
-- Reordering or deleting an Era that has dated Nodes needs a rule.
-- Whether a Session Log Node takes an in-world date, since its natural order is the real order of sessions, is undecided.
-- An Edge can carry only "until", not "since", so "ruled from X to Y" cannot be expressed. That waits for per-Edge versioning.
+- A calendar reform that changes structure from a date (the 1582 dropped days) is not supported.
+- BC-style countdown Eras are not offered; counting backward is only through an Epoch's "before" label.
+- "When an Audience learned a fact" (ADR 0028) is not expressed, since Edge dates say when a fact is true, not who knew it.
+- Whether a `Historical Event/War` Node should also take `Event` automatically is undecided.
+- Month-name rules beyond renames, and repeats like "first Monday", are deferred.

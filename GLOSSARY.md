@@ -48,15 +48,15 @@ _Avoid_: Recap, journal entry
 An Edge flagged as hierarchy: its source Node is located in or part of its target, the container (ADR 0018). Used to group Nodes under a parent hub when zoomed out. Only a current, canon Containment Edge is structural: it places Nodes and takes part in the loop rule. A past or rumored one is drawn as a ghosted link and places nothing (ADRs 0015, 0016).
 _Avoid_: Parent link, hierarchy edge
 
-**Guide** (planned, ADR 0031; today the **Onboarding Modes**):
+**Guide** (planned, ADR 0032; today the **Onboarding Modes**):
 A packaged task the DM starts in the World Agent, such as Top-Down, Bottom-Up, Conversational, or an interview about one Node. It sets the agent's instructions, its stages and which actions it may use. The DM can start one any time, optionally on a Node.
 _Avoid_: Skill (a character's skill in play), mode, onboarding mode, playbook, wizard, template
 
 **Onboarding Summary**:
-A short note of what an onboarding (a Guide, once ADR 0031 lands, whose chat is then saved too) established and which Nodes it created, kept in the World file; today the onboarding chat itself is never saved. The model drafts it from the accepted Nodes, or the DM writes it without AI; it is saved only when the DM saves it, and can be read or deleted for good later (ADR 0023).
+A short note of what an onboarding (a Guide, once ADR 0032 lands, whose chat is then saved too) established and which Nodes it created, kept in the World file; today the onboarding chat itself is never saved. The model drafts it from the accepted Nodes, or the DM writes it without AI; it is saved only when the DM saves it, and can be read or deleted for good later (ADR 0023).
 _Avoid_: Transcript, onboarding log
 
-**World Agent** (planned, ADR 0031; today the read-only **Lore Assistant**):
+**World Agent** (planned, ADR 0032; today the read-only **Lore Assistant**):
 The panel beside the canvas where the DM talks to the AI about their World in plain language, both to ask and to build, and where Guides run. It replaces both the Lore Assistant and the onboarding panel. Answers come only from the Nodes retrieved for the message and cite them; when nothing relevant is found it says "I don't have that in your world". Changes it wants to make arrive as Proposals. Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
 _Avoid_: Lore Assistant (the old, read-only name), chatbot, AI chat, copilot
 
@@ -64,11 +64,11 @@ _Avoid_: Lore Assistant (the old, read-only name), chatbot, AI chat, copilot
 A Node or Edge suggested by the AI or by Session Log processing that is not part of the World until the DM accepts it.
 _Avoid_: Suggestion, draft
 
-**Auto-accept** (planned, ADR 0031):
+**Auto-accept** (planned, ADR 0032):
 A switch the DM turns on for one World Agent chat or one MCP connection, so its Proposals are accepted as soon as they are made. Off by default; turning it on warns the DM.
 _Avoid_: Trusted mode, direct edits
 
-**Ask** (planned, ADR 0031):
+**Ask** (planned, ADR 0032):
 A World Agent action that asks the DM one question with two to four options, one of which may be marked recommended. The DM may type their own answer instead. It changes nothing.
 _Avoid_: Prompt, clarification
 
@@ -105,12 +105,36 @@ Nodes carrying the built-in Label `World Rules`, whose public hook and traits ar
 _Avoid_: Constraints, validation
 
 **Audience** (planned, ADR 0028):
-A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone.
+A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone. The DM always sees everything.
 _Avoid_: Viewer, permission
 
+**Calendar** (planned, ADR 0026):
+A World's optional system for in-world dates: months with names and lengths in days, days per week, one optional leap rule, and dated renames of months and weekdays. Without one, a World has no dates.
+_Avoid_: Date system, timeline (that is the canvas mode, ADR 0031)
+
 **Era** (planned, ADR 0026):
-A named, ordered span of a World's history that in-world dates sit in.
-_Avoid_: Age, period
+A named span of a World's history that starts at a date and ends where the next Era starts. Every date is in exactly one Era. An Era may be secret: its name and span show, but what happened in it is a DM Secret.
+_Avoid_: Age, period (a Period is a Node)
+
+**Epoch** (planned, ADR 0026):
+An Era boundary that years count from, with a before and an after label such as BE1 and AE1. An Era between two Epochs can be written in either notation.
+_Avoid_: Anchor, origin, reference event
+
+**Event** (planned, ADR 0026):
+A built-in Label for a Node that happened on one day. It can carry an in-world date and can repeat yearly.
+_Avoid_: Historical Event (a Node made from a session Proposal, with its own Label)
+
+**Period** (planned, ADR 0026):
+A built-in Label for a Node that lasted longer than a day, with a start and an optional end (open end means ongoing). It need not match any Era and can repeat yearly.
+_Avoid_: Era (an Era partitions the whole timeline; a Period is ordinary lore), duration
+
+**Timeline** (planned, ADR 0031):
+The third canvas mode, a horizontal axis of Eras, Epochs, Events and Periods. Not to be confused with Time State.
+_Avoid_: Chronology view
+
+**View as** (planned, ADR 0028):
+A canvas picker that shows the World as known to one chosen Audience; the DM can hide or ghost what that Audience does not know.
+_Avoid_: Player view, impersonate
 
 **Map** (planned, ADR 0029):
 A reference image belonging to a Node, with Nodes pinned at positions on it.
