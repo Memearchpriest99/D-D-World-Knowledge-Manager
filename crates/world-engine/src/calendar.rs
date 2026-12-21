@@ -446,6 +446,7 @@ fn normalise(mut input: CalendarInput) -> CalendarInput {
 /// Schema version 15: the calendar tables (empty; a World has no calendar until the DM saves one).
 pub(crate) fn upgrade_14_to_15(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     crate::eras::create_tables(tx, path)?;
+    crate::dates::upgrade_14_to_15(tx, path)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS calendar (
              id INTEGER PRIMARY KEY CHECK (id = 1),

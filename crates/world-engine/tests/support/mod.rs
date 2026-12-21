@@ -209,6 +209,19 @@ const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
          position INTEGER PRIMARY KEY CHECK (position >= 1),
          name TEXT NOT NULL
      );
+     CREATE TABLE IF NOT EXISTS node_dates (
+         node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+         start_year INTEGER,
+         start_month INTEGER,
+         start_day INTEGER,
+         start_precision TEXT CHECK (start_precision IN ('day', 'month', 'year')),
+         start_about INTEGER NOT NULL DEFAULT 0 CHECK (start_about IN (0, 1)),
+         end_year INTEGER,
+         end_month INTEGER,
+         end_day INTEGER,
+         end_precision TEXT CHECK (end_precision IN ('day', 'month', 'year')),
+         end_about INTEGER NOT NULL DEFAULT 0 CHECK (end_about IN (0, 1))
+     );
      CREATE TABLE IF NOT EXISTS eras (
          position INTEGER PRIMARY KEY CHECK (position >= 1),
          name TEXT NOT NULL,

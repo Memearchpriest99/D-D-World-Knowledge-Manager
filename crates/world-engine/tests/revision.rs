@@ -9,16 +9,16 @@ use world_engine::{
     close_world, create_child_node, create_edge, create_historical_event, create_label,
     create_node, create_world, default_world_path, delete_edge, delete_era, delete_label,
     delete_node, dismiss_proposal, dismiss_proposals, edges_of_node, era_of, get_edge, get_node,
-    history_labels, list_checkpoints, list_eras, list_hop_buttons, list_labels, list_needs_detail,
-    list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced, neighbourhood,
-    neighbourhood_page, neighbourhood_uncapped, node_deletion_impact, notations_for_date,
-    open_world, pinned_context, read_calendar, recent_worlds, record_recent_world, redo,
-    remove_hop_button, rename_edge, rename_label, resolve_tiers, restore_checkpoint, reverse_edge,
-    save_calendar, save_eras, search_nodes, session_ai_request, session_proposals,
-    set_checkpoint_dir, set_edge_containment, set_node_labels, set_node_text, tree_view,
-    turn_off_calendar, unassign_label_from_tier, undo, update_node, world_revision, CalendarDate,
-    CalendarPreset, EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind,
-    RestoreChats, TextField,
+    history_labels, list_checkpoints, list_dated, list_eras, list_hop_buttons, list_labels,
+    list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced,
+    neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
+    notations_for_date, open_world, pinned_context, read_calendar, recent_worlds,
+    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, resolve_tiers,
+    restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes, session_ai_request,
+    session_proposals, set_checkpoint_dir, set_edge_containment, set_node_dates, set_node_labels,
+    set_node_text, tree_view, turn_off_calendar, unassign_label_from_tier, undo, update_node,
+    world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput,
+    EraStart, HopLimit, NodeContent, NotationKind, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -39,6 +39,7 @@ struct Fixture {
     label: i64,
     edge: i64,
     session: i64,
+    event: i64,
 }
 
 fn tier_named(path: &Path, name: &str) -> i64 {
@@ -103,6 +104,14 @@ fn fixture() -> Fixture {
         None,
     )
     .unwrap();
+    let event = create_node(&path, "Coronation").unwrap().id;
+    let event_label = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Event")
+        .unwrap()
+        .id;
+    set_node_labels(&path, event, &[event_label]).unwrap();
     Fixture {
         _dir: dir,
         dir: dir_path,
@@ -112,6 +121,7 @@ fn fixture() -> Fixture {
         label,
         edge,
         session,
+        event,
     }
 }
 
@@ -297,6 +307,39 @@ fn commands() -> Vec<Command> {
             kind: Writes,
             run: |f| {
                 save_calendar(&f.path, calendar_preset(CalendarPreset::EarthStyle)).unwrap();
+            },
+        },
+        Command {
+            name: "set_node_dates",
+            kind: Writes,
+            run: |f| {
+                set_node_dates(
+                    &f.path,
+                    f.event,
+                    Some(DateEntry::Exact {
+                        year: Some(1),
+                        month: Some(1),
+                        day: Some(2),
+                        precision: DatePrecision::Day,
+                        about: false,
+                    }),
+                    None,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "node_dates",
+            kind: Reads,
+            run: |f| {
+                node_dates(&f.path, f.event).unwrap();
+            },
+        },
+        Command {
+            name: "list_dated",
+            kind: Reads,
+            run: |f| {
+                list_dated(&f.path).unwrap();
             },
         },
         Command {
@@ -842,8 +885,9 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 17] = [
+const ENGINE_SOURCES: [&str; 18] = [
     include_str!("../src/calendar.rs"),
+    include_str!("../src/dates.rs"),
     include_str!("../src/eras.rs"),
     include_str!("../src/hop_buttons.rs"),
     include_str!("../src/tiers.rs"),
@@ -995,6 +1039,7 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "calendar_months",
         "calendar_weekdays",
         "eras",
+        "node_dates",
     ]
     .iter()
     .map(|table| {

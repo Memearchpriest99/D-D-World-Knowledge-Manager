@@ -24,9 +24,9 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Calendar, CalendarInput, CalendarPreset, ChildNode, Edge, Era, EraInput, HistoricalEvent,
-    HopLimit, Label, Neighbourhood, Node, NodeContent, NodePage, NodeTier, RecentWorld, SearchHit,
-    TextChange, TextField, Tier, TreeView, WorldInfo,
+    Calendar, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode, Edge, Era, EraInput,
+    HistoricalEvent, HopLimit, Label, Neighbourhood, Node, NodeContent, NodeDates, NodePage,
+    NodeTier, RecentWorld, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
 // Tauri layer: passes engine types through, converts errors, and holds the window and desktop concerns.
@@ -288,6 +288,33 @@ fn delete_era(world_path: String, position: u32) -> Result<Vec<Era>, String> {
     let remaining =
         world_engine::delete_era(Path::new(&world_path), position).map_err(to_message)?;
     Ok(remaining)
+}
+
+/// The dates of an Event or Period Node (ADR 0026, ticket 03), with their display text.
+#[tauri::command]
+fn node_dates(world_path: String, node_id: i64) -> Result<NodeDates, String> {
+    let dates = world_engine::node_dates(Path::new(&world_path), node_id).map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Sets the dates of an Event or Period Node; a refused date is returned as the engine's message.
+#[tauri::command]
+fn set_node_dates(
+    world_path: String,
+    node_id: i64,
+    start: Option<DateEntry>,
+    end: Option<DateEntry>,
+) -> Result<NodeDates, String> {
+    let dates = world_engine::set_node_dates(Path::new(&world_path), node_id, start, end)
+        .map_err(to_message)?;
+    Ok(dates)
+}
+
+/// Every dated Event and Period in calendar order, for the lists and, later, the timeline.
+#[tauri::command]
+fn list_dated(world_path: String) -> Result<Vec<DatedNode>, String> {
+    let nodes = world_engine::list_dated(Path::new(&world_path)).map_err(to_message)?;
+    Ok(nodes)
 }
 
 /// The starting calendar for a preset, for the Settings editor to fill in.
@@ -824,6 +851,9 @@ fn main() {
             list_eras,
             save_eras,
             delete_era,
+            node_dates,
+            set_node_dates,
+            list_dated,
             calendar_preset,
             list_tiers,
             assign_label_to_tier,

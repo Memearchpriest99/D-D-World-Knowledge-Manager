@@ -78,7 +78,12 @@ pub use calendar::{
     calendar_preset, read_calendar, save_calendar, turn_off_calendar, Calendar, CalendarDate,
     CalendarInput, CalendarMonth, CalendarPreset, LeapRule, MonthInput,
 };
+mod dates;
 mod eras;
+pub use dates::{
+    list_dated, node_dates, set_node_dates, DateEntry, DatePrecision, DatedNode, DatedView,
+    InWorldDate, NodeDates, EVENT_LABEL, PERIOD_LABEL,
+};
 pub use eras::{
     delete_era, era_of, list_eras, notations_for_date, save_eras, Epoch, EpochInput, Era, EraInput,
     EraStart, Notation, NotationKind,
@@ -189,6 +194,10 @@ pub enum EngineError {
     InvalidCalendar(String),
     /// An Era list that is not valid, or an Era that cannot be deleted. Carries the reason in words for the DM.
     InvalidEra(String),
+    /// A date was given to a Node that carries neither the Event nor the Period Label (ADR 0026).
+    NotDatable(i64),
+    /// A date does not fit the World's calendar or its own shape. The reason is shown and nothing is saved.
+    InvalidDate(String),
     /// A custom Label that is still on Nodes cannot be deleted. Carries its name, how many Nodes use it, and every such Node id.
     LabelInUse {
         name: String,
@@ -289,6 +298,8 @@ impl EngineError {
             EngineError::BuiltInLabel(_) => "BuiltInLabel",
             EngineError::InvalidCalendar(_) => "InvalidCalendar",
             EngineError::InvalidEra(_) => "InvalidEra",
+            EngineError::NotDatable(_) => "NotDatable",
+            EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::InvalidPredicate => "InvalidPredicate",
@@ -365,6 +376,8 @@ impl fmt::Display for EngineError {
             EngineError::DuplicateLabel(_) => write!(f, "Label already exists."),
             EngineError::InvalidCalendar(reason) => write!(f, "{reason} Nothing was saved."),
             EngineError::InvalidEra(reason) => write!(f, "{reason} Nothing was saved."),
+            EngineError::NotDatable(id) => write!(f, "Node {id} needs the Event or Period Label before it can have a date. Nothing was saved."),
+            EngineError::InvalidDate(reason) => write!(f, "{reason} Nothing was saved."),
             EngineError::BuiltInLabel(name) => write!(
                 f,
                 "The built-in Label \"{name}\" cannot be renamed or deleted. Nothing was saved."

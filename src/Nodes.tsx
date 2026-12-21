@@ -28,6 +28,7 @@ import { NodeSearch } from "./NodeSearch";
 import { matchPercent, type LoreSearchResult } from "./loreIndex";
 import { logUi } from "./diagnostics";
 import { CardLabels } from "./CardLabels";
+import { InWorldDateSection } from "./InWorldDateSection";
 import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
 import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
@@ -536,6 +537,7 @@ function NodeCard({
         onToggle={() => onToggleSection("edges")}
       />
       <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
+      <InWorldDateSection node={node} worldPath={worldPath} />
       <details className="card-secrets">
         <summary>
           DM Secrets <span className="chip chip-secret">Hidden at the table</span>
