@@ -28,7 +28,7 @@ import { edgeClasses, edgeLabel } from "./edgeState";
 import { EdgeActionBar, type SelectedEdge } from "./EdgeActionBar";
 import { AsOfScrubber } from "./AsOfScrubber";
 import { AS_OF_PREFERENCE_KEY, asOfKey, asOfParam, ghostClass, ghostSet, parseAsOfPreference, type AsOfDate, type AsOfPreference, type GhostSet } from "./asOf";
-import type { Calendar } from "./calendar";
+import { useCalendar } from "./useCalendar";
 import { E2E, setCanvasProbe } from "./e2eProbe";
 
 // An Edge as the World Engine returns it inside a neighbourhood. Direction is
@@ -111,7 +111,6 @@ export function EgoGraph({
   const filterKey = `${filter.includePast}|${filter.includeRumors}`;
   // The "as of a date" view (ADR 0031): the World's calendar (no calendar, no scrubber), the date held here, and the
   // app preference that hides or ghosts what the date leaves out (remembered across sessions).
-  const [calendar, setCalendar] = useState<Calendar | null>(null);
   const [asOfDate, setAsOfDate] = useState<AsOfDate | null>(null);
   const [asOfPreference, setAsOfPreferenceState] = useState<AsOfPreference>(() =>
     parseAsOfPreference(window.localStorage.getItem(AS_OF_PREFERENCE_KEY)),
@@ -126,20 +125,8 @@ export function EgoGraph({
   const [mode, setMode] = useState<ViewMode>("graph");
   // Whether the World has a calendar: the Timeline mode is offered only then (ADR 0031). A calendar that goes away
   // falls back to the Graph.
-  const [hasCalendar, setHasCalendar] = useState(false);
-  useEffect(() => {
-    let stale = false;
-    invoke<unknown>("read_calendar", { worldPath })
-      .then((calendar) => {
-        if (!stale) setHasCalendar(calendar !== null);
-      })
-      .catch(() => {
-        if (!stale) setHasCalendar(false);
-      });
-    return () => {
-      stale = true;
-    };
-  }, [worldPath, revision]);
+  const calendar = useCalendar(worldPath);
+  const hasCalendar = calendar !== null;
   useEffect(() => {
     if (!hasCalendar && mode === "timeline") setMode("graph");
   }, [hasCalendar, mode]);
@@ -188,13 +175,6 @@ export function EgoGraph({
         if (current === generation.current) setError(String(e));
       });
   }, [worldPath, focusId, range, revision, mode, filterKey, asOfRequest]);
-
-  // The calendar is read again on every write, since a calendar edit can change whether the scrubber is shown.
-  useEffect(() => {
-    invoke<Calendar | null>("read_calendar", { worldPath })
-      .then(setCalendar)
-      .catch(() => setCalendar(null));
-  }, [worldPath, revision]);
 
   // A different World starts with the scrubber off.
   useEffect(() => {

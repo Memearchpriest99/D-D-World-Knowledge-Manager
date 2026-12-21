@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import type { Calendar } from "./calendar";
 import { useWorldRevision } from "./WorldRevision";
 import { DateGroup } from "./InWorldDateSection";
@@ -9,29 +8,22 @@ import { timeStateWarningText, type EdgeDates as EdgeDatesView } from "./edgeDat
 // The since and until fields of an Edge (ADR 0026, ticket 06). Shown only when the World has a calendar, and kept
 // apart from the Node's own date. The engine checks the calendar and the order of the two dates; a Time State that
 // disagrees with the until shows a gentle warning and changes nothing.
-// The calendar is read once by the Edges section and passed in: reading it here would send one request per Edge, and
-// a Node with hundreds of Edges would flood the shell and starve the canvas's own answers.
-export function EdgeDateFields({ edgeId, worldPath, calendar }: { edgeId: number; worldPath: string; calendar: Calendar | null }) {
-  const { revision, mutate } = useWorldRevision();
-  const [dates, setDates] = useState<EdgeDatesView | null>(null);
+// The Edges list reads the calendar and every Edge's dates in one request each, and passes this row its own dates:
+// reading them here would send one request per Edge, and a Node with hundreds of Edges would flood the shell.
+// A save moves the World's revision, so the list reads the dates again and this row follows them.
+export function EdgeDateFields({
+  edgeId,
+  calendar,
+  dates,
+}: {
+  edgeId: number;
+  calendar: Calendar | null;
+  dates: EdgeDatesView | null;
+}) {
+  const { mutate } = useWorldRevision();
   const [sinceForm, setSinceForm] = useState<DateForm>(emptyDateForm());
   const [untilForm, setUntilForm] = useState<DateForm>(emptyDateForm());
   const [error, setError] = useState("");
-
-  const hasCalendar = calendar !== null;
-  useEffect(() => {
-    if (!hasCalendar) {
-      setDates(null);
-      return;
-    }
-    let current = true;
-    invoke<EdgeDatesView>("edge_dates", { worldPath, edgeId }).then((d) => {
-      if (current) setDates(d);
-    });
-    return () => {
-      current = false;
-    };
-  }, [worldPath, revision, edgeId, hasCalendar]);
 
   // Editing starts from what is saved each time the stored dates change.
   useEffect(() => {
@@ -43,8 +35,7 @@ export function EdgeDateFields({ edgeId, worldPath, calendar }: { edgeId: number
 
   async function save(since: DateEntry | null, until: DateEntry | null): Promise<boolean> {
     try {
-      const saved = await mutate<EdgeDatesView>("set_edge_dates", { edgeId, since, until });
-      setDates(saved);
+      await mutate<EdgeDatesView>("set_edge_dates", { edgeId, since, until });
       setError("");
       return true;
     } catch (e) {

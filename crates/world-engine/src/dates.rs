@@ -592,20 +592,82 @@ pub fn edge_dates(path: &Path, edge_id: i64) -> Result<EdgeDates, EngineError> {
                     until_year, until_month, until_day, until_precision, until_about, time_state
              FROM edges WHERE id = ?1",
             params![edge_id],
-            |r| {
-                Ok((
-                    stored(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
-                    stored(r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
-                    r.get::<_, String>(10)?,
-                ))
-            },
+            |r| edge_date_row(r, 0),
         )
         .optional()
         .map_err(|e| classify(path, e))?
         .ok_or(EngineError::EdgeNotFound(edge_id))?;
     let calendar = calendar::read_calendar(path)?;
+    edge_dates_view(path, calendar.as_ref(), edge_id, since, until, &time_state)
+}
+
+/// The dates of every Edge of a Node, in one read: the Edges list asks once per Node, not once per Edge. Each entry
+/// is what `edge_dates` returns for that Edge. Refuses an unknown Node.
+pub fn edge_dates_of_node(path: &Path, node_id: i64) -> Result<Vec<EdgeDates>, EngineError> {
+    let conn = connect(path)?;
+    crate::require_node(&conn, path, node_id)?;
+    let rows = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, since_year, since_month, since_day, since_precision, since_about,
+                        until_year, until_month, until_day, until_precision, until_about, time_state
+                 FROM edges WHERE source = ?1 OR target = ?1 ORDER BY id",
+            )
+            .map_err(|e| classify(path, e))?;
+        let mapped = stmt
+            .query_map(params![node_id], |r| {
+                Ok((r.get::<_, i64>(0)?, edge_date_row(r, 1)?))
+            })
+            .map_err(|e| classify(path, e))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| classify(path, e))?
+    };
+    let calendar = calendar::read_calendar(path)?;
+    rows.into_iter()
+        .map(|(edge_id, (since, until, time_state))| {
+            edge_dates_view(path, calendar.as_ref(), edge_id, since, until, &time_state)
+        })
+        .collect()
+}
+
+/// The stored dates and Time State of one Edge row, in the column order of the edge date reads.
+/// `first` is the column the date columns start at (the batch read selects the Edge id before them).
+fn edge_date_row(
+    r: &rusqlite::Row,
+    first: usize,
+) -> rusqlite::Result<(Option<InWorldDate>, Option<InWorldDate>, String)> {
+    let c = |k: usize| first + k;
+    Ok((
+        stored(
+            r.get(c(0))?,
+            r.get(c(1))?,
+            r.get(c(2))?,
+            r.get(c(3))?,
+            r.get(c(4))?,
+        ),
+        stored(
+            r.get(c(5))?,
+            r.get(c(6))?,
+            r.get(c(7))?,
+            r.get(c(8))?,
+            r.get(c(9))?,
+        ),
+        r.get::<_, String>(c(10))?,
+    ))
+}
+
+/// Shapes one Edge's stored dates for the wire: display text against the calendar, and the Time State warning.
+fn edge_dates_view(
+    path: &Path,
+    calendar: Option<&Calendar>,
+    edge_id: i64,
+    since: Option<InWorldDate>,
+    until: Option<InWorldDate>,
+    time_state: &str,
+) -> Result<EdgeDates, EngineError> {
     let view = |date: Option<InWorldDate>| -> Result<Option<DatedView>, EngineError> {
-        match (date, calendar.as_ref()) {
+        match (date, calendar) {
             (Some(date), Some(calendar)) => Ok(Some(DatedView {
                 date,
                 display: display_of(path, calendar, date)?,
@@ -613,7 +675,7 @@ pub fn edge_dates(path: &Path, edge_id: i64) -> Result<EdgeDates, EngineError> {
             _ => Ok(None),
         }
     };
-    let time_state_warning = match (calendar.as_ref(), until.as_ref()) {
+    let time_state_warning = match (calendar, until.as_ref()) {
         (Some(calendar), Some(until)) => {
             let present = &calendar.present;
             time_state == "current"

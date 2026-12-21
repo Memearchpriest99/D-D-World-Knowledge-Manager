@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   describeRename,
+  meanYearDays,
   draftFromCalendar,
   draftWeeks,
   emptyRenameDraft,
@@ -135,4 +136,22 @@ test("a rename lists the calendar's own name, the new name and the date it takes
     "August",
   );
   assert.equal(line, "Month 8 (August) is called Augustus from year 60, month 1, day 1 (by decree)");
+});
+
+test("the mean year is the normal months plus the leap days spread over the leap cycle", () => {
+  const calendar = {
+    months: [
+      { number: 1, name: "A", days: 30 },
+      { number: 2, name: "B", days: 20 },
+    ],
+    leap: { every: 4, month: 2, days: 2 },
+  } as unknown as Calendar;
+
+  assert.equal(meanYearDays(calendar), 50.5);
+});
+
+test("a calendar without a leap rule has a mean year of its months alone", () => {
+  const calendar = { months: [{ number: 1, name: "A", days: 12 }], leap: null } as unknown as Calendar;
+
+  assert.equal(meanYearDays(calendar), 12);
 });

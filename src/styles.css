@@ -1731,8 +1731,9 @@ dialog.restore-dialog::backdrop {
 .timeline-toolbar { display: flex; gap: 0.5rem; align-items: center; margin: 0.25rem 0; }
 .timeline-scroll { position: relative; min-height: 220px; border: 1px solid var(--border-control); }
 .timeline-era { border-right: 1px solid var(--border-control); overflow: hidden; }
-.timeline-era-secret {
-  background: repeating-linear-gradient(45deg, transparent 0 6px, var(--content-muted) 6px 8px);
+/* A secret Era is hatched (ADR 0026): wide diagonal bars in the muted content colour, so it reads without colour. */
+.timeline-era[data-band="hatched"] {
+  background: repeating-linear-gradient(45deg, transparent 0 8px, var(--content-muted) 8px 11px);
 }
 .timeline-era-name { font-weight: 600; padding: 0 4px; white-space: nowrap; }
 .timeline-break { background: repeating-linear-gradient(-30deg, var(--border-control) 0 2px, transparent 2px 6px); }

@@ -21,20 +21,25 @@ export interface DatedView {
 /** A date as the DM entered it, in the engine's shape (`kind` picks the form). */
 export type DateEntry =
   | { kind: "exact"; year: number | null; month: number | null; day: number | null; precision: DatePrecisionWord; about: boolean }
-  | { kind: "yearsAgo"; years: number };
+  | { kind: "yearsAgo"; years: number }
+  // A month typed by its name: the engine accepts any name the month has had (ticket 07).
+  | { kind: "named"; year: number | null; monthName: string; day: number | null; precision: DatePrecisionWord; about: boolean };
 
 /** The card's date fields, as the DM types them. `year` and `day` are text so an empty field is distinguishable. */
 export interface DateForm {
   precision: DatePrecisionWord;
   year: string;
   unknownYear: boolean;
+  // The month picked from the current names, or null.
   month: number | null;
+  // A month typed by any name it has had, instead of picking one (ticket 07). Blank when not typed.
+  monthName: string;
   day: string;
   about: boolean;
 }
 
 export function emptyDateForm(): DateForm {
-  return { precision: "day", year: "", unknownYear: false, month: null, day: "", about: false };
+  return { precision: "day", year: "", unknownYear: false, month: null, monthName: "", day: "", about: false };
 }
 
 /** Reads "3000", "3,000", "3,000 years ago" or "about 3,000 years ago" as a count of years; null otherwise. */
@@ -58,12 +63,23 @@ export function entryFromForm(form: DateForm): { entry: DateEntry } | { message:
   if (form.precision === "year" && year === null) {
     return { message: "A year-precision date needs a year." };
   }
+  // A year-precision date has no month, so a typed name is not read for it.
+  const typed = form.precision === "year" ? "" : form.monthName.trim();
+  if (typed !== "" && form.month !== null) {
+    return { message: "Pick a month or type its name, not both." };
+  }
+  const hasMonth = form.month !== null || typed !== "";
   const day = form.precision === "day" ? parseWhole(form.day) : null;
-  if (form.precision === "day" && (day === null || form.month === null)) {
+  if (form.precision === "day" && (day === null || !hasMonth)) {
     return { message: "A day-precision date needs a month and a day." };
   }
-  if (form.precision === "month" && form.month === null) {
+  if (form.precision === "month" && !hasMonth) {
     return { message: "A month-precision date needs a month." };
+  }
+  if (typed !== "") {
+    return {
+      entry: { kind: "named", year, monthName: typed, day, precision: form.precision, about: form.about },
+    };
   }
   return {
     entry: {
@@ -85,6 +101,7 @@ export function formFromDate(date: InWorldDate | null): DateForm {
     year: date.year === null ? "" : String(date.year),
     unknownYear: date.year === null,
     month: date.month,
+    monthName: "",
     day: date.day === null ? "" : String(date.day),
     about: date.about,
   };
@@ -97,7 +114,9 @@ export function dateFieldDisplay(view: DatedView | null): string {
 
 /** A form with nothing typed in it: that date is left out rather than sent. */
 export function isBlankDateForm(form: DateForm): boolean {
-  return !form.unknownYear && form.year.trim() === "" && form.month === null && form.day.trim() === "";
+  return (
+    !form.unknownYear && form.year.trim() === "" && form.month === null && form.monthName.trim() === "" && form.day.trim() === ""
+  );
 }
 
 type Parsed = { entry: DateEntry | null } | { message: string };

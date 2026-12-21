@@ -5,6 +5,8 @@ import { ErasSettings } from "./ErasSettings";
 import { RenameSettings } from "./RenameSettings";
 import { blockedRows, calendarRefusal, calendarRefusalText, type CalendarRefusal } from "./calendarBlock";
 import { useLabelHighlight } from "./LabelHighlight";
+import { readCalendar } from "./useCalendar";
+import type { DatedNodeLike } from "./timelineAxis";
 import {
   draftFromCalendar,
   draftWeeks,
@@ -56,7 +58,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
     setRefusal(found);
     reportCalendar(found);
     if (found && found.nodeIds.length > 0) {
-      invoke<{ nodeId: number; title: string }[]>("list_dated", { worldPath })
+      invoke<DatedNodeLike[]>("list_dated", { worldPath })
         .then((dated) => setNodeTitles(new Map(dated.map((d) => [d.nodeId, d.title]))))
         .catch(() => setNodeTitles(new Map()));
     }
@@ -64,7 +66,7 @@ export function CalendarSettings({ worldPath }: { worldPath: string }) {
 
   useEffect(() => {
     let current = true;
-    Promise.all([invoke<Calendar | null>("read_calendar", { worldPath }), invoke<boolean>("calendar_is_off", { worldPath })])
+    Promise.all([readCalendar(worldPath), invoke<boolean>("calendar_is_off", { worldPath })])
       .then(([calendar, isOff]) => {
         if (!current) return;
         setSaved(calendar);

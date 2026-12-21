@@ -5,13 +5,15 @@
 import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useWorldRevision } from "./WorldRevision";
-import type { Calendar, DatedRename } from "./calendar";
+import { meanYearDays, type Calendar, type DatedRename } from "./calendar";
+import { readCalendar } from "./useCalendar";
 import type { Era } from "./eras";
 import {
   DEFAULT_MIN_ERA_PX,
   ZOOM_LEVELS,
   buildAxisEras,
   dateFromDay,
+  eraBandStyle,
   epochMarkers,
   fitAvailable,
   fitPxPerDay,
@@ -75,12 +77,6 @@ const PERIOD_ROW_PX = 18;
 // An Event marker's half-width, for the lane check: markers closer than this share no lane.
 const EVENT_HALF_PX = 4;
 
-// The mean length of a year under the leap rule, to turn px per day into px per year.
-function meanYearDays(calendar: Calendar): number {
-  const normal = calendar.months.reduce((sum, m) => sum + m.days, 0);
-  return normal + (calendar.leap ? calendar.leap.days / calendar.leap.every : 0);
-}
-
 export function TimelineMode({
   worldPath,
   focusId,
@@ -112,7 +108,7 @@ export function TimelineMode({
   useEffect(() => {
     let stale = false;
     Promise.all([
-      invoke<Calendar | null>("read_calendar", { worldPath }),
+      readCalendar(worldPath),
       invoke<Era[]>("list_eras", { worldPath }),
       invoke<DatedNodeLike[]>("list_dated", { worldPath }),
       invoke<DatedRename[]>("list_calendar_renames", { worldPath }),
@@ -346,7 +342,8 @@ export function TimelineMode({
           {layout.eras.map((era, i) => (
             <div key={`era-${i}`}>
               <div
-                className={`timeline-era${era.secret ? " timeline-era-secret" : ""}`}
+                className="timeline-era"
+                data-band={eraBandStyle(era)}
                 style={{ position: "absolute", left: era.x0, width: era.width, top: 0, bottom: 0 }}
               >
                 <span className="timeline-era-name">

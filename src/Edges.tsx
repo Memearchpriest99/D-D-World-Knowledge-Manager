@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Calendar } from "./calendar";
 import type { NodeData } from "./Nodes";
@@ -10,6 +10,8 @@ import { edgeStateWords } from "./edgeState";
 import { EdgeDateFields } from "./EdgeDateFields";
 import { CardSection } from "./CardSection";
 import { VocabHint } from "./VocabHint";
+import { useCalendar } from "./useCalendar";
+import { edgeDatesById, type EdgeDates } from "./edgeDates";
 
 export interface EdgeData {
   id: number;
@@ -45,7 +47,9 @@ export function Edges({
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
   // Read once for the whole list; each Edge's date fields get it as a prop.
-  const [calendar, setCalendar] = useState<Calendar | null>(null);
+  const calendar = useCalendar(worldPath);
+  // The dates of every Edge in this list, read in one request (not one per row).
+  const [datesList, setDatesList] = useState<EdgeDates[]>([]);
   const [targetId, setTargetId] = useState<number | "">("");
   const [predicate, setPredicate] = useState("");
   const [containment, setContainment] = useState(false);
@@ -64,19 +68,25 @@ export function Edges({
     };
   }, [node.id, worldPath, revision]);
 
+  const hasCalendar = calendar !== null;
   useEffect(() => {
+    if (!hasCalendar) {
+      setDatesList([]);
+      return;
+    }
     let current = true;
-    invoke<Calendar | null>("read_calendar", { worldPath })
-      .then((c) => {
-        if (current) setCalendar(c);
+    invoke<EdgeDates[]>("edge_dates_of_node", { worldPath, nodeId: node.id })
+      .then((found) => {
+        if (current) setDatesList(found);
       })
-      .catch(() => {
-        if (current) setCalendar(null);
+      .catch((e) => {
+        if (current) setError(String(e));
       });
     return () => {
       current = false;
     };
-  }, [worldPath, revision]);
+  }, [worldPath, node.id, revision, hasCalendar]);
+  const datesByEdge = useMemo(() => edgeDatesById(datesList), [datesList]);
 
   // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
   async function run(command: string, args: Record<string, unknown>) {
@@ -114,6 +124,7 @@ export function Edges({
             edge={e}
             worldPath={worldPath}
             calendar={calendar}
+            dates={datesByEdge.get(e.id) ?? null}
             ownTitle={node.title}
             onRename={(p) => run("rename_edge", { id: e.id, predicate: p })}
             onDelete={() => run("delete_edge", { id: e.id })}
@@ -165,6 +176,7 @@ function EdgeRow({
   edge,
   worldPath,
   calendar,
+  dates,
   ownTitle,
   onRename,
   onDelete,
@@ -174,6 +186,7 @@ function EdgeRow({
   edge: EdgeData;
   worldPath: string;
   calendar: Calendar | null;
+  dates: EdgeDates | null;
   ownTitle: string;
   onRename: (predicate: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
@@ -206,7 +219,7 @@ function EdgeRow({
       <VocabHint term="Containment">?</VocabHint>{" "}
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
-      <EdgeDateFields edgeId={edge.id} worldPath={worldPath} calendar={calendar} />{" "}
+      <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

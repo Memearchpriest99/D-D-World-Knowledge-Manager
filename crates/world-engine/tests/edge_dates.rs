@@ -6,9 +6,9 @@ use support::{frozen_world, open, use_temp_checkpoints};
 use tempfile::tempdir;
 use world_engine::{
     calendar_preset, checkpoint_on_open, create_edge, create_node, create_world, edge_dates,
-    get_edge, list_checkpoints, open_world, restore_checkpoint, reverse_edge, save_calendar,
-    set_edge_dates, set_edge_time_state, undo, CalendarDate, CalendarInput, CalendarPreset,
-    DateEntry, DatePrecision, EngineError, RestoreChats, TimeState,
+    edge_dates_of_node, get_edge, list_checkpoints, open_world, restore_checkpoint, reverse_edge,
+    save_calendar, set_edge_dates, set_edge_time_state, undo, CalendarDate, CalendarInput,
+    CalendarPreset, DateEntry, DatePrecision, EngineError, RestoreChats, TimeState,
 };
 
 /// Earth-style months, with the present date moved to 1 June, year 1000.
@@ -202,4 +202,26 @@ fn a_world_upgraded_from_schema_14_has_no_edge_dates_and_can_take_them() {
     save_calendar(&path, input).unwrap();
     let stored = set_edge_dates(&path, 1, Some(day(100, 3, 12)), None).unwrap();
     assert_eq!(stored.since.unwrap().display, "12 March 100");
+}
+
+#[test]
+fn a_node_reads_the_dates_of_all_its_edges_in_one_batch() {
+    let (_dir, path) = world_with_calendar();
+    let a = create_node(&path, "Aldric").unwrap().id;
+    let b = create_node(&path, "Eldermarch").unwrap().id;
+    let c = create_node(&path, "Harasia").unwrap().id;
+    let outgoing = create_edge(&path, a, b, "rules", false).unwrap().id;
+    let incoming = create_edge(&path, c, a, "allies", false).unwrap().id;
+    let unrelated = create_edge(&path, b, c, "borders", false).unwrap().id;
+    set_edge_dates(&path, outgoing, Some(day(100, 3, 12)), Some(day(140, 4, 1))).unwrap();
+    // Current, and its until (990) is before the present (1000): flagged, like the single read.
+    set_edge_dates(&path, incoming, None, Some(day(990, 1, 1))).unwrap();
+
+    let batch = edge_dates_of_node(&path, a).unwrap();
+
+    assert_eq!(batch.len(), 2, "only the Edges of Aldric are read");
+    assert_eq!(batch[0], edge_dates(&path, outgoing).unwrap());
+    assert_eq!(batch[1], edge_dates(&path, incoming).unwrap());
+    assert!(batch[1].time_state_warning);
+    assert!(batch.iter().all(|d| d.edge_id != unrelated));
 }

@@ -7,6 +7,7 @@ import {
   parseYearsAgo,
   yearsAgoEntry,
   entryFromForm,
+  isBlankDateForm,
   emptyRepeatForm,
   repeatFormFrom,
   repeatFromForm,
@@ -135,4 +136,44 @@ test("the repeat summary says what the Node does in plain words", () => {
     repeatSummary({ everyYears: 1, until: { year: 1020, month: 6, day: 1 } }, ["January", "February", "March", "April", "May", "June"]),
     "Repeats every year until 1 June 1020",
   );
+});
+
+test("a typed month name is sent as a named entry, so any name the month has had is accepted", () => {
+  const result = entryFromForm(form({ precision: "day", year: "60", monthName: "Sextilis", day: "5" }));
+
+  assert.deepEqual(result, {
+    entry: { kind: "named", year: 60, monthName: "Sextilis", day: 5, precision: "day", about: false },
+  });
+});
+
+test("a typed month name is trimmed and works at month precision", () => {
+  const result = entryFromForm(form({ precision: "month", year: "60", monthName: "  August " }));
+
+  assert.deepEqual(result, {
+    entry: { kind: "named", year: 60, monthName: "August", day: null, precision: "month", about: false },
+  });
+});
+
+test("a month picked and a month typed together are refused, so one is never silently dropped", () => {
+  const result = entryFromForm(form({ precision: "day", year: "60", month: 8, monthName: "Sextilis", day: "5" }));
+
+  assert.deepEqual(result, { message: "Pick a month or type its name, not both." });
+});
+
+test("a typed month name counts as the month for the day check", () => {
+  const result = entryFromForm(form({ precision: "day", year: "60", monthName: "Sextilis", day: "" }));
+
+  assert.deepEqual(result, { message: "A day-precision date needs a month and a day." });
+});
+
+test("a year-precision date ignores a typed month name", () => {
+  const result = entryFromForm(form({ precision: "year", year: "60", monthName: "Sextilis" }));
+
+  assert.deepEqual(result, {
+    entry: { kind: "exact", year: 60, month: null, day: null, precision: "year", about: false },
+  });
+});
+
+test("a typed month name alone makes the date form non-blank", () => {
+  assert.equal(isBlankDateForm(form({ monthName: "Sextilis" })), false);
 });

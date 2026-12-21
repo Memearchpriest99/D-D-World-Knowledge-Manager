@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { timeStateWarningText } from "../../src/edgeDates.ts";
+import { edgeDatesById, timeStateWarningText } from "../../src/edgeDates.ts";
 import { edgeDateEntries, emptyDateForm, type DateForm } from "../../src/inWorldDate.ts";
 
 function dayForm(year: string, month: number, day: string): DateForm {
-  return { precision: "day", year, unknownYear: false, month, day, about: false };
+  return { precision: "day", year, unknownYear: false, month, monthName: "", day, about: false };
 }
 
 test("a blank since and until are sent as no date", () => {
@@ -40,4 +40,17 @@ test("the warning is shown only when the engine flags a current Edge past its un
     timeStateWarningText({ edgeId: 1, since: null, until: null, timeStateWarning: true }) ?? "",
     /until date has passed/,
   );
+});
+
+test("each Edge finds its own dates in the batch the Node's list read", () => {
+  const batch = [
+    { edgeId: 7, since: null, until: null, timeStateWarning: false },
+    { edgeId: 9, since: null, until: null, timeStateWarning: true },
+  ];
+
+  const byId = edgeDatesById(batch);
+
+  assert.equal(byId.get(9)?.timeStateWarning, true);
+  assert.equal(byId.get(7)?.edgeId, 7);
+  assert.equal(byId.get(3), undefined);
 });

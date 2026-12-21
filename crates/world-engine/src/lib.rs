@@ -83,9 +83,10 @@ pub use calendar::{
 mod dates;
 mod eras;
 pub use dates::{
-    edge_dates, hidden_at, list_dated, node_dates, repeat_occurrences, set_edge_dates,
-    set_node_dates, set_node_repeat, AsOfHidden, DateEntry, DatePrecision, DatedNode, DatedView,
-    EdgeDates, InWorldDate, NodeDates, Occurrence, Repeat, EVENT_LABEL, PERIOD_LABEL,
+    edge_dates, edge_dates_of_node, hidden_at, list_dated, node_dates, repeat_occurrences,
+    set_edge_dates, set_node_dates, set_node_repeat, AsOfHidden, DateEntry, DatePrecision,
+    DatedNode, DatedView, EdgeDates, InWorldDate, NodeDates, Occurrence, Repeat, EVENT_LABEL,
+    PERIOD_LABEL,
 };
 pub use eras::{
     delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras,

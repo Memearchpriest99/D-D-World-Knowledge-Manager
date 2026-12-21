@@ -362,6 +362,14 @@ fn edge_dates(world_path: String, edge_id: i64) -> Result<EdgeDates, String> {
     Ok(dates)
 }
 
+/// The dates of every Edge of a Node, in one read, for the Edges list (ticket 06 follow-up).
+#[tauri::command]
+fn edge_dates_of_node(world_path: String, node_id: i64) -> Result<Vec<EdgeDates>, String> {
+    let dates =
+        world_engine::edge_dates_of_node(Path::new(&world_path), node_id).map_err(to_message)?;
+    Ok(dates)
+}
+
 /// Sets the since and until dates of an Edge; a refused date is returned as the engine's message.
 #[tauri::command]
 fn set_edge_dates(
@@ -974,6 +982,7 @@ fn main() {
             node_dates,
             set_node_dates,
             edge_dates,
+            edge_dates_of_node,
             set_edge_dates,
             set_node_repeat,
             list_dated,

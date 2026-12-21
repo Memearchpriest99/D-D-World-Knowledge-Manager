@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BREAK_PX,
+  eraBandStyle,
   dayAtX,
   requestRange,
   rangeCovers,
@@ -180,4 +181,9 @@ test("rangeCovers is true while the visible days stay inside the requested range
 
 test("rangeCovers is false once the visible days leave the requested range", () => {
   assert.equal(rangeCovers({ from: 0, to: 800 }, { from: 100, to: 900 }), false);
+});
+
+test("a secret Era is drawn hatched and an open Era solid", () => {
+  assert.equal(eraBandStyle({ name: "Lost", startDay: 0, endDay: 10, secret: true }), "hatched");
+  assert.equal(eraBandStyle({ name: "Open", startDay: 0, endDay: 10, secret: false }), "solid");
 });

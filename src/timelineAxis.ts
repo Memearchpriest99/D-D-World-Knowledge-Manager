@@ -372,3 +372,10 @@ export function requestRange(visible: DayRange, padDays: number): DayRange {
 export function rangeCovers(requested: DayRange, visible: DayRange): boolean {
   return visible.from >= requested.from && visible.to <= requested.to;
 }
+
+// How an Era's band is drawn: a secret Era is hatched, so it reads as a gap without its name being hidden (ADR 0026).
+export type EraBandStyle = "solid" | "hatched";
+
+export function eraBandStyle(era: AxisEra): EraBandStyle {
+  return era.secret ? "hatched" : "solid";
+}

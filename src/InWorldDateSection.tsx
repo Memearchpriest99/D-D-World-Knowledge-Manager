@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Calendar } from "./calendar";
+import { useCalendar } from "./useCalendar";
 import type { NodeData } from "./Nodes";
 import { CardSection } from "./CardSection";
 import { useWorldRevision } from "./WorldRevision";
@@ -44,7 +44,7 @@ export function InWorldDateSection({
 }) {
   const { revision, mutate } = useWorldRevision();
   const [open, setOpen] = useState(true);
-  const [calendar, setCalendar] = useState<Calendar | null>(null);
+  const calendar = useCalendar(worldPath);
   const [dates, setDates] = useState<NodeDates | null>(null);
   const [startForm, setStartForm] = useState<DateForm>(emptyDateForm());
   const [endForm, setEndForm] = useState<DateForm>(emptyDateForm());
@@ -54,16 +54,6 @@ export function InWorldDateSection({
 
   const isPeriod = node.labels.some((l) => l.name.toLowerCase() === "period");
   const isDatable = isPeriod || node.labels.some((l) => l.name.toLowerCase() === "event");
-
-  useEffect(() => {
-    let current = true;
-    invoke<Calendar | null>("read_calendar", { worldPath }).then((c) => {
-      if (current) setCalendar(c);
-    });
-    return () => {
-      current = false;
-    };
-  }, [worldPath, revision]);
 
   useEffect(() => {
     if (!isDatable) return;
@@ -327,6 +317,17 @@ export function DateGroup({
               </option>
             ))}
           </select>
+        </label>
+      )}{" "}
+      {form.precision !== "year" && (
+        <label>
+          Or type the month name{" "}
+          <input
+            id={`${id}-month-name`}
+            type="text"
+            value={form.monthName}
+            onChange={(e) => set({ monthName: e.target.value })}
+          />
         </label>
       )}{" "}
       {form.precision === "day" && (

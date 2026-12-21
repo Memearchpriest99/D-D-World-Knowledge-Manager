@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useCalendar } from "./useCalendar";
 import { useWorldRevision } from "./WorldRevision";
 import {
   describeRename,
   emptyRenameDraft,
   monthNumbers,
   renameFromDraft,
-  type Calendar,
   type DatedRename,
   type RenameDraft,
   type RenameKind,
@@ -19,20 +19,15 @@ import {
 export function RenameSettings({ worldPath }: { worldPath: string }) {
   const { revision, mutate } = useWorldRevision();
   const [renames, setRenames] = useState<DatedRename[]>([]);
-  const [calendar, setCalendar] = useState<Calendar | null>(null);
+  const calendar = useCalendar(worldPath);
   const [draft, setDraft] = useState<RenameDraft>(emptyRenameDraft);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let current = true;
-    Promise.all([
-      invoke<DatedRename[]>("list_calendar_renames", { worldPath }),
-      invoke<Calendar | null>("read_calendar", { worldPath }),
-    ])
-      .then(([list, read]) => {
-        if (!current) return;
-        setRenames(list);
-        setCalendar(read);
+    invoke<DatedRename[]>("list_calendar_renames", { worldPath })
+      .then((list) => {
+        if (current) setRenames(list);
       })
       .catch((e) => {
         if (current) setError(String(e));

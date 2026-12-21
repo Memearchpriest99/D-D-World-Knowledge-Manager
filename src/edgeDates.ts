@@ -18,3 +18,8 @@ export function timeStateWarningText(dates: EdgeDates | null): string | null {
     ? "This Edge is marked current, but its until date has passed. Time State is unchanged; change it if the Edge is no longer true."
     : null;
 }
+
+/** The batch of a Node's Edge dates, keyed by Edge id, so each Edge row finds its own. */
+export function edgeDatesById(list: EdgeDates[]): Map<number, EdgeDates> {
+  return new Map(list.map((dates) => [dates.edgeId, dates]));
+}

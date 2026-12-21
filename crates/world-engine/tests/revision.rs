@@ -27,7 +27,7 @@ use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
     ConversationKind, ConversationRecord,
 };
-use world_engine::{edge_dates, set_edge_dates};
+use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
     embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
     VectorIndex, EMBEDDING_DIMENSIONS,
@@ -439,6 +439,13 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 edge_dates(&f.path, f.edge).unwrap();
+            },
+        },
+        Command {
+            name: "edge_dates_of_node",
+            kind: Reads,
+            run: |f| {
+                edge_dates_of_node(&f.path, f.a).unwrap();
             },
         },
         Command {

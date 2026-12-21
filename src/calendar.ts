@@ -165,3 +165,9 @@ export function describeRename(rename: DatedRename, current: string): string {
   const note = rename.note ? ` (${rename.note})` : "";
   return `${what} (${current}) is called ${rename.name} from ${effectiveText(rename.effective)}${note}`;
 }
+
+// The mean length of a year under the leap rule, to turn px per day into px per year (the Timeline's scale).
+export function meanYearDays(calendar: Calendar): number {
+  const normal = calendar.months.reduce((sum, m) => sum + m.days, 0);
+  return normal + (calendar.leap ? calendar.leap.days / calendar.leap.every : 0);
+}
