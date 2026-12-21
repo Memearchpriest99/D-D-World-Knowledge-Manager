@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { Calendar } from "./calendar";
 import type { NodeData } from "./Nodes";
 import { containmentHint } from "./containment";
 import { useWorldRevision } from "./WorldRevision";
@@ -43,6 +44,8 @@ export function Edges({
   const { blockedEdges } = useLabelHighlight();
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
+  // Read once for the whole list; each Edge's date fields get it as a prop.
+  const [calendar, setCalendar] = useState<Calendar | null>(null);
   const [targetId, setTargetId] = useState<number | "">("");
   const [predicate, setPredicate] = useState("");
   const [containment, setContainment] = useState(false);
@@ -60,6 +63,20 @@ export function Edges({
       current = false;
     };
   }, [node.id, worldPath, revision]);
+
+  useEffect(() => {
+    let current = true;
+    invoke<Calendar | null>("read_calendar", { worldPath })
+      .then((c) => {
+        if (current) setCalendar(c);
+      })
+      .catch(() => {
+        if (current) setCalendar(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [worldPath, revision]);
 
   // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
   async function run(command: string, args: Record<string, unknown>) {
@@ -96,6 +113,7 @@ export function Edges({
             key={e.id}
             edge={e}
             worldPath={worldPath}
+            calendar={calendar}
             ownTitle={node.title}
             onRename={(p) => run("rename_edge", { id: e.id, predicate: p })}
             onDelete={() => run("delete_edge", { id: e.id })}
@@ -146,6 +164,7 @@ export function Edges({
 function EdgeRow({
   edge,
   worldPath,
+  calendar,
   ownTitle,
   onRename,
   onDelete,
@@ -154,6 +173,7 @@ function EdgeRow({
 }: {
   edge: EdgeData;
   worldPath: string;
+  calendar: Calendar | null;
   ownTitle: string;
   onRename: (predicate: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
@@ -186,7 +206,7 @@ function EdgeRow({
       <VocabHint term="Containment">?</VocabHint>{" "}
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
-      <EdgeDateFields edgeId={edge.id} worldPath={worldPath} />{" "}
+      <EdgeDateFields edgeId={edge.id} worldPath={worldPath} calendar={calendar} />{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

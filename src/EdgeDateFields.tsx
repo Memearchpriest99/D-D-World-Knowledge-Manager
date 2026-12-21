@@ -9,25 +9,21 @@ import { timeStateWarningText, type EdgeDates as EdgeDatesView } from "./edgeDat
 // The since and until fields of an Edge (ADR 0026, ticket 06). Shown only when the World has a calendar, and kept
 // apart from the Node's own date. The engine checks the calendar and the order of the two dates; a Time State that
 // disagrees with the until shows a gentle warning and changes nothing.
-export function EdgeDateFields({ edgeId, worldPath }: { edgeId: number; worldPath: string }) {
+// The calendar is read once by the Edges section and passed in: reading it here would send one request per Edge, and
+// a Node with hundreds of Edges would flood the shell and starve the canvas's own answers.
+export function EdgeDateFields({ edgeId, worldPath, calendar }: { edgeId: number; worldPath: string; calendar: Calendar | null }) {
   const { revision, mutate } = useWorldRevision();
-  const [calendar, setCalendar] = useState<Calendar | null>(null);
   const [dates, setDates] = useState<EdgeDatesView | null>(null);
   const [sinceForm, setSinceForm] = useState<DateForm>(emptyDateForm());
   const [untilForm, setUntilForm] = useState<DateForm>(emptyDateForm());
   const [error, setError] = useState("");
 
+  const hasCalendar = calendar !== null;
   useEffect(() => {
-    let current = true;
-    invoke<Calendar | null>("read_calendar", { worldPath }).then((c) => {
-      if (current) setCalendar(c);
-    });
-    return () => {
-      current = false;
-    };
-  }, [worldPath, revision]);
-
-  useEffect(() => {
+    if (!hasCalendar) {
+      setDates(null);
+      return;
+    }
     let current = true;
     invoke<EdgeDatesView>("edge_dates", { worldPath, edgeId }).then((d) => {
       if (current) setDates(d);
@@ -35,7 +31,7 @@ export function EdgeDateFields({ edgeId, worldPath }: { edgeId: number; worldPat
     return () => {
       current = false;
     };
-  }, [worldPath, revision, edgeId]);
+  }, [worldPath, revision, edgeId, hasCalendar]);
 
   // Editing starts from what is saved each time the stored dates change.
   useEffect(() => {
