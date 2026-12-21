@@ -9,6 +9,8 @@ export const SCENARIOS = {
   calendar: { worldName: "Calendar World" },
   // Audiences (ADR 0028): an Edge known only by the Cult, viewed as the Aldric in "View as" (ticket 02).
   audiences: { worldName: "Audience World" },
+  // Tree mode's View as (ADR 0018, ADR 0028): a containment Edge to Harbour known only by the Cult.
+  "audiences-tree": { worldName: "Audience Tree World" },
   // Schema 6 (frozen by the seed tool): opening it upgrades it. Named after the frozen builder's World.
   frozen: { worldName: "Eldermarch" },
 } as const;

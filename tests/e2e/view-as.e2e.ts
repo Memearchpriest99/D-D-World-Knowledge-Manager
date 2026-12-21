@@ -75,6 +75,9 @@ test.describe("View as in Graph mode", () => {
 });
 
 test.describe("View as in Tree mode", () => {
+  // Tree mode draws containment only, so it needs the containment seed (not the Graph-mode `audiences` World).
+  test.use({ scenario: "audiences-tree" });
+
   test("viewing as Aldric in Tree mode leaves out the Harbour the Cult alone reaches", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);

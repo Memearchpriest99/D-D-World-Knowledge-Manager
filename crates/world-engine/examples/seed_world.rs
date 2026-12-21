@@ -66,13 +66,14 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "rules" => Some(rules(&out)?),
         "calendar" => Some(calendar(&out)?),
         "audiences" => Some(audiences(&out)?),
+        "audiences-tree" => Some(audiences_tree(&out)?),
         "frozen" => {
             frozen(&out)?;
             None
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, audiences or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, audiences, audiences-tree or frozen"
             ))
         }
     };
@@ -310,6 +311,25 @@ fn audiences(out: &Path) -> Seeded<WorldInfo> {
     let rules = edge(p, aldric, harbour, "rules", false)?;
     ok(set_edge_audiences(p, rules, &[cult]))?;
     edge(p, aldric, market, "trades at", false)?;
+    Ok(info)
+}
+
+/// The Tree-mode View as scenario (ADR 0018, ADR 0028). Tree mode draws containment only, so every Node here is placed by
+/// a containment Edge: Aldric and Market lie in Marches for everyone, but Harbour's containment Edge is known only by
+/// the Cult. Viewing as Aldric leaves Harbour out of the tree. Kept apart from `audiences`, whose Graph-mode counts
+/// (the `rules` Edge and Harbour) must not shift.
+fn audiences_tree(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Audience Tree World"))?;
+    let p = out;
+    let aldric = node(p, "Aldric", &["Person"])?;
+    let harbour = node(p, "Harbour", &["Town/Village"])?;
+    let market = node(p, "Market", &[])?;
+    let marches = node(p, "Marches", &["Kingdom"])?;
+    let cult = node(p, "Cult of the Seven", &["Faction"])?;
+    edge(p, aldric, marches, "lives in", true)?;
+    edge(p, market, marches, "part of", true)?;
+    let part = edge(p, harbour, marches, "part of", true)?;
+    ok(set_edge_audiences(p, part, &[cult]))?;
     Ok(info)
 }
 
