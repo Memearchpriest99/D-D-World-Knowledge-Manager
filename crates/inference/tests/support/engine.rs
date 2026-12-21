@@ -21,6 +21,11 @@ pub fn install(engine_dir: &Path, config: &str) {
     fs::write(engine_dir.join("fake-engine.conf"), config).unwrap();
 }
 
+/// How many times the fake in this folder has been started.
+pub fn starts(engine_dir: &Path) -> usize {
+    fs::read_to_string(engine_dir.join("starts.log")).map_or(0, |text| text.lines().count())
+}
+
 /// The ports and reported bytes of the fake servers in this folder that still answer on their port. A server
 /// that was stopped stops answering, so its report no longer counts.
 pub fn running(engine_dir: &Path) -> Vec<(u16, u64)> {

@@ -14,13 +14,17 @@
 //!   embed_hang                  answers the models' health checks and chat, but never answers an embedding (ticket 34)
 //!   chat_hang                   answers health and embeddings, but never answers a chat request (ticket 34)
 //!   reply_delay_ms N            waits N ms before each embedding or reply
+//!   port_taken N                the first N starts from this folder find their port taken (ticket 11)
 //!   memory <model file> <MiB>   the device memory it reports while it runs that model file (default 0)
 //! The memory is written in bytes to `engine-<port>.mem` beside the executable, where a test's NVML reads it
 //! for the servers that are still running.
+//!
+//! Every start appends a line to `starts.log` beside the executable. A port that cannot be bound is reported as
+//! llama-server b12900 reports it: "couldn't bind HTTP server socket" on stderr and exit code 1.
 
 use std::collections::HashMap;
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -41,6 +45,7 @@ struct Config {
     embed_hang: bool,
     chat_hang: bool,
     reply_delay_ms: u64,
+    port_taken: usize,
     /// Bytes reported, by model file name.
     memory: HashMap<String, u64>,
 }
@@ -58,6 +63,7 @@ impl Config {
                 ["embed_hang"] => config.embed_hang = true,
                 ["chat_hang"] => config.chat_hang = true,
                 ["reply_delay_ms", ms] => config.reply_delay_ms = ms.parse().unwrap_or(0),
+                ["port_taken", n] => config.port_taken = n.parse().unwrap_or(0),
                 ["memory", file, mib] => {
                     let bytes = mib.parse::<u64>().unwrap_or(0) * MIB;
                     config.memory.insert(file.to_string(), bytes);
@@ -72,6 +78,19 @@ impl Config {
 fn fail(message: &str) -> ! {
     eprintln!("fake-llama-server: {message}");
     process::exit(2)
+}
+
+/// Records this start in `starts.log` and returns how many there have been. The sidecar starts its engines one
+/// after another, so the count needs no lock.
+fn record_start(exe_dir: &Path) -> usize {
+    let path = exe_dir.join("starts.log");
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut log| writeln!(log, "start"))
+        .unwrap_or_else(|e| fail(&format!("cannot record the start: {e}")));
+    fs::read_to_string(&path).map_or(0, |text| text.lines().count())
 }
 
 fn value_of<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -99,13 +118,9 @@ fn main() {
         .unwrap_or_else(|| fail("no executable folder"));
     let text = fs::read_to_string(exe_dir.join("fake-engine.conf")).unwrap_or_default();
     let config = Config::parse(&text);
-
-    let memory = config.memory.get(&model).copied().unwrap_or(0);
-    fs::write(
-        exe_dir.join(format!("engine-{port}.mem")),
-        memory.to_string(),
-    )
-    .unwrap_or_else(|e| fail(&format!("cannot write the memory report: {e}")));
+    // Held until the process ends, so the bind below fails as it does when another socket has the port.
+    let _taken = (record_start(&exe_dir) <= config.port_taken)
+        .then(|| TcpListener::bind(("127.0.0.1", port)));
 
     if let Some(ms) = config.crash_after_ms {
         let holds_output = config.crash_holds_output;
@@ -122,8 +137,17 @@ fn main() {
         });
     }
     let ready = config.crash_after_ms.is_none() && !config.not_ready;
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .unwrap_or_else(|e| fail(&format!("cannot listen on {port}: {e}")));
+    let listener = TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|_| {
+        eprintln!("couldn't bind HTTP server socket, hostname: 127.0.0.1, port: {port}");
+        process::exit(1)
+    });
+    // Only an engine that has its port reports memory.
+    let memory = config.memory.get(&model).copied().unwrap_or(0);
+    fs::write(
+        exe_dir.join(format!("engine-{port}.mem")),
+        memory.to_string(),
+    )
+    .unwrap_or_else(|e| fail(&format!("cannot write the memory report: {e}")));
     let config = Arc::new(config);
     for stream in listener.incoming().flatten() {
         let config = config.clone();
