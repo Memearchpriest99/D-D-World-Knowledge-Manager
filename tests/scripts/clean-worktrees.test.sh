@@ -8,6 +8,8 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT="$HERE/../../scripts/clean-worktrees.sh"
 TMP=$(mktemp -d)
+# The long form: git prints it, and a CI runner's TEMP is an 8.3 short path (RUNNER~1).
+if command -v cygpath >/dev/null 2>&1; then TMP=$(cygpath -l -m "$TMP"); fi
 trap 'rm -rf "$TMP"' EXIT
 
 PASS=0

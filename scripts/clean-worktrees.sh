@@ -21,7 +21,7 @@ usage() {
 
 # Windows-style path (C:/...) when cygpath exists, so paths from git and from pwd compare equal.
 mixed() {
-  if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+  if command -v cygpath >/dev/null 2>&1; then cygpath -l -m "$1"; else printf '%s\n' "$1"; fi
 }
 
 dry_run=0
