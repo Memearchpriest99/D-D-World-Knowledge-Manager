@@ -8,7 +8,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use world_engine::{
     create_edge, create_label, create_node, create_world, list_labels, set_edge_certainty,
-    set_edge_time_state, set_node_labels, update_node, Certainty, NodeContent, TimeState,
+    set_edge_time_state, set_node_labels, update_node, CalendarInput, Certainty, DateEntry,
+    EraInput, NodeContent, TimeState,
 };
 
 use crate::BenchError;
@@ -19,6 +20,12 @@ use crate::BenchError;
 pub(crate) struct Facts {
     /// The World's name.
     pub name: String,
+    /// The Calendar, in the engine's own shape. Without one the World has no dates.
+    #[serde(default)]
+    pub calendar: Option<CalendarInput>,
+    /// The Eras in order, in the engine's own shape. The first has no `start`.
+    #[serde(default)]
+    pub eras: Vec<EraInput>,
     pub nodes: Vec<FactNode>,
     #[serde(default)]
     pub edges: Vec<FactEdge>,
@@ -40,6 +47,37 @@ pub(crate) struct FactNode {
     /// The DM Secrets.
     #[serde(default)]
     pub secrets: String,
+    /// The in-world date. Needs the Label `Event` or `Period`, and a Calendar.
+    #[serde(default)]
+    pub start: Option<FactDate>,
+    /// When a Period ended. None means it is ongoing.
+    #[serde(default)]
+    pub end: Option<FactDate>,
+}
+
+/// An in-world date. What is given sets its precision: a day, else a month, else a year.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FactDate {
+    /// The Calendar's one continuous count, not an Era's. None means the year is unknown.
+    #[serde(default)]
+    pub year: Option<i64>,
+    /// The month's name.
+    #[serde(default)]
+    pub month: Option<String>,
+    #[serde(default)]
+    pub day: Option<u32>,
+    #[serde(default)]
+    pub about: bool,
+}
+
+impl FactDate {
+    /// The date as the engine takes it: `DateEntry::Named` with a month, `DateEntry::Exact` without one (a day
+    /// without a month is passed on, so that the engine refuses it).
+    fn entry(&self) -> DateEntry {
+        let _ = (self.year, &self.month, self.day, self.about);
+        todo!("ticket 03")
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -55,6 +93,13 @@ pub(crate) struct FactEdge {
     pub time: TimeState,
     #[serde(default = "canon")]
     pub certainty: Certainty,
+    #[serde(default)]
+    pub since: Option<FactDate>,
+    #[serde(default)]
+    pub until: Option<FactDate>,
+    /// The keys of the Audiences: the only Nodes that know this Edge. None means everyone knows it.
+    #[serde(default)]
+    pub audiences: Vec<String>,
 }
 
 fn current() -> TimeState {
@@ -112,8 +157,8 @@ pub(crate) struct WorldFolder {
     pub questions: Vec<Question>,
 }
 
-/// Reads a World folder. Fails with BenchError::World on a duplicate Node key, and on a key in an Edge, `cite`
-/// or `needs` that no Node has (naming the question id, or the Edge's Predicate, and the key).
+/// Reads a World folder. Fails with BenchError::World on a duplicate Node key, and on a key in an Edge (its
+/// `audiences` included), `cite` or `needs` that no Node has (naming the question id, or the Edge's Predicate, and the key).
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
     let name = folder.file_name().map_or_else(
         || folder.display().to_string(),
@@ -183,10 +228,17 @@ impl NodeIds {
     }
 }
 
-/// Creates the World file at `path` from the facts, only through public engine commands. Nodes are created in
-/// file order, then Edges in file order, so ids (and so prompts) are the same on every run.
+/// Creates the World file at `path` from the facts, only through public engine commands. The Calendar comes first
+/// and then the Eras, as every date needs them. Nodes are created in file order, then Edges in file order, so ids
+/// (and so prompts) are the same on every run.
+///
+/// A date the engine refuses fails with BenchError::World, which names the Node's key, or the Edge's Predicate and
+/// both its keys, and gives the engine's reason.
 pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     create_world(path, &facts.name)?;
+    if facts.calendar.is_some() || !facts.eras.is_empty() {
+        todo!("ticket 03: save the Calendar, then the Eras")
+    }
     let mut labels = list_labels(path)?;
     let mut ids = Vec::new();
     for node in &facts.nodes {
@@ -218,6 +270,15 @@ pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError
             }
             set_node_labels(path, created.id, &label_ids)?;
         }
+        if node.start.is_some() || node.end.is_some() {
+            let _: Vec<DateEntry> = node
+                .start
+                .iter()
+                .chain(&node.end)
+                .map(FactDate::entry)
+                .collect();
+            todo!("ticket 03: set the Node's dates, after its Labels")
+        }
         ids.push((node.key.clone(), created.id));
     }
 
@@ -239,6 +300,9 @@ pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError
         }
         if edge.certainty == Certainty::Rumor {
             set_edge_certainty(path, made.id, Certainty::Rumor)?;
+        }
+        if edge.since.is_some() || edge.until.is_some() || !edge.audiences.is_empty() {
+            todo!("ticket 03: set the Edge's dates and Audiences")
         }
     }
     Ok(ids)

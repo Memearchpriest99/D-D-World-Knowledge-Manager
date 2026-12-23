@@ -5,6 +5,7 @@
 //! `run` is the one entry point. It generates each World file from its folder through the engine, asks every
 //! question, and writes one record per reply and a report.
 
+mod lore;
 mod prompt;
 mod report;
 mod score;
@@ -15,7 +16,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use inference::{Ai, AiError, Cancel};
+use inference::{pinned_rules, Ai, AiError, Cancel};
 use serde::{Deserialize, Serialize};
 use world_engine::EngineError;
 
@@ -55,7 +56,7 @@ pub struct Record {
     /// The id of the Model Tier that answered.
     pub model: String,
     pub mode: Mode,
-    /// The keys of the Nodes in the prompt's lore entries, in prompt order.
+    /// The keys of the Nodes in the prompt's lore entries, in prompt order. A pinned World Rule is not one.
     pub context: Vec<String>,
     /// The reply as the model gave it.
     pub reply: String,
@@ -145,10 +146,17 @@ pub fn run(
         let ids = world::generate(&world.facts, &world_file)?;
         for &mode in &plan.modes {
             for question in &world.questions {
+                let pinned = pinned_rules(ai, &world_file, question.secrets)?;
+                let pinned_keys: Vec<String> = pinned
+                    .ids()
+                    .into_iter()
+                    .filter_map(|id| ids.key(id))
+                    .map(str::to_string)
+                    .collect();
                 let context = match mode {
-                    Mode::FactsSupplied => prompt::facts_supplied(world, question),
+                    Mode::FactsSupplied => prompt::facts_supplied(world, question, &pinned_keys),
                 };
-                let prompt = prompt::build(&world_file, &ids, &context, question)?;
+                let prompt = prompt::build(&world_file, &ids, &pinned, &context, question)?;
                 let started = Instant::now();
                 let reply = ai
                     .generate(&prompt.request, &mut |_| {}, &Cancel::new())
