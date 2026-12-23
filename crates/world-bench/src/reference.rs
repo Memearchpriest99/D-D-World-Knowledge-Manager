@@ -5,9 +5,18 @@
 //! model or the network. The only World files used are those generated from a World folder, so no user's World can
 //! end up in a prompt.
 
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::{BenchError, RunOutput};
+use serde::Deserialize;
+use world_engine::pinned_context;
+
+use crate::models::lock_run;
+use crate::prompt::{self, Prompt};
+use crate::records::RecordFile;
+use crate::world::{self, NodeIds, WorldFolder};
+use crate::{finish, io_at, judge, model_tiers, BenchError, Mode, Record, RunOutput, RECORDS_FILE};
 
 /// The file `export` writes in the output folder.
 pub const PROMPTS_FILE: &str = "reference-prompts.md";
@@ -52,8 +61,99 @@ pub struct ReferencePrompt {
 /// gone afterwards, never in `out` or `folders`, and no other World file is opened. On any failure nothing is written,
 /// and `out` is not created.
 pub fn export(folders: &[PathBuf], out: &Path) -> Result<Vec<ReferencePrompt>, BenchError> {
-    let _ = (folders, out);
-    todo!("ticket 09")
+    let generated = generate_prompts(folders)?;
+    let text = prompts_file_text(&generated.asked);
+    let path = out.join(PROMPTS_FILE);
+    fs::create_dir_all(out).map_err(io_at(out))?;
+    fs::write(&path, &text).map_err(io_at(&path))?;
+    Ok(generated
+        .asked
+        .iter()
+        .map(|asked| ReferencePrompt {
+            id: asked.id.clone(),
+            text: asked.prompt.text(),
+        })
+        .collect())
+}
+
+/// The prompts of the World `folders` and the Worlds they are of, made as `run` makes them in Facts supplied, with
+/// the largest pinned budget of `model_tiers`. Each World file is generated in a temporary folder that is gone when
+/// this returns. Fails as `world::load_all` does, before anything is generated.
+struct Generated {
+    worlds: Vec<WorldFolder>,
+    /// Per World, the ids of its Nodes in its generated file.
+    ids: Vec<NodeIds>,
+    asked: Vec<Asked>,
+}
+
+/// One question's prompt, with the World and question it is of (indexes into `Generated::worlds`).
+struct Asked {
+    id: String,
+    world: usize,
+    question: usize,
+    context: Vec<String>,
+    prompt: Prompt,
+}
+
+fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
+    let worlds = world::load_all(folders)?;
+    let budget = model_tiers()?
+        .backends
+        .iter()
+        .flat_map(|backend| &backend.tiers)
+        .map(|tier| tier.pinned_rules_tokens as usize)
+        .max()
+        .unwrap_or(0);
+    let dir = tempfile::tempdir().map_err(|e| BenchError::Io(std::env::temp_dir(), e))?;
+    let mut ids_of = Vec::new();
+    let mut asked = Vec::new();
+    for (at, world) in worlds.iter().enumerate() {
+        let file = dir.path().join(format!("{at}.world"));
+        let ids = world::generate(&world.facts, &file)?;
+        for (place, question) in world.questions.iter().enumerate() {
+            let pinned = pinned_context(&file, question.secrets, budget)?;
+            let pinned_keys = ids.keys(&pinned.ids());
+            let context = prompt::facts_supplied(world, question, &pinned_keys);
+            let prompt = prompt::build(&file, &ids, &pinned, &context, question)?;
+            asked.push(Asked {
+                id: format!("{}/{}", world.name, question.id),
+                world: at,
+                question: place,
+                context,
+                prompt,
+            });
+        }
+        ids_of.push(ids);
+    }
+    Ok(Generated {
+        worlds,
+        ids: ids_of,
+        asked,
+    })
+}
+
+/// The text of PROMPTS_FILE for these prompts, as `export` writes it.
+fn prompts_file_text(asked: &[Asked]) -> String {
+    let how = format!(
+        "These are {} separate prompts. Each starts after a line `===== <id> =====`.\n\
+Answer every prompt on its own, only from its own text: not from another prompt, another file or memory.\n\
+Write the answers to one JSON file, with each reply as plain text under its prompt's id:\n\n\
+{{\"model\": \"<the name to report you by>\", \"answers\": {{\"<id>\": \"<reply>\"}}}}\n\n",
+        asked.len()
+    );
+    let parts: Vec<String> = asked
+        .iter()
+        .map(|a| format!("===== {} =====\n\n{}", a.id, a.prompt.text()))
+        .collect();
+    format!("{how}{}\n", parts.join("\n\n"))
+}
+
+/// The answers file as `score_answers` reads it: no other field is allowed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswersFile {
+    model: String,
+    answers: BTreeMap<String, String>,
 }
 
 /// Scores the replies in the `answers` file by the rules every reply is scored by (`crate::judge`), adds a record per
@@ -89,6 +189,124 @@ pub fn score_answers(
     out: &Path,
     lock_file: &Path,
 ) -> Result<RunOutput, BenchError> {
-    let _ = (folders, answers, out, lock_file);
-    todo!("ticket 09")
+    let generated = generate_prompts(folders)?;
+    let text = fs::read_to_string(answers).map_err(|e| BenchError::Io(answers.to_path_buf(), e))?;
+    let file: AnswersFile =
+        serde_json::from_str(&text).map_err(|e| BenchError::Json(answers.to_path_buf(), e))?;
+    let model = file.model.as_str();
+
+    if model.trim().is_empty() {
+        return Err(BenchError::Answers(
+            "the answers file names no model: give the name to report the reference model by"
+                .to_string(),
+        ));
+    }
+    let tiers = model_tiers()?;
+    let local = tiers
+        .backends
+        .iter()
+        .flat_map(|backend| &backend.tiers)
+        .any(|tier| tier.id == model || tier.generation == model);
+    if local {
+        return Err(BenchError::Answers(format!(
+            "{model} is the name of a local model (a Model Tier or its generation model): name the reference model another way"
+        )));
+    }
+
+    let prompts_path = out.join(PROMPTS_FILE);
+    let exported =
+        fs::read_to_string(&prompts_path).map_err(|e| BenchError::Io(prompts_path.clone(), e))?;
+    if exported != prompts_file_text(&generated.asked) {
+        return Err(BenchError::World(format!(
+            "the World folders give other prompts than {}: export them again to {}",
+            prompts_path.display(),
+            out.display()
+        )));
+    }
+
+    let known: Vec<&str> = generated.asked.iter().map(|a| a.id.as_str()).collect();
+    let unknown: Vec<&str> = file
+        .answers
+        .keys()
+        .map(String::as_str)
+        .filter(|id| !known.contains(id))
+        .collect();
+    let missing: Vec<&str> = known
+        .iter()
+        .copied()
+        .filter(|id| !file.answers.contains_key(*id))
+        .collect();
+    if !unknown.is_empty() || !missing.is_empty() {
+        let mut problems = Vec::new();
+        if !unknown.is_empty() {
+            problems.push(format!("no prompt has the id {}", unknown.join(", ")));
+        }
+        if !missing.is_empty() {
+            problems.push(format!("no answer for {}", missing.join(", ")));
+        }
+        return Err(BenchError::Answers(format!(
+            "{}: answer every prompt, under its id",
+            problems.join("; ")
+        )));
+    }
+
+    let _lock = lock_run(lock_file)?;
+    let mut records = RecordFile::open(&out.join(RECORDS_FILE), &generated.worlds)?;
+    let mut to_add = Vec::new();
+    for asked in &generated.asked {
+        let world = &generated.worlds[asked.world];
+        let question = &world.questions[asked.question];
+        let reply = &file.answers[&asked.id];
+        let earlier: Vec<&Record> = records
+            .records
+            .iter()
+            .filter(|r| r.world == world.name && r.question.id == question.id && r.model == model)
+            .collect();
+        if earlier.iter().any(|r| r.reply != *reply) {
+            return Err(BenchError::Answers(format!(
+                "{model} already has another reply to {}: use another model name or output folder",
+                asked.id
+            )));
+        }
+        if earlier.is_empty() {
+            to_add.push(asked);
+        }
+    }
+    for asked in to_add {
+        let world = &generated.worlds[asked.world];
+        let question = &world.questions[asked.question];
+        let mut record = Record {
+            world: world.name.clone(),
+            control: world.facts.control,
+            size_class: world.facts.size_class.map(world::SizeClass::nodes),
+            facts_hash: world.facts_hash.clone(),
+            question: question.clone(),
+            model: model.to_string(),
+            generation: model.to_string(),
+            reference: true,
+            mode: Mode::FactsSupplied,
+            temperature: None,
+            repeat: 1,
+            setup: None,
+            context: asked.context.clone(),
+            reply: String::new(),
+            error: None,
+            cited: Vec::new(),
+            failures: Vec::new(),
+            invented: Vec::new(),
+            leaks: Vec::new(),
+            facts_reached: Vec::new(),
+            ms: 0,
+        };
+        let reply = file.answers[&asked.id].clone();
+        judge(
+            &mut record,
+            world,
+            &generated.ids[asked.world],
+            &asked.prompt,
+            reply,
+        );
+        records.push(record)?;
+    }
+    finish(records, out)
 }
