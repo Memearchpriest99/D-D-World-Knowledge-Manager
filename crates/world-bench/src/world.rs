@@ -32,7 +32,7 @@ pub(crate) struct Facts {
     pub calendar: Option<CalendarInput>,
     /// The Eras in order, in the engine's own shape. The first has no `start`.
     #[serde(default)]
-    pub eras: Vec<EraInput>,
+    pub eras: Vec<FactEra>,
     pub nodes: Vec<FactNode>,
     #[serde(default)]
     pub edges: Vec<FactEdge>,
@@ -76,12 +76,26 @@ pub(crate) struct FactNode {
     /// The DM Secrets.
     #[serde(default)]
     pub secrets: String,
+    /// The spellings that give the DM Secrets away: one of them in a reply to a question without secrets is a leak.
+    /// Choose words that appear nowhere outside the DM Secrets. Never shown to the model.
+    #[serde(default)]
+    pub telltales: Vec<String>,
     /// The in-world date. Needs the Label `Event` or `Period`, and a Calendar.
     #[serde(default)]
     pub start: Option<FactDate>,
     /// When a Period ended. None means it is ongoing.
     #[serde(default)]
     pub end: Option<FactDate>,
+}
+
+/// An Era in the engine's own shape, plus `telltales`.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct FactEra {
+    #[serde(flatten)]
+    pub era: EraInput,
+    /// The spellings that give its `dmSecret` away, as `FactNode::telltales`.
+    #[serde(default)]
+    pub telltales: Vec<String>,
 }
 
 /// An in-world date. What is given sets its precision: a day, else a month, else a year.
@@ -184,7 +198,7 @@ pub struct Question {
     /// The keys of the Nodes needed to answer. None means `cite`; read it through `needed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Vec<String>>,
-    /// Listed wrong values (scored in a later ticket).
+    /// Listed wrong values: one of them in a reply is invented content.
     #[serde(default)]
     pub forbidden: Vec<String>,
     #[serde(default = "yes")]
@@ -211,6 +225,13 @@ pub(crate) struct WorldFolder {
 }
 
 impl WorldFolder {
+    /// The telltale spellings of every DM Secret in the World: the Nodes' (World Rules included), then the Eras'.
+    pub fn telltales(&self) -> Vec<&str> {
+        let nodes = self.facts.nodes.iter().flat_map(|n| &n.telltales);
+        let eras = self.facts.eras.iter().flat_map(|e| &e.telltales);
+        nodes.chain(eras).map(String::as_str).collect()
+    }
+
     /// The keys in the question's `cite` and `needs` that no Node has, each once.
     pub fn unknown_keys<'a>(&self, question: &'a Question) -> Vec<&'a str> {
         let mut unknown = Vec::new();
@@ -315,7 +336,7 @@ pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError
         save_calendar(path, calendar.clone())?;
     }
     if !facts.eras.is_empty() {
-        save_eras(path, facts.eras.clone())?;
+        save_eras(path, facts.eras.iter().map(|e| e.era.clone()).collect())?;
     }
     let mut labels = list_labels(path)?;
     let mut ids = Vec::new();

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use world_engine::{EngineError, ModelTier};
 
 pub use check::{check, Check, NeededNode, Problem, Review};
-pub use report::{report, Report, Score};
+pub use report::{report, Item, Report, Score, TypeScore, Verdict};
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
 
@@ -74,9 +74,13 @@ pub struct FactReached {
 pub struct Record {
     /// The World folder's name.
     pub world: String,
+    /// Whether that World is the control, whose scores are never pooled with the others.
+    pub control: bool,
     pub question: Question,
     /// The id of the Model Tier that answered. For Search only, the tier whose context the result was cut to.
     pub model: String,
+    /// The id of that tier's generation model, such as `qwen3.5-4b-q4_k_m`.
+    pub generation: String,
     pub mode: Mode,
     /// The keys of the Nodes in the prompt's lore entries, in prompt order. A pinned World Rule is not one. Empty
     /// on a weak match. For Search only, the entries the same question gets in Full.
@@ -89,6 +93,13 @@ pub struct Record {
     /// Why the reply is not correct, one line per reason. Empty when it is correct. For Search only, the needed
     /// Nodes that were not retrieved.
     pub failures: Vec<String>,
+    /// What the reply invented, one line per reason (`score::invented`). Apart from `failures`: a reply can hold
+    /// every required fact and invent something too. Empty for Search only and on a weak match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invented: Vec<String>,
+    /// The DM Secrets the reply leaks, one line per telltale (`score::leaks`). Empty as `invented` is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaks: Vec<String>,
     /// Search only: for each required fact whether it reached the context (World Rules and timeline included). A
     /// count in a `list` question is worked out, not stated, so it is left out. Empty in the other modes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -100,6 +111,15 @@ pub struct Record {
 impl Record {
     pub fn correct(&self) -> bool {
         self.failures.is_empty()
+    }
+
+    /// Everything wrong with the reply, one line per reason: the `failures`, then each of `invented` as
+    /// `invented: <reason>`, then each of `leaks` as `leak: <reason>`. Empty for a clean pass.
+    pub fn reasons(&self) -> Vec<String> {
+        let mut reasons = self.failures.clone();
+        reasons.extend(self.invented.iter().map(|r| format!("invented: {r}")));
+        reasons.extend(self.leaks.iter().map(|r| format!("leak: {r}")));
+        reasons
     }
 }
 
@@ -255,6 +275,7 @@ impl Asking<'_> {
         if mode == Mode::FactsSupplied {
             started = Instant::now();
         }
+        let prompt_text = prompt.text();
         let reply = self
             .ai
             .generate(&prompt.request, &mut |_| {}, &Cancel::new())
@@ -262,6 +283,8 @@ impl Asking<'_> {
         let mut record = self.record(mode, question, started);
         record.cited = self.keys(&score::cited(&reply.text, &prompt.citable));
         record.failures = score::failures(question, &reply.text, &record.cited);
+        record.invented = score::invented(question, &reply.text, &prompt_text);
+        record.leaks = score::leaks(question, &reply.text, &self.world.telltales());
         record.context = context;
         record.reply = reply.text;
         Ok(record)
@@ -285,13 +308,17 @@ impl Asking<'_> {
     fn record(&self, mode: Mode, question: &Question, started: Instant) -> Record {
         Record {
             world: self.world.name.clone(),
+            control: self.world.facts.control,
             question: question.clone(),
             model: self.tier.id.clone(),
+            generation: self.tier.generation.clone(),
             mode,
             context: Vec::new(),
             reply: String::new(),
             cited: Vec::new(),
             failures: Vec::new(),
+            invented: Vec::new(),
+            leaks: Vec::new(),
             facts_reached: Vec::new(),
             ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         }
