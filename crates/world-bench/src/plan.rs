@@ -42,8 +42,57 @@ impl RunPlan {
     /// - every model is the id of a tier in the tier file, for at least one of the backends in `models`,
     /// - every temperature is a number from 0 to 2 (so not NaN),
     /// - `repeats` and `reply_limit` are more than zero.
-    pub(crate) fn check(&self, _models: &Models) -> Result<(), BenchError> {
-        todo!("ticket 07")
+    pub(crate) fn check(&self, models: &Models) -> Result<(), BenchError> {
+        let plan_error = |text: String| Err(BenchError::Plan(text));
+        if self.models.is_empty() {
+            return plan_error("no model is given".into());
+        }
+        if self.modes.is_empty() {
+            return plan_error("no mode is given".into());
+        }
+        if self.temperatures.is_empty() {
+            return plan_error("no temperature is given".into());
+        }
+        if let Some(i) =
+            (1..self.models.len()).find(|&i| self.models[..i].contains(&self.models[i]))
+        {
+            return plan_error(format!("the model {} is given twice", self.models[i]));
+        }
+        if let Some(i) = (1..self.modes.len()).find(|&i| self.modes[..i].contains(&self.modes[i])) {
+            return plan_error(format!("the mode {:?} is given twice", self.modes[i]));
+        }
+        if let Some(i) = (1..self.temperatures.len())
+            .find(|&i| self.temperatures[..i].contains(&self.temperatures[i]))
+        {
+            return plan_error(format!(
+                "the temperature {} is given twice",
+                self.temperatures[i]
+            ));
+        }
+        let tiers = &models.tiers;
+        for model in &self.models {
+            let known = tiers
+                .backends
+                .iter()
+                .any(|b| b.tiers.iter().any(|t| t.id == *model));
+            if !known {
+                return plan_error(format!(
+                    "the model {model} is not a Model Tier in the tier file"
+                ));
+            }
+        }
+        for &temperature in &self.temperatures {
+            if !(0.0..=2.0).contains(&temperature) {
+                return plan_error(format!("the temperature {temperature} is not from 0 to 2"));
+            }
+        }
+        if self.repeats == 0 {
+            return plan_error("the repeats must be more than zero".into());
+        }
+        if self.reply_limit.is_zero() {
+            return plan_error("the timeout must be more than zero".into());
+        }
+        Ok(())
     }
 
     /// What is left to ask `model`: every question of every World that `records` has no record of yet
@@ -53,11 +102,40 @@ impl RunPlan {
     /// Search only is asked once, with temperature None and repeat 1.
     pub(crate) fn left(
         &self,
-        _worlds: &[WorldFolder],
-        _model: &str,
-        _records: &RecordFile,
+        worlds: &[WorldFolder],
+        model: &str,
+        records: &RecordFile,
     ) -> Vec<Ask> {
-        todo!("ticket 07")
+        let mut asks = Vec::new();
+        for (world, folder) in worlds.iter().enumerate() {
+            for &mode in &self.modes {
+                let (temperatures, repeats): (Vec<Option<f64>>, u32) = if mode == Mode::SearchOnly {
+                    (vec![None], 1)
+                } else {
+                    (
+                        self.temperatures.iter().map(|&t| Some(t)).collect(),
+                        self.repeats,
+                    )
+                };
+                for temperature in temperatures {
+                    for repeat in 1..=repeats {
+                        for question in 0..folder.questions.len() {
+                            let ask = Ask {
+                                world,
+                                question,
+                                mode,
+                                temperature,
+                                repeat,
+                            };
+                            if !records.has(worlds, model, &ask) {
+                                asks.push(ask);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        asks
     }
 }
 

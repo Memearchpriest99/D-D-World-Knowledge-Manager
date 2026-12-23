@@ -1,6 +1,7 @@
 //! The records file of a run, which is also what an interrupted run continues from.
 
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use crate::plan::Ask;
@@ -28,19 +29,96 @@ impl RecordFile {
     /// is not equal to `Record::question`. Old and new replies would then be scored as one run. The text names the
     /// World, the question id when that is what changed, and says to use another output folder. A record of a World
     /// or a question that is not in `worlds` is kept and is no problem.
-    pub fn open(_path: &Path, _worlds: &[WorldFolder]) -> Result<RecordFile, BenchError> {
-        todo!("ticket 07")
+    pub fn open(path: &Path, worlds: &[WorldFolder]) -> Result<RecordFile, BenchError> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(BenchError::Io(path.to_path_buf(), e)),
+        };
+        let complete_len = text.rfind('\n').map_or(0, |at| at + 1);
+        let mut records = Vec::new();
+        for line in text[..complete_len].lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let record: Record =
+                serde_json::from_str(line).map_err(|e| BenchError::Json(path.to_path_buf(), e))?;
+            records.push(record);
+        }
+        for record in &records {
+            check_continues(record, worlds)?;
+        }
+
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
+        if complete_len < text.len() {
+            file.set_len(complete_len as u64)
+                .map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
+        }
+        Ok(RecordFile {
+            path: path.to_path_buf(),
+            file,
+            records,
+        })
     }
 
     /// Whether there is a record of this question for this model: the same World name, question id, model, mode,
     /// temperature and repeat. A record of a failed reply counts, so it is not asked again.
-    pub fn has(&self, _worlds: &[WorldFolder], _model: &str, _ask: &Ask) -> bool {
-        todo!("ticket 07")
+    pub fn has(&self, worlds: &[WorldFolder], model: &str, ask: &Ask) -> bool {
+        let Some(folder) = worlds.get(ask.world) else {
+            return false;
+        };
+        let Some(question) = folder.questions.get(ask.question) else {
+            return false;
+        };
+        self.records.iter().any(|r| {
+            r.world == folder.name
+                && r.question.id == question.id
+                && r.model == model
+                && r.mode == ask.mode
+                && r.temperature == ask.temperature
+                && r.repeat == ask.repeat
+        })
     }
 
     /// Adds a record: one JSON line, written and flushed before this returns.
-    pub fn push(&mut self, _record: Record) -> Result<(), BenchError> {
-        let _ = (&self.path, &self.file);
-        todo!("ticket 07")
+    pub fn push(&mut self, record: Record) -> Result<(), BenchError> {
+        let mut line =
+            serde_json::to_string(&record).map_err(|e| BenchError::Json(self.path.clone(), e))?;
+        line.push('\n');
+        self.file
+            .write_all(line.as_bytes())
+            .and_then(|()| self.file.sync_data())
+            .map_err(|e| BenchError::Io(self.path.clone(), e))?;
+        self.records.push(record);
+        Ok(())
+    }
+}
+
+/// Whether a record may be continued over the Worlds of this run: its World, if one has the record's name, must have
+/// the same `facts.json` and the same question under the record's id. Otherwise old and new replies would be scored
+/// as one run.
+fn check_continues(record: &Record, worlds: &[WorldFolder]) -> Result<(), BenchError> {
+    let Some(folder) = worlds.iter().find(|w| w.name == record.world) else {
+        return Ok(());
+    };
+    let refuse = |what: String| {
+        Err(BenchError::World(format!(
+            "{}: {what}; the records of an earlier run cannot be continued with it. Use another output folder.",
+            folder.name
+        )))
+    };
+    if folder.facts_hash != record.facts_hash {
+        return refuse("its facts.json is not the one the records were made from".into());
+    }
+    match folder.questions.iter().find(|q| q.id == record.question.id) {
+        Some(question) if *question != record.question => refuse(format!(
+            "the question {} is not the one the records were made from",
+            question.id
+        )),
+        _ => Ok(()),
     }
 }
