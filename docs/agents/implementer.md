@@ -9,7 +9,7 @@ Shared preamble for implementer subagents. Your task brief names the ticket and 
 3. Commit in small logical commits. End every commit message with this exact line, whatever model you are (copy it as is, do not put your own model name in it):
 
    ```
-   Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+   Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
    ```
 
    The orchestrator's `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. The orchestrator sets `INTEGRATION` to the integration branch when it checks a ticket branch.

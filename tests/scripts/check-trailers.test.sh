@@ -9,7 +9,7 @@ SCRIPT="$HERE/../../scripts/check-trailers.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-GOOD='Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>'
+GOOD='Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>'
 WRONG='Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>'
 HUMAN='Authored-By: human'
 

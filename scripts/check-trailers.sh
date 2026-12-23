@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fails when a commit in <base>..HEAD lacks the project trailer, merge commits included.
-# The trailer must be an exact line of the commit message (Claude Sonnet 5.5, see
+# The trailer must be an exact line of the commit message (Claude Sonnet 5.6, see
 # docs/agents/implementer.md). Commits with a different model name fail too.
 # Agents commit under the DM's own git identity, so the author cannot tell them from a hand-written commit:
 # a commit with the exact line "Authored-By: human" is exempt, unless it also names a Claude model in a
 # Co-Authored-By line (a wrong-model trailer still fails). CHECK_TRAILER overrides the expected trailer
-# (default: the Sonnet 5.5 line below).
+# (default: the Sonnet 5.6 line below).
 #
 # base is $INTEGRATION when set, else main. Set INTEGRATION to the integration branch a
 # ticket branch is based on: the check then covers only that ticket's own commits, not the
@@ -17,7 +17,7 @@
 # not (they are listed with the fix command), 2 when the base does not resolve.
 set -euo pipefail
 
-TRAILER=${CHECK_TRAILER:-'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>'}
+TRAILER=${CHECK_TRAILER:-'Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>'}
 HUMAN='Authored-By: human'
 
 branch=$(git symbolic-ref --short -q HEAD || true)

@@ -15,7 +15,7 @@
 #
 # Steps: cargo fmt --check, cargo clippy -D warnings, cargo test --workspace, npm run check:versions, npm run check:network,
 # npm run test:ui, npm run test:installer, npm run test:e2e-lib, npm run build, and a check that the production bundle has no
-# end-to-end probe, scripts/check-trailers.sh (every commit since $INTEGRATION or main carries the Sonnet 5.5 trailer), and
+# end-to-end probe, scripts/check-trailers.sh (every commit since $INTEGRATION or main carries the Sonnet 5.6 trailer), and
 # scripts/run-script-tests.sh (every tests/scripts/*.test.sh passes; this step runs under --rust-only and --ui-only too). --e2e adds npm run e2e, and --e2e-affected adds npm run e2e -- --affected. Each step's full output goes to target/check-logs/ and the last
 # lines of a failing step are printed. Exit code is 0 only when every run step passed.
 set -euo pipefail

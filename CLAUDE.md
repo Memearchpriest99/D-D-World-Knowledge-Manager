@@ -44,7 +44,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 - The project folder path contains spaces. Quote every path in shell loops and arguments.
 - The host is Windows and shell commands run in Git Bash: use Unix syntax and forward slashes.
 - Window close and Checkpoints (automatic copies, restore): read ADR 0019 before changing either.
-- Commit trailers: agent commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` (`scripts/check-trailers.sh`). A commit the DM wrote by hand carries the line `Authored-By: human` instead, and the check exempts it unless it also names a Claude model. `CHECK_TRAILER` overrides the expected trailer. Agent commits must not use the human line.
+- Commit trailers: agent commits end with `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>` (`scripts/check-trailers.sh`). A commit the DM wrote by hand carries the line `Authored-By: human` instead, and the check exempts it unless it also names a Claude model. `CHECK_TRAILER` overrides the expected trailer. Agent commits must not use the human line.
 - `Khazan.world` in the app-data folder is a test World you may use. Copy it to `Khazan.world.bak` before editing it, and never commit it.
 
 ## Agent skills
