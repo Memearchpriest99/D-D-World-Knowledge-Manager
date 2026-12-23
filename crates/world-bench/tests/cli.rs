@@ -53,6 +53,16 @@ fn run_takes_the_whole_plan() {
 }
 
 #[test]
+fn run_asks_the_lore_assistant_when_told_to() {
+    let Ok(Command::Run { plan, .. }) = parse("run a --models large --modes full,assistant") else {
+        panic!("not a run");
+    };
+    assert_eq!(plan.modes, [Mode::Full, Mode::LoreAssistant]);
+    let mistake = parse("run a --models large --modes guess").unwrap_err();
+    assert!(mistake.contains("assistant"), "{mistake}");
+}
+
+#[test]
 fn what_run_is_not_told_has_a_default() {
     let expected = Command::Run {
         folders: vec!["a".into()],

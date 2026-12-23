@@ -154,6 +154,13 @@ pub struct Item {
     pub reasons: Vec<String>,
 }
 
+/// A question the Lore Assistant and Full mode did differently on, with the same model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Difference {
+    pub assistant: Item,
+    pub full: Item,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     /// Each model's id with what it ran on: every different pair among the records, in order of first appearance. A
@@ -169,7 +176,7 @@ pub struct Report {
     /// One per World, model, mode and temperature, whatever the choice, in order of first appearance in the records.
     pub scores: Vec<Score>,
     /// One per question type, model, mode and temperature, in order of first appearance. For a model in `choices`,
-    /// only at the chosen temperature and in Search only. A Search only group in which no question
+    /// only at the chosen temperature, in Search only and by the Lore Assistant. A Search only group in which no question
     /// needs a Node is left out.
     pub types: Vec<TypeScore>,
     /// Every record with a reason (`Record::reasons`), in record order: wrong, invented or leaking, in any mode, the
@@ -183,6 +190,13 @@ pub struct Report {
     /// `diagnostics::hash_text("<question id>/<world>/<model>")`, in that order. The id stands first because that
     /// hash spreads the last characters of a text badly. Models and modes in order of first appearance.
     pub sample: Vec<Item>,
+    /// The questions on which the Lore Assistant and Full mode differ in at least one of: whether the reply is correct
+    /// (`Record::correct`), whether it invents anything, whether it leaks. Different wording alone is no difference.
+    ///
+    /// One per Lore Assistant record, in record order, the control included. Its Full record is the one of the same
+    /// World, question id and model, the first run (`Record::repeat` 1) at the model's chosen temperature, or without
+    /// a choice at the lowest one. Without such a record there is nothing to compare, and no entry.
+    pub differences: Vec<Difference>,
 }
 
 /// Markdown, in this order, with a blank line around each heading, paragraph, table and list:
@@ -235,6 +249,30 @@ pub struct Report {
 /// | --- | --- | --- | --- | --- | --- |
 /// | direct | large | Full | 3/6 | 1/6 | 0 |
 ///
+/// ## Lore Assistant
+///
+/// The app's current Lore Assistant, unchanged, asked each question once. It counts towards no verdict and no choice of a temperature.
+///
+/// | World | Model | Mode | Correct | Invented | Leaks | Within 15 s | Notes |
+/// | --- | --- | --- | --- | --- | --- | --- | --- |
+/// | tiny | large | Lore Assistant | 2/6 | 1/6 | 0 | 6/6 |  |
+/// | padded | large | Lore Assistant | 2/6 | 1/6 | 0 | 6/6 | control |
+///
+/// | Type | Model | Mode | Correct | Invented | Leaks |
+/// | --- | --- | --- | --- | --- | --- |
+/// | direct | large | Lore Assistant | 2/6 | 1/6 | 0 |
+///
+/// ### Judged differently in Full mode
+///
+/// - tiny q003 (large, Lore Assistant): Who are the members of the Salt Guild?
+///   - missing fact: Mirren
+///
+///   > Tam Oake [6].
+///
+/// - tiny q003 (large, Full at 0.3): Who are the members of the Salt Guild?
+///
+///   > Tam Oake [6] and Mirren [7].
+///
 /// ## Failed
 ///
 /// - tiny q002 (large, Full): Which kingdom holds the city that Queen Ilse rules?
@@ -255,6 +293,11 @@ pub struct Report {
 /// Where a temperature is known it is shown: a verdict starts `- large (qwen3.5-4b-q4_k_m) at 0.3: `, a World's Notes
 /// start with `at 0.3`, and the mode of a question type and of a listed reply is `Full at 0.3`. A listed reply that is
 /// not the first run adds the run: `(large, Full at 0.3, run 2)`. Temperatures are written as `{}` writes them (`0`).
+///
+/// The Lore Assistant section only when a score is the Lore Assistant's. Its scores and question types are in its two
+/// tables and in no other; a control's score has `control` as the first of its Notes there, and does not make a Control
+/// section. The `differences` follow, each as two listed replies, the Lore Assistant's first, and the line `None.`
+/// when there are none. Its wrong replies are still in Failed, and its clean passes in the sample.
 ///
 /// The Setup section only when there is a setup; ` (driver <version>)` only when the version is known. With failed
 /// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`,
@@ -313,6 +356,7 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::SearchOnly => "Search only",
         Mode::FactsSupplied => "Facts supplied",
         Mode::Full => "Full",
+        Mode::LoreAssistant => "Lore Assistant",
     }
 }
 
@@ -600,6 +644,7 @@ pub fn report(records: &[Record]) -> Report {
         types: types(&judged),
         failed: failed(records),
         sample: sample(&judged),
+        differences: Vec::new(),
         choices,
     }
 }

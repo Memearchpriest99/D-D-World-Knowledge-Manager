@@ -175,6 +175,27 @@ pub(crate) fn fitting(
     Ok(kept)
 }
 
+/// The prompt the Lore Assistant sent for `question` when its answer names these `sources` (`Answer::sources`, in
+/// order), rebuilt to score the reply: `embeddings::ask` does not give it back. Never sent.
+///
+/// The system message is `system_message`. The entries are `embeddings::lore_context(..).to_text()`, without the dates
+/// and Audiences that `lore_entries` adds: the Lore Assistant was not given those, so a reply that names one invents
+/// it. When `LoreContext::provisional` is not empty, the entries are followed by a blank line and the Lore
+/// Assistant's note (`provisional_note` in embeddings::assistant, copied: it is private), without the note's final
+/// blank line, which `messages` adds.
+///
+/// `citable` is `LoreContext::citable`, then the pinned World Rules. `given` is as for `build`.
+#[expect(dead_code, reason = "ticket 10: Asking::assistant will call it")]
+pub(crate) fn assistant(
+    world_file: &Path,
+    pinned: &PinnedContext,
+    sources: &[i64],
+    question: &Question,
+) -> Result<Prompt, BenchError> {
+    let _ = (world_file, pinned, sources, question);
+    todo!("ticket 10")
+}
+
 /// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message
 /// `Lore entries:\n<entries>\n\nQuestion: <question>`. The entries are `lore_entries`, with DM Secrets only when
 /// the question has `secrets`.

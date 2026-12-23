@@ -7,13 +7,15 @@ use crate::records::RecordFile;
 use crate::world::WorldFolder;
 use crate::{BenchError, Mode};
 
-/// What a run asks of every World folder. Every mode is asked at every temperature, `repeats` times.
+/// What a run asks of every World folder. Every mode is asked at every temperature, `repeats` times, but for the two
+/// that have none (`temperatures`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunPlan {
     /// The ids of the Model Tiers to run, in order, such as `small` and `large`. Each is loaded in turn.
     pub models: Vec<String>,
     pub modes: Vec<Mode>,
-    /// The sampling temperatures, in order. Search only has no reply, so it is asked once whatever they are.
+    /// The sampling temperatures, in order. Search only has no reply and the Lore Assistant sets no
+    /// temperature, so those two are asked once whatever they are.
     pub temperatures: Vec<f64>,
     /// How often each question is asked at each temperature.
     pub repeats: u32,
@@ -115,7 +117,7 @@ impl RunPlan {
     /// (`RecordFile::has`). In this order: World, mode, temperature, repeat, question, each as the plan or the
     /// folder lists it.
     ///
-    /// Search only is asked once, with temperature None and repeat 1.
+    /// Search only and the Lore Assistant are asked once, with temperature None and repeat 1.
     pub(crate) fn left(
         &self,
         worlds: &[WorldFolder],
@@ -163,7 +165,7 @@ pub(crate) struct Ask {
     /// The index of the question in that World.
     pub question: usize,
     pub mode: Mode,
-    /// None for Search only.
+    /// None for Search only and the Lore Assistant.
     pub temperature: Option<f64>,
     /// From 1.
     pub repeat: u32,
