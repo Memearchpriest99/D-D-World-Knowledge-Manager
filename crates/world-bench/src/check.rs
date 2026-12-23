@@ -8,6 +8,7 @@ use world_engine::{pinned_context, ModelTiers};
 
 use crate::lore::lore_entries;
 use crate::prompt::{self, Prompt};
+use crate::score;
 use crate::world::{self, Question, SizeClass};
 use crate::BenchError;
 
@@ -184,21 +185,40 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
 /// `type time: 4 questions, not 5`.
 ///
 /// `size` is already 300 for the control, which is asked the 300-Node World's questions.
-fn type_counts(_size: SizeClass, _questions: &[Question]) -> Vec<String> {
-    todo!("ticket 04; look the counts up in {TYPE_COUNTS:?}")
+fn type_counts(size: SizeClass, questions: &[Question]) -> Vec<String> {
+    let column = match size {
+        SizeClass::Nodes300 => 0,
+        SizeClass::Nodes700 => 1,
+        SizeClass::Nodes1500 => 2,
+    };
+    TYPE_COUNTS
+        .iter()
+        .filter_map(|(kind, counts)| {
+            let have = questions.iter().filter(|q| q.kind == *kind).count();
+            let want = counts[column];
+            (have != want).then(|| format!("type {kind}: {have} questions, not {want}"))
+        })
+        .collect()
 }
 
 /// The reason when the question's type is not in TYPE_COUNTS; it names the type. Checked on every World.
-fn unknown_type(_question: &Question) -> Option<String> {
-    todo!("ticket 04")
+fn unknown_type(question: &Question) -> Option<String> {
+    let known = TYPE_COUNTS.iter().any(|(kind, _)| *kind == question.kind);
+    (!known).then(|| format!("type {} is not an ADR 0033 question type", question.kind))
 }
 
 /// The reason when the question's text holds an accepted spelling of one of its required facts:
 /// `the question contains its own answer: <spelling>`. One reason, for the first such spelling.
 ///
 /// Compared as scoring compares a reply (`score::normal`, `score::has_word`): whole words, ignoring case.
-fn gives_itself_away(_question: &Question) -> Option<String> {
-    todo!("ticket 04")
+fn gives_itself_away(question: &Question) -> Option<String> {
+    let text = score::normal(&question.text);
+    question
+        .facts
+        .iter()
+        .flatten()
+        .find(|spelling| score::has_word(&text, &score::normal(spelling.as_str())))
+        .map(|spelling| format!("the question contains its own answer: {spelling}"))
 }
 
 /// The reason, which contains `yes/no`, when the question can be answered with yes or no. Either:
@@ -212,15 +232,64 @@ fn gives_itself_away(_question: &Question) -> Option<String> {
 /// A sentence ends at `.`, `?`, `!`; clauses are split at `,`, `;`, `:`. So "In 405, was Tam a pilot?" is refused,
 /// and "Which members, if any, are pilots?" is not. "when" and "where" do not count as question words here, as
 /// they also open a side clause: "When the war ended, had Harrow won?" is refused.
-fn yes_or_no(_question: &Question) -> Option<String> {
-    todo!("ticket 04")
+fn yes_or_no(question: &Question) -> Option<String> {
+    let answer_is_yes_or_no = question
+        .facts
+        .iter()
+        .flatten()
+        .any(|spelling| matches!(score::normal(spelling.as_str()).as_str(), "yes" | "no"));
+    let opens_yes_or_no = question.text.split(['.', '?', '!']).any(|sentence| {
+        let mut asked_a_question_word = false;
+        for clause in sentence.split([',', ';', ':']) {
+            let words = clause_words(clause);
+            let Some(first) = words.first() else {
+                continue;
+            };
+            let opens = YES_NO_OPENERS.contains(&first.as_str()) || first.ends_with("n't");
+            if opens && !asked_a_question_word {
+                return true;
+            }
+            asked_a_question_word |= words.iter().any(|w| QUESTION_WORDS.contains(&w.as_str()));
+        }
+        false
+    });
+    (answer_is_yes_or_no || opens_yes_or_no)
+        .then(|| "a yes/no question: a reply of yes or no would answer it".to_string())
 }
+
+/// The words of a clause, lower case, with the punctuation at their ends taken off.
+fn clause_words(clause: &str) -> Vec<String> {
+    score::normal(clause)
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                .to_string()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// The words that open a yes/no question (ignoring the `n't` contractions, checked apart).
+const YES_NO_OPENERS: &[&str] = &[
+    "am", "is", "are", "was", "were", "do", "does", "did", "has", "have", "had", "can", "could",
+    "will", "would", "shall", "should", "may", "might", "must",
+];
+
+/// The words that make a clause a wh-question, which a yes/no opener after them does not make yes/no.
+const QUESTION_WORDS: &[&str] = &["who", "whom", "whose", "what", "which", "how", "why"];
 
 /// The reason when a 300-Node World's question needs more than `embeddings::CONTEXT_NODES` different Nodes
 /// (`prompt::needed_entries` with nothing pinned; a World Rule counts). It gives the number needed. None on any
 /// other `size`, or without one.
-fn too_many_nodes(_question: &Question, _size: Option<SizeClass>) -> Option<String> {
-    todo!("ticket 04")
+fn too_many_nodes(question: &Question, size: Option<SizeClass>) -> Option<String> {
+    if size != Some(SizeClass::Nodes300) {
+        return None;
+    }
+    let needed = prompt::needed_entries(question, &[]).len();
+    let most = embeddings::CONTEXT_NODES;
+    (needed > most).then(|| {
+        format!("it needs {needed} Nodes, and a 300-Node World's question may need at most {most}")
+    })
 }
 
 /// Why the required facts cannot be checked in a reply to this prompt. Nothing for an unanswerable question.
@@ -236,21 +305,60 @@ fn too_many_nodes(_question: &Question, _size: Option<SizeClass>) -> Option<Stri
 ///
 /// A count is worked out, not stated, so in a `list` question a fact with a spelling of digits only (such as
 /// `["two", "2"]`) is not looked for.
-fn untold_facts(_question: &Question, _given: &str, _everything: &str) -> Vec<String> {
-    todo!("ticket 04")
+fn untold_facts(question: &Question, given: &str, everything: &str) -> Vec<String> {
+    if !question.answerable {
+        return Vec::new();
+    }
+    if question.facts.is_empty() || question.facts.iter().any(|group| group.is_empty()) {
+        return vec!["the question has no required fact, or one with no spelling".to_string()];
+    }
+    let given = score::normal(&score::strip_markers(given));
+    let everything = score::normal(&score::strip_markers(everything));
+    let mut reasons = Vec::new();
+    for group in &question.facts {
+        // A count is worked out, not stated, so a list's digits are not looked for.
+        let is_count = question.kind == "list"
+            && group
+                .iter()
+                .any(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
+        if is_count {
+            continue;
+        }
+        let said_in = |text: &str| {
+            group
+                .iter()
+                .any(|s| score::has_word(text, &score::normal(s)))
+        };
+        if said_in(&given) {
+            continue;
+        }
+        let place = if said_in(&everything) {
+            "is not in the Facts supplied context"
+        } else {
+            "is not in the World's facts"
+        };
+        reasons.push(format!("{} {place}", group[0]));
+    }
+    reasons
 }
 
 /// One reason per `cite` key not in `citable` (the keys of the Nodes the prompt names):
 /// `<key> cannot be cited: the Facts supplied context does not name it`.
-fn uncitable(_question: &Question, _citable: &[&str]) -> Vec<String> {
-    todo!("ticket 04")
+fn uncitable(question: &Question, citable: &[&str]) -> Vec<String> {
+    question
+        .cite
+        .iter()
+        .filter(|key| !citable.contains(&key.as_str()))
+        .map(|key| format!("{key} cannot be cited: the Facts supplied context does not name it"))
+        .collect()
 }
 
 /// The reason when `prompt.tokens()`, which includes room for the reply, is more than `context_length`:
 /// `the needed Nodes do not fit a context of <context_length> tokens`. It does not give the prompt's own size,
 /// which differs between tiers and would report one problem twice.
-fn does_not_fit(prompt: &Prompt, _context_length: usize) -> Option<String> {
-    todo!("ticket 04; the prompt takes {} tokens", prompt.tokens())
+fn does_not_fit(prompt: &Prompt, context_length: usize) -> Option<String> {
+    (prompt.tokens() > context_length)
+        .then(|| format!("the needed Nodes do not fit a context of {context_length} tokens"))
 }
 
 /// The review sheet. First the problems, then every question in order, with a blank line before each:
@@ -275,7 +383,45 @@ fn does_not_fit(prompt: &Prompt, _context_length: usize) -> Option<String> {
 /// line `Answer: none, the model must refuse` in place of the `Fact:` lines. `Cite:` and `Needs:` list keys joined
 /// by `, `, and each is left out when empty. The `NeededNode::entry` texts follow, one after another.
 impl fmt::Display for Check {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("ticket 04")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.problems.len() {
+            0 => writeln!(f, "World {}: no problems", self.world)?,
+            1 => writeln!(f, "World {}: 1 problem", self.world)?,
+            n => writeln!(f, "World {}: {n} problems", self.world)?,
+        }
+        for problem in &self.problems {
+            match &problem.question {
+                Some(id) => writeln!(f, "- {id}: {}", problem.reason)?,
+                None => writeln!(f, "- {}", problem.reason)?,
+            }
+        }
+        for review in &self.questions {
+            let q = &review.question;
+            let secrets = if q.secrets { "on" } else { "off" };
+            writeln!(f)?;
+            writeln!(f, "{} ({}, secrets {secrets})", q.id, q.kind)?;
+            writeln!(f, "Question: {}", q.text)?;
+            if q.answerable {
+                for group in &q.facts {
+                    writeln!(f, "Fact: {}", group.join(" / "))?;
+                }
+            } else {
+                writeln!(f, "Answer: none, the model must refuse")?;
+            }
+            for value in &q.forbidden {
+                writeln!(f, "Wrong value: {value}")?;
+            }
+            if !q.cite.is_empty() {
+                writeln!(f, "Cite: {}", q.cite.join(", "))?;
+            }
+            let needed = q.needed();
+            if !needed.is_empty() {
+                writeln!(f, "Needs: {}", needed.join(", "))?;
+            }
+            for node in &review.needed {
+                writeln!(f, "{}", node.entry)?;
+            }
+        }
+        Ok(())
     }
 }
