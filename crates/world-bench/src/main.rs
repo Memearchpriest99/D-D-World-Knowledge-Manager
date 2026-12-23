@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use inference::{ModelFolder, MODEL_FOLDER_ENV};
 use world_bench::{
-    check, model_tiers, parse_args, real_models, run, sweep, BenchError, Command, Models, RunPlan,
-    REAL_ENV, REPORT_FILE, USAGE,
+    check, export, model_tiers, parse_args, real_models, run, run_lock_file, score_answers, sweep,
+    BenchError, Command, Models, RunPlan, PROMPTS_FILE, REAL_ENV, REPORT_FILE, USAGE,
 };
 
 /// The app's folder in the user's application data (`identifier` in src-tauri/tauri.conf.json), where the app
@@ -33,6 +33,12 @@ fn main() -> ExitCode {
             reply_limit,
             out,
         } => run_sweep(&folder, &models, reply_limit, &out).map(|()| true),
+        Command::Export { folders, out } => export_prompts(&folders, &out).map(|()| true),
+        Command::Score {
+            folders,
+            answers,
+            out,
+        } => score_file(&folders, &answers, &out).map(|()| true),
     };
     match done {
         Ok(true) => ExitCode::SUCCESS,
@@ -72,6 +78,22 @@ fn run_sweep(
 fn run_plan(folders: &[PathBuf], plan: &RunPlan, out: &Path) -> Result<(), BenchError> {
     let models = real_models_for(out)?;
     let output = run(&models, folders, plan, out)?;
+    print_done(output.records.len(), out);
+    Ok(())
+}
+
+fn export_prompts(folders: &[PathBuf], out: &Path) -> Result<(), BenchError> {
+    let prompts = export(folders, out)?;
+    println!(
+        "{} prompts: {}",
+        prompts.len(),
+        out.join(PROMPTS_FILE).display()
+    );
+    Ok(())
+}
+
+fn score_file(folders: &[PathBuf], answers: &Path, out: &Path) -> Result<(), BenchError> {
+    let output = score_answers(folders, answers, out, &run_lock_file())?;
     print_done(output.records.len(), out);
     Ok(())
 }
