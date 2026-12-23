@@ -141,7 +141,27 @@ pub(crate) fn fitting(
     question: &Question,
     context_length: usize,
 ) -> Result<Vec<String>, BenchError> {
-    todo!()
+    let timeline = timeline(world_file, question)?;
+    let mut kept = Vec::new();
+    let mut entries = String::new();
+    for key in ranked {
+        let id = ids
+            .id(key)
+            .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))?;
+        let entry = lore_entries(world_file, &[id], question.secrets)?.text;
+        let candidate = if entries.is_empty() {
+            entry
+        } else {
+            format!("{entries}\n\n{entry}")
+        };
+        let request = messages(pinned, &timeline, &candidate, question);
+        if request_tokens(&request) > context_length {
+            break;
+        }
+        entries = candidate;
+        kept.push(key.clone());
+    }
+    Ok(kept)
 }
 
 /// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message
