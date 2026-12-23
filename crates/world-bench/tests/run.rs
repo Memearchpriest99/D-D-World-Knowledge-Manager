@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use embeddings::{ask, shared_embedding_model, Conversation, ASSISTANT_KIND};
+use embeddings::{
+    ask, lore_context, shared_embedding_model, Conversation, ASSISTANT_KIND, CONTEXT_EDGES_PER_NODE,
+};
 use inference::{Ai, AiState, Cancel, FakeBackend, Priority, Scripted};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -13,8 +15,9 @@ use world_bench::{
     DEFAULT_OUT, RECORDS_FILE, REPORT_FILE,
 };
 use world_engine::{
-    edges_of_node, list_nodes, parse_model_tiers, stale_embeddings, store_embedding, Certainty,
-    ModelTiers, TimeState,
+    edge_audiences_of_node, edge_dates_of_node, edges_of_node, list_eras, list_nodes, node_dates,
+    parse_model_tiers, read_calendar, stale_embeddings, store_embedding, CalendarDate, Certainty,
+    DatedView, ModelTiers, TimeState,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -108,11 +111,51 @@ impl Rig {
 
     /// A World folder with the fixture's facts and these questions.
     fn folder(&self, questions: Value) -> PathBuf {
+        self.folder_of(read_json(&tiny().join("facts.json")), questions)
+    }
+
+    /// A World folder with these facts and questions.
+    fn folder_of(&self, facts: Value, questions: Value) -> PathBuf {
         let folder = self.dir.path().join("case");
         fs::create_dir_all(&folder).unwrap();
-        fs::copy(tiny().join("facts.json"), folder.join("facts.json")).unwrap();
+        fs::write(folder.join("facts.json"), facts.to_string()).unwrap();
         fs::write(folder.join("questions.json"), questions.to_string()).unwrap();
         folder
+    }
+
+    /// The system and user message the Lore Assistant sends for a question about a generated World.
+    fn assistant_prompt(&self, world: &Path, question: &str, secrets: bool) -> (String, String) {
+        let model = shared_embedding_model(&tiers()).unwrap();
+        for job in stale_embeddings(world, &model).unwrap() {
+            let vector = self.ai.embed(&job.text, Priority::Background).unwrap();
+            store_embedding(
+                world,
+                job.node_id,
+                job.index,
+                &model,
+                &job.content_hash,
+                &vector,
+            )
+            .unwrap();
+        }
+        let conversation = Conversation {
+            include_secrets: secrets,
+            ..Conversation::default()
+        };
+        ask(
+            &self.ai,
+            &model,
+            world,
+            &conversation,
+            question,
+            0.1,
+            &mut |_| {},
+            &Cancel::new(),
+        )
+        .unwrap();
+        let mut sent = self.sent(ASSISTANT_KIND);
+        assert_eq!(sent.len(), 1, "the Lore Assistant asked the model");
+        sent.remove(0)
     }
 }
 
@@ -157,7 +200,7 @@ fn the_generated_world_holds_the_nodes_and_edges_of_the_facts_file() {
     let world = rig.out().join("tiny.world");
 
     let nodes = list_nodes(&world).unwrap();
-    assert_eq!(nodes.len(), 10);
+    assert_eq!(nodes.len(), 14);
     let labels = |key: &str| -> Vec<String> {
         let node = nodes.iter().find(|n| n.id == id(key)).unwrap();
         node.labels.iter().map(|l| l.name.clone()).collect()
@@ -212,6 +255,147 @@ fn the_generated_world_holds_the_nodes_and_edges_of_the_facts_file() {
     has("aldric", "betrothed to", "ilse", Past, Rumor, false);
 }
 
+#[test]
+fn the_generated_world_holds_the_calendar_and_eras() {
+    let rig = rig();
+    rig.run(&tiny());
+    let world = rig.out().join("tiny.world");
+
+    let calendar = read_calendar(&world).unwrap().expect("a Calendar");
+    let months: Vec<(&str, u32)> = calendar
+        .months
+        .iter()
+        .map(|m| (m.name.as_str(), m.days))
+        .collect();
+    assert_eq!(months, [("Thaw", 30), ("Highsun", 30), ("Frost", 30)]);
+    let day = |year, month, day| CalendarDate { year, month, day };
+    assert_eq!(calendar.present, day(412, 2, 3));
+
+    let eras = list_eras(&world).unwrap();
+    let spans: Vec<(&str, Option<CalendarDate>, bool)> = eras
+        .iter()
+        .map(|e| (e.name.as_str(), e.start, e.secret))
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("The Drift", None, false),
+            ("The Crowned Age", Some(day(301, 1, 1)), false),
+            ("The Quiet Years", Some(day(401, 1, 1)), true),
+        ]
+    );
+    assert_eq!(eras[1].epoch.as_ref().unwrap().after_label, "AK");
+    assert_eq!(
+        eras[2].dm_secret.as_deref(),
+        Some("The tide took the true king")
+    );
+}
+
+#[test]
+fn the_generated_world_holds_node_dates_edge_dates_and_audiences() {
+    let rig = rig();
+    rig.run(&tiny());
+    let world = rig.out().join("tiny.world");
+    let shown = |date: Option<DatedView>| date.map(|d| d.display);
+    let text = |s: &str| Some(s.to_string());
+
+    // Years are counted from 301 (1 AK) in the Crowned Age, back from it before, and plainly after 401.
+    for (key, start, end) in [
+        ("founding", text("12 Thaw 1 AK"), None),
+        ("salt_war", text("about 11 BK"), text("Frost 5 BK")),
+        ("long_fog", text("405"), None),
+        ("vare", None, None),
+    ] {
+        let dates = node_dates(&world, id(key)).unwrap();
+        assert_eq!(
+            (shown(dates.start), shown(dates.end)),
+            (start, end),
+            "{key}"
+        );
+    }
+
+    let edge = |source: &str, predicate: &str| {
+        edges_of_node(&world, id(source))
+            .unwrap()
+            .into_iter()
+            .find(|e| e.edge.predicate == predicate)
+            .unwrap()
+            .edge
+            .id
+    };
+    for (source, predicate, since, until, known_by) in [
+        (
+            "tam",
+            "captained",
+            text("2 Frost 98 AK"),
+            text("404"),
+            vec![],
+        ),
+        (
+            "ilse",
+            "guards",
+            text("Highsun 405"),
+            None,
+            vec!["The Salt Guild", "Mirren"],
+        ),
+        ("aldric", "hides in", None, None, vec!["Queen Ilse"]),
+        ("ilse", "rules", None, None, vec![]),
+    ] {
+        let edge = edge(source, predicate);
+        let dates = edge_dates_of_node(&world, id(source))
+            .unwrap()
+            .into_iter()
+            .find(|d| d.edge_id == edge)
+            .unwrap();
+        assert_eq!(
+            (shown(dates.since), shown(dates.until)),
+            (since, until),
+            "{predicate}"
+        );
+        let audiences: Vec<String> = edge_audiences_of_node(&world, id(source))
+            .unwrap()
+            .into_iter()
+            .filter(|a| a.edge_id == edge)
+            .flat_map(|a| a.audiences)
+            .map(|n| n.title)
+            .collect();
+        assert_eq!(audiences, known_by, "{predicate}");
+    }
+}
+
+#[test]
+fn a_date_the_engine_refuses_stops_the_run_and_names_where_it_is() {
+    let cases: [(&str, Value, &str); 4] = [
+        // Ends before it starts.
+        ("/nodes/11/end", json!({ "year": 200 }), "salt_war"),
+        // Neither an Event nor a Period.
+        ("/nodes/0/start", json!({ "year": 400 }), "vare"),
+        // No such month.
+        (
+            "/edges/12/since",
+            json!({ "year": 400, "month": "Thawe" }),
+            "captained",
+        ),
+        // A day without a month.
+        (
+            "/edges/12/since",
+            json!({ "year": 400, "day": 3 }),
+            "captained",
+        ),
+    ];
+    for (place, date, named) in cases {
+        let rig = rig();
+        let mut facts = read_json(&tiny().join("facts.json"));
+        let (owner, field) = place.rsplit_once('/').unwrap();
+        facts.pointer_mut(owner).unwrap()[field] = date;
+        let folder = rig.folder_of(facts, json!([who_rules()]));
+        let error = rig.try_run(&folder).unwrap_err();
+        assert!(matches!(error, BenchError::World(_)), "{place}: {error:?}");
+        assert!(error.to_string().contains(named), "{place}: {error}");
+        assert!(rig.prompts().is_empty());
+    }
+}
+
 // The prompt.
 
 #[test]
@@ -248,38 +432,162 @@ fn the_prompt_shows_each_context_node_with_its_text_and_edges() {
 }
 
 #[test]
-fn the_system_message_is_the_lore_assistants() {
+fn the_prompt_shows_node_dates() {
     let rig = rig();
-    rig.run(&tiny());
-    let world = rig.out().join("tiny.world");
-    let model = shared_embedding_model(&tiers()).unwrap();
-    for job in stale_embeddings(&world, &model).unwrap() {
-        let vector = rig.ai.embed(&job.text, Priority::Background).unwrap();
-        store_embedding(
-            &world,
-            job.node_id,
-            job.index,
-            &model,
-            &job.content_hash,
-            &vector,
-        )
-        .unwrap();
-    }
-    ask(
-        &rig.ai,
-        &model,
-        &world,
-        &Conversation::default(),
-        "Who rules Vare?",
-        0.1,
-        &mut |_| {},
-        &Cancel::new(),
-    )
-    .unwrap();
+    let mut question = who_rules();
+    question["needs"] = json!(["founding", "salt_war", "long_fog", "vare", "tam", "mirren"]);
+    let folder = rig.folder(json!([question]));
+    rig.run(&folder);
 
-    let assistant = rig.sent(ASSISTANT_KIND);
-    assert_eq!(assistant.len(), 1, "the Lore Assistant asked the model");
-    assert_eq!(rig.prompts()[0].0, assistant[0].0);
+    let (_, user) = &rig.prompts()[0];
+    for (key, first_line, dates) in [
+        (
+            "founding",
+            "The Founding of Harrow (Event)",
+            "Date: 12 Thaw 1 AK",
+        ),
+        (
+            "salt_war",
+            "The Salt War (Period)",
+            "Dates: from about 11 BK to Frost 5 BK",
+        ),
+        (
+            "long_fog",
+            "The Long Fog (Period)",
+            "Dates: from 405, ongoing",
+        ),
+    ] {
+        let entry = format!("[{}] {first_line}\n{dates}\nHook: ", id(key));
+        assert!(user.contains(&entry), "no {entry:?} in\n{user}");
+    }
+    let undated = format!("[{}] Vare (City)\nHook: ", id("vare"));
+    assert!(user.contains(&undated), "{user}");
+}
+
+#[test]
+fn the_prompt_shows_edge_dates_and_audiences() {
+    // Audiences are not DM Secrets, so they show with secrets off too.
+    for secrets in [false, true] {
+        let rig = rig();
+        let mut question = who_rules();
+        question["secrets"] = json!(secrets);
+        question["needs"] = json!(["ilse", "aldric", "lantern", "beacon", "harrow", "vare"]);
+        let folder = rig.folder(json!([question]));
+        rig.run(&folder);
+
+        let (_, user) = &rig.prompts()[0];
+        let (ilse, aldric, tam) = (id("ilse"), id("aldric"), id("tam"));
+        let (guild, mirren, beacon) = (id("salt_guild"), id("mirren"), id("beacon"));
+        for line in [
+            format!("- Tam Oake [{tam}] captained The Lantern (past, since 2 Frost 98 AK, until 404)"),
+            format!("- Queen Ilse guards The Old Beacon [{beacon}] (since Highsun 405) (known only to The Salt Guild [{guild}], Mirren [{mirren}])"),
+            // The same Edge, read from its other end.
+            format!("- Queen Ilse [{ilse}] guards The Old Beacon (since Highsun 405) (known only to The Salt Guild [{guild}], Mirren [{mirren}])"),
+            format!("- King Aldric [{aldric}] hides in The Old Beacon (rumor) (known only to Queen Ilse [{ilse}])"),
+            format!("- Queen Ilse [{ilse}] rules Vare"),
+        ] {
+            assert!(
+                user.lines().any(|l| l == line),
+                "no line {line:?} in\n{user}"
+            );
+        }
+    }
+}
+
+#[test]
+fn without_dates_and_audiences_the_entries_are_the_lore_assistants() {
+    let rig = rig();
+    // A hub with more Edges than one entry lists.
+    let count = CONTEXT_EDGES_PER_NODE + 2;
+    let mut nodes = vec![json!({ "key": "hub", "title": "Hub", "labels": ["City"],
+        "hook": "A crossroads.", "traits": ["Loud", "Wet"], "secrets": "Built on bones." })];
+    let mut edges = Vec::new();
+    for i in 0..count {
+        nodes.push(json!({ "key": format!("n{i}"), "title": format!("Road {i}") }));
+        edges.push(
+            json!({ "source": format!("n{i}"), "target": "hub", "predicate": "leads to",
+            "time": if i % 2 == 0 { "past" } else { "current" },
+            "certainty": if i % 3 == 0 { "rumor" } else { "canon" } }),
+        );
+    }
+    let facts = json!({ "name": "Case", "nodes": nodes, "edges": edges });
+    let question = json!({ "id": "c1", "type": "direct", "question": "What is the hub?",
+        "secrets": true, "facts": [["crossroads"]], "cite": ["hub"] });
+    let folder = rig.folder_of(facts, json!([question]));
+    rig.run(&folder);
+
+    let (system, user) = &rig.prompts()[0];
+    let world = rig.out().join("case.world");
+    let context = lore_context(&world, &entries(user), true)
+        .unwrap()
+        .to_text();
+    assert_eq!(
+        *user,
+        format!("Lore entries:\n{context}\n\nQuestion: What is the hub?")
+    );
+    // No World Rules and no Calendar, so nothing stands in front of the system prompt.
+    assert!(
+        system.starts_with("You answer a Dungeon Master's"),
+        "{system}"
+    );
+}
+
+#[test]
+fn the_system_message_opens_with_the_world_rules_and_the_timeline() {
+    let rig = rig();
+    let folder = rig.folder(json!([who_rules()]));
+    rig.run(&folder);
+    let (system, _) = &rig.prompts()[0];
+    let rule = id("tide_rule");
+    let opening = format!(
+        "World Rules. These hold in this World: follow them and do not contradict them.\n\
+         - [{rule}] The Tide Takes Names: The name of anyone lost at sea cannot be spoken.\n\
+         \n\
+         Timeline. The present date is 3 Highsun 412.\n\
+         - The Drift (from the start until 1 Thaw 301). Before the coast had kings.\n\
+         - The Crowned Age (from 1 Thaw 301 until 1 Thaw 401). Years count AK from its start and BK back from it.\n\
+         - The Quiet Years (from 1 Thaw 401 onward). Secret Era.\n\
+         \n\
+         You answer a Dungeon Master's questions"
+    );
+    assert!(system.starts_with(&opening), "{system}");
+}
+
+#[test]
+fn the_system_message_is_the_lore_assistants() {
+    for secrets in [false, true] {
+        let rig = rig();
+        let mut question = who_rules();
+        question["secrets"] = json!(secrets);
+        let folder = rig.folder(json!([question]));
+        rig.run(&folder);
+        let world = rig.out().join("case.world");
+        let (system, user) = rig.assistant_prompt(&world, "Who rules Vare?", secrets);
+        assert_eq!(rig.prompts()[0].0, system);
+        // The Lore Assistant itself gains neither dates nor Audiences.
+        for added in ["Date: ", "Dates: ", "since ", "known only to"] {
+            assert!(!user.contains(added), "{user}");
+        }
+    }
+}
+
+#[test]
+fn a_long_timeline_is_cut_where_the_lore_assistant_cuts_it() {
+    let rig = rig();
+    let mut facts = read_json(&tiny().join("facts.json"));
+    let eras = facts["eras"].as_array_mut().unwrap();
+    for i in 0..20 {
+        eras.push(
+            json!({ "name": format!("Era {i}"), "start": { "year": 402 + i },
+            "primary": "after", "secret": false }),
+        );
+    }
+    let folder = rig.folder_of(facts, json!([who_rules()]));
+    rig.run(&folder);
+    let world = rig.out().join("case.world");
+    let (system, _) = rig.assistant_prompt(&world, "Who rules Vare?", false);
+    assert!(system.contains("later Eras are not shown."), "{system}");
+    assert_eq!(rig.prompts()[0].0, system);
 }
 
 #[test]
@@ -291,6 +599,26 @@ fn dm_secrets_reach_the_prompt_only_when_the_question_includes_them() {
         let folder = rig.folder(json!([question]));
         rig.run(&folder);
         assert_eq!(rig.prompts()[0].1.contains("drowned bell"), secrets);
+    }
+}
+
+#[test]
+fn no_dm_secret_of_a_node_a_world_rule_or_an_era_reaches_a_prompt_with_secrets_off() {
+    for secrets in [true, false] {
+        let rig = rig();
+        let mut question = who_rules();
+        question["secrets"] = json!(secrets);
+        let folder = rig.folder(json!([question]));
+        rig.run(&folder);
+        let (system, user) = &rig.prompts()[0];
+        let prompt = format!("{system}\n{user}");
+        for secret in [
+            "A drowned bell lies beneath her palace",
+            "The lost names are kept in a ledger",
+            "The tide took the true king",
+        ] {
+            assert_eq!(prompt.contains(secret), secrets, "{secret}");
+        }
     }
 }
 
@@ -337,6 +665,49 @@ fn the_context_is_the_needed_nodes_plus_distractors_up_to_six() {
             "{question}: the record names the prompt's Nodes"
         );
     }
+}
+
+#[test]
+fn a_pinned_world_rule_is_never_a_lore_entry_but_can_be_cited() {
+    let rig = rig();
+    let questions: Vec<Value> = (0..12)
+        .map(|i| {
+            json!({ "id": format!("c{i}"), "type": "direct",
+                "question": "What happens to the names of the drowned?",
+                "facts": [["cannot be spoken"]], "cite": ["tide_rule"],
+                "needs": ["tide_rule", "ilse"] })
+        })
+        .collect();
+    let folder = rig.folder(json!(questions));
+    for _ in 0..12 {
+        let reply = cite("They cannot be spoken {tide_rule}.");
+        rig.fake.push_reply(Scripted::Reply(reply));
+    }
+    let records = rig.run(&folder).records;
+    let prompts = rig.prompts();
+    assert_eq!((records.len(), prompts.len()), (12, 12));
+    for (record, (system, user)) in records.iter().zip(&prompts) {
+        assert!(system.contains("The Tide Takes Names"));
+        let shown = entries(user);
+        assert_eq!(shown.len(), 6, "distractors fill the place of the rule");
+        assert!(shown.contains(&id("ilse")) && !shown.contains(&id("tide_rule")));
+        let recorded: Vec<i64> = record.context.iter().map(|key| id(key)).collect();
+        assert_eq!(recorded, shown);
+        assert_eq!(record.cited, ["tide_rule"]);
+        assert!(record.correct(), "{:?}", record.failures);
+    }
+}
+
+#[test]
+fn an_audience_can_be_cited() {
+    // Mirren is named only as an Audience of the Edge from Queen Ilse to the Old Beacon.
+    let question = json!({ "id": "c1", "type": "secret", "question": "Who knows that Queen Ilse guards the Old Beacon?",
+        "facts": [["Mirren"], ["Salt Guild"]], "cite": ["mirren", "salt_guild"],
+        "needs": ["ilse", "vare", "harrow", "aldric", "lantern", "night_market"] });
+    let record = answered(question, "Mirren {mirren} and the Salt Guild {salt_guild}.");
+    assert!(!record.context.iter().any(|key| key == "mirren"));
+    assert_eq!(record.cited, ["mirren", "salt_guild"]);
+    assert!(record.correct(), "{:?}", record.failures);
 }
 
 #[test]
@@ -414,6 +785,18 @@ fn an_edge_with_an_unknown_node_key_is_refused() {
     let error = rig.try_run(&folder).unwrap_err();
     assert!(matches!(error, BenchError::World(_)), "{error:?}");
     assert!(error.to_string().contains("vere"), "{error}");
+}
+
+#[test]
+fn an_unknown_audience_key_is_refused() {
+    let rig = rig();
+    let mut facts = read_json(&tiny().join("facts.json"));
+    facts["edges"][0]["audiences"] = json!(["mirrin"]);
+    let folder = rig.folder_of(facts, json!([who_rules()]));
+    let error = rig.try_run(&folder).unwrap_err();
+    assert!(matches!(error, BenchError::World(_)), "{error:?}");
+    assert!(error.to_string().contains("mirrin"), "{error}");
+    assert!(rig.prompts().is_empty());
 }
 
 // Scoring.

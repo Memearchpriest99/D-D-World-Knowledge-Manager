@@ -1,5 +1,19 @@
 {
   "name": "The Harrow Coast",
+  "calendar": {
+    "months": [
+      { "name": "Thaw", "days": 30, "outsideWeek": false },
+      { "name": "Highsun", "days": 30, "outsideWeek": false },
+      { "name": "Frost", "days": 30, "outsideWeek": false }
+    ],
+    "weekdays": [], "daysPerWeek": 6,
+    "present": { "year": 412, "month": 2, "day": 3 }
+  },
+  "eras": [
+    { "name": "The Drift", "primary": "after", "hook": "Before the coast had kings.", "secret": false },
+    { "name": "The Crowned Age", "start": { "year": 301 }, "epoch": { "beforeLabel": "BK", "afterLabel": "AK", "yearZero": false }, "primary": "after", "secret": false },
+    { "name": "The Quiet Years", "start": { "year": 401 }, "primary": "after", "secret": true, "dmSecret": "The tide took the true king" }
+  ],
   "nodes": [
     { "key": "vare", "title": "Vare", "labels": ["City"], "hook": "A harbour city built on black stilts.", "traits": ["Smells of tar", "Bells ring at low tide"] },
     { "key": "harrow", "title": "Harrow", "labels": ["Kingdom"], "hook": "A cold coastal realm." },
@@ -10,7 +24,11 @@
     { "key": "mirren", "title": "Mirren", "labels": ["Person"], "hook": "A bookkeeper with ink-black hands." },
     { "key": "lantern", "title": "The Lantern", "labels": ["Vessel", "Artifact/Object"], "hook": "A barge that burns blue lamps." },
     { "key": "night_market", "title": "The Night Market", "hook": "Stalls that open after the last bell." },
-    { "key": "beacon", "title": "The Old Beacon", "labels": ["Dungeon/POI"], "hook": "A tower with no door." }
+    { "key": "beacon", "title": "The Old Beacon", "labels": ["Dungeon/POI"], "hook": "A tower with no door." },
+    { "key": "founding", "title": "The Founding of Harrow", "labels": ["Event"], "hook": "Seven ships came ashore in fog.", "start": { "year": 301, "month": "Thaw", "day": 12 } },
+    { "key": "salt_war", "title": "The Salt War", "labels": ["Period"], "hook": "Three fleets fought over the pans.", "start": { "year": 290, "about": true }, "end": { "year": 296, "month": "Frost" } },
+    { "key": "long_fog", "title": "The Long Fog", "labels": ["Period"], "hook": "The sun has not reached the quays since.", "start": { "year": 405 } },
+    { "key": "tide_rule", "title": "The Tide Takes Names", "labels": ["World Rules"], "hook": "The name of anyone lost at sea cannot be spoken.", "secrets": "The lost names are kept in a ledger." }
   ],
   "edges": [
     { "source": "vare", "target": "harrow", "predicate": "located in", "containment": true },
@@ -22,6 +40,11 @@
     { "source": "tam", "target": "harrow", "predicate": "serves" },
     { "source": "lantern", "target": "vare", "predicate": "moored at" },
     { "source": "ilse", "target": "night_market", "predicate": "funds", "certainty": "rumor" },
-    { "source": "aldric", "target": "ilse", "predicate": "betrothed to", "time": "past", "certainty": "rumor" }
+    { "source": "aldric", "target": "ilse", "predicate": "betrothed to", "time": "past", "certainty": "rumor" },
+    { "source": "founding", "target": "harrow", "predicate": "established" },
+    { "source": "harrow", "target": "salt_war", "predicate": "fought in", "time": "past" },
+    { "source": "tam", "target": "lantern", "predicate": "captained", "time": "past", "since": { "year": 398, "month": "Frost", "day": 2 }, "until": { "year": 404 } },
+    { "source": "ilse", "target": "beacon", "predicate": "guards", "since": { "year": 405, "month": "Highsun" }, "audiences": ["mirren", "salt_guild"] },
+    { "source": "aldric", "target": "beacon", "predicate": "hides in", "certainty": "rumor", "audiences": ["ilse"] }
   ]
 }

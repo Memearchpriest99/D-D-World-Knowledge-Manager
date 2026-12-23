@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use diagnostics::hash_text;
-use embeddings::{lore_context, CONTEXT_NODES};
+use embeddings::CONTEXT_NODES;
 use inference::{GenerateRequest, Message};
+use world_engine::PinnedContext;
 
+use crate::lore::lore_entries;
 use crate::world::{NodeIds, Question, WorldFolder};
 use crate::{BenchError, BENCH_KIND};
 
@@ -19,17 +21,27 @@ brackets, for example [12]. Lines under Edges are relationships; (past) means it
 I don't have that in your world. Otherwise answer in one to three plain sentences.";
 /// The most tokens a reply may take, as the Lore Assistant's.
 const MAX_TOKENS: u32 = 512;
+/// The most estimated tokens of the timeline summary, as the Lore Assistant's (that constant is private).
+const TIMELINE_BUDGET_TOKENS: usize = 192;
 
 /// The keys of the Nodes a Facts supplied prompt holds, in prompt order: every needed Node, plus distractors
 /// (other Nodes of the World) up to `embeddings::CONTEXT_NODES` in all; none when that many or more are needed.
 ///
+/// A Node in `pinned` (the keys of the World Rules already in the system message) is never in the list, needed or
+/// not, as the Lore Assistant does not send a pinned rule twice.
+///
 /// Repeatable: rank each Node by `diagnostics::hash_text("<question id>/<node key>")`. The distractors are the
 /// lowest ranked, and the whole list is then sorted by the same rank, so a needed Node's place gives nothing away.
-pub(crate) fn facts_supplied(world: &WorldFolder, question: &Question) -> Vec<String> {
+pub(crate) fn facts_supplied(
+    world: &WorldFolder,
+    question: &Question,
+    pinned: &[String],
+) -> Vec<String> {
+    let is_pinned = |key: &str| pinned.iter().any(|p| p.as_str() == key);
     let rank = |key: &str| hash_text(&format!("{}/{key}", question.id));
     let mut needed: Vec<&str> = Vec::new();
     for key in question.needed() {
-        if !needed.contains(&key.as_str()) {
+        if !is_pinned(key) && !needed.contains(&key.as_str()) {
             needed.push(key.as_str());
         }
     }
@@ -38,7 +50,7 @@ pub(crate) fn facts_supplied(world: &WorldFolder, question: &Question) -> Vec<St
         .nodes
         .iter()
         .map(|n| n.key.as_str())
-        .filter(|k| !needed.contains(k))
+        .filter(|k| !needed.contains(k) && !is_pinned(k))
         .collect();
     others.sort_by_key(|k| rank(k));
     let room = CONTEXT_NODES.saturating_sub(needed.len());
@@ -51,16 +63,36 @@ pub(crate) fn facts_supplied(world: &WorldFolder, question: &Question) -> Vec<St
 /// A question ready to send, and the Nodes its prompt names.
 pub(crate) struct Prompt {
     pub request: GenerateRequest,
-    /// The ids a reply may cite: the context Nodes and the other ends of their Edges.
+    /// The ids a reply may cite: the citable ones of the lore entries, and the pinned World Rules.
     pub citable: Vec<i64>,
 }
 
-/// The request for `question` with these context Nodes: kind BENCH_KIND, the Lore Assistant's system prompt,
-/// then one user message `Lore entries:\n<context>\n\nQuestion: <question>`. The context is
-/// `embeddings::lore_context`, with DM Secrets only when the question has `secrets`.
+/// The system message, exactly as the Lore Assistant's: the pinned World Rules, the timeline summary
+/// (`world_engine::timeline_summary` within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT, with a blank line between
+/// each and an empty one left out. An Era's DM Secret is in it only with `secrets`; `pinned` was read with the
+/// same setting.
+fn system_message(
+    world_file: &Path,
+    pinned: &PinnedContext,
+    secrets: bool,
+) -> Result<String, BenchError> {
+    let timeline =
+        world_engine::timeline_summary(world_file, secrets, TIMELINE_BUDGET_TOKENS)?.text;
+    let parts = [pinned.text.as_str(), timeline.as_str(), SYSTEM_PROMPT];
+    Ok(parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<&str>>()
+        .join("\n\n"))
+}
+
+/// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message
+/// `Lore entries:\n<entries>\n\nQuestion: <question>`. The entries are `lore_entries`, with DM Secrets only when
+/// the question has `secrets`.
 pub(crate) fn build(
     world_file: &Path,
     ids: &NodeIds,
+    pinned: &PinnedContext,
     context: &[String],
     question: &Question,
 ) -> Result<Prompt, BenchError> {
@@ -71,14 +103,15 @@ pub(crate) fn build(
                 .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))
         })
         .collect::<Result<Vec<i64>, BenchError>>()?;
-    let lore = lore_context(world_file, &context_ids, question.secrets)?;
-    let citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
+    let lore = lore_entries(world_file, &context_ids, question.secrets)?;
+    let mut citable = lore.citable;
+    citable.extend(pinned.ids());
     let user = format!(
         "Lore entries:\n{}\n\nQuestion: {}",
-        lore.to_text(),
-        question.text
+        lore.text, question.text
     );
-    let messages = vec![Message::system(SYSTEM_PROMPT), Message::user(user)];
+    let system = system_message(world_file, pinned, question.secrets)?;
+    let messages = vec![Message::system(system), Message::user(user)];
     Ok(Prompt {
         request: GenerateRequest::chat(BENCH_KIND, messages, MAX_TOKENS),
         citable,
