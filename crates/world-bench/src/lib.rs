@@ -10,9 +10,12 @@ mod report;
 mod score;
 mod world;
 
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
-use inference::{Ai, AiError};
+use inference::{Ai, AiError, Cancel};
 use serde::{Deserialize, Serialize};
 use world_engine::EngineError;
 
@@ -123,10 +126,86 @@ pub fn run(
     plan: &RunPlan,
     out: &Path,
 ) -> Result<RunOutput, BenchError> {
-    todo!()
+    let worlds = folders
+        .iter()
+        .map(|folder| world::load(folder))
+        .collect::<Result<Vec<_>, _>>()?;
+    let status = ai.status();
+    let tier = status
+        .tier
+        .ok_or(BenchError::Ai(AiError::Unavailable(None)))?;
+
+    fs::create_dir_all(out).map_err(io_at(out))?;
+    let records_path = out.join(RECORDS_FILE);
+    let mut file = File::create(&records_path).map_err(io_at(&records_path))?;
+
+    let mut records = Vec::new();
+    for world in &worlds {
+        let world_file = out.join(format!("{}.world", world.name));
+        let ids = world::generate(&world.facts, &world_file)?;
+        for &mode in &plan.modes {
+            for question in &world.questions {
+                let context = match mode {
+                    Mode::FactsSupplied => prompt::facts_supplied(world, question),
+                };
+                let prompt = prompt::build(&world_file, &ids, &context, question)?;
+                let started = Instant::now();
+                let reply = ai
+                    .generate(&prompt.request, &mut |_| {}, &Cancel::new())
+                    .map_err(BenchError::Ai)?;
+                let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let cited: Vec<String> = score::cited(&reply.text, &prompt.citable)
+                    .into_iter()
+                    .filter_map(|id| ids.key(id))
+                    .map(str::to_string)
+                    .collect();
+                let failures = score::failures(question, &reply.text, &cited);
+                let record = Record {
+                    world: world.name.clone(),
+                    question: question.clone(),
+                    model: tier.id.clone(),
+                    mode,
+                    context,
+                    reply: reply.text,
+                    cited,
+                    failures,
+                    ms,
+                };
+                let line = serde_json::to_string(&record)
+                    .map_err(|e| BenchError::Json(records_path.clone(), e))?;
+                writeln!(file, "{line}").map_err(io_at(&records_path))?;
+                file.flush().map_err(io_at(&records_path))?;
+                records.push(record);
+            }
+        }
+    }
+
+    let summary = report(&records);
+    let report_path = out.join(REPORT_FILE);
+    fs::write(&report_path, summary.to_string()).map_err(io_at(&report_path))?;
+    Ok(RunOutput {
+        records,
+        report: summary,
+    })
+}
+
+/// Turns an I/O error on `path` into a BenchError::Io naming it.
+fn io_at(path: &Path) -> impl Fn(std::io::Error) -> BenchError + '_ {
+    move |e| BenchError::Io(path.to_path_buf(), e)
 }
 
 /// Reads a records file back, in order.
 pub fn read_records(path: &Path) -> Result<Vec<Record>, BenchError> {
-    todo!()
+    let file = File::open(path).map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
+    let mut records = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line.map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record =
+            serde_json::from_str(&line).map_err(|e| BenchError::Json(path.to_path_buf(), e))?;
+        records.push(record);
+    }
+    Ok(records)
 }
