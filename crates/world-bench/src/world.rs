@@ -263,7 +263,7 @@ impl WorldFolder {
 pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchError> {
     let mut names = HashSet::new();
     for folder in folders {
-        let name = folder_name(folder);
+        let name = folder_name(folder)?;
         if !names.insert(name.clone()) {
             return Err(BenchError::World(format!(
                 "two folders are named {name}, and a record names its World by that"
@@ -299,7 +299,7 @@ pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
 /// Reads a World folder without checking its questions. Fails with BenchError::World on a duplicate Node key, and
 /// on a key in an Edge (its `audiences` included) that no Node has (naming the Edge's Predicate and the key).
 pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
-    let name = folder_name(folder);
+    let name = folder_name(folder)?;
     let facts_path = folder.join("facts.json");
     let facts_text =
         fs::read_to_string(&facts_path).map_err(|e| BenchError::Io(facts_path.clone(), e))?;
@@ -339,12 +339,20 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
     })
 }
 
-/// A World folder's name: its last path part, or its whole path when it has none.
-fn folder_name(folder: &Path) -> String {
-    folder.file_name().map_or_else(
-        || folder.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
+/// The name of a World folder: its final name once canonicalized, so `case/..` is named after the folder it leads to.
+/// A folder with no final name (a root, say) is refused, since its World file would be named after the whole path.
+fn folder_name(folder: &Path) -> Result<String, BenchError> {
+    let canonical =
+        fs::canonicalize(folder).map_err(|e| BenchError::Io(folder.to_path_buf(), e))?;
+    canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| {
+            BenchError::World(format!(
+                "{} has no final folder name to name its World by; give the World's own folder",
+                folder.display()
+            ))
+        })
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, BenchError> {

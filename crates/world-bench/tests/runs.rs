@@ -237,6 +237,27 @@ fn an_interrupted_run_asks_only_what_has_no_record_yet() {
 }
 
 #[test]
+fn a_run_killed_inside_a_multi_byte_character_continues_from_the_last_whole_line() {
+    let rig = rig();
+    let whole = rig.run(&plan());
+    let asked = rig.asked();
+    let bytes = fs::read(rig.records_file()).unwrap();
+    let first = bytes.iter().position(|&b| b == b'\n').unwrap() + 1;
+    // Killed while it wrote the second record: the cut falls between the first two of the three bytes of a ’.
+    let tail = "{\"reply\": \"it’s".as_bytes();
+    let cut_at = tail.iter().position(|&b| b == 0xE2).unwrap() + 2;
+    let mut killed = bytes[..first].to_vec();
+    killed.extend_from_slice(&tail[..cut_at]);
+    assert!(std::str::from_utf8(&killed).is_err());
+    fs::write(rig.records_file(), &killed).unwrap();
+
+    let continued = rig.run(&plan());
+    assert_eq!(continued.records, whole.records);
+    assert_eq!(rig.asked()[3..], asked[1..]);
+    assert_eq!(read_records(&rig.records_file()).unwrap(), whole.records);
+}
+
+#[test]
 fn a_model_with_nothing_left_to_ask_is_not_loaded() {
     let rig = rig();
     let first = rig.run(&plan());
@@ -413,6 +434,24 @@ fn a_model_that_does_not_load_stops_the_run_and_no_other_answers_in_its_place() 
     }
 }
 
+#[test]
+fn a_run_that_fails_with_a_model_loaded_leaves_no_model_loaded() {
+    let rig = rig();
+    // The model answers the first question, then the engine dies; it does not start again.
+    rig.fake.push_reply(Scripted::Reply("Ilse.".into()));
+    rig.fake.push_reply(Scripted::Crash);
+    rig.fake.push_load(FakeLoad::Ok);
+    rig.fake
+        .push_load(FakeLoad::Fail("the engine does not start again".into()));
+    let error = rig.try_run(&plan()).unwrap_err();
+    assert!(
+        matches!(&error, BenchError::NotLoaded { model, .. } if model == "large"),
+        "{error:?}"
+    );
+    assert_eq!(rig.fake.loaded(), None);
+    assert_eq!(rig.fake.loads(), ["large", "large"]);
+}
+
 // One run at a time.
 
 #[test]
@@ -484,6 +523,29 @@ fn a_continued_run_generates_its_world_again() {
     let asked = rig.asked();
     // Its Nodes have the same ids, so the prompts are the same.
     assert_eq!(asked[3..], asked[..3]);
+}
+
+#[test]
+fn a_folder_given_through_its_parent_names_its_world_file_by_the_folder() {
+    let rig = rig();
+    // `case/x/..` is `case`, but its final part is `..`, which has no name of its own.
+    let via = rig.folder.join("x");
+    fs::create_dir(&via).unwrap();
+    let output = run(
+        &rig.models(),
+        std::slice::from_ref(&via.join("..")),
+        &plan(),
+        &rig.out(),
+    )
+    .unwrap();
+    assert_eq!(output.records.len(), 3);
+    assert_eq!(rig.world_files(), ["case.world"]);
+    let beside_facts: Vec<String> = fs::read_dir(&rig.folder)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".world"))
+        .collect();
+    assert!(beside_facts.is_empty(), "{beside_facts:?}");
 }
 
 // Mistakes that stop a run before a model is loaded.

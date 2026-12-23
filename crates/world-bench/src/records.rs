@@ -30,14 +30,25 @@ impl RecordFile {
     /// World, the question id when that is what changed, and says to use another output folder. A record of a World
     /// or a question that is not in `worlds` is kept and is no problem.
     pub fn open(path: &Path, worlds: &[WorldFolder]) -> Result<RecordFile, BenchError> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        // Bytes, not text: a run killed in the middle of a multi-byte character leaves a last line that is not UTF-8,
+        // and that line must be cut off, not fail the whole file.
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(BenchError::Io(path.to_path_buf(), e)),
         };
-        let complete_len = text.rfind('\n').map_or(0, |at| at + 1);
+        let complete_len = bytes
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |at| at + 1);
+        let text = std::str::from_utf8(&bytes[..complete_len]).map_err(|e| {
+            BenchError::Io(
+                path.to_path_buf(),
+                std::io::Error::new(ErrorKind::InvalidData, e),
+            )
+        })?;
         let mut records = Vec::new();
-        for line in text[..complete_len].lines() {
+        for line in text.lines() {
             if line.trim().is_empty() {
                 continue;
             }
@@ -49,15 +60,22 @@ impl RecordFile {
             check_continues(record, worlds)?;
         }
 
+        // Windows refuses set_len on a handle opened for append only, so the cut-off tail is removed through a
+        // handle of its own, which is closed before the append handle is opened.
+        if complete_len < bytes.len() {
+            let truncating = OpenOptions::new()
+                .write(true)
+                .open(path)
+                .map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
+            truncating
+                .set_len(complete_len as u64)
+                .map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
+        }
         let file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
-        if complete_len < text.len() {
-            file.set_len(complete_len as u64)
-                .map_err(|e| BenchError::Io(path.to_path_buf(), e))?;
-        }
         Ok(RecordFile {
             path: path.to_path_buf(),
             file,
