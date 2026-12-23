@@ -33,4 +33,4 @@ The engine does not enforce a rule. A rule is text for the DM and the model, and
 - The count is an estimate. A measured count with the active model's tokenizer, and a per-model check of the rules against real answers, are not done; the fake backend tests check what is sent, not what a model answers.
 - A DM cannot reorder rules; the order is creation order (see above).
 - The onboarding summary (ADR 0023) does not get pinned rules: it summarises accepted Nodes only, by design.
-- The World Agent (ADR 0031) should call `inference::pinned_rules` for its turns.
+- The World Agent (ADR 0032) should call `inference::pinned_rules` for its turns.

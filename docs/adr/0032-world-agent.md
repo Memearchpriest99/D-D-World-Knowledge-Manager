@@ -1,8 +1,8 @@
 # The World Agent builds the World in conversation, driven by a harness on the local model, with Guides in place of onboarding and an optional MCP bridge
 
-status: pending
+status: pending, under review. A recommendation, not a settled decision: it was written before ADRs 0026, 0028 and 0031 were designed in detail and built, and it will be split into smaller ADRs that can each be built and tested alone.
 
-Not built yet; planned after in-world dates (ADR 0026), which this ADR assumes are built. Supersedes ADR 0014 in part (amended 2026-12-18: onboarding merged in as Guides).
+Not built yet. Its prerequisites are built: in-world dates (ADR 0026), Audiences (ADR 0028), and the timeline summary and "as of a date" filter (ADR 0031). Supersedes ADR 0014 in part (amended 2026-12-18: onboarding merged in as Guides).
 
 A DM should be able to build a World by talking, without touching the canvas. The read-only Lore Assistant and the onboarding panel become one feature, the **World Agent**: one panel beside the canvas where the DM asks questions, asks for changes, and runs Guides such as Top-Down and Bottom-Up. The canvas stays, as the place where the DM sees and checks what the agent did. The Chat history is kept as before (ADR 0023): assistant chats and World Agent chats are the same `kind = 'assistant'` rows.
 
@@ -12,7 +12,7 @@ A DM should be able to build a World by talking, without touching the canvas. Th
 
 Small models handle open-ended tool calling badly: they loop, invent arguments and lose results, and each step spends the small context. So, as with onboarding (ADR 0014), the harness owns the loop and every turn has the same shape:
 
-1. **Retrieve first.** Vector search plus the 2-hop expansion run on the DM's message before the model sees it, together with the pinned World Rules (ADR 0027).
+1. **Retrieve first.** Vector search plus the 2-hop expansion run on the DM's message before the model sees it, together with the pinned World Rules (ADR 0027) and the timeline summary (ADR 0031). Today's Lore Assistant retrieves up to 6 Nodes and their 1-hop Edges only.
 2. **One constrained reply.** The model returns one JSON reply under a schema (constrained decoding, ADR 0022) with, in this order: what it found (the existing Nodes it relies on, by id), its answer, and its actions. The model has at most one or two tools, such as "look up more about Node X", which the harness runs and then asks again.
 3. **The harness checks.** Every id must exist, every action is validated, and each valid action becomes a Proposal. A bad reply is retried once, then fails with the usual message.
 
@@ -39,7 +39,7 @@ The model must use the World before adding to it. This is enforced by the harnes
 
 ## Two kinds of inference, kept apart
 
-- **Derived by rule:** facts the graph already implies, such as transitive containment, who is located where at an in-world date, or, once ADR 0028 lands, what an Audience knows. These are deterministic query tools and store nothing.
+- **Derived by rule:** facts the graph already implies, such as transitive containment, who is located where at an in-world date, or what an Audience knows (ADR 0028). These are deterministic query tools and store nothing.
 - **Invented by the model:** new lore that fits. It always arrives as a Proposal, as a `rumor` Edge or a Node labelled `Needs detail` (ADR 0030), never as canon. The DM promotes it.
 
 ## Every write is a Proposal (ADR 0009 unchanged)
@@ -75,7 +75,7 @@ The World Agent is measured with a repeatable suite of questions and tasks with 
 
 - **Two Worlds.** A large **counterfactual Middle-earth**, built from the Lord of the Rings, by hand or by an agent reading the wiki under the developer's supervision, with a share of facts deliberately changed (for example, Círdan held Vilya). Answers that match the books instead of the World show the model answering from memory, not the graph. This World is copyrighted material, and the wiki's licence (CC BY-SA) does not fit Apache-2.0, so it is private and gitignored, and is never committed or shipped. A smaller **original synthetic World**, which no model has seen, is the public baseline in the repo.
 - **Scoring is deterministic.** A question lists the Node ids the answer must cite and the key facts it must contain, for example Smaug, TA 2770, TA 2941. A task is checked on its actions. For example, "Create an Elven smith" passes with an Ask offering the three Elven realms, or with a Smith Node contained in one of them. Cases also score valid actions, duplicates avoided and nothing invented when a match existed. No judge model: a local one is too weak to grade a local agent, and a hosted one breaks ADR 0006.
-- **Time** is asked with in-world dates and Eras (ADR 0026). "Who lives in Erebor?" depends on the World's present and on Time State, and the suite checks that the agent answers accordingly.
+- **Time** is asked with in-world dates and Eras (ADR 0026). "Who lives in Erebor?" is answered from Time State, and "who lived in Erebor in year 500?" from the "as of a date" filter (ADR 0031). An Edge's dates and its Time State may disagree (ADR 0026), so the suite covers both questions.
 
 ## Consequences
 
@@ -90,7 +90,9 @@ The World Agent is measured with a repeatable suite of questions and tasks with 
 
 - The default context, the size of the larger option and the pending share (about 15%) are set by the benchmark.
 - Which rule-derived queries ship first is not decided.
-- Audience-aware answers ("what does X know") wait for ADR 0028.
+- Audience-aware answers ("what does X know") are not built. The engine's audience filter is ready (ADR 0028) and must run before anything reaches the model. A Proposal may name an Audience only when the DM's message says who knows it.
+- The model is not yet given Edge dates, Node dates or Audiences: the Lore Assistant's context lists an Edge's Predicate, Time State and Certainty only.
+- Nothing has tested whether the bundled models can do this turn within 4096 tokens. The checks in `docs/ai/model-tier-spike.md` predate this design.
 - How the bridge finds the app (a fixed port, or a port the app writes to a file) and how a client is shown as attached are not decided.
 - Whether an MCP client may start or continue a Chat history entry is not decided. For now its Proposals live only in the review queue.
 - Guides the DM writes themselves are not decided; only built-in Guides ship at first.
