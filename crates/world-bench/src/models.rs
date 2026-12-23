@@ -1,12 +1,12 @@
 //! The local models of a run: loading a chosen Model Tier, bringing it back after a crash, and the lock that keeps
 //! two runs off the GPU.
 
-use std::ffi::OsString;
-use std::fs::File;
+use std::ffi::{OsStr, OsString};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use inference::{Ai, Backend, ModelFolder};
+use inference::{Ai, AiState, AiStatus, Backend, ModelFolder, SidecarBackend};
 use serde::{Deserialize, Serialize};
 use world_engine::{parse_model_tiers, ModelTier, ModelTiers};
 
@@ -45,12 +45,27 @@ pub struct Models {
 /// `ai-checksums.json` and the settings file `ai-settings.json`, both in `out`. The lock file is LOCK_FILE in
 /// `std::env::temp_dir()`. Loads nothing, downloads nothing and creates no file.
 pub fn real_models(
-    _opt_in: Option<OsString>,
-    _folder: &ModelFolder,
-    _out: &Path,
+    opt_in: Option<OsString>,
+    folder: &ModelFolder,
+    out: &Path,
 ) -> Result<Models, BenchError> {
-    let _ = LOCK_FILE;
-    todo!("ticket 07")
+    if opt_in.as_deref() != Some(OsStr::new("1")) {
+        return Err(BenchError::NotOptedIn);
+    }
+    let tiers = model_tiers()?;
+    let checksum_cache = out.join("ai-checksums.json");
+    let mut backends: Vec<Arc<dyn Backend>> = Vec::new();
+    for spec in &tiers.backends {
+        let backend = SidecarBackend::new(folder.clone(), checksum_cache.clone(), spec)
+            .map_err(BenchError::Plan)?;
+        backends.push(Arc::new(backend));
+    }
+    Ok(Models {
+        backends,
+        tiers,
+        settings_file: out.join("ai-settings.json"),
+        lock_file: std::env::temp_dir().join(LOCK_FILE),
+    })
 }
 
 impl Models {
@@ -61,7 +76,18 @@ impl Models {
     /// frees it when the file is closed or the process dies, so no run is ever blocked by one that crashed. Do not
     /// delete the file.
     pub(crate) fn lock(&self) -> Result<RunLock, BenchError> {
-        todo!("ticket 07")
+        let io = |e| BenchError::Io(self.lock_file.clone(), e);
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&self.lock_file)
+            .map_err(io)?;
+        match file.try_lock() {
+            Ok(()) => Ok(RunLock(file)),
+            Err(TryLockError::WouldBlock) => Err(BenchError::Busy(self.lock_file.clone())),
+            Err(TryLockError::Error(e)) => Err(io(e)),
+        }
     }
 
     /// Loads the Model Tier with this id, and only that one.
@@ -71,8 +97,31 @@ impl Models {
     /// Unless the status is then Ready it fails with BenchError::NotLoaded, giving the status's reason.
     ///
     /// Do not call `Ai::run_benchmark`: a timed run would load other models over this one.
-    pub(crate) fn load(&self, _model: &str) -> Result<LoadedModel, BenchError> {
-        todo!("ticket 07")
+    pub(crate) fn load(&self, model: &str) -> Result<LoadedModel, BenchError> {
+        let mut only = self.tiers.clone();
+        for backend in &mut only.backends {
+            backend.tiers.retain(|t| t.id == model);
+        }
+        let ai = Ai::with_backends(self.backends.clone(), only, self.settings_file.clone());
+        let status = ai.start();
+        if status.state != AiState::Ready {
+            ai.shutdown();
+            return Err(BenchError::NotLoaded {
+                model: model.to_string(),
+                reason: status.unavailable,
+            });
+        }
+        let tier = ai.loaded_tier().ok_or_else(|| BenchError::NotLoaded {
+            model: model.to_string(),
+            reason: None,
+        })?;
+        let setup = setup_of(&status, &tier, &self.tiers);
+        Ok(LoadedModel {
+            ai,
+            tier,
+            setup,
+            tiers: self.tiers.clone(),
+        })
     }
 }
 
@@ -100,6 +149,8 @@ pub(crate) struct LoadedModel {
     pub ai: Ai,
     pub tier: ModelTier,
     pub setup: Setup,
+    /// The whole tier file: the model files' names are looked up in it (`setup_of`).
+    pub tiers: ModelTiers,
 }
 
 impl LoadedModel {
@@ -107,7 +158,49 @@ impl LoadedModel {
     /// come back on another backend, so `tier` and `setup` are read again. Fails with BenchError::NotLoaded when it
     /// does not come back.
     pub fn recover(&mut self) -> Result<(), BenchError> {
-        todo!("ticket 07")
+        if self.ai.status().state == AiState::Ready {
+            return Ok(());
+        }
+        let status = self.ai.recheck();
+        if status.state != AiState::Ready {
+            return Err(BenchError::NotLoaded {
+                model: self.tier.id.clone(),
+                reason: status.unavailable,
+            });
+        }
+        let tier = self.ai.loaded_tier().ok_or_else(|| BenchError::NotLoaded {
+            model: self.tier.id.clone(),
+            reason: None,
+        })?;
+        self.setup = setup_of(&status, &tier, &self.tiers);
+        self.tier = tier;
+        Ok(())
+    }
+}
+
+/// What answers for `tier` on the GPU that `status` describes: the GPU, its driver, the backend, the context length,
+/// and the names of the tier's two model files from `tiers`.
+fn setup_of(status: &AiStatus, tier: &ModelTier, tiers: &ModelTiers) -> Setup {
+    let file_of = |id: &str| {
+        tiers
+            .models
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.file.clone())
+            .unwrap_or_default()
+    };
+    let (gpu, driver) = status
+        .device
+        .as_ref()
+        .map(|d| (d.name.clone(), d.driver_version.clone()))
+        .unwrap_or_default();
+    Setup {
+        gpu,
+        driver,
+        backend: status.backend.clone().unwrap_or_default(),
+        context_length: tier.context_length,
+        generation_file: file_of(&tier.generation),
+        embedding_file: file_of(&tier.embedding),
     }
 }
 

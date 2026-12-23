@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use embeddings::NOT_IN_WORLD;
-use inference::{pinned_rules, AiError, GenerateRequest, Reply, Unavailable};
+use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailable};
 use serde::{Deserialize, Serialize};
 use world_engine::EngineError;
 
@@ -137,15 +137,18 @@ fn first() -> u32 {
 impl Record {
     /// Whether the reply is complete and has no `failures`.
     pub fn correct(&self) -> bool {
-        // Ticket 07: error.
-        self.failures.is_empty()
+        self.error.is_none() && self.failures.is_empty()
     }
 
     /// Everything wrong with the reply, one line per reason: `error` as `no reply: <error>`, then the `failures`, then each of `invented` as
     /// `invented: <reason>`, then each of `leaks` as `leak: <reason>`. Empty for a clean pass.
     pub fn reasons(&self) -> Vec<String> {
-        // Ticket 07: error.
-        let mut reasons = self.failures.clone();
+        let mut reasons: Vec<String> = self
+            .error
+            .iter()
+            .map(|e| format!("no reply: {e}"))
+            .collect();
+        reasons.extend(self.failures.iter().cloned());
         reasons.extend(self.invented.iter().map(|r| format!("invented: {r}")));
         reasons.extend(self.leaks.iter().map(|r| format!("leak: {r}")));
         reasons
@@ -299,8 +302,19 @@ pub fn run(
 
 /// Where to generate the World `name`: `<out>/<name>.world`, or the first of `<name>-2.world`, `<name>-3.world` and so
 /// on that does not exist. A file that is there may be a user's, or half-made by a run that was interrupted.
-fn free_world_file(_out: &Path, _name: &str) -> PathBuf {
-    todo!("ticket 07")
+fn free_world_file(out: &Path, name: &str) -> PathBuf {
+    let first = out.join(format!("{name}.world"));
+    if !first.exists() {
+        return first;
+    }
+    let mut number = 2;
+    loop {
+        let next = out.join(format!("{name}-{number}.world"));
+        if !next.exists() {
+            return next;
+        }
+        number += 1;
+    }
 }
 
 /// One question being asked: the model, the generated World, and what is asked.
@@ -318,7 +332,16 @@ impl Asking<'_> {
     /// The record of the question, whether or not the model answers: `reply`, and when that fails with BenchError::Ai
     /// a record with that text as its `error` and the time it took. Any other error is the run's.
     fn record(&self) -> Result<Record, BenchError> {
-        todo!("ticket 07")
+        let started = Instant::now();
+        match self.reply() {
+            Ok(record) => Ok(record),
+            Err(BenchError::Ai(e)) => {
+                let mut record = self.blank(started);
+                record.error = Some(e.to_string());
+                Ok(record)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Asks the question and scores the reply. Fails with BenchError::Ai when the AI does.
@@ -383,9 +406,16 @@ impl Asking<'_> {
 
     /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
     /// `reply_limit` (`Cancel::with_deadline`).
-    fn generate(&self, _request: &GenerateRequest) -> Result<Reply, BenchError> {
-        let _ = self.ask.temperature;
-        todo!("ticket 07")
+    fn generate(&self, request: &GenerateRequest) -> Result<Reply, BenchError> {
+        let request = GenerateRequest {
+            temperature: self.ask.temperature,
+            ..request.clone()
+        };
+        let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);
+        self.loaded
+            .ai
+            .generate(&request, &mut |_| {}, &cancel)
+            .map_err(BenchError::Ai)
     }
 
     /// The record of a question for which retrieval found nothing relevant. The model is not asked: Full gives the
