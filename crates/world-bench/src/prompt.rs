@@ -77,6 +77,17 @@ pub(crate) struct Prompt {
 }
 
 impl Prompt {
+    /// Every word the model is given: the text of all messages, a blank line between each.
+    pub fn text(&self) -> String {
+        let parts: Vec<&str> = self
+            .request
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect();
+        parts.join("\n\n")
+    }
+
     /// The estimated tokens this request takes of a context: every message plus the longest reply.
     pub fn tokens(&self) -> usize {
         request_tokens(&self.request.messages)

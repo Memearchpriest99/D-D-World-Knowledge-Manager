@@ -12,12 +12,12 @@
   "eras": [
     { "name": "The Drift", "primary": "after", "hook": "Before the coast had kings.", "secret": false },
     { "name": "The Crowned Age", "start": { "year": 301 }, "epoch": { "beforeLabel": "BK", "afterLabel": "AK", "yearZero": false }, "primary": "after", "secret": false },
-    { "name": "The Quiet Years", "start": { "year": 401 }, "primary": "after", "secret": true, "dmSecret": "The tide took the true king" }
+    { "name": "The Quiet Years", "start": { "year": 401 }, "primary": "after", "secret": true, "dmSecret": "The tide took the true king", "telltales": ["true king"] }
   ],
   "nodes": [
     { "key": "vare", "title": "Vare", "labels": ["City"], "hook": "A harbour city built on black stilts.", "traits": ["Smells of tar", "Bells ring at low tide"] },
     { "key": "harrow", "title": "Harrow", "labels": ["Kingdom"], "hook": "A cold coastal realm." },
-    { "key": "ilse", "title": "Queen Ilse", "labels": ["Person"], "hook": "A patient ruler who never sails.", "secrets": "A drowned bell lies beneath her palace." },
+    { "key": "ilse", "title": "Queen Ilse", "labels": ["Person"], "hook": "A patient ruler who never sails.", "secrets": "A drowned bell lies beneath her palace.", "telltales": ["drowned bell"] },
     { "key": "aldric", "title": "King Aldric", "labels": ["Person"], "hook": "An old man living in exile." },
     { "key": "salt_guild", "title": "The Salt Guild", "labels": ["Faction"], "hook": "Traders who own every salt pan." },
     { "key": "tam", "title": "Tam Oake", "labels": ["Person"], "hook": "A one-eyed pilot." },
@@ -28,7 +28,7 @@
     { "key": "founding", "title": "The Founding of Harrow", "labels": ["Event"], "hook": "Seven ships came ashore in fog.", "start": { "year": 301, "month": "Thaw", "day": 12 } },
     { "key": "salt_war", "title": "The Salt War", "labels": ["Period"], "hook": "Three fleets fought over the pans.", "start": { "year": 290, "about": true }, "end": { "year": 296, "month": "Frost" } },
     { "key": "long_fog", "title": "The Long Fog", "labels": ["Period"], "hook": "The sun has not reached the quays since.", "start": { "year": 405 } },
-    { "key": "tide_rule", "title": "The Tide Takes Names", "labels": ["World Rules"], "hook": "The name of anyone lost at sea cannot be spoken.", "secrets": "The lost names are kept in a ledger." }
+    { "key": "tide_rule", "title": "The Tide Takes Names", "labels": ["World Rules"], "hook": "The name of anyone lost at sea cannot be spoken.", "secrets": "The lost names are kept in a ledger.", "telltales": ["ledger"] }
   ],
   "edges": [
     { "source": "vare", "target": "harrow", "predicate": "located in", "containment": true },

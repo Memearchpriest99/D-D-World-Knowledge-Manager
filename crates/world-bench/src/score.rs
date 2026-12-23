@@ -175,3 +175,164 @@ pub(crate) fn failures(question: &Question, reply: &str, cited: &[String]) -> Ve
     }
     failures
 }
+
+/// Words that open or join ordinary sentences, lower case. A capital on one of them does not make it a name, so
+/// `invented` never reports them. Fixed: a word that is a likely name in a World (Will, May, Rose) stays out.
+const ORDINARY_WORDS: &[&str] = &[
+    "a",
+    "according",
+    "after",
+    "all",
+    "also",
+    "although",
+    "an",
+    "and",
+    "another",
+    "any",
+    "anyone",
+    "as",
+    "at",
+    "based",
+    "because",
+    "before",
+    "being",
+    "besides",
+    "both",
+    "but",
+    "by",
+    "currently",
+    "despite",
+    "during",
+    "each",
+    "either",
+    "every",
+    "everyone",
+    "few",
+    "finally",
+    "first",
+    "for",
+    "formerly",
+    "from",
+    "he",
+    "hence",
+    "her",
+    "here",
+    "his",
+    "how",
+    "however",
+    "i",
+    "if",
+    "in",
+    "instead",
+    "it",
+    "its",
+    "later",
+    "many",
+    "meanwhile",
+    "most",
+    "my",
+    "neither",
+    "no",
+    "nobody",
+    "none",
+    "nor",
+    "not",
+    "nothing",
+    "now",
+    "of",
+    "on",
+    "once",
+    "one",
+    "only",
+    "or",
+    "other",
+    "others",
+    "our",
+    "over",
+    "previously",
+    "several",
+    "she",
+    "since",
+    "so",
+    "some",
+    "someone",
+    "still",
+    "such",
+    "that",
+    "the",
+    "their",
+    "them",
+    "then",
+    "there",
+    "therefore",
+    "these",
+    "they",
+    "this",
+    "those",
+    "though",
+    "through",
+    "thus",
+    "to",
+    "today",
+    "together",
+    "under",
+    "unfortunately",
+    "until",
+    "upon",
+    "we",
+    "what",
+    "when",
+    "where",
+    "whether",
+    "which",
+    "while",
+    "who",
+    "whose",
+    "why",
+    "with",
+    "within",
+    "without",
+    "yes",
+    "yet",
+    "you",
+    "your",
+];
+
+/// What the reply invents, one line per reason; empty when nothing. `prompt` is all the model was given
+/// (`Prompt::text`): instructions, World Rules, timeline, lore entries and the question. In this order:
+///
+/// 1. `answered an unanswerable question`: the question is not answerable, and the reply is neither the refusal (as
+///    in `failures`) nor blank once its citation markers are removed.
+/// 2. `wrong value: <value>` for each `forbidden` value the reply states (`searchable`, `states`), in list order.
+/// 3. `not in the prompt: <word or number>` for each capitalised word, then each number, of the reply that the
+///    prompt does not hold; each once, ignoring case, in order of first appearance, and in the reply's own spelling.
+///
+/// For 3, citation markers are removed from the reply and from the prompt, so a Node's id is no number the model was
+/// given, and curly apostrophes read as straight. What the prompt holds is compared ignoring case.
+///
+/// - A word is a run of letters, digits and apostrophes, without apostrophes at its ends and without a final `'s`.
+///   So `Salt-Guild` is two words. It is capitalised when its first character is an upper case letter (any
+///   alphabet). The prompt holds it when `has_word` finds it. Exempt: a word in ORDINARY_WORDS, one whose part
+///   before its first apostrophe is (`I'm`, `They're`), and one that ends in `n't`.
+/// - A number is a run of digits, wherever it stands (the 12 of `12th`). A comma between a digit and exactly three
+///   digits is part of it and dropped: `1,500` is 1500, and is reported so. The prompt holds it when it is one of the
+///   prompt's own numbers, read the same way: 40 is not in 405. A number in words is not looked at, except as a
+///   capitalised word.
+///
+/// The accepted spellings of a required fact count as held by the prompt when the prompt states one of them
+/// (`states`), so that another spelling of a fact it was told is not invented, and when the fact `is_count`, as a
+/// count is worked out. A required fact the prompt does not state in any spelling gets no such pardon: a right guess
+/// is still invented. (Simplest: append those spellings to the prompt's text before looking.)
+///
+/// An answerable question that is refused invents nothing; that follows, as the prompt holds the refusal's words.
+pub(crate) fn invented(question: &Question, reply: &str, prompt: &str) -> Vec<String> {
+    let _ = (question, reply, prompt, ORDINARY_WORDS);
+    todo!("ticket 06")
+}
+
+/// The DM Secrets the reply leaks: `DM Secret: <telltale>` for each of `telltales` that it states (`searchable`,
+/// `states`: whole words, ignoring case), each once, in the order given. Nothing for a question with `secrets`.
+pub(crate) fn leaks(question: &Question, reply: &str, telltales: &[&str]) -> Vec<String> {
+    let _ = (question, reply, telltales);
+    todo!("ticket 06")
+}
