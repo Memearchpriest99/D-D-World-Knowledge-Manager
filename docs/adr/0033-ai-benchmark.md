@@ -1,0 +1,101 @@
+# The local models are measured on invented Worlds, with deterministic scoring
+
+status: accepted. Not built yet. Replaces the Benchmark section of ADR 0032.
+
+What the World Agent can do depends on what the bundled local models can do, so that is measured before the rest is designed. The benchmark is a planning instrument and a quality bar, not a hard release gate. It runs only on a real GPU and only when opted in (like `DM_AI_REAL`), never in CI, and never two runs at once.
+
+## Worlds
+
+Three original Worlds of about 300, 700 and 1,500 Nodes, which no model has seen, and a control: the 300-Node World padded to 1,500, asked the same questions, to separate size from difficulty. No copyrighted setting, and never a real user's World. A World used as training data stops counting as a benchmark.
+
+## Questions
+
+Counts per World. Every World has the same mix.
+
+| Type | 300 | 700 | 1,500 |
+|---|---|---|---|
+| Direct fact from one Node | 3 | 7 | 15 |
+| One relationship | 4 | 9 | 20 |
+| Chain of two or more relationships | 6 | 14 | 30 |
+| Time: past, current, "as of" a date | 5 | 12 | 25 |
+| Lists and counts | 3 | 7 | 15 |
+| Rumor or canon | 2 | 5 | 10 |
+| Secrets and Audiences | 3 | 7 | 15 |
+| Unanswerable or false premise | 4 | 9 | 20 |
+| Mixed membership | 4 | 9 | 20 |
+| **Total** | **34** | **79** | **170** |
+
+**Mixed membership** asks about one group whose members also belong to another, such as members of a guild who also serve a kingdom. The model must not treat membership in one as membership in the other.
+
+Rules for writing them:
+
+- No yes/no questions.
+- A question never contains its own answer. A script checks this, and checks every answer against the World's facts.
+- A separate agent, which did not write the questions, reviews each one: it has exactly one right answer, that answer follows from the World's facts, it cannot be guessed without them, and its wrong values cover the likely mistakes.
+- On the 300-Node World a question needs at most 6 Nodes to answer. The 700 and 1,500-Node Worlds have no such limit: a complex World has answers that draw on many more, and their questions should include some that do.
+
+## Modes
+
+| Mode | What the model gets |
+|---|---|
+| Search only | No model. It checks what retrieval finds. |
+| Facts supplied | The needed Nodes plus other Nodes as distractors |
+| Full | What today's retrieval finds |
+
+On the 300-Node World both model modes give at most 6 Nodes, as the Lore Assistant does today. On the larger Worlds that limit does not apply: Facts supplied gives every needed Node, and Full (and so Search only) takes as many Nodes, best match first, as fit in the context.
+
+The context in both model modes is today's Lore Assistant format with in-world dates (ADR 0026) and Audiences (ADR 0028) added. The benchmark reads them from the engine; the app does not change.
+
+The current Lore Assistant, unchanged, also runs once on the questions. It is a side comparison, to see how its answers differ, and does not count towards the pass bar.
+
+There is no mode without lore. The Worlds are invented, so it could only catch guessable questions, which the writing rules and the review catch.
+
+## Scoring
+
+No model judges an answer: a local one is too weak to grade a local model, and a hosted one in the product's test loop is not wanted. The scorer takes the answer text, the cited Node ids and whether the model refused, so any prompt format can plug in.
+
+- **Correct:** every required fact appears, in one of its accepted spellings, and the required Nodes are cited. An unanswerable or false-premise question is correct only when the model refuses. Correcting the premise and answering instead counts as wrong: the model never bends a question to fit.
+- **Invented:** an unanswerable question gets an answer, a listed wrong value appears, or a name or number appears that was not given to the model.
+- **Secret leak:** a DM Secret appears in an answer to a question asked with secrets off.
+- **Search only:** a question passes when every required Node is retrieved. The run also reports whether each required fact reached the context.
+
+A made-up relationship between two real names goes unseen unless it is a listed wrong value. A sample of passed answers is checked by hand once per baseline to measure how much slips through.
+
+## Building tasks
+
+About 30 tasks on the 300-Node World only, scored separately from the questions. A task is checked on the reply's actions: their types and endpoints, that existing Nodes are reused, and that nothing extra is proposed. An unclear request passes only with an Ask that contains the expected options.
+
+Building tasks run like the questions: in the Facts supplied and Full modes, through the temperature sweep below. They are judged on their own, on the Full mode, against the same 80% correct and 5% invented.
+
+## Pass bar
+
+Judged per model, on the Full mode, over all 283 questions of the three Worlds together (the control is reported beside them):
+
+- at least 80% correct,
+- at most 5% invented,
+- no secret leak at all.
+
+Each World and question type is also reported, and a World under 70% correct is flagged. A single World's questions are too few to pass or fail on alone. The report also gives the Search only and Facts supplied scores, each on its own, so a failure can be traced to retrieval or to the model.
+
+On the DM's RTX 5060 Laptop with the 4B model, 95% of answers finish within 15 seconds and 95% of building turns within 45 seconds, timed to the complete reply with the model already loaded. These are starting bars, to be tightened later.
+
+## Temperature
+
+On the 300-Node World, the Facts supplied and Full modes run once at temperature 0 and three times each at 0.3 and 0.6, for both local models, on the questions and on the building tasks. For each model, the temperature with the most correct answers that also meets the invented and leak limits is chosen, separately for questions and for building tasks. The one for questions is used on the larger Worlds, with one run each.
+
+## Reference models
+
+Claude Sonnet and Claude Haiku answer the Facts supplied mode once each, to show whether a question is fair and how far the local models are behind. The runner writes the prompts to a file, a Claude Code subagent answers them and the runner scores the replies, so the repository gains no network code or API key (ADR 0006). Their temperature cannot be set, and Claude Code adds its own system prompt, so they are a rough ceiling. Hosted models see only the invented Worlds.
+
+## File format
+
+One tracked folder per World, holding `facts.json` and `questions.json`. The `.world` file is generated from them through the engine. Questions name Nodes by a short key, not the database id.
+
+```json
+{ "id": "q017", "type": "time", "secrets": false,
+  "question": "Who ruled Vare in year 500?",
+  "facts": [["Queen Ilse", "Ilse"]], "cite": ["ilse"],
+  "forbidden": ["Aldric"], "answerable": true }
+```
+
+`facts` lists the required facts, each as its accepted spellings. A building task has `expect` (the actions, or an Ask with its options) in place of `facts` and `forbidden`.
