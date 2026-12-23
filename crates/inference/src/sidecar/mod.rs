@@ -482,7 +482,7 @@ impl Backend for SidecarBackend {
             "max_tokens": request.max_tokens,
             "stream": true,
             // Constrained output is deterministic; conversation gets a little variety.
-            "temperature": if request.json_schema.is_some() { 0.0 } else { 0.6 },
+            "temperature": request.temperature.unwrap_or(if request.json_schema.is_some() { 0.0 } else { 0.6 }),
             "chat_template_kwargs": { "enable_thinking": false },
         });
         if let Some(schema) = &request.json_schema {
