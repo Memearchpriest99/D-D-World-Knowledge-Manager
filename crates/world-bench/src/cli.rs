@@ -173,14 +173,33 @@ fn parse_sweep(args: &[String]) -> Result<Command, String> {
 }
 
 fn parse_export(args: &[String]) -> Result<Command, String> {
-    let _ = args;
-    todo!("ticket 09")
+    let (folders, given) = split_arguments(args, &EXPORT_OPTIONS, "export")?;
+    let out = given
+        .iter()
+        .find(|(n, _)| *n == "--out")
+        .map_or_else(|| PathBuf::from(DEFAULT_OUT), |(_, v)| PathBuf::from(v));
+    Ok(Command::Export { folders, out })
 }
 
 fn parse_score(args: &[String]) -> Result<Command, String> {
-    let _ = args;
-    todo!("ticket 09")
+    let (folders, given) = split_arguments(args, &SCORE_OPTIONS, "score")?;
+    let value = |name: &str| given.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let Some(answers) = value("--answers") else {
+        return Err("score needs --answers, such as --answers claude-sonnet.json".to_string());
+    };
+    let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
+    Ok(Command::Score {
+        folders,
+        answers: PathBuf::from(answers),
+        out,
+    })
 }
+
+/// The options of `export` (each takes a value).
+const EXPORT_OPTIONS: [&str; 1] = ["--out"];
+
+/// The options of `score` (each takes a value).
+const SCORE_OPTIONS: [&str; 2] = ["--answers", "--out"];
 
 /// The options of `sweep` (each takes a value).
 const SWEEP_OPTIONS: [&str; 3] = ["--models", "--timeout", "--out"];
