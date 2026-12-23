@@ -5,6 +5,7 @@
 use embeddings::NOT_IN_WORLD;
 
 use crate::world::Question;
+use crate::FactReached;
 
 /// The ids the reply cites, as `[12]`, `[#12]` or `[12, 14]`, in order of first citation, each once. Ids not in
 /// `citable` are left out.
@@ -86,6 +87,44 @@ pub(crate) fn has_word(haystack: &str, needle: &str) -> bool {
         from = at + step;
     }
     false
+}
+
+/// `text` ready to look facts up in with `states`: without its citation markers, so that a Node's id is never read
+/// as a fact, and `normal`.
+pub(crate) fn searchable(text: &str) -> String {
+    normal(&strip_markers(text))
+}
+
+/// True when `searchable` text states a required fact, given as its accepted spellings: one of them occurs as whole
+/// words.
+pub(crate) fn states(searchable: &str, spellings: &[String]) -> bool {
+    spellings.iter().any(|s| has_word(searchable, &normal(s)))
+}
+
+/// True for a required fact that is worked out rather than stated: in a `list` question, one with a spelling of
+/// digits only, such as `["two", "2"]`. No context holds it, so it is not looked for in one.
+pub(crate) fn is_count(question: &Question, spellings: &[String]) -> bool {
+    question.kind == "list"
+        && spellings
+            .iter()
+            .any(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Why a Search only question does not pass: `not retrieved: <key>` for each needed Node (`Question::needed`, each
+/// once, in that order) that is neither in `context` nor in `pinned` (the keys of the World Rules in the system
+/// message, which the model would get anyway). A question that needs no Node passes.
+pub(crate) fn search_failures(
+    question: &Question,
+    pinned: &[String],
+    context: &[String],
+) -> Vec<String> {
+    todo!()
+}
+
+/// For each required fact, in order, whether `given` (`Prompt::given`) states it. Named by its first spelling. A
+/// fact with no spelling, and one that `is_count`, is left out.
+pub(crate) fn facts_reached(question: &Question, given: &str) -> Vec<FactReached> {
+    todo!()
 }
 
 /// Why the reply is not correct, one line per reason; empty when it is.

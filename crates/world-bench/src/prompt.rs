@@ -79,9 +79,14 @@ pub(crate) struct Prompt {
 impl Prompt {
     /// The estimated tokens this request takes of a context: every message plus the longest reply.
     pub fn tokens(&self) -> usize {
-        let messages = self.request.messages.iter();
-        messages.map(|m| estimate_tokens(&m.content)).sum::<usize>() + MAX_TOKENS as usize
+        request_tokens(&self.request.messages)
     }
+}
+
+/// The estimated tokens a request with these messages takes of a context, the longest reply included.
+fn request_tokens(messages: &[Message]) -> usize {
+    let messages = messages.iter();
+    messages.map(|m| estimate_tokens(&m.content)).sum::<usize>() + MAX_TOKENS as usize
 }
 
 /// The system message, exactly as the Lore Assistant's: the pinned World Rules, the timeline summary
@@ -96,6 +101,47 @@ fn system_message(pinned: &PinnedContext, timeline: &str) -> String {
 fn join_parts(parts: &[&str]) -> String {
     let filled: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
     filled.join("\n\n")
+}
+
+/// The timeline summary with the question's secrets setting, within TIMELINE_BUDGET_TOKENS.
+fn timeline(world_file: &Path, question: &Question) -> Result<String, BenchError> {
+    let summary =
+        world_engine::timeline_summary(world_file, question.secrets, TIMELINE_BUDGET_TOKENS)?;
+    Ok(summary.text)
+}
+
+/// The two messages of a request: `system_message`, then the lore entries (`entries`, as text) and the question.
+fn messages(
+    pinned: &PinnedContext,
+    timeline: &str,
+    entries: &str,
+    question: &Question,
+) -> Vec<Message> {
+    vec![
+        Message::system(system_message(pinned, timeline)),
+        Message::user(format!(
+            "Lore entries:\n{entries}\n\nQuestion: {}",
+            question.text
+        )),
+    ]
+}
+
+/// The first of the `ranked` keys (best match first, without a pinned rule) that fit a context of `context_length`
+/// tokens, for Full and Search only. Keeps their order. It stops at the first Node that does not fit, even when a
+/// later, shorter one would, so a worse match never replaces a better one. Empty when the first does not fit.
+///
+/// Fits means `request_tokens` of `messages` is at most `context_length`, which is what `Prompt::tokens` of the
+/// built prompt gives. Grow the entries text by one `lore_entries` of a single Node at a time (joined by a blank
+/// line, as `lore_entries` does), rather than building every prefix again: a large World has hundreds of candidates.
+pub(crate) fn fitting(
+    world_file: &Path,
+    ids: &NodeIds,
+    pinned: &PinnedContext,
+    ranked: &[String],
+    question: &Question,
+    context_length: usize,
+) -> Result<Vec<String>, BenchError> {
+    todo!()
 }
 
 /// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message
@@ -118,15 +164,9 @@ pub(crate) fn build(
     let lore = lore_entries(world_file, &context_ids, question.secrets)?;
     let mut citable = lore.citable;
     citable.extend(pinned.ids());
-    let user = format!(
-        "Lore entries:\n{}\n\nQuestion: {}",
-        lore.text, question.text
-    );
-    let timeline =
-        world_engine::timeline_summary(world_file, question.secrets, TIMELINE_BUDGET_TOKENS)?.text;
-    let system = system_message(pinned, &timeline);
+    let timeline = timeline(world_file, question)?;
     let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
-    let messages = vec![Message::system(system), Message::user(user)];
+    let messages = messages(pinned, &timeline, &lore.text, question);
     Ok(Prompt {
         request: GenerateRequest::chat(BENCH_KIND, messages, MAX_TOKENS),
         citable,
