@@ -7,9 +7,10 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use world_engine::{
-    create_edge, create_label, create_node, create_world, list_labels, set_edge_certainty,
-    set_edge_time_state, set_node_labels, update_node, CalendarInput, Certainty, DateEntry,
-    EraInput, NodeContent, TimeState,
+    create_edge, create_label, create_node, create_world, list_labels, save_calendar, save_eras,
+    set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates,
+    set_node_labels, update_node, CalendarInput, Certainty, DateEntry, DatePrecision, EraInput,
+    NodeContent, TimeState,
 };
 
 use crate::BenchError;
@@ -75,8 +76,29 @@ impl FactDate {
     /// The date as the engine takes it: `DateEntry::Named` with a month, `DateEntry::Exact` without one (a day
     /// without a month is passed on, so that the engine refuses it).
     fn entry(&self) -> DateEntry {
-        let _ = (self.year, &self.month, self.day, self.about);
-        todo!("ticket 03")
+        let precision = if self.day.is_some() {
+            DatePrecision::Day
+        } else if self.month.is_some() {
+            DatePrecision::Month
+        } else {
+            DatePrecision::Year
+        };
+        match &self.month {
+            Some(month_name) => DateEntry::Named {
+                year: self.year,
+                month_name: month_name.clone(),
+                day: self.day,
+                precision,
+                about: self.about,
+            },
+            None => DateEntry::Exact {
+                year: self.year,
+                month: None,
+                day: self.day,
+                precision,
+                about: self.about,
+            },
+        }
     }
 }
 
@@ -177,7 +199,10 @@ pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
         }
     }
     for edge in &facts.edges {
-        for key in [&edge.source, &edge.target] {
+        for key in [&edge.source, &edge.target]
+            .into_iter()
+            .chain(&edge.audiences)
+        {
             if !keys.contains(key.as_str()) {
                 return Err(BenchError::World(format!(
                     "{name}: the Edge {} from {} to {} names {key}, and no Node has that key",
@@ -236,8 +261,11 @@ impl NodeIds {
 /// both its keys, and gives the engine's reason.
 pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     create_world(path, &facts.name)?;
-    if facts.calendar.is_some() || !facts.eras.is_empty() {
-        todo!("ticket 03: save the Calendar, then the Eras")
+    if let Some(calendar) = &facts.calendar {
+        save_calendar(path, calendar.clone())?;
+    }
+    if !facts.eras.is_empty() {
+        save_eras(path, facts.eras.clone())?;
     }
     let mut labels = list_labels(path)?;
     let mut ids = Vec::new();
@@ -271,13 +299,13 @@ pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError
             set_node_labels(path, created.id, &label_ids)?;
         }
         if node.start.is_some() || node.end.is_some() {
-            let _: Vec<DateEntry> = node
-                .start
-                .iter()
-                .chain(&node.end)
-                .map(FactDate::entry)
-                .collect();
-            todo!("ticket 03: set the Node's dates, after its Labels")
+            set_node_dates(
+                path,
+                created.id,
+                node.start.as_ref().map(FactDate::entry),
+                node.end.as_ref().map(FactDate::entry),
+            )
+            .map_err(|e| BenchError::World(format!("the Node {}: {e}", node.key)))?;
         }
         ids.push((node.key.clone(), created.id));
     }
@@ -301,8 +329,27 @@ pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError
         if edge.certainty == Certainty::Rumor {
             set_edge_certainty(path, made.id, Certainty::Rumor)?;
         }
-        if edge.since.is_some() || edge.until.is_some() || !edge.audiences.is_empty() {
-            todo!("ticket 03: set the Edge's dates and Audiences")
+        if edge.since.is_some() || edge.until.is_some() {
+            set_edge_dates(
+                path,
+                made.id,
+                edge.since.as_ref().map(FactDate::entry),
+                edge.until.as_ref().map(FactDate::entry),
+            )
+            .map_err(|e| {
+                BenchError::World(format!(
+                    "the Edge {} from {} to {}: {e}",
+                    edge.predicate, edge.source, edge.target
+                ))
+            })?;
+        }
+        if !edge.audiences.is_empty() {
+            let audience_ids: Vec<i64> = edge
+                .audiences
+                .iter()
+                .map(|key| lookup(key))
+                .collect::<Result<_, _>>()?;
+            set_edge_audiences(path, made.id, &audience_ids)?;
         }
     }
     Ok(ids)
