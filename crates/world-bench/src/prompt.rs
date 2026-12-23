@@ -37,13 +37,11 @@ pub(crate) fn facts_supplied(
     question: &Question,
     pinned: &[String],
 ) -> Vec<String> {
-    if !pinned.is_empty() {
-        todo!("ticket 03: leave out the pinned Nodes")
-    }
+    let is_pinned = |key: &str| pinned.iter().any(|p| p.as_str() == key);
     let rank = |key: &str| hash_text(&format!("{}/{key}", question.id));
     let mut needed: Vec<&str> = Vec::new();
     for key in question.needed() {
-        if !needed.contains(&key.as_str()) {
+        if !is_pinned(key) && !needed.contains(&key.as_str()) {
             needed.push(key.as_str());
         }
     }
@@ -52,7 +50,7 @@ pub(crate) fn facts_supplied(
         .nodes
         .iter()
         .map(|n| n.key.as_str())
-        .filter(|k| !needed.contains(k))
+        .filter(|k| !needed.contains(k) && !is_pinned(k))
         .collect();
     others.sort_by_key(|k| rank(k));
     let room = CONTEXT_NODES.saturating_sub(needed.len());
@@ -78,14 +76,14 @@ fn system_message(
     pinned: &PinnedContext,
     secrets: bool,
 ) -> Result<String, BenchError> {
-    let _ = (
-        world_file,
-        pinned,
-        secrets,
-        SYSTEM_PROMPT,
-        TIMELINE_BUDGET_TOKENS,
-    );
-    todo!("ticket 03")
+    let timeline =
+        world_engine::timeline_summary(world_file, secrets, TIMELINE_BUDGET_TOKENS)?.text;
+    let parts = [pinned.text.as_str(), timeline.as_str(), SYSTEM_PROMPT];
+    Ok(parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<&str>>()
+        .join("\n\n"))
 }
 
 /// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message
