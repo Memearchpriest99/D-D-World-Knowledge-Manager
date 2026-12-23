@@ -3,7 +3,11 @@
 
 use std::path::Path;
 
-use world_engine::EngineError;
+use embeddings::{lore_context, CONTEXT_EDGES_PER_NODE};
+use world_engine::{
+    edge_audiences_of_node, edge_dates_of_node, edges_of_node, node_dates, EngineError,
+    PERIOD_LABEL,
+};
 
 /// The lore entries of a prompt.
 pub(crate) struct LoreEntries {
@@ -29,6 +33,96 @@ pub(crate) fn lore_entries(
     ids: &[i64],
     include_secrets: bool,
 ) -> Result<LoreEntries, EngineError> {
-    let _ = (world_file, ids, include_secrets);
-    todo!("ticket 03")
+    let lore = lore_context(world_file, ids, include_secrets)?;
+    let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
+    let mut text = String::new();
+    for node in &lore.nodes {
+        text.push_str(&format!("[{}] {}", node.id, node.title));
+        if !node.labels.is_empty() {
+            text.push_str(&format!(" ({})", node.labels.join(", ")));
+        }
+        text.push('\n');
+        let dates = node_dates(world_file, node.id)?;
+        let is_period = node
+            .labels
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(PERIOD_LABEL));
+        if let Some(start) = &dates.start {
+            if is_period {
+                let until = match &dates.end {
+                    Some(end) => format!(" to {}", end.display),
+                    None => ", ongoing".to_string(),
+                };
+                text.push_str(&format!("Dates: from {}{until}\n", start.display));
+            } else {
+                text.push_str(&format!("Date: {}\n", start.display));
+            }
+        }
+        if !node.hook.is_empty() {
+            text.push_str(&format!("Hook: {}\n", node.hook));
+        }
+        if !node.traits.is_empty() {
+            text.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
+        }
+        if let Some(secrets) = &node.secrets {
+            text.push_str(&format!("DM Secrets: {secrets}\n"));
+        }
+        if !node.edges.is_empty() {
+            text.push_str("Edges:\n");
+            let edges: Vec<_> = edges_of_node(world_file, node.id)?
+                .into_iter()
+                .take(CONTEXT_EDGES_PER_NODE)
+                .collect();
+            let edge_dates = edge_dates_of_node(world_file, node.id)?;
+            let audiences = edge_audiences_of_node(world_file, node.id)?;
+            for (edge, listed) in node.edges.iter().zip(&edges) {
+                let other = format!("{} [{}]", edge.other_title, edge.other_id);
+                let (from, to) = if edge.outgoing {
+                    (node.title.clone(), other)
+                } else {
+                    (other, node.title.clone())
+                };
+                let mut notes = Vec::new();
+                if edge.past {
+                    notes.push("past".to_string());
+                }
+                if edge.rumor {
+                    notes.push("rumor".to_string());
+                }
+                if let Some(dated) = edge_dates.iter().find(|d| d.edge_id == listed.edge.id) {
+                    if let Some(since) = &dated.since {
+                        notes.push(format!("since {}", since.display));
+                    }
+                    if let Some(until) = &dated.until {
+                        notes.push(format!("until {}", until.display));
+                    }
+                }
+                let notes = if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", notes.join(", "))
+                };
+                let mut known = Vec::new();
+                for of_edge in audiences.iter().filter(|a| a.edge_id == listed.edge.id) {
+                    for audience in &of_edge.audiences {
+                        known.push(format!("{} [{}]", audience.title, audience.id));
+                        if !citable.contains(&audience.id) {
+                            citable.push(audience.id);
+                        }
+                    }
+                }
+                let known = if known.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (known only to {})", known.join(", "))
+                };
+                text.push_str(&format!("- {from} {} {to}{notes}{known}\n", edge.predicate));
+            }
+        }
+        text.push('\n');
+    }
+    Ok(LoreEntries {
+        text: text.trim_end().to_string(),
+        citable,
+    })
 }
