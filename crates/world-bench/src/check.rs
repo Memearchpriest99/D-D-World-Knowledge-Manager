@@ -113,6 +113,8 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
         }
     }
     let mut questions = Vec::new();
+    // Ticket 07: `another question has the same id`, on every question in `WorldFolder::repeated_ids`, first among
+    // its reasons.
     for question in &world.questions {
         let mut reasons = Vec::new();
         reasons.extend(unknown_type(question));

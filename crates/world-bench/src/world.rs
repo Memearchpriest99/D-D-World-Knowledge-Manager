@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -220,6 +220,8 @@ impl Question {
 pub(crate) struct WorldFolder {
     /// The folder's name.
     pub name: String,
+    /// As `Record::facts_hash`.
+    pub facts_hash: String,
     pub facts: Facts,
     pub questions: Vec<Question>,
 }
@@ -230,6 +232,11 @@ impl WorldFolder {
         let nodes = self.facts.nodes.iter().flat_map(|n| &n.telltales);
         let eras = self.facts.eras.iter().flat_map(|e| &e.telltales);
         nodes.chain(eras).map(String::as_str).collect()
+    }
+
+    /// The places in `questions` of each one whose id an earlier question has.
+    pub fn repeated_ids(&self) -> Vec<usize> {
+        todo!("ticket 07")
     }
 
     /// The keys in the question's `cite` and `needs` that no Node has, each once.
@@ -245,10 +252,19 @@ impl WorldFolder {
     }
 }
 
+/// Loads every folder of a run, as `load` does. Fails with BenchError::World too when two folders have the same name
+/// (naming it): a record names its World by that.
+pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchError> {
+    // Ticket 07: two folders with one name.
+    folders.iter().map(|folder| load(folder)).collect()
+}
+
 /// Reads a World folder, as `read` does. Fails with BenchError::World too on a key in `cite` or `needs` that no
-/// Node has (naming the question id and the key).
+/// Node has (naming the question id and the key), and on two questions with one id (naming it): a record names its
+/// question by that, so a run could not be continued.
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
     let world = read(folder)?;
+    // Ticket 07: two questions with one id (`WorldFolder::repeated_ids`).
     for question in &world.questions {
         if let Some(key) = world.unknown_keys(question).first() {
             return Err(BenchError::World(format!(
@@ -268,6 +284,8 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
         |n| n.to_string_lossy().into_owned(),
     );
     let facts: Facts = read_json(&folder.join("facts.json"))?;
+    // Ticket 07: read the text once, and hash it with `diagnostics::hash_text`.
+    let facts_hash = String::new();
     let questions: Vec<Question> = read_json(&folder.join("questions.json"))?;
 
     let mut keys = HashSet::new();
@@ -295,6 +313,7 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
 
     Ok(WorldFolder {
         name,
+        facts_hash,
         facts,
         questions,
     })

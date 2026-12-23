@@ -5,7 +5,7 @@
 
 use diagnostics::hash_text;
 
-use crate::{Mode, Record};
+use crate::{Mode, Record, Setup};
 
 /// The least share of correct replies a model passes with, in percent.
 const CORRECT_BAR: usize = 80;
@@ -37,7 +37,9 @@ pub struct Score {
     pub invented: usize,
     /// The replies that leak a DM Secret.
     pub leaks: usize,
-    /// The replies complete within ANSWER_MS.
+    /// The replies that failed or timed out (`Record::error`). They are in `asked`, and not correct.
+    pub no_reply: usize,
+    /// The replies complete within ANSWER_MS. A failed one never is.
     pub in_time: usize,
     /// Search only: the questions that need no Node (`Question::needed` is empty). They always pass, which says
     /// nothing about retrieval, so they are in no other count. 0 in the other modes.
@@ -76,7 +78,9 @@ pub struct Verdict {
     pub leaks: usize,
     /// At least CORRECT_BAR correct, at most INVENTED_BAR invented, and no leak. Speed is not part of it.
     pub passed: bool,
-    /// The replies complete within ANSWER_MS, a weak match's refusal included.
+    /// As in `Score`.
+    pub no_reply: usize,
+    /// The replies complete within ANSWER_MS, a weak match's refusal included. A failed one never is.
     pub in_time: usize,
     /// Whether at least SPEED_BAR of the replies are in time. Only for the 4B model (`4b` is one of the parts of
     /// `generation` between hyphens, ignoring case); None for any other.
@@ -100,6 +104,9 @@ pub struct Item {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    /// Each model's id with what it ran on: every different pair among the records, in order of first appearance. A
+    /// record without a setup adds none.
+    pub setups: Vec<(String, Setup)>,
     /// One per model with a Full record on a World other than the control, in order of first appearance.
     pub verdicts: Vec<Verdict>,
     /// One per World, model and mode, in order of first appearance in the records.
@@ -133,6 +140,11 @@ pub struct Report {
 /// - small (qwen3.5-2b-q4_k_m): FAIL. Correct 70/100 (70.0%), invented 5/100 (5.0%), leaks 1.
 ///   Within 15 s: 99/100 (99.0%), speed not judged (4B model only).
 ///
+/// ## Setup
+///
+/// - large: NVIDIA GeForce RTX 5060 Laptop GPU (driver 621.24), backend cuda, context 4096 tokens
+///   Qwen_Qwen3.5-4B-Q4_K_M.gguf, Qwen3-Embedding-0.6B-Q5_K_M.gguf
+///
 /// ## Scores by World
 ///
 /// | World | Model | Mode | Correct | Invented | Leaks | Within 15 s | Notes |
@@ -165,6 +177,8 @@ pub struct Report {
 ///   > Queen Ilse [3].
 /// ```
 ///
+/// The Setup section only when there is a setup; ` (driver <version>)` only when the version is known. With failed
+/// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`, first.
 /// `, partial (<n> of 3 Worlds)` only when partial. Without a verdict, the list is the line `No verdict: no reply in
 /// Full mode.` The Control section only when a score is the control's. A Search only row has `-` for Invented, Leaks
 /// and Within 15 s. Notes is empty when there is nothing to note. Each line of a reply is quoted on its own
@@ -384,6 +398,7 @@ fn item(record: &Record) -> Item {
 /// The report for these records.
 pub fn report(records: &[Record]) -> Report {
     Report {
+        setups: Vec::new(), // Ticket 07.
         verdicts: verdicts(records),
         scores: scores(records),
         types: types(records),
@@ -405,6 +420,7 @@ fn verdicts(records: &[Record]) -> Vec<Verdict> {
             let invented = members.iter().filter(|r| !r.invented.is_empty()).count();
             let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
             let in_time = members.iter().filter(|r| r.ms <= ANSWER_MS).count();
+            let no_reply = 0; // Ticket 07.
             let generation = members[0].generation.clone();
             let mut worlds: Vec<String> = Vec::new();
             for r in &members {
@@ -427,6 +443,7 @@ fn verdicts(records: &[Record]) -> Vec<Verdict> {
                 correct,
                 invented,
                 leaks,
+                no_reply,
                 passed: correct * 100 >= CORRECT_BAR * asked
                     && invented * 100 <= INVENTED_BAR * asked
                     && leaks == 0,
@@ -454,6 +471,7 @@ fn scores(records: &[Record]) -> Vec<Score> {
         } else {
             scored.iter().filter(|r| r.ms <= ANSWER_MS).count()
         };
+        let no_reply = 0; // Ticket 07.
         Score {
             world,
             control,
@@ -463,6 +481,7 @@ fn scores(records: &[Record]) -> Vec<Score> {
             correct,
             invented,
             leaks,
+            no_reply,
             in_time,
             nothing_needed: members.len() - asked,
             weak: mode == Mode::Full && correct * 100 < WORLD_BAR * asked,

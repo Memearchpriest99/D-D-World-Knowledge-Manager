@@ -14,7 +14,8 @@ use inference::{Ai, AiState, Cancel, FakeBackend, Scripted};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use world_bench::{
-    read_records, run, FactReached, Mode, Record, RunOutput, RunPlan, BENCH_KIND, RECORDS_FILE,
+    read_records, run, FactReached, Mode, Models, Record, RunOutput, RunPlan, BENCH_KIND,
+    RECORDS_FILE,
 };
 use world_engine::{estimate_tokens, parse_model_tiers, ModelTiers};
 
@@ -29,6 +30,7 @@ fn tiers() -> ModelTiers {
 
 struct Rig {
     dir: TempDir,
+    tiers: ModelTiers,
     fake: Arc<FakeBackend>,
     ai: Ai,
 }
@@ -50,9 +52,18 @@ fn rig_with(tiers: ModelTiers) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
     let fake = Arc::new(FakeBackend::new(vec![gpu]));
-    let ai = Ai::new(fake.clone(), tiers, dir.path().join("ai-settings.json"));
+    let ai = Ai::new(
+        fake.clone(),
+        tiers.clone(),
+        dir.path().join("ai-settings.json"),
+    );
     assert_eq!(ai.start().state, AiState::Ready);
-    Rig { dir, fake, ai }
+    Rig {
+        dir,
+        tiers,
+        fake,
+        ai,
+    }
 }
 
 impl Rig {
@@ -66,10 +77,18 @@ impl Rig {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("facts.json"), facts.to_string()).unwrap();
         fs::write(folder.join("questions.json"), questions.to_string()).unwrap();
-        let plan = RunPlan {
-            modes: modes.to_vec(),
+        let models = Models {
+            backends: vec![self.fake.clone()],
+            tiers: self.tiers.clone(),
+            settings_file: self.dir.path().join("ai-settings.json"),
+            lock_file: self.dir.path().join("run.lock"),
         };
-        run(&self.ai, &[folder], &plan, &self.out()).unwrap()
+        let plan = RunPlan {
+            models: vec!["large".into()],
+            modes: modes.to_vec(),
+            ..RunPlan::default()
+        };
+        run(&models, &[folder], &plan, &self.out()).unwrap()
     }
 
     /// The record of one question in one mode.
@@ -219,6 +238,8 @@ fn full_finds_what_the_lore_assistant_finds_on_a_300_node_world() {
             include_secrets: secrets,
             ..Conversation::default()
         };
+        // The run freed the GPU at its end.
+        assert_eq!(rig.ai.start().state, AiState::Ready);
         let answer = ask(
             &rig.ai,
             &shared_embedding_model(&tiers()).unwrap(),

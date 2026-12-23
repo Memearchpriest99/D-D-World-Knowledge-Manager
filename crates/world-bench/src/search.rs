@@ -40,8 +40,8 @@ pub(crate) fn index(ai: &Ai, model: &str, world_file: &Path) -> Result<(), Bench
 /// `SizeClass::Nodes300`, else the World's number of Nodes (so no limit). `Facts::control` changes nothing here: the
 /// control has 1,500 Nodes.
 ///
-/// A result in `SearchMode::Keyword` means the embedding model failed. That is not what is measured, so it stops the
-/// run with BenchError::Ai(AiError::Unavailable(None)).
+/// A result in `SearchMode::Keyword` means the embedding model failed. That is not what is measured, so it fails
+/// with BenchError::Ai(AiError::Unavailable(None)), and the question is recorded as failed.
 pub(crate) fn relevant(
     ai: &Ai,
     model: &str,

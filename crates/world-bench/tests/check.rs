@@ -3,10 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use inference::{Ai, AiState, FakeBackend};
+use inference::FakeBackend;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use world_bench::{check, run, BenchError, Check, Mode, RunPlan};
+use world_bench::{check, run, BenchError, Check, Mode, Models, RunPlan};
 use world_engine::{estimate_tokens, parse_model_tiers, ModelTiers};
 
 /// ADR 0033's table: the counts of a World of 300, 700 and 1,500 Nodes.
@@ -421,13 +421,19 @@ fn the_context_must_also_hold_the_reply() {
         7 * gib,
         false,
     )]));
-    let ai = Ai::new(fake.clone(), tiers(), dir.path().join("ai-settings.json"));
-    assert_eq!(ai.start().state, AiState::Ready);
+    let models = Models {
+        backends: vec![fake.clone()],
+        tiers: tiers(),
+        settings_file: dir.path().join("ai-settings.json"),
+        lock_file: dir.path().join("run.lock"),
+    };
     let plan = RunPlan {
+        models: vec!["large".into()],
         modes: vec![Mode::FactsSupplied],
+        ..RunPlan::default()
     };
     run(
-        &ai,
+        &models,
         std::slice::from_ref(&folder),
         &plan,
         &dir.path().join("out"),
@@ -602,4 +608,24 @@ fn the_review_sheet_shows_problems_facts_wrong_values_and_needed_nodes() {
     );
     let sheet = found.to_string();
     assert!(sheet.starts_with(&expected), "{sheet}");
+}
+
+// Ids.
+
+#[test]
+fn a_question_id_used_twice_is_reported_on_each_later_question() {
+    let mut other = who_rules();
+    other["id"] = json!("c2");
+    let questions = json!([who_rules(), other, who_rules(), who_rules()]);
+    let found = check_of(&tiny_facts(), &questions);
+    assert_eq!(found.questions.len(), 4);
+    let ids: Vec<Option<&str>> = found
+        .problems
+        .iter()
+        .map(|p| p.question.as_deref())
+        .collect();
+    assert_eq!(ids, [Some("c1"), Some("c1")], "{:?}", found.problems);
+    for problem in &found.problems {
+        assert_eq!(problem.reason, "another question has the same id");
+    }
 }
