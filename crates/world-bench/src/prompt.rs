@@ -5,7 +5,7 @@ use std::path::Path;
 use diagnostics::hash_text;
 use embeddings::CONTEXT_NODES;
 use inference::{GenerateRequest, Message};
-use world_engine::PinnedContext;
+use world_engine::{estimate_tokens, PinnedContext};
 
 use crate::lore::lore_entries;
 use crate::world::{NodeIds, Question, WorldFolder};
@@ -39,12 +39,7 @@ pub(crate) fn facts_supplied(
 ) -> Vec<String> {
     let is_pinned = |key: &str| pinned.iter().any(|p| p.as_str() == key);
     let rank = |key: &str| hash_text(&format!("{}/{key}", question.id));
-    let mut needed: Vec<&str> = Vec::new();
-    for key in question.needed() {
-        if !is_pinned(key) && !needed.contains(&key.as_str()) {
-            needed.push(key.as_str());
-        }
-    }
+    let needed = needed_entries(question, pinned);
     let mut others: Vec<&str> = world
         .facts
         .nodes
@@ -60,30 +55,47 @@ pub(crate) fn facts_supplied(
     context.into_iter().map(str::to_string).collect()
 }
 
+/// The needed Nodes that are lore entries: each once, without those in `pinned`.
+pub(crate) fn needed_entries<'a>(question: &'a Question, pinned: &[String]) -> Vec<&'a str> {
+    let mut needed: Vec<&str> = Vec::new();
+    for key in question.needed() {
+        if !pinned.contains(key) && !needed.contains(&key.as_str()) {
+            needed.push(key.as_str());
+        }
+    }
+    needed
+}
+
 /// A question ready to send, and the Nodes its prompt names.
 pub(crate) struct Prompt {
     pub request: GenerateRequest,
     /// The ids a reply may cite: the citable ones of the lore entries, and the pinned World Rules.
     pub citable: Vec<i64>,
+    /// What the prompt tells about the World: the pinned World Rules, the timeline summary and the lore entries,
+    /// without the instructions and the question.
+    pub given: String,
+}
+
+impl Prompt {
+    /// The estimated tokens this request takes of a context: every message plus the longest reply.
+    pub fn tokens(&self) -> usize {
+        let messages = self.request.messages.iter();
+        messages.map(|m| estimate_tokens(&m.content)).sum::<usize>() + MAX_TOKENS as usize
+    }
 }
 
 /// The system message, exactly as the Lore Assistant's: the pinned World Rules, the timeline summary
-/// (`world_engine::timeline_summary` within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT, with a blank line between
-/// each and an empty one left out. An Era's DM Secret is in it only with `secrets`; `pinned` was read with the
-/// same setting.
-fn system_message(
-    world_file: &Path,
-    pinned: &PinnedContext,
-    secrets: bool,
-) -> Result<String, BenchError> {
-    let timeline =
-        world_engine::timeline_summary(world_file, secrets, TIMELINE_BUDGET_TOKENS)?.text;
-    let parts = [pinned.text.as_str(), timeline.as_str(), SYSTEM_PROMPT];
-    Ok(parts
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<&str>>()
-        .join("\n\n"))
+/// (`timeline`, already within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT, with a blank line between
+/// each and an empty one left out. `timeline` and `pinned` were read with the
+/// question's secrets setting.
+fn system_message(pinned: &PinnedContext, timeline: &str) -> String {
+    join_parts(&[pinned.text.as_str(), timeline, SYSTEM_PROMPT])
+}
+
+/// The parts with a blank line between each, an empty one left out.
+fn join_parts(parts: &[&str]) -> String {
+    let filled: Vec<&str> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    filled.join("\n\n")
 }
 
 /// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message
@@ -110,10 +122,14 @@ pub(crate) fn build(
         "Lore entries:\n{}\n\nQuestion: {}",
         lore.text, question.text
     );
-    let system = system_message(world_file, pinned, question.secrets)?;
+    let timeline =
+        world_engine::timeline_summary(world_file, question.secrets, TIMELINE_BUDGET_TOKENS)?.text;
+    let system = system_message(pinned, &timeline);
+    let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
     let messages = vec![Message::system(system), Message::user(user)];
     Ok(Prompt {
         request: GenerateRequest::chat(BENCH_KIND, messages, MAX_TOKENS),
         citable,
+        given,
     })
 }
