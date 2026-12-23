@@ -322,11 +322,7 @@ pub fn ask(
             ..Answer::default()
         }
     } else {
-        let relevant: Vec<&LoreHit> = found
-            .hits
-            .iter()
-            .filter(|h| h.score.is_some_and(|s| s >= min_score))
-            .collect();
+        let relevant = found.relevant(min_score);
         if relevant.is_empty() {
             not_in_world(include_secrets)
         } else {

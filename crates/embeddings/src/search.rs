@@ -58,6 +58,17 @@ pub struct LoreSearch {
     pub hits: Vec<LoreHit>,
 }
 
+impl LoreSearch {
+    /// The hits scoring at least `min_score`, best match first. Empty is a weak match. A keyword hit has no score,
+    /// so it is never in the list.
+    pub fn relevant(&self, min_score: f32) -> Vec<&LoreHit> {
+        self.hits
+            .iter()
+            .filter(|h| h.score.is_some_and(|s| s >= min_score))
+            .collect()
+    }
+}
+
 /// Searches the World for `query`. With the embedding model on, the query is embedded (foreground
 /// priority) and matched against the public index, or the full index when `include_secrets`; otherwise
 /// the result is a keyword search over titles and hooks, which never reads secrets.
@@ -85,8 +96,9 @@ pub fn search(
 }
 
 /// The search itself, at most `limit` hits, without the log line: by meaning over the chosen index when the
-/// embedding model is on and the World is indexed, else by keyword over titles and hooks.
-pub(crate) fn retrieve(
+/// embedding model is on and the World is indexed, else by keyword over titles and hooks. The Lore Assistant's
+/// retrieval; the lore benchmark (ADR 0033) measures it.
+pub fn retrieve(
     ai: &Ai,
     model: &str,
     world: &Path,

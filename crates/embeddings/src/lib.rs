@@ -26,7 +26,7 @@ pub use history::{
 };
 pub use refresh::{Progress, Refresher, REFRESH_DELAY};
 pub use search::{
-    search, FallbackReason, LoreHit, LoreSearch, SearchMode, QUERY_PREFIX, SEARCH_LIMIT,
+    retrieve, search, FallbackReason, LoreHit, LoreSearch, SearchMode, QUERY_PREFIX, SEARCH_LIMIT,
 };
 
 use world_engine::ModelTiers;
