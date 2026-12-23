@@ -1,0 +1,169 @@
+//! The command line, as a value.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::{Mode, RunPlan, DEFAULT_OUT};
+
+/// How the command is used; printed with every mistake in it.
+pub const USAGE: &str = "\
+Usage:
+  world-bench check <World folder>...
+      Checks World folders for mistakes. Needs no GPU.
+  world-bench run <World folder>... --models <ids> [options]
+      Asks the local models and writes the records and a report. Needs DM_AI_REAL=1.
+      Continues the run that is in the output folder.
+
+Options of run:
+  --models <ids>          Model Tiers, such as small,large
+  --modes <modes>         search, facts, full (default: all three)
+  --temperatures <list>   such as 0,0.3,0.6 (default: 0)
+  --repeats <n>           times each question is asked at each temperature (default: 1)
+  --timeout <seconds>     the most time for one reply (default: 120)
+  --out <folder>          the output folder (default: target/world-bench)
+Lists are separated by commas.";
+
+/// What to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Check {
+        folders: Vec<PathBuf>,
+    },
+    Run {
+        folders: Vec<PathBuf>,
+        plan: RunPlan,
+        out: PathBuf,
+    },
+}
+
+/// Reads the arguments (without the program's name) as USAGE says. Options and folders may come in any order.
+///
+/// What is not given is as in `RunPlan::default` and DEFAULT_OUT; `modes` is then Search only, Facts supplied, Full.
+///
+/// Fails with one line that names the argument that is wrong: no command or an unknown one, no World folder, `run`
+/// without `--models`, an unknown option (any for `check`), an option without a value or given twice, an unknown
+/// mode, a value that is not a number (a whole one for `--repeats` and `--timeout`). Whether the values make sense is
+/// left to `run`.
+pub fn parse_args(args: &[String]) -> Result<Command, String> {
+    let Some((command, rest)) = args.split_first() else {
+        return Err("no command given: say check or run".to_string());
+    };
+    match command.as_str() {
+        "check" => {
+            let (folders, _) = split_arguments(rest, &[], "check")?;
+            Ok(Command::Check { folders })
+        }
+        "run" => parse_run(rest),
+        other => Err(format!("unknown command {other}: say check or run")),
+    }
+}
+
+/// The options of `run` (each takes a value) and what they hold.
+const RUN_OPTIONS: [&str; 6] = [
+    "--models",
+    "--modes",
+    "--temperatures",
+    "--repeats",
+    "--timeout",
+    "--out",
+];
+
+fn parse_run(args: &[String]) -> Result<Command, String> {
+    let (folders, given) = split_arguments(args, &RUN_OPTIONS, "run")?;
+    let value = |name: &str| given.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let Some(models) = value("--models") else {
+        return Err("run needs --models, such as --models small,large".to_string());
+    };
+    let defaults = RunPlan::default();
+    let modes = match value("--modes") {
+        None => vec![Mode::SearchOnly, Mode::FactsSupplied, Mode::Full],
+        Some(text) => text
+            .split(',')
+            .map(parse_mode)
+            .collect::<Result<Vec<Mode>, String>>()?,
+    };
+    let temperatures = match value("--temperatures") {
+        None => defaults.temperatures,
+        Some(text) => list("--temperatures", text)?,
+    };
+    let repeats = match value("--repeats") {
+        None => defaults.repeats,
+        Some(text) => whole("--repeats", text)?,
+    };
+    let reply_limit = match value("--timeout") {
+        None => defaults.reply_limit,
+        Some(text) => Duration::from_secs(whole("--timeout", text)?),
+    };
+    let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
+    Ok(Command::Run {
+        folders,
+        plan: RunPlan {
+            models: models.split(',').map(str::to_string).collect(),
+            modes,
+            temperatures,
+            repeats,
+            reply_limit,
+        },
+        out,
+    })
+}
+
+/// The options given, each with its value, in the order given.
+type Given<'a> = Vec<(&'a str, &'a str)>;
+
+/// The folders (every argument that is not an option) and the options with their values, in the order given. An
+/// option that is not in `options` is refused, as is one given twice or with no value.
+fn split_arguments<'a>(
+    args: &'a [String],
+    options: &[&str],
+    command: &str,
+) -> Result<(Vec<PathBuf>, Given<'a>), String> {
+    let mut folders = Vec::new();
+    let mut given: Vec<(&str, &str)> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if !arg.starts_with("--") {
+            folders.push(PathBuf::from(arg));
+            continue;
+        }
+        if !options.contains(&arg.as_str()) {
+            return Err(format!("{arg} is not an option of {command}"));
+        }
+        let Some(value) = rest.next() else {
+            return Err(format!("{arg} needs a value"));
+        };
+        if given.iter().any(|(name, _)| *name == arg.as_str()) {
+            return Err(format!("{arg} is given twice"));
+        }
+        given.push((arg.as_str(), value.as_str()));
+    }
+    if folders.is_empty() {
+        return Err(format!("no World folder given to {command}"));
+    }
+    Ok((folders, given))
+}
+
+fn parse_mode(name: &str) -> Result<Mode, String> {
+    match name {
+        "search" => Ok(Mode::SearchOnly),
+        "facts" => Ok(Mode::FactsSupplied),
+        "full" => Ok(Mode::Full),
+        other => Err(format!("unknown mode {other}: say search, facts or full")),
+    }
+}
+
+/// A comma-separated list of numbers.
+fn list(option: &str, text: &str) -> Result<Vec<f64>, String> {
+    text.split(',')
+        .map(|part| {
+            part.parse::<f64>()
+                .map_err(|_| format!("{option} takes numbers, and {part} is not one"))
+        })
+        .collect()
+}
+
+/// A whole number.
+fn whole<T: std::str::FromStr>(option: &str, text: &str) -> Result<T, String> {
+    text.parse::<T>()
+        .map_err(|_| format!("{option} takes whole numbers, and {text} is not one"))
+}

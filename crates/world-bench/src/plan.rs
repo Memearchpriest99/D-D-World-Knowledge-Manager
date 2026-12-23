@@ -1,0 +1,154 @@
+//! What a run asks: the plan as given, and the single questions it comes to.
+
+use std::time::Duration;
+
+use crate::models::Models;
+use crate::records::RecordFile;
+use crate::world::WorldFolder;
+use crate::{BenchError, Mode};
+
+/// What a run asks of every World folder. Every mode is asked at every temperature, `repeats` times.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunPlan {
+    /// The ids of the Model Tiers to run, in order, such as `small` and `large`. Each is loaded in turn.
+    pub models: Vec<String>,
+    pub modes: Vec<Mode>,
+    /// The sampling temperatures, in order. Search only has no reply, so it is asked once whatever they are.
+    pub temperatures: Vec<f64>,
+    /// How often each question is asked at each temperature.
+    pub repeats: u32,
+    /// How long the model may take for one reply. One that is not complete by then is cut off and recorded as
+    /// failed.
+    pub reply_limit: Duration,
+}
+
+impl Default for RunPlan {
+    /// No model and no mode, which must be given; temperature 0, once, with two minutes for a reply.
+    fn default() -> Self {
+        RunPlan {
+            models: Vec::new(),
+            modes: Vec::new(),
+            temperatures: vec![0.0],
+            repeats: 1,
+            reply_limit: Duration::from_secs(120),
+        }
+    }
+}
+
+impl RunPlan {
+    /// Fails with BenchError::Plan, whose text names the value that is wrong, unless:
+    ///
+    /// - `models`, `modes` and `temperatures` each have at least one value, and none twice,
+    /// - every model is the id of a tier in the tier file, for at least one of the backends in `models`,
+    /// - every temperature is a number from 0 to 2 (so not NaN),
+    /// - `repeats` and `reply_limit` are more than zero.
+    pub(crate) fn check(&self, models: &Models) -> Result<(), BenchError> {
+        let plan_error = |text: String| Err(BenchError::Plan(text));
+        if self.models.is_empty() {
+            return plan_error("no model is given".into());
+        }
+        if self.modes.is_empty() {
+            return plan_error("no mode is given".into());
+        }
+        if self.temperatures.is_empty() {
+            return plan_error("no temperature is given".into());
+        }
+        if let Some(i) =
+            (1..self.models.len()).find(|&i| self.models[..i].contains(&self.models[i]))
+        {
+            return plan_error(format!("the model {} is given twice", self.models[i]));
+        }
+        if let Some(i) = (1..self.modes.len()).find(|&i| self.modes[..i].contains(&self.modes[i])) {
+            return plan_error(format!("the mode {:?} is given twice", self.modes[i]));
+        }
+        if let Some(i) = (1..self.temperatures.len())
+            .find(|&i| self.temperatures[..i].contains(&self.temperatures[i]))
+        {
+            return plan_error(format!(
+                "the temperature {} is given twice",
+                self.temperatures[i]
+            ));
+        }
+        let tiers = &models.tiers;
+        for model in &self.models {
+            let known = tiers
+                .backends
+                .iter()
+                .any(|b| b.tiers.iter().any(|t| t.id == *model));
+            if !known {
+                return plan_error(format!(
+                    "the model {model} is not a Model Tier in the tier file"
+                ));
+            }
+        }
+        for &temperature in &self.temperatures {
+            if !(0.0..=2.0).contains(&temperature) {
+                return plan_error(format!("the temperature {temperature} is not from 0 to 2"));
+            }
+        }
+        if self.repeats == 0 {
+            return plan_error("the repeats must be more than zero".into());
+        }
+        if self.reply_limit.is_zero() {
+            return plan_error("the timeout must be more than zero".into());
+        }
+        Ok(())
+    }
+
+    /// What is left to ask `model`: every question of every World that `records` has no record of yet
+    /// (`RecordFile::has`). In this order: World, mode, temperature, repeat, question, each as the plan or the
+    /// folder lists it.
+    ///
+    /// Search only is asked once, with temperature None and repeat 1.
+    pub(crate) fn left(
+        &self,
+        worlds: &[WorldFolder],
+        model: &str,
+        records: &RecordFile,
+    ) -> Vec<Ask> {
+        let mut asks = Vec::new();
+        for (world, folder) in worlds.iter().enumerate() {
+            for &mode in &self.modes {
+                let (temperatures, repeats): (Vec<Option<f64>>, u32) = if mode == Mode::SearchOnly {
+                    (vec![None], 1)
+                } else {
+                    (
+                        self.temperatures.iter().map(|&t| Some(t)).collect(),
+                        self.repeats,
+                    )
+                };
+                for temperature in temperatures {
+                    for repeat in 1..=repeats {
+                        for question in 0..folder.questions.len() {
+                            let ask = Ask {
+                                world,
+                                question,
+                                mode,
+                                temperature,
+                                repeat,
+                            };
+                            if !records.has(worlds, model, &ask) {
+                                asks.push(ask);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        asks
+    }
+}
+
+/// One question to ask, once. With the model's id it is what makes a record unique.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Ask {
+    /// The index of the World among the run's.
+    pub world: usize,
+    /// The index of the question in that World.
+    pub question: usize,
+    pub mode: Mode,
+    /// None for Search only.
+    pub temperature: Option<f64>,
+    /// From 1.
+    pub repeat: u32,
+}

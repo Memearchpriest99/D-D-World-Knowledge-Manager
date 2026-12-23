@@ -11,7 +11,7 @@ use inference::{Ai, AiState, Cancel, FakeBackend, Priority, Scripted};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use world_bench::{
-    read_records, report, run, BenchError, Mode, Record, RunOutput, RunPlan, BENCH_KIND,
+    read_records, report, run, BenchError, Mode, Models, Record, RunOutput, RunPlan, BENCH_KIND,
     DEFAULT_OUT, RECORDS_FILE, REPORT_FILE,
 };
 use world_engine::{
@@ -81,10 +81,18 @@ impl Rig {
     }
 
     fn try_run(&self, folder: &Path) -> Result<RunOutput, BenchError> {
-        let plan = RunPlan {
-            modes: vec![Mode::FactsSupplied],
+        let models = Models {
+            backends: vec![self.fake.clone()],
+            tiers: tiers(),
+            settings_file: self.dir.path().join("ai-settings.json"),
+            lock_file: self.dir.path().join("run.lock"),
         };
-        run(&self.ai, &[folder.to_path_buf()], &plan, &self.out())
+        let plan = RunPlan {
+            models: vec!["large".into()],
+            modes: vec![Mode::FactsSupplied],
+            ..RunPlan::default()
+        };
+        run(&models, &[folder.to_path_buf()], &plan, &self.out())
     }
 
     fn run(&self, folder: &Path) -> RunOutput {
@@ -125,6 +133,8 @@ impl Rig {
 
     /// The system and user message the Lore Assistant sends for a question about a generated World.
     fn assistant_prompt(&self, world: &Path, question: &str, secrets: bool) -> (String, String) {
+        // The run freed the GPU at its end.
+        assert_eq!(self.ai.start().state, AiState::Ready);
         let model = shared_embedding_model(&tiers()).unwrap();
         for job in stale_embeddings(world, &model).unwrap() {
             let vector = self.ai.embed(&job.text, Priority::Background).unwrap();

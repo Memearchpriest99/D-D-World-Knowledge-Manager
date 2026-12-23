@@ -2,29 +2,40 @@
 //! by fixed rules. A developer tool; the app does not depend on it. ("Benchmark" alone means the GPU speed
 //! benchmark in the inference crate.)
 //!
-//! `run` is the entry point of a run. It generates each World file from its folder through the engine, asks every
-//! question, and writes one record per reply and a report. `check` finds mistakes in a World folder before that, with
-//! no AI.
+//! `run` is the entry point of a run. It loads each Model Tier of the plan in turn, generates each World file from its
+//! folder through the engine, asks every question, and writes one record per reply and a report. Run again over the
+//! same output folder, it continues where it stopped. `check` finds mistakes in a World folder before that, with no
+//! AI. Only `real_models` reaches the GPU, and only when opted in.
 
 mod check;
+mod cli;
 mod lore;
+mod models;
+mod plan;
 mod prompt;
+mod records;
 mod report;
 mod score;
 mod search;
 mod world;
 
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use embeddings::NOT_IN_WORLD;
-use inference::{pinned_rules, Ai, AiError, Cancel};
+use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailable};
 use serde::{Deserialize, Serialize};
-use world_engine::{EngineError, ModelTier};
+use world_engine::EngineError;
 
 pub use check::{check, Check, NeededNode, Problem, Review};
+pub use cli::{parse_args, Command, USAGE};
+use models::LoadedModel;
+pub use models::{model_tiers, real_models, Models, Setup, REAL_ENV};
+use plan::Ask;
+pub use plan::RunPlan;
+use records::RecordFile;
 pub use report::{report, Item, Report, Score, TypeScore, Verdict};
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
@@ -53,12 +64,6 @@ pub enum Mode {
     Full,
 }
 
-/// What a run asks.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RunPlan {
-    pub modes: Vec<Mode>,
-}
-
 /// Whether a required fact was in what retrieval gave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,18 +81,35 @@ pub struct Record {
     pub world: String,
     /// Whether that World is the control, whose scores are never pooled with the others.
     pub control: bool,
+    /// `diagnostics::hash_text` of the text of the World's `facts.json`, so that a run is not continued over other
+    /// facts.
+    #[serde(default)]
+    pub facts_hash: String,
     pub question: Question,
     /// The id of the Model Tier that answered. For Search only, the tier whose context the result was cut to.
     pub model: String,
     /// The id of that tier's generation model, such as `qwen3.5-4b-q4_k_m`.
     pub generation: String,
     pub mode: Mode,
+    /// The sampling temperature. None when it was not set: for Search only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    /// Which of the plan's repeats at that temperature this is, from 1.
+    #[serde(default = "first")]
+    pub repeat: u32,
+    /// What answered: the GPU, the backend and the model files. None when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<Setup>,
     /// The keys of the Nodes in the prompt's lore entries, in prompt order. A pinned World Rule is not one. Empty
     /// on a weak match. For Search only, the entries the same question gets in Full.
     pub context: Vec<String>,
     /// The reply as the model gave it. On a weak match in Full, the refusal, which no model wrote. Empty for Search
-    /// only.
+    /// only. When it timed out, what had arrived by then.
     pub reply: String,
+    /// Why there is no complete reply: `timed out after <seconds> s`, or the AI's own error text. None for a complete
+    /// one. A failed reply is not correct and is not scored, so `cited`, `failures`, `invented` and `leaks` are empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// The keys of the Nodes the reply cites, in order of first citation. Ids the prompt did not name are left out.
     pub cited: Vec<String>,
     /// Why the reply is not correct, one line per reason. Empty when it is correct. For Search only, the needed
@@ -108,22 +130,32 @@ pub struct Record {
     pub ms: u64,
 }
 
+fn first() -> u32 {
+    1
+}
+
 impl Record {
+    /// Whether the reply is complete and has no `failures`.
     pub fn correct(&self) -> bool {
-        self.failures.is_empty()
+        self.error.is_none() && self.failures.is_empty()
     }
 
-    /// Everything wrong with the reply, one line per reason: the `failures`, then each of `invented` as
+    /// Everything wrong with the reply, one line per reason: `error` as `no reply: <error>`, then the `failures`, then each of `invented` as
     /// `invented: <reason>`, then each of `leaks` as `leak: <reason>`. Empty for a clean pass.
     pub fn reasons(&self) -> Vec<String> {
-        let mut reasons = self.failures.clone();
+        let mut reasons: Vec<String> = self
+            .error
+            .iter()
+            .map(|e| format!("no reply: {e}"))
+            .collect();
+        reasons.extend(self.failures.iter().cloned());
         reasons.extend(self.invented.iter().map(|r| format!("invented: {r}")));
         reasons.extend(self.leaks.iter().map(|r| format!("leak: {r}")));
         reasons
     }
 }
 
-/// What a run produced.
+/// What is in the output folder after a run: the records of earlier runs over it too, in file order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunOutput {
     pub records: Vec<Record>,
@@ -140,8 +172,19 @@ pub enum BenchError {
     /// A World folder's content is wrong. The text names the question or Edge, and the key.
     World(String),
     Engine(EngineError),
-    /// The AI is not ready, or a generation failed.
+    /// The AI failed: a reply, or an embedding while a World was indexed.
     Ai(AiError),
+    /// The run plan or the machine's setup is wrong. The text names the value.
+    Plan(String),
+    /// A real run was asked for without the opt-in.
+    NotOptedIn,
+    /// Another run holds this lock file.
+    Busy(PathBuf),
+    /// The Model Tier with this id did not load, or did not come back after a crash.
+    NotLoaded {
+        model: String,
+        reason: Option<Unavailable>,
+    },
 }
 
 impl std::fmt::Display for BenchError {
@@ -152,6 +195,20 @@ impl std::fmt::Display for BenchError {
             BenchError::World(problem) => write!(f, "{problem}"),
             BenchError::Engine(e) => write!(f, "{e}"),
             BenchError::Ai(e) => write!(f, "{e}"),
+            BenchError::Plan(problem) => write!(f, "{problem}"),
+            BenchError::NotOptedIn => {
+                write!(f, "A run uses the real GPU. Set {REAL_ENV}=1 to allow it.")
+            }
+            BenchError::Busy(lock) => {
+                write!(f, "Another run is going on ({} is locked).", lock.display())
+            }
+            BenchError::NotLoaded { model, reason } => {
+                write!(f, "The model {model} did not load")?;
+                match reason {
+                    Some(reason) => write!(f, ": {reason:?}"),
+                    None => write!(f, "."),
+                }
+            }
         }
     }
 }
@@ -164,92 +221,143 @@ impl From<EngineError> for BenchError {
     }
 }
 
-/// Runs `plan` over the World `folders` with the AI, which must be ready.
+/// Runs `plan` over the World `folders`, and continues the run that is in `out`: what has a record there is not asked
+/// again. To start over, give another `out`.
 ///
-/// Loads every folder first, so a mistake in any of them stops the run before the model is asked. Then per
-/// World: generates `<out>/<folder name>.world`, indexes it when a mode searches, and per mode asks every question in file order. Writes
-/// RECORDS_FILE (a line as each reply arrives) and REPORT_FILE to `out`, which it creates. Never writes to
-/// `folders`, and never replaces a World file that is already in `out` (the engine refuses).
+/// Checks the plan and loads every folder first, so a mistake in any of them stops the run before a model is loaded.
+/// Then per model of the plan, unless nothing is left to ask it: loads it, and per World asks what is left
+/// (`RunPlan::left`). Writes RECORDS_FILE (a line as each reply arrives) and, at the end, REPORT_FILE to `out`, which it
+/// creates. Never writes to `folders`.
+///
+/// The only World files it opens are those it generates itself during this call: one per World, from the folder,
+/// in `out`. A file that is already there is neither opened nor replaced (`free_world_file`).
+///
+/// A failed or timed-out reply is recorded, and the run goes on. The run stops with BenchError::Busy when another one
+/// holds the lock, and with BenchError::NotLoaded when a model does not load or does not come back after a crash.
+/// What was recorded stays, and running again continues from it.
 pub fn run(
-    ai: &Ai,
+    models: &Models,
     folders: &[PathBuf],
     plan: &RunPlan,
     out: &Path,
 ) -> Result<RunOutput, BenchError> {
-    let worlds = folders
-        .iter()
-        .map(|folder| world::load(folder))
-        .collect::<Result<Vec<_>, _>>()?;
-    let tier = ai
-        .loaded_tier()
-        .ok_or(BenchError::Ai(AiError::Unavailable(None)))?;
+    plan.check(models)?;
+    let worlds = world::load_all(folders)?;
+    let _lock = models.lock()?;
 
     fs::create_dir_all(out).map_err(io_at(out))?;
-    let records_path = out.join(RECORDS_FILE);
-    let mut file = File::create(&records_path).map_err(io_at(&records_path))?;
-
-    let mut records = Vec::new();
-    for world in &worlds {
-        let world_file = out.join(format!("{}.world", world.name));
-        let ids = world::generate(&world.facts, &world_file)?;
-        if plan.modes.iter().any(|&mode| mode != Mode::FactsSupplied) {
-            search::index(ai, &tier.embedding, &world_file)?;
+    let mut records = RecordFile::open(&out.join(RECORDS_FILE), &worlds)?;
+    let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
+    for model in &plan.models {
+        let left = plan.left(&worlds, model, &records);
+        if left.is_empty() {
+            continue;
         }
-        let asking = Asking {
-            ai,
-            tier: &tier,
-            world,
-            world_file: &world_file,
-            ids: &ids,
-        };
-        for &mode in &plan.modes {
-            for question in &world.questions {
-                let record = asking.ask(mode, question)?;
-                let line = serde_json::to_string(&record)
-                    .map_err(|e| BenchError::Json(records_path.clone(), e))?;
-                writeln!(file, "{line}").map_err(io_at(&records_path))?;
-                file.flush().map_err(io_at(&records_path))?;
-                records.push(record);
+        let mut loaded = models.load(model)?;
+        for (at, world) in worlds.iter().enumerate() {
+            let asks: Vec<&Ask> = left.iter().filter(|ask| ask.world == at).collect();
+            if asks.is_empty() {
+                continue;
+            }
+            if generated[at].is_none() {
+                let file = free_world_file(out, &world.name);
+                let ids = world::generate(&world.facts, &file)?;
+                generated[at] = Some((file, ids));
+            }
+            let Some((world_file, ids)) = &generated[at] else {
+                continue;
+            };
+            if asks.iter().any(|ask| ask.mode != Mode::FactsSupplied) {
+                search::index(&loaded.ai, &loaded.tier.embedding, world_file)?;
+            }
+            for ask in asks {
+                let asking = Asking {
+                    loaded: &loaded,
+                    world,
+                    world_file,
+                    ids,
+                    ask,
+                    question: &world.questions[ask.question],
+                    reply_limit: plan.reply_limit,
+                };
+                let record = asking.record()?;
+                let failed = record.error.is_some();
+                // Saved first, so that it is not lost when the model does not come back.
+                records.push(record)?;
+                if failed {
+                    loaded.recover()?;
+                }
             }
         }
     }
 
-    let summary = report(&records);
+    let summary = report(&records.records);
     let report_path = out.join(REPORT_FILE);
     fs::write(&report_path, summary.to_string()).map_err(io_at(&report_path))?;
     Ok(RunOutput {
-        records,
+        records: records.records,
         report: summary,
     })
 }
 
-/// The generated World being asked about, and the model asked.
+/// Where to generate the World `name`: `<out>/<name>.world`, or the first of `<name>-2.world`, `<name>-3.world` and so
+/// on that does not exist. A file that is there may be a user's, or half-made by a run that was interrupted.
+fn free_world_file(out: &Path, name: &str) -> PathBuf {
+    let first = out.join(format!("{name}.world"));
+    if !first.exists() {
+        return first;
+    }
+    let mut number = 2;
+    loop {
+        let next = out.join(format!("{name}-{number}.world"));
+        if !next.exists() {
+            return next;
+        }
+        number += 1;
+    }
+}
+
+/// One question being asked: the model, the generated World, and what is asked.
 struct Asking<'a> {
-    ai: &'a Ai,
-    tier: &'a ModelTier,
+    loaded: &'a LoadedModel,
     world: &'a WorldFolder,
     world_file: &'a Path,
     ids: &'a NodeIds,
+    ask: &'a Ask,
+    question: &'a Question,
+    reply_limit: Duration,
 }
 
 impl Asking<'_> {
-    /// Asks one question in one mode and scores the reply.
-    fn ask(&self, mode: Mode, question: &Question) -> Result<Record, BenchError> {
-        let pinned = pinned_rules(self.ai, self.world_file, question.secrets)?;
+    /// The record of the question, whether or not the model answers: `reply`, and when that fails with BenchError::Ai
+    /// a record with that text as its `error` and the time it took. Any other error is the run's.
+    fn record(&self) -> Result<Record, BenchError> {
+        let started = Instant::now();
+        match self.reply() {
+            Ok(record) => Ok(record),
+            Err(BenchError::Ai(e)) => {
+                let mut record = self.blank(started);
+                record.error = Some(e.to_string());
+                Ok(record)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Asks the question and scores the reply. Fails with BenchError::Ai when the AI does.
+    fn reply(&self) -> Result<Record, BenchError> {
+        let (mode, question) = (self.ask.mode, self.question);
+        let (ai, tier) = (&self.loaded.ai, &self.loaded.tier);
+        let pinned = pinned_rules(ai, self.world_file, question.secrets)?;
         let pinned_keys = self.keys(&pinned.ids());
         let mut started = Instant::now();
         let context = match mode {
             Mode::FactsSupplied => prompt::facts_supplied(self.world, question, &pinned_keys),
             Mode::SearchOnly | Mode::Full => {
-                let found = search::relevant(
-                    self.ai,
-                    &self.tier.embedding,
-                    self.world,
-                    self.world_file,
-                    question,
-                )?;
+                let found =
+                    search::relevant(ai, &tier.embedding, self.world, self.world_file, question)?;
                 if found.is_empty() {
-                    return Ok(self.weak_match(mode, question, started));
+                    return Ok(self.weak_match(started));
                 }
                 // As in the Lore Assistant, a rule in the system message is not sent again.
                 let mut ranked = self.keys(&found);
@@ -260,13 +368,13 @@ impl Asking<'_> {
                     &pinned,
                     &ranked,
                     question,
-                    self.tier.context_length as usize,
+                    tier.context_length as usize,
                 )?
             }
         };
         let prompt = prompt::build(self.world_file, self.ids, &pinned, &context, question)?;
         if mode == Mode::SearchOnly {
-            let mut record = self.record(mode, question, started);
+            let mut record = self.blank(started);
             record.failures = score::search_failures(question, &pinned_keys, &context);
             record.facts_reached = score::facts_reached(question, &prompt.given);
             record.context = context;
@@ -276,11 +384,17 @@ impl Asking<'_> {
             started = Instant::now();
         }
         let prompt_text = prompt.text();
-        let reply = self
-            .ai
-            .generate(&prompt.request, &mut |_| {}, &Cancel::new())
-            .map_err(BenchError::Ai)?;
-        let mut record = self.record(mode, question, started);
+        let reply = self.generate(&prompt.request)?;
+        let mut record = self.blank(started);
+        if reply.cancelled {
+            record.context = context;
+            record.reply = reply.text;
+            record.error = Some(format!(
+                "timed out after {} s",
+                self.reply_limit.as_secs_f64()
+            ));
+            return Ok(record);
+        }
         record.cited = self.keys(&score::cited(&reply.text, &prompt.citable));
         record.failures = score::failures(question, &reply.text, &record.cited);
         record.invented = score::invented(question, &reply.text, &prompt_text);
@@ -290,10 +404,25 @@ impl Asking<'_> {
         Ok(record)
     }
 
+    /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
+    /// `reply_limit` (`Cancel::with_deadline`).
+    fn generate(&self, request: &GenerateRequest) -> Result<Reply, BenchError> {
+        let request = GenerateRequest {
+            temperature: self.ask.temperature,
+            ..request.clone()
+        };
+        let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);
+        self.loaded
+            .ai
+            .generate(&request, &mut |_| {}, &cancel)
+            .map_err(BenchError::Ai)
+    }
+
     /// The record of a question for which retrieval found nothing relevant. The model is not asked: Full gives the
     /// refusal, as the Lore Assistant does, and nothing reached the context, World Rules included.
-    fn weak_match(&self, mode: Mode, question: &Question, started: Instant) -> Record {
-        let mut record = self.record(mode, question, started);
+    fn weak_match(&self, started: Instant) -> Record {
+        let (mode, question) = (self.ask.mode, self.question);
+        let mut record = self.blank(started);
         if mode == Mode::SearchOnly {
             record.failures = score::search_failures(question, &[], &[]);
             record.facts_reached = score::facts_reached(question, "");
@@ -305,16 +434,21 @@ impl Asking<'_> {
     }
 
     /// A record with no context, reply or verdict yet, timed from `started` to now.
-    fn record(&self, mode: Mode, question: &Question, started: Instant) -> Record {
+    fn blank(&self, started: Instant) -> Record {
         Record {
             world: self.world.name.clone(),
             control: self.world.facts.control,
-            question: question.clone(),
-            model: self.tier.id.clone(),
-            generation: self.tier.generation.clone(),
-            mode,
+            facts_hash: self.world.facts_hash.clone(),
+            question: self.question.clone(),
+            model: self.loaded.tier.id.clone(),
+            generation: self.loaded.tier.generation.clone(),
+            mode: self.ask.mode,
+            temperature: self.ask.temperature,
+            repeat: self.ask.repeat,
+            setup: Some(self.loaded.setup.clone()),
             context: Vec::new(),
             reply: String::new(),
+            error: None,
             cited: Vec::new(),
             failures: Vec::new(),
             invented: Vec::new(),

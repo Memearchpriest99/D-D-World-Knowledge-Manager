@@ -113,8 +113,12 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
         }
     }
     let mut questions = Vec::new();
-    for question in &world.questions {
+    let repeated = world.repeated_ids();
+    for (place, question) in world.questions.iter().enumerate() {
         let mut reasons = Vec::new();
+        if repeated.contains(&place) {
+            reasons.push("another question has the same id".to_string());
+        }
         reasons.extend(unknown_type(question));
         reasons.extend(gives_itself_away(question));
         reasons.extend(yes_or_no(question));

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -220,6 +220,8 @@ impl Question {
 pub(crate) struct WorldFolder {
     /// The folder's name.
     pub name: String,
+    /// As `Record::facts_hash`.
+    pub facts_hash: String,
     pub facts: Facts,
     pub questions: Vec<Question>,
 }
@@ -230,6 +232,17 @@ impl WorldFolder {
         let nodes = self.facts.nodes.iter().flat_map(|n| &n.telltales);
         let eras = self.facts.eras.iter().flat_map(|e| &e.telltales);
         nodes.chain(eras).map(String::as_str).collect()
+    }
+
+    /// The places in `questions` of each one whose id an earlier question has.
+    pub fn repeated_ids(&self) -> Vec<usize> {
+        let mut seen = HashSet::new();
+        self.questions
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| !seen.insert(q.id.as_str()))
+            .map(|(place, _)| place)
+            .collect()
     }
 
     /// The keys in the question's `cite` and `needs` that no Node has, each once.
@@ -245,10 +258,33 @@ impl WorldFolder {
     }
 }
 
+/// Loads every folder of a run, as `load` does. Fails with BenchError::World too when two folders have the same name
+/// (naming it): a record names its World by that.
+pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchError> {
+    let mut names = HashSet::new();
+    for folder in folders {
+        let name = folder_name(folder)?;
+        if !names.insert(name.clone()) {
+            return Err(BenchError::World(format!(
+                "two folders are named {name}, and a record names its World by that"
+            )));
+        }
+    }
+    folders.iter().map(|folder| load(folder)).collect()
+}
+
 /// Reads a World folder, as `read` does. Fails with BenchError::World too on a key in `cite` or `needs` that no
-/// Node has (naming the question id and the key).
+/// Node has (naming the question id and the key), and on two questions with one id (naming it): a record names its
+/// question by that, so a run could not be continued.
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
     let world = read(folder)?;
+    if let Some(&place) = world.repeated_ids().first() {
+        let question = &world.questions[place];
+        return Err(BenchError::World(format!(
+            "{}: two questions have the id {}",
+            world.name, question.id
+        )));
+    }
     for question in &world.questions {
         if let Some(key) = world.unknown_keys(question).first() {
             return Err(BenchError::World(format!(
@@ -263,11 +299,13 @@ pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
 /// Reads a World folder without checking its questions. Fails with BenchError::World on a duplicate Node key, and
 /// on a key in an Edge (its `audiences` included) that no Node has (naming the Edge's Predicate and the key).
 pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
-    let name = folder.file_name().map_or_else(
-        || folder.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let facts: Facts = read_json(&folder.join("facts.json"))?;
+    let name = folder_name(folder)?;
+    let facts_path = folder.join("facts.json");
+    let facts_text =
+        fs::read_to_string(&facts_path).map_err(|e| BenchError::Io(facts_path.clone(), e))?;
+    let facts: Facts =
+        serde_json::from_str(&facts_text).map_err(|e| BenchError::Json(facts_path, e))?;
+    let facts_hash = diagnostics::hash_text(&facts_text);
     let questions: Vec<Question> = read_json(&folder.join("questions.json"))?;
 
     let mut keys = HashSet::new();
@@ -295,9 +333,26 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
 
     Ok(WorldFolder {
         name,
+        facts_hash,
         facts,
         questions,
     })
+}
+
+/// The name of a World folder: its final name once canonicalized, so `case/..` is named after the folder it leads to.
+/// A folder with no final name (a root, say) is refused, since its World file would be named after the whole path.
+fn folder_name(folder: &Path) -> Result<String, BenchError> {
+    let canonical =
+        fs::canonicalize(folder).map_err(|e| BenchError::Io(folder.to_path_buf(), e))?;
+    canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| {
+            BenchError::World(format!(
+                "{} has no final folder name to name its World by; give the World's own folder",
+                folder.display()
+            ))
+        })
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, BenchError> {

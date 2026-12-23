@@ -465,3 +465,94 @@ fn the_text_lists_failed_and_sampled_replies_in_full() {
         "{nothing}"
     );
 }
+
+// Replies that failed or timed out.
+
+fn failed() -> Value {
+    json!({ "error": "timed out after 120 s", "reply": "Queen Il", "cited": [] })
+}
+
+#[test]
+fn a_failed_reply_is_not_correct_not_invented_and_never_in_time() {
+    let mut records = many("a", 7, json!({}));
+    records.extend(many("b", 3, failed()));
+    let report = report(&records);
+    let verdict = &report.verdicts[0];
+    assert_eq!((verdict.asked, verdict.correct), (10, 7));
+    assert_eq!((verdict.no_reply, verdict.invented), (3, 0));
+    assert!(!verdict.passed);
+    // Their time was 1,000 ms, but nothing was complete by then.
+    assert_eq!((verdict.in_time, verdict.fast), (7, Some(false)));
+    let score = &report.scores[0];
+    assert_eq!((score.asked, score.correct, score.no_reply), (10, 7, 3));
+    assert_eq!(score.in_time, 7);
+    assert_eq!(report.types[0].correct, 7);
+    assert_eq!(report.failed.len(), 3);
+    assert_eq!(
+        report.failed[0].reasons,
+        ["no reply: timed out after 120 s"]
+    );
+    assert_eq!(report.sample.len(), 7);
+}
+
+#[test]
+fn the_text_counts_and_shows_failed_replies() {
+    let mut records = many("a", 7, json!({}));
+    records.extend(many("b", 3, failed()));
+    let text = report(&records).to_string();
+    for line in [
+        "- large (qwen3.5-4b-q4_k_m): FAIL, partial (1 of 3 Worlds). Correct 7/10 (70.0%), invented 0/10 (0.0%), leaks 0. No reply: 3.",
+        "| one | large | Full | 7/10 | 0/10 | 0 | 7/10 | 3 without a reply |",
+        "  - no reply: timed out after 120 s",
+        "  > Queen Il",
+    ] {
+        assert!(text.lines().any(|l| l == line), "no {line:?} in\n{text}");
+    }
+    let clean = report(&many("a", 7, json!({}))).to_string();
+    assert!(!clean.contains("No reply") && !clean.contains("without a reply"));
+}
+
+// The setup.
+
+fn setup(gpu: &str, driver: &str, backend: &str) -> Value {
+    json!({ "gpu": gpu, "driver": driver, "backend": backend, "contextLength": 4096,
+            "generationFile": "Big.gguf", "embeddingFile": "Embed.gguf" })
+}
+
+#[test]
+fn the_text_states_each_different_setup_once() {
+    let mut records = many(
+        "a",
+        2,
+        json!({ "setup": setup("RTX 5060", "621.24", "cuda") }),
+    );
+    records.extend(many(
+        "b",
+        2,
+        json!({ "setup": setup("RTX 5060", "", "vulkan") }),
+    ));
+    records.extend(many(
+        "c",
+        2,
+        json!({ "setup": setup("RTX 5060", "621.24", "cuda") }),
+    ));
+    records.extend(many("d", 1, json!({})));
+    let report = report(&records);
+    assert_eq!(report.setups.len(), 2);
+    let text = report.to_string();
+    assert!(
+        text.contains(
+            "\n\n## Setup\n\n\
+             - large: RTX 5060 (driver 621.24), backend cuda, context 4096 tokens\n  Big.gguf, Embed.gguf\n\
+             - large: RTX 5060, backend vulkan, context 4096 tokens\n  Big.gguf, Embed.gguf\n\n\
+             ## Scores by World\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn without_a_setup_the_text_has_no_setup_section() {
+    let text = report(&many("a", 2, json!({}))).to_string();
+    assert!(!text.contains("## Setup"), "{text}");
+}

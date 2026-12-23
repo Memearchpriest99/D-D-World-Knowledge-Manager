@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use inference::{Ai, AiState, FakeBackend, Scripted};
 use serde_json::{json, Value};
-use world_bench::{read_records, run, Mode, Record, RunPlan, RECORDS_FILE};
+use world_bench::{read_records, run, Mode, Models, Record, RunPlan, RECORDS_FILE};
 use world_engine::parse_model_tiers;
 
 const MIB: u64 = 1024 * 1024;
@@ -53,7 +53,11 @@ fn asked(facts: &Value, question: &Value, reply: &str, mode: Mode) -> Record {
     let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
     let fake = Arc::new(FakeBackend::new(vec![gpu]));
     let tiers = parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();
-    let ai = Ai::new(fake.clone(), tiers, dir.path().join("ai-settings.json"));
+    let ai = Ai::new(
+        fake.clone(),
+        tiers.clone(),
+        dir.path().join("ai-settings.json"),
+    );
     assert_eq!(ai.start().state, AiState::Ready);
     let folder = dir.path().join("case");
     fs::create_dir(&folder).unwrap();
@@ -62,8 +66,18 @@ fn asked(facts: &Value, question: &Value, reply: &str, mode: Mode) -> Record {
     fake.push_reply(Scripted::Reply(reply.to_string()));
 
     let out = dir.path().join("out");
-    let plan = RunPlan { modes: vec![mode] };
-    let mut records = run(&ai, &[folder], &plan, &out).unwrap().records;
+    let models = Models {
+        backends: vec![fake.clone()],
+        tiers,
+        settings_file: dir.path().join("ai-settings.json"),
+        lock_file: dir.path().join("run.lock"),
+    };
+    let plan = RunPlan {
+        models: vec!["large".into()],
+        modes: vec![mode],
+        ..RunPlan::default()
+    };
+    let mut records = run(&models, &[folder], &plan, &out).unwrap().records;
     assert_eq!(records.len(), 1);
     assert_eq!(read_records(&out.join(RECORDS_FILE)).unwrap(), records);
     assert_eq!(records[0].generation, ai.loaded_tier().unwrap().generation);
