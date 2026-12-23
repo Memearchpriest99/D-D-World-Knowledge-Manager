@@ -3,9 +3,11 @@
 
 use std::path::Path;
 
-use inference::Ai;
+use embeddings::{retrieve, SearchMode, CONTEXT_NODES, MIN_SCORE};
+use inference::{Ai, AiError, Priority};
+use world_engine::{stale_embeddings, store_embedding};
 
-use crate::world::{Question, WorldFolder};
+use crate::world::{Question, SizeClass, WorldFolder};
 use crate::BenchError;
 
 /// Embeds every Node of the generated World with `model`, so that it can be searched by meaning. The app's
@@ -14,7 +16,20 @@ use crate::BenchError;
 /// For each `world_engine::stale_embeddings` job: `Ai::embed` at `Priority::Background`, then
 /// `world_engine::store_embedding`. A failed embedding stops the run (BenchError::Ai).
 pub(crate) fn index(ai: &Ai, model: &str, world_file: &Path) -> Result<(), BenchError> {
-    todo!()
+    for job in stale_embeddings(world_file, model)? {
+        let vector = ai
+            .embed(&job.text, Priority::Background)
+            .map_err(BenchError::Ai)?;
+        store_embedding(
+            world_file,
+            job.node_id,
+            job.index,
+            model,
+            &job.content_hash,
+            &vector,
+        )?;
+    }
+    Ok(())
 }
 
 /// The ids of the Nodes relevant to the question, best match first; empty is a weak match. Pinned World Rules are
@@ -34,5 +49,20 @@ pub(crate) fn relevant(
     world_file: &Path,
     question: &Question,
 ) -> Result<Vec<i64>, BenchError> {
-    todo!()
+    let limit = match world.facts.size_class {
+        Some(SizeClass::Nodes300) => CONTEXT_NODES,
+        _ => world.facts.nodes.len(),
+    };
+    let found = retrieve(
+        ai,
+        model,
+        world_file,
+        &question.text,
+        question.secrets,
+        limit,
+    )?;
+    if found.mode == SearchMode::Keyword {
+        return Err(BenchError::Ai(AiError::Unavailable(None)));
+    }
+    Ok(found.relevant(MIN_SCORE).iter().map(|hit| hit.id).collect())
 }
