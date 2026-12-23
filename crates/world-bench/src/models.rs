@@ -64,30 +64,40 @@ pub fn real_models(
         backends,
         tiers,
         settings_file: out.join("ai-settings.json"),
-        lock_file: std::env::temp_dir().join(LOCK_FILE),
+        lock_file: run_lock_file(),
     })
 }
 
+/// The lock file of a real run on this machine: LOCK_FILE in `std::env::temp_dir()`.
+pub fn run_lock_file() -> PathBuf {
+    std::env::temp_dir().join(LOCK_FILE)
+}
+
+/// Takes the lock `file`, or fails with BenchError::Busy at once when another run holds it, in this process or
+/// another. Creates the file if needed.
+///
+/// `File::try_lock` (`std::fs::TryLockError::WouldBlock` is Busy, any other error BenchError::Io). The system frees
+/// it when the file is closed or the process dies, so no run is ever blocked by one that crashed. Do not delete the
+/// file.
+pub(crate) fn lock_run(file: &Path) -> Result<RunLock, BenchError> {
+    let io = |e| BenchError::Io(file.to_path_buf(), e);
+    let opened = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(file)
+        .map_err(io)?;
+    match opened.try_lock() {
+        Ok(()) => Ok(RunLock(opened)),
+        Err(TryLockError::WouldBlock) => Err(BenchError::Busy(file.to_path_buf())),
+        Err(TryLockError::Error(e)) => Err(io(e)),
+    }
+}
+
 impl Models {
-    /// Takes the run lock, or fails with BenchError::Busy at once when another run holds it, in this process or
-    /// another. Creates the file if needed.
-    ///
-    /// `File::try_lock` (`std::fs::TryLockError::WouldBlock` is Busy, any other error BenchError::Io). The system
-    /// frees it when the file is closed or the process dies, so no run is ever blocked by one that crashed. Do not
-    /// delete the file.
+    /// Takes the run lock (`lock_run` of `lock_file`).
     pub(crate) fn lock(&self) -> Result<RunLock, BenchError> {
-        let io = |e| BenchError::Io(self.lock_file.clone(), e);
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&self.lock_file)
-            .map_err(io)?;
-        match file.try_lock() {
-            Ok(()) => Ok(RunLock(file)),
-            Err(TryLockError::WouldBlock) => Err(BenchError::Busy(self.lock_file.clone())),
-            Err(TryLockError::Error(e)) => Err(io(e)),
-        }
+        lock_run(&self.lock_file)
     }
 
     /// Loads the Model Tier with this id, and only that one.

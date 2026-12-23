@@ -31,6 +31,8 @@ pub struct Score {
     /// Whether the World is the control: reported apart, and never pooled.
     pub control: bool,
     pub model: String,
+    /// Whether it is a reference model (`Record::reference`).
+    pub reference: bool,
     pub mode: Mode,
     /// As `Record::temperature`.
     pub temperature: Option<f64>,
@@ -43,7 +45,7 @@ pub struct Score {
     pub leaks: usize,
     /// The replies that failed or timed out (`Record::error`). They are in `asked`, and not correct.
     pub no_reply: usize,
-    /// The replies complete within ANSWER_MS. A failed one never is.
+    /// The replies complete within ANSWER_MS. A failed one never is. 0 for a reference model, whose time is not known.
     pub in_time: usize,
     /// Search only: the questions that need no Node (`Question::needed` is empty). They always pass, which says
     /// nothing about retrieval, so they are in no other count. 0 in the other modes.
@@ -221,6 +223,7 @@ pub struct Report {
 /// | --- | --- | --- | --- | --- | --- | --- | --- |
 /// | tiny | large | Search only | 4/5 | - | - | - | 1 needs no Node |
 /// | tiny | large | Full | 3/6 | 1/6 | 0 | 6/6 | under 70% |
+/// | tiny | claude-sonnet | Facts supplied | 6/6 | 0/6 | 0 | - | reference |
 ///
 /// ## Control
 ///
@@ -258,7 +261,7 @@ pub struct Report {
 /// before the other counts.
 /// `, partial (<n> of 3 Worlds)` only when partial. Without a verdict, the list is the line `No verdict: no reply in
 /// Full mode.` The Control section only when a score is the control's. A Search only row has `-` for Invented, Leaks
-/// and Within 15 s. Notes is empty when there is nothing to note. Each line of a reply is quoted on its own
+/// and Within 15 s. A reference model's row has `-` for Within 15 s, and its Notes start with `reference`. Notes is empty when there is nothing to note. Each line of a reply is quoted on its own
 /// (`  > `), and a blank reply is `  > (no reply)`. An empty Failed or Passed section says `None.`
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -752,6 +755,7 @@ fn scores(records: &[Record]) -> Vec<Score> {
             world,
             control,
             model,
+            reference: members[0].reference,
             mode,
             temperature,
             asked,

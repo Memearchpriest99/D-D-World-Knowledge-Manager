@@ -7,6 +7,9 @@
 //! same output folder, it continues where it stopped. `sweep` is the run that chooses each model's temperature.
 //! `check` finds mistakes in a World folder before that, with no
 //! AI. Only `real_models` reaches the GPU, and only when opted in.
+//!
+//! `export` and `score_answers` are for the reference models (hosted ones, asked by hand outside this crate): the
+//! prompts go to a file, and a file of answers comes back. This crate has no network code and no API key.
 
 mod check;
 mod cli;
@@ -15,6 +18,7 @@ mod models;
 mod plan;
 mod prompt;
 mod records;
+mod reference;
 mod report;
 mod score;
 mod search;
@@ -33,10 +37,12 @@ use world_engine::EngineError;
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
 use models::LoadedModel;
-pub use models::{model_tiers, real_models, Models, Setup, REAL_ENV};
+pub use models::{model_tiers, real_models, run_lock_file, Models, Setup, REAL_ENV};
 use plan::Ask;
 pub use plan::RunPlan;
+use prompt::Prompt;
 use records::RecordFile;
+pub use reference::{export, score_answers, ReferencePrompt, PROMPTS_FILE};
 pub use report::{report, Choice, Item, Report, Score, TemperatureScore, TypeScore, Verdict};
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
@@ -93,12 +99,17 @@ pub struct Record {
     #[serde(default)]
     pub facts_hash: String,
     pub question: Question,
-    /// The id of the Model Tier that answered. For Search only, the tier whose context the result was cut to.
+    /// The id of the Model Tier that answered. For Search only, the tier whose context the result was cut to. For a
+    /// reference model, the name the answers file gives it.
     pub model: String,
-    /// The id of that tier's generation model, such as `qwen3.5-4b-q4_k_m`.
+    /// The id of that tier's generation model, such as `qwen3.5-4b-q4_k_m`. For a reference model, `model` again.
     pub generation: String,
+    /// Whether the reply is a reference model's, from an answers file (`score_answers`). Such a record is always
+    /// Facts supplied, and says nothing about time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reference: bool,
     pub mode: Mode,
-    /// The sampling temperature. None when it was not set: for Search only.
+    /// The sampling temperature. None when it was not set: for Search only and a reference model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
     /// Which of the plan's repeats at that temperature this is, from 1.
@@ -133,7 +144,7 @@ pub struct Record {
     /// count in a `list` question is worked out, not stated, so it is left out. Empty in the other modes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts_reached: Vec<FactReached>,
-    /// Milliseconds to the complete reply, the search included.
+    /// Milliseconds to the complete reply, the search included. 0 for a reference model, whose time is not known.
     pub ms: u64,
 }
 
@@ -183,6 +194,8 @@ pub enum BenchError {
     Ai(AiError),
     /// The run plan or the machine's setup is wrong. The text names the value.
     Plan(String),
+    /// The answers file of a reference model is wrong. The text names the id or the model name.
+    Answers(String),
     /// A real run was asked for without the opt-in.
     NotOptedIn,
     /// Another run holds this lock file.
@@ -202,7 +215,7 @@ impl std::fmt::Display for BenchError {
             BenchError::World(problem) => write!(f, "{problem}"),
             BenchError::Engine(e) => write!(f, "{e}"),
             BenchError::Ai(e) => write!(f, "{e}"),
-            BenchError::Plan(problem) => write!(f, "{problem}"),
+            BenchError::Plan(problem) | BenchError::Answers(problem) => write!(f, "{problem}"),
             BenchError::NotOptedIn => {
                 write!(f, "A run uses the real GPU. Set {REAL_ENV}=1 to allow it.")
             }
@@ -312,6 +325,11 @@ fn run_plans(
         }
     }
 
+    finish(records, out)
+}
+
+/// Writes the report over all `records` to REPORT_FILE in `out`, and gives both.
+fn finish(records: RecordFile, out: &Path) -> Result<RunOutput, BenchError> {
     let summary = report(&records.records);
     let report_path = out.join(REPORT_FILE);
     fs::write(&report_path, summary.to_string()).map_err(io_at(&report_path))?;
@@ -438,7 +456,6 @@ impl Asking<'_> {
         if mode == Mode::FactsSupplied {
             started = Instant::now();
         }
-        let prompt_text = prompt.text();
         let reply = self.generate(&prompt.request)?;
         let mut record = self.blank(started);
         if reply.cancelled {
@@ -450,12 +467,8 @@ impl Asking<'_> {
             ));
             return Ok(record);
         }
-        record.cited = self.keys(&score::cited(&reply.text, &prompt.citable));
-        record.failures = score::failures(question, &reply.text, &record.cited);
-        record.invented = score::invented(question, &reply.text, &prompt_text);
-        record.leaks = score::leaks(question, &reply.text, &self.world.telltales());
+        judge(&mut record, self.world, self.ids, &prompt, reply.text);
         record.context = context;
-        record.reply = reply.text;
         Ok(record)
     }
 
@@ -498,6 +511,7 @@ impl Asking<'_> {
             question: self.question.clone(),
             model: self.loaded.tier.id.clone(),
             generation: self.loaded.tier.generation.clone(),
+            reference: false,
             mode: self.ask.mode,
             temperature: self.ask.temperature,
             repeat: self.ask.repeat,
@@ -515,11 +529,23 @@ impl Asking<'_> {
     }
 
     fn keys(&self, ids: &[i64]) -> Vec<String> {
-        ids.iter()
-            .filter_map(|&id| self.ids.key(id))
-            .map(str::to_string)
-            .collect()
+        self.ids.keys(ids)
     }
+}
+
+/// Scores a complete `reply` to `record.question`, asked with `prompt`, by the fixed rules: sets the record's `reply`,
+/// `cited`, `failures`, `invented` and `leaks`. The same for a local and a reference model.
+fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, prompt: &Prompt, reply: String) {
+    let question = &record.question;
+    let cited = ids.keys(&score::cited(&reply, &prompt.citable));
+    let failures = score::failures(question, &reply, &cited);
+    let invented = score::invented(question, &reply, &prompt.text());
+    let leaks = score::leaks(question, &reply, &world.telltales());
+    record.cited = cited;
+    record.failures = failures;
+    record.invented = invented;
+    record.leaks = leaks;
+    record.reply = reply;
 }
 
 /// Turns an I/O error on `path` into a BenchError::Io naming it.

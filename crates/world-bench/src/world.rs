@@ -388,6 +388,14 @@ impl NodeIds {
             .find(|(_, i)| *i == id)
             .map(|(k, _)| k.as_str())
     }
+
+    /// The keys of these ids, in order. An id that is not here is left out.
+    pub fn keys(&self, ids: &[i64]) -> Vec<String> {
+        ids.iter()
+            .filter_map(|&id| self.key(id))
+            .map(str::to_string)
+            .collect()
+    }
 }
 
 /// Creates the World file at `path` from the facts, only through public engine commands. The Calendar comes first

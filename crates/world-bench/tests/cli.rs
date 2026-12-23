@@ -87,6 +87,33 @@ fn sweep_takes_one_world_and_no_temperatures() {
 }
 
 #[test]
+fn export_takes_world_folders_and_an_output_folder() {
+    let export = |out: &str| Command::Export {
+        folders: vec!["a".into(), "b".into()],
+        out: out.into(),
+    };
+    assert_eq!(parse("export a b"), Ok(export(DEFAULT_OUT)));
+    assert_eq!(parse("export a --out there b"), Ok(export("there")));
+}
+
+#[test]
+fn score_takes_world_folders_and_an_answers_file() {
+    let score = |out: &str| Command::Score {
+        folders: vec!["a".into(), "b".into()],
+        answers: "sonnet.json".into(),
+        out: out.into(),
+    };
+    assert_eq!(
+        parse("score a b --answers sonnet.json"),
+        Ok(score(DEFAULT_OUT))
+    );
+    assert_eq!(
+        parse("score --out there --answers sonnet.json a b"),
+        Ok(score("there"))
+    );
+}
+
+#[test]
 fn a_mistake_in_the_arguments_is_named() {
     for (line, named) in [
         ("", "command"),
@@ -109,6 +136,14 @@ fn a_mistake_in_the_arguments_is_named() {
         ("sweep a --models large --temperatures 0", "--temperatures"),
         ("sweep a --models large --modes full", "--modes"),
         ("sweep a --models large --timeout soon", "soon"),
+        ("export", "World folder"),
+        ("export a --models large", "--models"),
+        ("export a --out", "--out"),
+        ("score --answers f.json", "World folder"),
+        ("score a", "score needs --answers"),
+        ("score a --answers", "--answers"),
+        ("score a --answers f.json --answers g.json", "--answers"),
+        ("score a --answers f.json --models large", "--models"),
     ] {
         let mistake = parse(line).unwrap_err();
         assert!(mistake.contains(named), "{line:?}: {mistake}");
@@ -176,6 +211,52 @@ fn the_program_refuses_to_sweep_without_the_opt_in() {
     assert!(text.contains("DM_AI_REAL=1"), "{text}");
     assert_eq!(refused.status.code(), Some(1));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_program_exports_prompts_and_scores_answers_without_the_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path().join("temp");
+    fs::create_dir(&temp).unwrap();
+    let world = tiny();
+    // Its own temporary folder, so that a real run on this machine does not hold the lock.
+    let in_temp = |args: &[&str]| {
+        Process::new(env!("CARGO_BIN_EXE_world-bench"))
+            .args(args)
+            .current_dir(dir.path())
+            .env_remove("DM_AI_REAL")
+            .envs(["TMP", "TEMP", "TMPDIR"].map(|name| (name, &temp)))
+            .output()
+            .unwrap()
+    };
+    let exported = in_temp(&["export", world.to_str().unwrap(), "--out", "out"]);
+    let text = String::from_utf8(exported.stdout).unwrap();
+    assert!(
+        text.contains("6 prompts") && text.contains("reference-prompts.md"),
+        "{text}"
+    );
+    assert_eq!(exported.status.code(), Some(0));
+
+    let answer = |answers: &str| {
+        let content = format!(r#"{{"model": "claude-sonnet", "answers": {{{answers}}}}}"#);
+        fs::write(dir.path().join("sonnet.json"), content).unwrap();
+        let folder = world.to_str().unwrap();
+        in_temp(&["score", folder, "--answers", "sonnet.json", "--out", "out"])
+    };
+    let refused = answer(r#""tiny/q001": "Queen Ilse [3].""#);
+    let text = String::from_utf8(refused.stderr).unwrap();
+    assert!(text.contains("tiny/q002"), "{text}");
+    assert_eq!(refused.status.code(), Some(1));
+
+    let all: Vec<String> = (1..=6)
+        .map(|i| format!(r#""tiny/q00{i}": "Queen Ilse [3].""#))
+        .collect();
+    let scored = answer(&all.join(", "));
+    let text = String::from_utf8(scored.stdout).unwrap();
+    assert!(text.contains("6 records"), "{text}");
+    assert_eq!(scored.status.code(), Some(0));
+    let report = fs::read_to_string(dir.path().join("out/report.md")).unwrap();
+    assert!(report.contains("| tiny | claude-sonnet |"), "{report}");
 }
 
 #[test]

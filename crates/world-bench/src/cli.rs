@@ -17,6 +17,13 @@ Usage:
       Chooses each model's temperature on the 300-Node World: facts and full, once at 0 and
       three times each at 0.3 and 0.6. Needs DM_AI_REAL=1. Continues as run does. Then run
       the larger Worlds at the chosen temperature into the same output folder.
+  world-bench export <World folder>... [--out <folder>]
+      Writes the Facts supplied prompts to reference-prompts.md in the output folder, for a
+      reference model to answer. Needs no GPU.
+  world-bench score <World folder>... --answers <file> [--out <folder>]
+      Scores a reference model's answers to those prompts and adds them to the records and the
+      report in the same output folder. Give the World folders that were exported. The file:
+      {\"model\": \"claude-sonnet\", \"answers\": {\"<prompt id>\": \"<reply>\"}}. Needs no GPU.
 
 Options of run:
   --models <ids>          Model Tiers, such as small,large
@@ -45,22 +52,35 @@ pub enum Command {
         reply_limit: Duration,
         out: PathBuf,
     },
+    /// The arguments of `export`.
+    Export {
+        folders: Vec<PathBuf>,
+        out: PathBuf,
+    },
+    /// The arguments of `score_answers`.
+    Score {
+        folders: Vec<PathBuf>,
+        answers: PathBuf,
+        out: PathBuf,
+    },
 }
 
 /// Reads the arguments (without the program's name) as USAGE says. Options and folders may come in any order.
 ///
 /// What is not given is as in `RunPlan::default` and DEFAULT_OUT; `modes` is then Search only, Facts supplied, Full.
 ///
-/// `sweep` takes one World folder, and of the options only `--models`, `--timeout` and `--out`.
+/// `sweep` takes one World folder, and of the options only `--models`, `--timeout` and `--out`. `export` takes only
+/// `--out`, and `score` only `--answers` and `--out`.
 ///
 /// Fails with one line that names the argument that is wrong: no command or an unknown one, no World folder, a second
-/// one for `sweep` (naming it), `run` or `sweep` without `--models` (naming the command and the option), an unknown
+/// one for `sweep` (naming it), `run` or `sweep` without `--models` or `score` without
+/// `--answers` (naming the command and the option), an unknown
 /// option (any for `check`), an option without a value or given twice, an unknown
 /// mode, a value that is not a number (a whole one for `--repeats` and `--timeout`). Whether the values make sense is
 /// left to `run`.
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
     let Some((command, rest)) = args.split_first() else {
-        return Err("no command given: say check, run or sweep".to_string());
+        return Err("no command given: say check, run, sweep, export or score".to_string());
     };
     match command.as_str() {
         "check" => {
@@ -69,7 +89,11 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         }
         "run" => parse_run(rest),
         "sweep" => parse_sweep(rest),
-        other => Err(format!("unknown command {other}: say check, run or sweep")),
+        "export" => parse_export(rest),
+        "score" => parse_score(rest),
+        other => Err(format!(
+            "unknown command {other}: say check, run, sweep, export or score"
+        )),
     }
 }
 
@@ -146,6 +170,16 @@ fn parse_sweep(args: &[String]) -> Result<Command, String> {
         reply_limit,
         out,
     })
+}
+
+fn parse_export(args: &[String]) -> Result<Command, String> {
+    let _ = args;
+    todo!("ticket 09")
+}
+
+fn parse_score(args: &[String]) -> Result<Command, String> {
+    let _ = args;
+    todo!("ticket 09")
 }
 
 /// The options of `sweep` (each takes a value).

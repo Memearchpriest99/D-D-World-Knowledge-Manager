@@ -953,3 +953,28 @@ fn the_text_says_at_which_temperature_and_run() {
         assert!(text.lines().any(|l| l == line), "no {line:?} in\n{text}");
     }
 }
+
+// Reference models.
+
+#[test]
+fn a_reference_model_has_scores_but_no_time_verdict_or_choice() {
+    let local = sweep_of(8, [9, 9, 9], [7, 7, 7]);
+    let before = report(&local);
+    let mut records = local.clone();
+    records.extend(many(
+        "q",
+        4,
+        json!({ "model": "claude-sonnet", "generation": "claude-sonnet", "reference": true,
+                "mode": "factsSupplied", "sizeClass": 300, "ms": 0 }),
+    ));
+    let found = report(&records);
+    assert_eq!(found.verdicts, before.verdicts);
+    assert_eq!(found.choices, before.choices);
+    let (score, others) = found.scores.split_last().unwrap();
+    assert_eq!(others, before.scores);
+    assert!(others.iter().all(|s| !s.reference));
+    assert!(score.reference);
+    assert_eq!((score.asked, score.correct, score.in_time), (4, 4, 0));
+    let row = "| one | claude-sonnet | Facts supplied | 4/4 | 0/4 | 0 | - | reference |";
+    assert!(found.to_string().lines().any(|l| l == row), "{found}");
+}
