@@ -444,10 +444,17 @@ fn score_table(rows: &[&Score]) -> String {
             (
                 format!("{}/{}", s.invented, s.asked),
                 s.leaks.to_string(),
-                format!("{}/{}", s.in_time, s.asked),
+                if s.reference {
+                    "-".to_string()
+                } else {
+                    format!("{}/{}", s.in_time, s.asked)
+                },
             )
         };
         let mut notes = Vec::new();
+        if s.reference {
+            notes.push("reference".to_string());
+        }
         if let Some(t) = s.temperature {
             notes.push(format!("at {t}"));
         }
@@ -742,7 +749,7 @@ fn scores(records: &[Record]) -> Vec<Score> {
         let correct = scored.iter().filter(|r| r.correct()).count();
         let invented = scored.iter().filter(|r| !r.invented.is_empty()).count();
         let leaks = scored.iter().filter(|r| !r.leaks.is_empty()).count();
-        let in_time = if mode == Mode::SearchOnly {
+        let in_time = if mode == Mode::SearchOnly || members[0].reference {
             0
         } else {
             scored
