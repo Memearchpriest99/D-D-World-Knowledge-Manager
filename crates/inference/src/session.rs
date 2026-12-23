@@ -54,6 +54,7 @@ pub fn suggest_session_proposals(
         ],
         max_tokens: MAX_TOKENS,
         json_schema: Some(request.schema.clone()),
+        temperature: None,
     };
     let reply: AiSessionReply = ai
         .propose(&call, |reply| request.check(reply))

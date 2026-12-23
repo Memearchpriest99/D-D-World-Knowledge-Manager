@@ -112,6 +112,7 @@ fn the_real_sidecar_loads_answers_streams_cancels_and_embeds() {
         messages: vec![Message::user("King Aldric rules Khazan. Give a short predicate for the edge from King Aldric to Khazan.")],
         max_tokens: 40,
         json_schema: Some(schema),
+        temperature: None,
     };
     #[derive(serde::Deserialize, Debug)]
     struct P {

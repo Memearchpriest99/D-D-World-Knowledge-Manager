@@ -43,6 +43,31 @@ fn a_reply_streams_piece_by_piece() {
 }
 
 #[test]
+fn the_fake_shows_the_temperature_of_each_request() {
+    let rig = Rig::new(vec![rtx(7131)]);
+    let ai = rig.ai();
+    ai.start();
+    let warm = GenerateRequest {
+        temperature: Some(0.3),
+        ..chat("warm")
+    };
+    for request in [&warm, &chat("unset")] {
+        ai.generate(request, &mut |_| {}, &Cancel::new()).unwrap();
+    }
+    let seen: Vec<_> = rig
+        .fake
+        .requests()
+        .into_iter()
+        .filter(|r| r.kind != "self-test")
+        .map(|r| (r.kind, r.temperature))
+        .collect();
+    assert_eq!(
+        seen,
+        [("warm".to_string(), Some(0.3)), ("unset".to_string(), None)]
+    );
+}
+
+#[test]
 fn cancel_stops_a_slow_reply_and_keeps_what_arrived() {
     let rig = Rig::new(vec![rtx(7131)]);
     let ai = Arc::new(rig.ai());

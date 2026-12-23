@@ -19,6 +19,8 @@
 //! The memory is written in bytes to `engine-<port>.mem` beside the executable, where a test's NVML reads it
 //! for the servers that are still running.
 //!
+//! Every chat request's body is appended to `chats.log` beside the executable, one line of JSON each.
+//!
 //! Every start appends a line to `starts.log` beside the executable. A port that cannot be bound is reported as
 //! llama-server b12900 reports it: "couldn't bind HTTP server socket" on stderr and exit code 1.
 
@@ -93,6 +95,16 @@ fn record_start(exe_dir: &Path) -> usize {
     fs::read_to_string(&path).map_or(0, |text| text.lines().count())
 }
 
+/// Appends a chat request's body to `chats.log`, before the reply, so a test that has the reply can read it.
+fn record_chat(path: &Path, body: &[u8]) {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut log| writeln!(log, "{}", String::from_utf8_lossy(body)))
+        .unwrap_or_else(|e| fail(&format!("cannot record the chat request: {e}")));
+}
+
 fn value_of<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     let at = args.iter().position(|a| a == name)?;
     args.get(at + 1).map(String::as_str)
@@ -149,13 +161,15 @@ fn main() {
     )
     .unwrap_or_else(|e| fail(&format!("cannot write the memory report: {e}")));
     let config = Arc::new(config);
+    let chats = exe_dir.join("chats.log");
     for stream in listener.incoming().flatten() {
         let config = config.clone();
-        thread::spawn(move || serve(stream, &config, ready));
+        let chats = chats.clone();
+        thread::spawn(move || serve(stream, &config, ready, &chats));
     }
 }
 
-fn serve(mut stream: TcpStream, config: &Config, ready: bool) {
+fn serve(mut stream: TcpStream, config: &Config, ready: bool, chats: &Path) {
     if config.hang {
         // Holds the connection open and never answers.
         loop {
@@ -212,6 +226,7 @@ fn serve(mut stream: TcpStream, config: &Config, ready: bool) {
             thread::sleep(Duration::from_secs(3600));
         },
         ("POST", "/v1/chat/completions") => {
+            record_chat(chats, &body);
             thread::sleep(delay);
             stream_reply(&mut stream);
         }

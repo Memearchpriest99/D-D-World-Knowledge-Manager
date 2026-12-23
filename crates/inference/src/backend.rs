@@ -170,6 +170,8 @@ pub struct GenerateRequest {
     pub max_tokens: u32,
     /// Constrains the reply to JSON matching this schema (constrained decoding).
     pub json_schema: Option<serde_json::Value>,
+    /// The sampling temperature. None keeps the default: 0 for a schema-constrained reply, 0.6 otherwise.
+    pub temperature: Option<f64>,
 }
 
 impl GenerateRequest {
@@ -179,6 +181,7 @@ impl GenerateRequest {
             messages,
             max_tokens,
             json_schema: None,
+            temperature: None,
         }
     }
 }
