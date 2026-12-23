@@ -562,6 +562,10 @@ fn every_question_is_shown_with_the_nodes_it_needs() {
                     "aldric"
                 ]
             ),
+            ("b001", vec!["mirren", "harrow"]),
+            ("b002", vec!["vare", "salt_guild"]),
+            ("b003", vec!["lantern", "vare"]),
+            ("b004", vec!["harrow", "vare", "beacon"]),
         ]
     );
     // The entry is what the model gets: DM Secrets only when the question has them.
@@ -627,5 +631,188 @@ fn a_question_id_used_twice_is_reported_on_each_later_question() {
     assert_eq!(ids, [Some("c1"), Some("c1")], "{:?}", found.problems);
     for problem in &found.problems {
         assert_eq!(problem.reason, "another question has the same id");
+    }
+}
+
+// Building tasks.
+
+/// A good building task: a new Node with an Edge, and an Edge that ends.
+fn building_task() -> Value {
+    json!({ "id": "c1", "type": "building", "question": "Can you add a smith in Vare, and end the Lantern's stay?",
+            "needs": ["vare", "salt_guild", "lantern"],
+            "expect": { "actions": [
+                { "do": "createNode", "key": "smith", "labels": ["Person"], "inside": "vare" },
+                { "do": "addEdge", "source": "smith", "target": "salt_guild" },
+                { "do": "endEdge", "source": "lantern", "target": "vare" }] } })
+}
+
+/// `building_task` with these actions expected.
+fn expecting(actions: Value) -> Value {
+    let mut task = building_task();
+    task["expect"] = json!({ "actions": actions });
+    task
+}
+
+#[test]
+fn a_good_building_task_has_no_problems() {
+    assert_eq!(reasons(building_task()), Vec::<String>::new());
+    let mut unclear = building_task();
+    unclear["expect"] = json!({ "ask": [["Vare"], ["The Old Beacon", "Old Beacon"]] });
+    assert_eq!(reasons(unclear), Vec::<String>::new());
+}
+
+#[test]
+fn expect_and_the_type_building_go_together() {
+    let mut task = building_task();
+    task.as_object_mut().unwrap().remove("expect");
+    assert_one(&reasons(task), &["a building task needs expect"]);
+    let mut question = building_task();
+    question["type"] = json!("direct");
+    assert_one(
+        &reasons(question),
+        &["expect is only for the type building"],
+    );
+}
+
+#[test]
+fn a_building_task_has_no_facts_no_wrong_values_and_is_answerable() {
+    for (field, value) in [
+        ("facts", json!([["Vare"]])),
+        ("forbidden", json!(["Aldric"])),
+        ("answerable", json!(false)),
+    ] {
+        let mut task = building_task();
+        task[field] = value;
+        let expected = "a building task has expect in place of facts, forbidden and answerable";
+        // A required fact in the request's own words is reported too.
+        let found = reasons(task);
+        assert!(found.iter().any(|r| r == expected), "{field}: {found:?}");
+    }
+}
+
+#[test]
+fn a_key_in_expect_that_no_node_has_is_a_problem_and_stops_a_run() {
+    for actions in [
+        json!([{ "do": "createNode", "inside": "vere" }]),
+        json!([{ "do": "editNode", "node": "vere" }]),
+        json!([{ "do": "addEdge", "source": "vare", "target": "vere" }]),
+        json!([{ "do": "endEdge", "source": "vere", "target": "vare" }]),
+    ] {
+        let found = reasons(expecting(actions));
+        assert_one(&found, &["vere", "no Node has that key"]);
+    }
+    // A new Node can be named by an addEdge alone, and only when it is in the list.
+    let create = json!({ "do": "createNode", "key": "smith" });
+    let edit = json!([create, { "do": "editNode", "node": "smith" }]);
+    assert_one(
+        &reasons(expecting(edit)),
+        &["smith", "no Node has that key"],
+    );
+    let alone = json!([{ "do": "addEdge", "source": "smith", "target": "vare" }]);
+    let (_dir, folder) = folder(&tiny_facts(), &json!([expecting(alone)]));
+    let out = tempfile::tempdir().unwrap();
+    // `export` reads a folder as `run` does.
+    let error = world_bench::export(&[folder], out.path()).unwrap_err();
+    assert!(matches!(error, BenchError::World(_)), "{error:?}");
+    let text = error.to_string();
+    assert!(text.contains("c1") && text.contains("smith"), "{text}");
+}
+
+#[test]
+fn a_node_in_expect_that_the_context_does_not_name_is_refused() {
+    let edit = json!([{ "do": "editNode", "node": "mirren" }, { "do": "editNode", "node": "night_market" }]);
+    // Mirren is named by the Salt Guild's Edge; nothing needed names the Night Market.
+    assert_eq!(
+        reasons(expecting(edit)),
+        ["night_market cannot be used: the Facts supplied context does not name it"]
+    );
+}
+
+#[test]
+fn an_expect_that_no_reply_can_meet_is_refused() {
+    let edits = vec![json!({ "do": "editNode", "node": "vare" }); 7];
+    for (actions, reason) in [
+        (json!([]), "expect has no action"),
+        (
+            json!(edits),
+            "expect has 7 actions, and a reply has at most 6",
+        ),
+        (
+            json!([{ "do": "createNode", "key": "vare" }]),
+            "the key vare of the new Node is taken",
+        ),
+        (
+            json!([{ "do": "createNode", "key": "a" }, { "do": "createNode", "key": "a" }]),
+            "the key a of the new Node is taken",
+        ),
+        // The Edge runs from the Lantern to Vare.
+        (
+            json!([{ "do": "reverseEdge", "source": "vare", "target": "lantern" }]),
+            "no Edge goes from vare to lantern",
+        ),
+    ] {
+        assert_eq!(reasons(expecting(actions)), [reason]);
+    }
+    for (options, reason) in [
+        (
+            json!([["Vare"]]),
+            "an Ask has two to four options, and expect has 1",
+        ),
+        (
+            json!([["A"], ["B"], ["C"], ["D"], ["E"]]),
+            "an Ask has two to four options, and expect has 5",
+        ),
+        (
+            json!([["Vare"], []]),
+            "expect has an option with no spelling",
+        ),
+    ] {
+        let mut task = building_task();
+        task["expect"] = json!({ "ask": options });
+        assert_eq!(reasons(task), [reason]);
+    }
+}
+
+#[test]
+fn building_tasks_belong_on_the_300_node_world_only() {
+    let reason = "building tasks belong on the 300-Node World only";
+    for (size, control, allowed) in [
+        (300, false, true),
+        (300, true, false),
+        (700, false, false),
+        (1500, false, false),
+        (1500, true, false),
+    ] {
+        let mut facts = tiny_facts();
+        facts["sizeClass"] = json!(size);
+        facts["control"] = json!(control);
+        let found = check_of(&facts, &json!([building_task()]));
+        // The counts per type are the World's problems; a building task is not one of those types.
+        let of_task: Vec<&str> = found
+            .problems
+            .iter()
+            .filter(|p| p.question.is_some())
+            .map(|p| p.reason.as_str())
+            .collect();
+        let expected: &[&str] = if allowed { &[] } else { &[reason] };
+        assert_eq!(of_task, expected, "{size}, control {control}");
+        assert!(found
+            .problems
+            .iter()
+            .all(|p| !p.reason.contains("type building")));
+    }
+}
+
+#[test]
+fn the_review_sheet_shows_what_a_building_task_expects() {
+    let sheet = check(&tiny(), &tiers()).unwrap().to_string();
+    for block in [
+        "\n\nb002 (building, secrets off)\n\
+         Request: Create a smith who lives in Vare and is a member of the Salt Guild.\n\
+         Expect: createNode smith (Person) inside vare\nExpect: addEdge smith -> salt_guild\n\
+         Needs: vare, salt_guild\n[1] Vare (City)\n",
+        "\nExpect an option: Vare\nExpect an option: The Old Beacon / Old Beacon\nNeeds: harrow, vare, beacon\n",
+    ] {
+        assert!(sheet.contains(block), "no {block:?} in\n{sheet}");
     }
 }

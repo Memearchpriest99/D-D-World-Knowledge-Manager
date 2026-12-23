@@ -300,8 +300,9 @@ fn answers_are_scored_by_the_rules_of_the_local_replies() {
     }
     let local = rig.run_local(&[tiny()], &["large"]).records;
     let output = rig.score(SONNET, &MIXED);
-    assert_eq!(output.records[..6], local[..]);
-    let reference = &output.records[6..];
+    assert_eq!(output.records[..10], local[..]);
+    // The six questions come before the building tasks, which no reference model is asked.
+    let reference = &output.records[10..];
     assert_eq!(reference.len(), 6);
     for (record, local) in reference.iter().zip(&local) {
         let expected = Record {
@@ -369,8 +370,8 @@ fn reference_scores_appear_beside_the_local_ones() {
 
     // A local model run afterwards leaves them there.
     let later = rig.run_local(&[tiny()], &["large", "small"]);
-    assert_eq!(later.records[..18], output.records[..]);
-    assert_eq!(later.records.len(), 24);
+    assert_eq!(later.records[..22], output.records[..]);
+    assert_eq!(later.records.len(), 32);
 }
 
 #[test]
