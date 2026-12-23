@@ -47,6 +47,17 @@ pub(crate) enum SizeClass {
     Nodes1500,
 }
 
+impl SizeClass {
+    /// The number `facts.json` writes, as in `Record::size_class`.
+    pub fn nodes(self) -> u32 {
+        match self {
+            SizeClass::Nodes300 => 300,
+            SizeClass::Nodes700 => 700,
+            SizeClass::Nodes1500 => 1500,
+        }
+    }
+}
+
 impl TryFrom<u32> for SizeClass {
     type Error = String;
 

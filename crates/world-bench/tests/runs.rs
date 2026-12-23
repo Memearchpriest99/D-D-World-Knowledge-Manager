@@ -9,8 +9,8 @@ use inference::{Ai, AiState, FakeBackend, FakeLoad, ModelFolder, Scripted, Unava
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use world_bench::{
-    read_records, real_models, report, run, BenchError, Mode, Models, Record, RunOutput, RunPlan,
-    BENCH_KIND, RECORDS_FILE, REPORT_FILE,
+    read_records, real_models, report, run, sweep, BenchError, Mode, Models, Record, RunOutput,
+    RunPlan, BENCH_KIND, RECORDS_FILE, REPORT_FILE,
 };
 use world_engine::{list_nodes, parse_model_tiers, ModelTiers};
 
@@ -655,4 +655,131 @@ fn the_real_models_are_refused_without_the_opt_in() {
         );
     }
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+// The temperature sweep.
+
+/// Gives the World of the rig this size class.
+fn set_size(rig: &Rig, size: u32, control: bool) {
+    let path = rig.folder.join("facts.json");
+    let mut facts: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    facts["sizeClass"] = json!(size);
+    facts["control"] = json!(control);
+    fs::write(&path, facts.to_string()).unwrap();
+}
+
+fn try_sweep(rig: &Rig, tiers: &[&str]) -> Result<RunOutput, BenchError> {
+    let tiers: Vec<String> = tiers.iter().map(|t| t.to_string()).collect();
+    let limit = Duration::from_secs(120);
+    sweep(&rig.models(), &rig.folder, &tiers, limit, &rig.out())
+}
+
+/// What tells a record from the others of its model.
+type Asked = (Mode, Option<f64>, u32, String);
+
+/// What the sweep asks one model, in order.
+fn swept() -> Vec<Asked> {
+    let mut expected = Vec::new();
+    for (temperature, repeats) in [(0.0, 1), (0.3, 3), (0.6, 3)] {
+        for mode in [Mode::FactsSupplied, Mode::Full] {
+            for repeat in 1..=repeats {
+                for id in ["c1", "c2", "c3"] {
+                    expected.push((mode, Some(temperature), repeat, id.to_string()));
+                }
+            }
+        }
+    }
+    expected
+}
+
+fn asked_of(records: &[Record], model: &str) -> Vec<Asked> {
+    records
+        .iter()
+        .filter(|r| r.model == model)
+        .map(|r| (r.mode, r.temperature, r.repeat, r.question.id.clone()))
+        .collect()
+}
+
+#[test]
+fn the_sweep_asks_each_model_once_at_0_and_three_times_at_0_3_and_0_6_in_both_model_modes() {
+    let rig = rig();
+    set_size(&rig, 300, false);
+    let output = try_sweep(&rig, &["small", "large"]).unwrap();
+    assert_eq!(output.records.len(), 84);
+    assert_eq!(asked_of(&output.records, "small"), swept());
+    assert_eq!(asked_of(&output.records, "large"), swept());
+    assert!(output.records.iter().all(|r| r.size_class == Some(300)));
+    // Once per model, not once per temperature.
+    assert_eq!(rig.fake.loads(), ["small", "large"]);
+    assert_eq!(rig.world_files(), ["case.world"]);
+}
+
+#[test]
+fn the_sweep_reports_the_chosen_temperature_per_model() {
+    let rig = rig();
+    set_size(&rig, 300, false);
+    let output = try_sweep(&rig, &["small", "large"]).unwrap();
+    // The fake backend gives every question the same reply, so all temperatures tie.
+    let chosen: Vec<(&str, f64)> = output
+        .report
+        .choices
+        .iter()
+        .map(|c| (c.model.as_str(), c.temperature))
+        .collect();
+    assert_eq!(chosen, [("small", 0.0), ("large", 0.0)]);
+    let runs: Vec<(usize, usize)> = output.report.choices[0]
+        .scores
+        .iter()
+        .map(|s| (s.runs, s.asked))
+        .collect();
+    assert_eq!(runs, [(1, 3), (3, 9), (3, 9)]);
+    let written = fs::read_to_string(rig.out().join(REPORT_FILE)).unwrap();
+    assert!(written.contains("## Temperature"), "{written}");
+    let rebuilt = report(&read_records(&rig.records_file()).unwrap());
+    assert_eq!(rebuilt, output.report);
+}
+
+#[test]
+fn a_sweep_continues_what_is_in_the_output_folder() {
+    let rig = rig();
+    set_size(&rig, 300, false);
+    // Facts supplied at 0, which is a part of the sweep.
+    let first = rig.run(&plan()).records;
+    let records = try_sweep(&rig, &["large"]).unwrap().records;
+    assert_eq!(records[..3], first[..]);
+    assert_eq!(asked_of(&records, "large"), swept());
+
+    let asked = rig.asked().len();
+    assert_eq!(try_sweep(&rig, &["large"]).unwrap().records, records);
+    assert_eq!(rig.asked().len(), asked);
+    assert_eq!(rig.fake.loads(), ["large", "large"]);
+}
+
+#[test]
+fn a_sweep_is_refused_on_any_world_but_the_300_node_one() {
+    let unsized_world = rig();
+    let larger = rig();
+    set_size(&larger, 700, false);
+    let control = rig();
+    set_size(&control, 300, true);
+    for rig in [&unsized_world, &larger, &control] {
+        let error = try_sweep(rig, &["large"]).unwrap_err();
+        assert!(matches!(error, BenchError::World(_)), "{error:?}");
+        let text = error.to_string();
+        assert!(text.contains("case") && text.contains("300"), "{text}");
+        assert!(rig.fake.loads().is_empty());
+        assert!(!rig.out().exists());
+    }
+}
+
+#[test]
+fn a_sweep_of_models_that_make_no_sense_is_refused() {
+    let rig = rig();
+    set_size(&rig, 300, false);
+    for tiers in [&[][..], &["huge"], &["large", "large"]] {
+        let error = try_sweep(&rig, tiers).unwrap_err();
+        assert!(matches!(error, BenchError::Plan(_)), "{tiers:?}: {error:?}");
+    }
+    assert!(rig.fake.loads().is_empty());
+    assert!(!rig.out().exists());
 }

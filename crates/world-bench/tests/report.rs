@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
-use world_bench::{report, Item, Mode, Record, Verdict};
+use world_bench::{report, Choice, Item, Mode, Record, Verdict};
 
 const LARGE: (&str, &str) = ("large", "qwen3.5-4b-q4_k_m");
 const SMALL: (&str, &str) = ("small", "qwen3.5-2b-q4_k_m");
@@ -342,6 +342,8 @@ fn every_failed_item_is_listed_with_its_reply_and_reasons() {
         world: "one".into(),
         model: "large".into(),
         mode: Mode::Full,
+        temperature: None,
+        repeat: 1,
         id: "q2".into(),
         question: "Who rules Vare?".into(),
         reply: "Vare [2].".into(),
@@ -555,4 +557,399 @@ fn the_text_states_each_different_setup_once() {
 fn without_a_setup_the_text_has_no_setup_section() {
     let text = report(&many("a", 2, json!({}))).to_string();
     assert!(!text.contains("## Setup"), "{text}");
+}
+
+// The temperature sweep.
+
+/// One run of ten questions in Full mode on the 300-Node World: this many correct, and with something invented or a
+/// leak.
+fn sweep_run(
+    temperature: f64,
+    repeat: u32,
+    correct: usize,
+    invented: usize,
+    leaks: usize,
+) -> Vec<Record> {
+    let at = json!({ "sizeClass": 300, "temperature": temperature, "repeat": repeat });
+    let mut records = many("q", 10, at);
+    for (i, record) in records.iter_mut().enumerate() {
+        if i >= correct {
+            record.failures.push("missing fact: Queen Ilse".into());
+        }
+        if i < invented {
+            record.invented.push("not in the prompt: Gorlan".into());
+        }
+        if i < leaks {
+            record.leaks.push("DM Secret: ledger".into());
+        }
+    }
+    records
+}
+
+/// A sweep with this many correct of ten in each run: one at 0, three at 0.3 and three at 0.6.
+fn sweep_of(at_0: usize, at_03: [usize; 3], at_06: [usize; 3]) -> Vec<Record> {
+    let mut records = sweep_run(0.0, 1, at_0, 0, 0);
+    for (temperature, runs) in [(0.3, at_03), (0.6, at_06)] {
+        for (repeat, correct) in (1..).zip(runs) {
+            records.extend(sweep_run(temperature, repeat, correct, 0, 0));
+        }
+    }
+    records
+}
+
+fn only_choice(records: &[Record]) -> Choice {
+    let mut choices = report(records).choices;
+    assert_eq!(choices.len(), 1, "{choices:?}");
+    choices.remove(0)
+}
+
+#[test]
+fn a_temperature_is_scored_by_the_mean_of_its_runs_and_the_most_correct_is_chosen() {
+    for (records, chosen) in [
+        // 80%, 83% and 77%. The best single run is at 0.6.
+        (sweep_of(8, [9, 8, 8], [10, 7, 6]), 0.3),
+        // 90%, 80% and 87%: three runs have more correct replies than one, but not a better mean.
+        (sweep_of(9, [8, 8, 8], [9, 9, 8]), 0.0),
+        (sweep_of(5, [6, 6, 6], [7, 7, 6]), 0.6),
+    ] {
+        let choice = only_choice(&records);
+        assert_eq!((choice.temperature, choice.qualified), (chosen, true));
+        assert_eq!(choice.model, "large");
+    }
+    let scores: Vec<(f64, usize, usize, usize)> = only_choice(&sweep_of(8, [9, 8, 8], [10, 7, 6]))
+        .scores
+        .iter()
+        .map(|s| (s.temperature, s.runs, s.asked, s.correct))
+        .collect();
+    assert_eq!(
+        scores,
+        [(0.0, 1, 10, 8), (0.3, 3, 30, 25), (0.6, 3, 30, 23)]
+    );
+}
+
+#[test]
+fn a_tie_goes_to_the_lower_temperature_whatever_the_order_of_the_records() {
+    // 80% at each, then 80% at 0.3 and 0.6 only.
+    for (at_0, chosen) in [(8, 0.0), (7, 0.3)] {
+        let mut records = sweep_of(at_0, [7, 8, 9], [8, 8, 8]);
+        assert_eq!(only_choice(&records).temperature, chosen);
+        records.reverse();
+        let choice = only_choice(&records);
+        assert_eq!(choice.temperature, chosen);
+        let order: Vec<f64> = choice.scores.iter().map(|s| s.temperature).collect();
+        assert_eq!(order, [0.0, 0.3, 0.6]);
+    }
+}
+
+#[test]
+fn a_temperature_with_a_leak_or_too_much_invented_is_not_chosen() {
+    // (invented in two of the three runs at 0.3, leaks in the last one)
+    for (invented, leaks, chosen) in [
+        ([0, 0], 0, 0.3),
+        // 1 of 30 is 3.3%, though it is 10% of its run.
+        ([1, 0], 0, 0.3),
+        // 2 of 30 is 6.7%.
+        ([1, 1], 0, 0.0),
+        ([0, 0], 1, 0.0),
+    ] {
+        let mut records = sweep_run(0.0, 1, 6, 0, 0);
+        records.extend(sweep_run(0.3, 1, 9, invented[0], 0));
+        records.extend(sweep_run(0.3, 2, 9, invented[1], 0));
+        records.extend(sweep_run(0.3, 3, 9, 0, leaks));
+        let choice = only_choice(&records);
+        assert_eq!(choice.temperature, chosen, "{invented:?}, {leaks}");
+        assert!(choice.qualified);
+        assert_eq!(choice.scores[1].invented, invented[0] + invented[1]);
+        assert_eq!(choice.scores[1].leaks, leaks);
+        assert_eq!(choice.scores[1].qualifies, chosen == 0.3);
+    }
+}
+
+#[test]
+fn exactly_5_percent_invented_still_qualifies() {
+    // 1 of 20, over two runs.
+    let mut records = sweep_run(0.0, 1, 6, 0, 0);
+    records.extend(sweep_run(0.3, 1, 9, 1, 0));
+    records.extend(sweep_run(0.3, 2, 9, 0, 0));
+    assert_eq!(only_choice(&records).temperature, 0.3);
+}
+
+#[test]
+fn when_no_temperature_qualifies_the_most_correct_is_named_and_judged() {
+    let mut records = sweep_run(0.0, 1, 7, 0, 1);
+    records.extend(sweep_run(0.3, 1, 9, 2, 0));
+    records.extend(sweep_run(0.6, 1, 9, 0, 1));
+    let found = report(&records);
+    let choice = &found.choices[0];
+    assert_eq!((choice.temperature, choice.qualified), (0.3, false));
+    assert!(choice.scores.iter().all(|s| !s.qualifies));
+    assert_eq!(found.verdicts.len(), 1);
+    assert_eq!(found.verdicts[0].temperature, Some(0.3));
+    assert!(!found.verdicts[0].passed);
+}
+
+#[test]
+fn a_failed_reply_counts_as_not_correct_in_the_choice() {
+    let mut records = sweep_run(0.0, 1, 9, 0, 0);
+    let mut late = sweep_run(0.3, 1, 10, 0, 0);
+    for record in &mut late[..2] {
+        record.error = Some("timed out after 120 s".into());
+    }
+    records.extend(late);
+    let choice = only_choice(&records);
+    assert_eq!(choice.temperature, 0.0);
+    assert_eq!((choice.scores[1].asked, choice.scores[1].correct), (10, 8));
+}
+
+#[test]
+fn only_full_mode_on_the_300_node_world_chooses() {
+    // Best at 0 there. Everything else is best at 0.6.
+    let sweep = sweep_of(9, [8, 8, 8], [7, 7, 7]);
+    let expected = only_choice(&sweep);
+    let mut records = sweep;
+    for other in [
+        json!({ "mode": "factsSupplied", "sizeClass": 300 }),
+        json!({ "world": "padded", "control": true, "sizeClass": 300 }),
+        json!({ "world": "two", "sizeClass": 700 }),
+        json!({ "world": "tiny" }),
+    ] {
+        for (temperature, changes) in [(0.0, wrong()), (0.6, json!({}))] {
+            let mut changes = changes;
+            changes["temperature"] = json!(temperature);
+            for (field, value) in other.as_object().unwrap() {
+                changes[field] = value.clone();
+            }
+            records.extend(many("x", 20, changes));
+        }
+    }
+    assert_eq!(only_choice(&records), expected);
+    assert_eq!(expected.temperature, 0.0);
+}
+
+#[test]
+fn each_model_has_its_own_choice() {
+    let mut records = sweep_of(9, [8, 8, 8], [8, 8, 8]);
+    let mut small = sweep_of(5, [8, 8, 8], [8, 8, 8]);
+    for record in &mut small {
+        record.model = SMALL.0.into();
+        record.generation = SMALL.1.into();
+    }
+    records.extend(small);
+    let chosen: Vec<(String, f64)> = report(&records)
+        .choices
+        .into_iter()
+        .map(|c| (c.model, c.temperature))
+        .collect();
+    assert_eq!(chosen, [("large".into(), 0.0), ("small".into(), 0.3)]);
+}
+
+#[test]
+fn one_temperature_alone_is_no_choice() {
+    let report = report(&sweep_run(0.3, 1, 9, 0, 0));
+    assert!(report.choices.is_empty());
+    assert_eq!(report.verdicts[0].temperature, Some(0.3));
+    assert!(!report.to_string().contains("## Temperature"), "{report}");
+}
+
+// What is judged after a sweep.
+
+#[test]
+fn the_verdict_is_at_the_chosen_temperature_with_each_question_once() {
+    // Chosen: 0.3. Its first run has 7 of 10 correct.
+    let mut records = sweep_of(1, [7, 10, 10], [2, 2, 2]);
+    // The larger Worlds, each asked once at the chosen temperature, and one of them at another too.
+    for world in ["two", "three"] {
+        let at = json!({ "world": world, "sizeClass": 700, "temperature": 0.3 });
+        records.extend(many("a", 20, at));
+    }
+    let mut other = wrong();
+    other["world"] = json!("two");
+    other["temperature"] = json!(0.0);
+    records.extend(many("a", 20, other));
+
+    let verdict = only_verdict(&records);
+    assert_eq!(verdict.temperature, Some(0.3));
+    assert_eq!((verdict.asked, verdict.correct), (50, 47));
+    assert_eq!(verdict.in_time, 50);
+    assert_eq!(verdict.worlds, ["one", "two", "three"]);
+    assert!(verdict.passed && !verdict.partial);
+}
+
+#[test]
+fn a_leak_in_a_later_run_still_fails_the_model() {
+    let mut records = sweep_run(0.3, 1, 10, 0, 0);
+    records.extend(sweep_run(0.3, 2, 10, 0, 1));
+    let verdict = only_verdict(&records);
+    assert_eq!((verdict.asked, verdict.correct, verdict.leaks), (10, 10, 1));
+    assert!(!verdict.passed);
+}
+
+#[test]
+fn without_a_choice_each_temperature_has_its_own_verdict() {
+    // On a 700-Node World, which chooses nothing.
+    let mut records = Vec::new();
+    for (temperature, mut changes) in [(0.0, wrong()), (0.3, json!({}))] {
+        changes["sizeClass"] = json!(700);
+        changes["temperature"] = json!(temperature);
+        records.extend(many("a", 10, changes));
+    }
+    let verdicts: Vec<(Option<f64>, usize, bool)> = report(&records)
+        .verdicts
+        .iter()
+        .map(|v| (v.temperature, v.correct, v.passed))
+        .collect();
+    assert_eq!(verdicts, [(Some(0.0), 0, false), (Some(0.3), 10, true)]);
+}
+
+#[test]
+fn a_world_is_scored_at_each_temperature_over_all_its_runs() {
+    let mut records = sweep_of(6, [9, 8, 8], [7, 7, 7]);
+    records.extend(many(
+        "q",
+        10,
+        json!({ "mode": "searchOnly", "sizeClass": 300 }),
+    ));
+    let scores: Vec<(Mode, Option<f64>, usize, usize, bool)> = report(&records)
+        .scores
+        .iter()
+        .map(|s| (s.mode, s.temperature, s.asked, s.correct, s.weak))
+        .collect();
+    assert_eq!(
+        scores,
+        [
+            (Mode::Full, Some(0.0), 10, 6, true),
+            (Mode::Full, Some(0.3), 30, 25, false),
+            (Mode::Full, Some(0.6), 30, 21, false),
+            (Mode::SearchOnly, None, 10, 10, false),
+        ]
+    );
+}
+
+#[test]
+fn question_types_are_scored_at_the_chosen_temperature_with_each_question_once() {
+    let mut records = sweep_of(6, [7, 9, 9], [6, 6, 6]);
+    for (temperature, count) in [(0.0, 4), (0.3, 5)] {
+        let at = json!({ "mode": "factsSupplied", "sizeClass": 300, "temperature": temperature });
+        records.extend(many("q", count, at));
+    }
+    records.extend(many(
+        "q",
+        10,
+        json!({ "mode": "searchOnly", "sizeClass": 300 }),
+    ));
+    let types: Vec<(Mode, Option<f64>, usize, usize)> = report(&records)
+        .types
+        .iter()
+        .map(|t| (t.mode, t.temperature, t.asked, t.correct))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            (Mode::Full, Some(0.3), 10, 7),
+            (Mode::FactsSupplied, Some(0.3), 5, 5),
+            (Mode::SearchOnly, None, 10, 10),
+        ]
+    );
+}
+
+#[test]
+fn the_sample_has_no_question_twice_and_is_from_the_chosen_temperature() {
+    // Chosen: 0.3, of which the first run has 7 clean passes.
+    let mut records = sweep_of(6, [7, 10, 10], [8, 8, 8]);
+    for turned in [false, true] {
+        if turned {
+            records.reverse();
+        }
+        let sample = report(&records).sample;
+        let ids: BTreeSet<&str> = sample.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!((sample.len(), ids.len()), (7, 7));
+        assert!(sample
+            .iter()
+            .all(|i| (i.temperature, i.repeat) == (Some(0.3), 1)));
+    }
+}
+
+#[test]
+fn without_a_choice_the_sample_takes_a_question_at_its_lowest_temperature() {
+    // No size class, so no choice. Three questions, of which q000 is wrong at 0.
+    let mut records = Vec::new();
+    for temperature in [0.6, 0.0] {
+        records.extend(many("q", 3, json!({ "temperature": temperature })));
+    }
+    records[3].failures.push("missing fact: Queen Ilse".into());
+    let mut sample: Vec<(String, Option<f64>)> = report(&records)
+        .sample
+        .into_iter()
+        .map(|i| (i.id, i.temperature))
+        .collect();
+    sample.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        sample,
+        [
+            ("q000".into(), Some(0.6)),
+            ("q001".into(), Some(0.0)),
+            ("q002".into(), Some(0.0)),
+        ]
+    );
+}
+
+#[test]
+fn failed_replies_of_every_temperature_and_run_are_listed() {
+    let records = sweep_of(9, [10, 9, 10], [10, 10, 8]);
+    let failed: Vec<(Option<f64>, u32)> = report(&records)
+        .failed
+        .iter()
+        .map(|i| (i.temperature, i.repeat))
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            (Some(0.0), 1),
+            (Some(0.3), 2),
+            (Some(0.6), 3),
+            (Some(0.6), 3)
+        ]
+    );
+}
+
+#[test]
+fn the_text_names_the_chosen_temperature_per_model() {
+    let mut records = sweep_of(7, [8, 9, 8], [7, 7, 7]);
+    let mut small = sweep_run(0.0, 1, 6, 1, 0);
+    small.extend(sweep_run(0.3, 1, 5, 0, 1));
+    for record in &mut small {
+        record.model = SMALL.0.into();
+        record.generation = SMALL.1.into();
+    }
+    records.extend(small);
+    let text = report(&records).to_string();
+    let section = "\n\n## Temperature\n\n\
+        Chosen in Full mode on the 300-Node World: the most correct with at most 5% invented and no leak, the lower on a tie.\n\n\
+        - large: 0.3\n\
+        - small: none qualifies; the most correct is 0\n\n\
+        | Model | Temperature | Runs | Correct | Invented | Leaks | Qualifies |\n\
+        | --- | --- | --- | --- | --- | --- | --- |\n\
+        | large | 0 | 1 | 7/10 (70.0%) | 0/10 (0.0%) | 0 | yes |\n\
+        | large | 0.3 | 3 | 25/30 (83.3%) | 0/30 (0.0%) | 0 | yes |\n\
+        | large | 0.6 | 3 | 21/30 (70.0%) | 0/30 (0.0%) | 0 | yes |\n\
+        | small | 0 | 1 | 6/10 (60.0%) | 1/10 (10.0%) | 0 | no |\n\
+        | small | 0.3 | 1 | 5/10 (50.0%) | 0/10 (0.0%) | 1 | no |\n\n\
+        ## Scores by World\n";
+    assert!(text.contains(section), "{text}");
+}
+
+#[test]
+fn the_text_says_at_which_temperature_and_run() {
+    let text = report(&sweep_of(7, [8, 9, 8], [6, 7, 7])).to_string();
+    for line in [
+        "- large (qwen3.5-4b-q4_k_m) at 0.3: PASS, partial (1 of 3 Worlds). Correct 8/10 (80.0%), invented 0/10 (0.0%), leaks 0.",
+        "| one | large | Full | 7/10 | 0/10 | 0 | 10/10 | at 0 |",
+        "| one | large | Full | 25/30 | 0/30 | 0 | 30/30 | at 0.3 |",
+        "| one | large | Full | 20/30 | 0/30 | 0 | 30/30 | at 0.6; under 70% |",
+        "| direct | large | Full at 0.3 | 8/10 | 0/10 | 0 |",
+        "- one q009 (large, Full at 0.3): Who rules Vare?",
+        "- one q009 (large, Full at 0.3, run 2): Who rules Vare?",
+    ] {
+        assert!(text.lines().any(|l| l == line), "no {line:?} in\n{text}");
+    }
 }

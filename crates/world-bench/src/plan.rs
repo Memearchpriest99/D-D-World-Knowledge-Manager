@@ -36,6 +36,22 @@ impl Default for RunPlan {
 }
 
 impl RunPlan {
+    /// The plans of the temperature sweep for `models`, one per temperature because the repeats differ, in this order:
+    /// 0 once, 0.3 three times, 0.6 three times. Each in the modes Facts supplied and Full.
+    pub(crate) fn sweep(models: &[String], reply_limit: Duration) -> Vec<RunPlan> {
+        let modes = vec![Mode::FactsSupplied, Mode::Full];
+        [(0.0, 1), (0.3, 3), (0.6, 3)]
+            .into_iter()
+            .map(|(temperature, repeats)| RunPlan {
+                models: models.to_vec(),
+                modes: modes.clone(),
+                temperatures: vec![temperature],
+                repeats,
+                reply_limit,
+            })
+            .collect()
+    }
+
     /// Fails with BenchError::Plan, whose text names the value that is wrong, unless:
     ///
     /// - `models`, `modes` and `temperatures` each have at least one value, and none twice,

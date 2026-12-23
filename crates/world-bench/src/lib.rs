@@ -4,7 +4,8 @@
 //!
 //! `run` is the entry point of a run. It loads each Model Tier of the plan in turn, generates each World file from its
 //! folder through the engine, asks every question, and writes one record per reply and a report. Run again over the
-//! same output folder, it continues where it stopped. `check` finds mistakes in a World folder before that, with no
+//! same output folder, it continues where it stopped. `sweep` is the run that chooses each model's temperature.
+//! `check` finds mistakes in a World folder before that, with no
 //! AI. Only `real_models` reaches the GPU, and only when opted in.
 
 mod check;
@@ -36,7 +37,7 @@ pub use models::{model_tiers, real_models, Models, Setup, REAL_ENV};
 use plan::Ask;
 pub use plan::RunPlan;
 use records::RecordFile;
-pub use report::{report, Item, Report, Score, TypeScore, Verdict};
+pub use report::{report, Choice, Item, Report, Score, TemperatureScore, TypeScore, Verdict};
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
 
@@ -48,6 +49,8 @@ pub const DEFAULT_OUT: &str = "target/world-bench";
 pub const RECORDS_FILE: &str = "records.jsonl";
 /// The report file in the output folder.
 pub const REPORT_FILE: &str = "report.md";
+/// The size class of the World the temperature sweep runs on.
+const SWEEP_WORLD: u32 = 300;
 
 /// What the model is given with a question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +84,10 @@ pub struct Record {
     pub world: String,
     /// Whether that World is the control, whose scores are never pooled with the others.
     pub control: bool,
+    /// The World's size class: 300, 700 or 1500. None when its `facts.json` gives none. The temperature is chosen on
+    /// the 300-Node World (`Report::choices`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_class: Option<u32>,
     /// `diagnostics::hash_text` of the text of the World's `facts.json`, so that a run is not continued over other
     /// facts.
     #[serde(default)]
@@ -243,13 +250,27 @@ pub fn run(
 ) -> Result<RunOutput, BenchError> {
     plan.check(models)?;
     let worlds = world::load_all(folders)?;
+    run_plans(models, &worlds, std::slice::from_ref(plan), out)
+}
+
+/// Asks what `plans` ask over the loaded `worlds`, as `run` does for one plan. The plans share their models, and each
+/// model is loaded once for all of them. The plans are checked by the caller.
+fn run_plans(
+    models: &Models,
+    worlds: &[WorldFolder],
+    plans: &[RunPlan],
+    out: &Path,
+) -> Result<RunOutput, BenchError> {
     let _lock = models.lock()?;
 
     fs::create_dir_all(out).map_err(io_at(out))?;
-    let mut records = RecordFile::open(&out.join(RECORDS_FILE), &worlds)?;
+    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds)?;
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
-    for model in &plan.models {
-        let left = plan.left(&worlds, model, &records);
+    for model in &plans[0].models {
+        let left: Vec<Ask> = plans
+            .iter()
+            .flat_map(|plan| plan.left(worlds, model, &records))
+            .collect();
         if left.is_empty() {
             continue;
         }
@@ -278,7 +299,7 @@ pub fn run(
                     ids,
                     ask,
                     question: &world.questions[ask.question],
-                    reply_limit: plan.reply_limit,
+                    reply_limit: plans[0].reply_limit,
                 };
                 let record = asking.record()?;
                 let failed = record.error.is_some();
@@ -298,6 +319,40 @@ pub fn run(
         records: records.records,
         report: summary,
     })
+}
+
+/// Runs the temperature sweep (ADR 0033) of the Model Tiers `tiers` over the 300-Node World in `folder`: what
+/// `RunPlan::sweep` lists, that is Facts supplied and Full, once at temperature 0 and three times each at 0.3 and 0.6.
+/// The report names the chosen temperature per model (`Report::choices`).
+///
+/// It is a `run` in every other way: it writes the same files, refuses the same mistakes, and continues what is in
+/// `out`, so records made there by `run` are not asked again. Each model is loaded once, not once per temperature.
+///
+/// Fails with BenchError::World, before a model is loaded or `out` is created, when the World is not of size class
+/// 300 or is the control. The text names the World and says that the sweep needs the 300-Node World.
+pub fn sweep(
+    models: &Models,
+    folder: &Path,
+    tiers: &[String],
+    reply_limit: Duration,
+    out: &Path,
+) -> Result<RunOutput, BenchError> {
+    let plans = RunPlan::sweep(tiers, reply_limit);
+    for plan in &plans {
+        plan.check(models)?;
+    }
+    let worlds = world::load_all(std::slice::from_ref(&folder.to_path_buf()))?;
+    for world in &worlds {
+        if world.facts.control
+            || world.facts.size_class.map(world::SizeClass::nodes) != Some(SWEEP_WORLD)
+        {
+            return Err(BenchError::World(format!(
+                "the sweep needs the {SWEEP_WORLD}-Node World that is not the control, and {} is not one",
+                world.name
+            )));
+        }
+    }
+    run_plans(models, &worlds, &plans, out)
 }
 
 /// Where to generate the World `name`: `<out>/<name>.world`, or the first of `<name>-2.world`, `<name>-3.world` and so
@@ -438,6 +493,7 @@ impl Asking<'_> {
         Record {
             world: self.world.name.clone(),
             control: self.world.facts.control,
+            size_class: self.world.facts.size_class.map(world::SizeClass::nodes),
             facts_hash: self.world.facts_hash.clone(),
             question: self.question.clone(),
             model: self.loaded.tier.id.clone(),
