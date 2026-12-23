@@ -6,24 +6,58 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, "integration/**"]
+    branches: [main, "integration/**", "*-integration"]
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  # Formatting, lints and Rust tests. rust-toolchain.toml makes rustup install clippy and rustfmt.
-  rust:
+  # Formatting and lints, beside the tests so neither waits for the other.
+  # rust-toolchain.toml makes rustup install clippy and rustfmt.
+  rust-lint:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
 
-  # UI tests, the Tauri version alignment check and the TypeScript build.
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # The tests commit to thousands of temporary World files. The runner's work drive (D:) syncs much faster
+      # than its system drive (C:), where TEMP points by default.
+      - run: cargo test --workspace
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+
+  # Commit trailers, over the pull request's own commits. It needs the history and the branch head: the default
+  # checkout is one synthetic merge commit, which carries no trailer. Pushes to main have no range to check.
+  trailers:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: bash scripts/check-trailers.sh
+        env:
+          INTEGRATION: origin/${{ github.base_ref }}
+
+  # The shell script tests (tests/scripts/*.test.sh).
+  scripts:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/run-script-tests.sh
+
+  # The npm checks of scripts/check.sh: versions, network allow-list, UI, installer and e2e-helper tests, the
+  # TypeScript build and that the production bundle has no e2e probe.
   ui:
     runs-on: windows-latest
     steps:
@@ -34,8 +68,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:versions
+      - run: npm run check:network
       - run: npm run test:ui
+      - run: npm run test:installer
+      - run: npm run test:e2e-lib
       - run: npm run build
+      - name: Production has no e2e probe
+        run: '! grep -l "__e2e" dist/assets/*.js'
 
   # Compiles the Tauri app crate. tauri.conf.json reads frontendDist (../dist), so the frontend is built first.
   tauri-compile:
@@ -76,8 +115,9 @@ jobs:
             Start-Process "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe" -ArgumentList '/silent', '/install' -Wait
           }
       - run: npm run e2e:build
+      - run: npm run e2e
       - name: Diagnose the app launch
-        if: always()
+        if: failure()
         continue-on-error: true
         shell: pwsh
         run: |
@@ -104,7 +144,6 @@ jobs:
           "--- app output"
           Get-Content "$env:RUNNER_TEMP\out.txt", "$env:RUNNER_TEMP\err.txt" -ErrorAction SilentlyContinue
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-      - run: npm run e2e
       - name: Bundle the failure snapshots
         if: failure()
         run: npm run e2e:bundle

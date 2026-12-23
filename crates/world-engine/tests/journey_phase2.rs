@@ -541,7 +541,7 @@ fn a_version_seven_world_is_checkpointed_before_it_is_upgraded_and_its_content_i
     assert_eq!(list.len(), 1, "one Checkpoint, taken before the upgrade");
     let copy = checkpoint_file(&checkpoints, &path, &list[0].id);
     assert_eq!(
-        support::meta(&copy, "schema_version"),
+        support::meta(&copy, "schema_version"), // schema-guard: frozen (the Checkpoint keeps version 7)
         "7",
         "the Checkpoint holds the file as it was before the upgrade"
     );

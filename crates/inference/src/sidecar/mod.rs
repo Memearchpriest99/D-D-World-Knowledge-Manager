@@ -35,6 +35,12 @@ const READY_LIMIT: Duration = Duration::from_secs(180);
 /// How long to wait for the next streamed token, or for an embedding.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// How often an engine that could not get its port is started again, on a new one.
+const PORT_RETRIES: u32 = 3;
+/// What llama-server (b12900) prints, before it loads the model, when it cannot bind its port; it then exits
+/// with code 1.
+const BIND_FAILURE: &str = "couldn't bind HTTP server socket";
+
 /// The load parameters the tier footprints were measured with (data/ai/model-tiers.json
 /// `measuredWith`). The compute buffer depends on the batch sizes, so the app must load with these for
 /// the budget to hold; a test pins them to the data file. `device` is the backend's server device argument.
@@ -239,8 +245,10 @@ impl SidecarBackend {
     /// and everything is unloaded.
     fn port(&self, role: &str) -> Result<u16, BackendError> {
         let mut running = self.lock();
-        if let Some(exit) = crashed(&mut running) {
-            return Err(BackendError::Crashed { exit });
+        if let Some(dead) = take_dead(&mut running) {
+            // The lock is released before the crash is read, since reading it waits on the engine's output.
+            drop(running);
+            return Err(crash_error(dead));
         }
         let r = running.as_ref().ok_or(BackendError::NotLoaded)?;
         Ok(if role == "embedding" {
@@ -252,19 +260,38 @@ impl SidecarBackend {
 
     /// An I/O failure talking to a server: a crash when the process has gone, else a protocol error.
     fn failed(&self, detail: String) -> BackendError {
-        match crashed(&mut self.lock()) {
-            Some(exit) => BackendError::Crashed { exit },
+        match take_dead(&mut self.lock()) {
+            Some(dead) => crash_error(dead),
             None => BackendError::Protocol { detail },
         }
     }
 }
 
-/// The exit code of a server that has died, unloading everything; None while both run or none is loaded.
-fn crashed(running: &mut Option<Running>) -> Option<Option<i32>> {
+/// Under the lock and without waiting: takes the running servers out when one of them has died, so that they
+/// are unloaded. None while both run or none is loaded.
+fn take_dead(running: &mut Option<Running>) -> Option<Running> {
     let r = running.as_mut()?;
-    let exit = r.generation.exited().or_else(|| r.embedding.exited())?;
-    *running = None;
-    Some(exit)
+    if r.generation.exited().is_some() || r.embedding.exited().is_some() {
+        running.take()
+    } else {
+        None
+    }
+}
+
+/// The crash error for servers taken out by `take_dead`. Runs without the backend lock: it waits, at most
+/// READER_WAIT, for the dead server's output. Dropping the servers stops the other one.
+fn crash_error(mut dead: Running) -> BackendError {
+    let (exit, output) = match dead.generation.exited() {
+        Some(exit) => {
+            dead.generation.settle();
+            (exit, dead.generation.output())
+        }
+        None => {
+            dead.embedding.settle();
+            (dead.embedding.exited().flatten(), dead.embedding.output())
+        }
+    };
+    BackendError::Crashed { exit, output }
 }
 
 impl SidecarBackend {
@@ -308,7 +335,9 @@ impl SidecarBackend {
 }
 
 impl SidecarBackend {
-    /// Starts one model's server on the plan's GPU and waits until it answers, or until `cancel` fires.
+    /// Starts one model's server on the plan's GPU and waits until it answers, or until `cancel` fires. The port
+    /// is picked before the engine binds it, so another program can take it in between: an engine that exits
+    /// saying it could not bind is started again, at most PORT_RETRIES times. Any other exit is a crash.
     #[allow(clippy::too_many_arguments)]
     fn load_one(
         &self,
@@ -322,8 +351,19 @@ impl SidecarBackend {
     ) -> Result<(Server, LoadedModel), BackendError> {
         let (path, sha) = checked;
         let started = Instant::now();
-        let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
-        server.wait_ready(self.ready_limit, cancel)?;
+        let mut retries = 0;
+        let server = loop {
+            let mut server = Server::spawn(role, exe, &args, &self.launch, plan.device_index)?;
+            match server.wait_ready(self.ready_limit, cancel) {
+                Ok(()) => break server,
+                Err(BackendError::Crashed { output, .. })
+                    if retries < PORT_RETRIES && output.contains(BIND_FAILURE) =>
+                {
+                    retries += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        };
         Ok((
             server,
             LoadedModel {

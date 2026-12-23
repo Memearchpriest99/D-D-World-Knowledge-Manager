@@ -17,6 +17,7 @@ import { SCENARIOS, type Scenario } from "./scenarios";
 import { APP_EXE, DEBUG_PORT, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
 import { runFolderFor, slugFor, type FailureRecord } from "./lib/bundle";
 import { launchPlan, type LaunchKind } from "./lib/relaunch";
+import { teardownProblems, type Allowed } from "./lib/teardown";
 
 export interface AppSession {
   page: Page;
@@ -34,6 +35,10 @@ export interface AppSession {
   relaunch(): Promise<void>;
   /** Console messages and uncaught page errors seen so far, across relaunches. */
   consoleLines: string[];
+  /** By default a test fails on an uncaught page error, and when the app exits without the test closing it. A test
+   * that expects one of them says so. */
+  allowPageErrors(): void;
+  allowAppExit(): void;
 }
 
 interface Run {
@@ -45,6 +50,17 @@ interface Run {
   logPath: string;
   fakeAiPath: string;
   tracing: boolean;
+  allowed: Allowed;
+  unexpectedExits: string[];
+  /** Processes the test closed itself, so their exit is expected. */
+  closed: Set<ChildProcess>;
+}
+
+/** Records an app process that is gone before anything here asked it to stop. */
+function noteExit(run: Run): void {
+  if (!exited(run.child) || run.closed.has(run.child)) return;
+  const note = `exit code ${run.child.exitCode ?? run.child.signalCode}, log: ${run.logPath}`;
+  if (!run.unexpectedExits.includes(note)) run.unexpectedExits.push(note);
 }
 
 /** A free local port: the given one when it is free (otherwise another, so the caller can tell), or any free one. */
@@ -238,6 +254,8 @@ async function closeApp(child: ChildProcess, timeoutMs: number): Promise<boolean
 
 /** Quits the running app and starts a new process on the same data (see AppSession.relaunch). */
 async function relaunch(run: Run): Promise<void> {
+  noteExit(run);
+  run.closed.add(run.child);
   if (!(await closeApp(run.child, 20_000))) {
     throw new Error(`The app did not exit within 20 seconds of its window closing, so it was not relaunched. Log: ${run.logPath}`);
   }
@@ -295,9 +313,15 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
     worldName,
     worldPath,
     dataDir,
-    closeWindow: (timeoutMs = 20_000) => closeApp(run.child, timeoutMs),
+    closeWindow: (timeoutMs = 20_000) => {
+      noteExit(run);
+      run.closed.add(run.child);
+      return closeApp(run.child, timeoutMs);
+    },
     relaunch: () => relaunch(run),
     consoleLines,
+    allowPageErrors: () => void (run.allowed.pageErrors = true),
+    allowAppExit: () => void (run.allowed.appExit = true),
   };
   const run: Run = {
     session,
@@ -308,12 +332,15 @@ async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed
     logPath,
     fakeAiPath,
     tracing: attached.tracing,
+    allowed: {},
+    unexpectedExits: [],
+    closed: new Set(),
   };
   return run;
 }
 
 /** Saves what an agent needs to fix a failing test, into test-results/e2e/<slug>/. */
-async function saveFailureSnapshot(run: Run, testInfo: TestInfo): Promise<void> {
+async function saveFailureSnapshot(run: Run, testInfo: TestInfo, teardown: string[]): Promise<void> {
   const slug = slugFor(testInfo.titlePath.filter(Boolean).join(" "));
   const dir = path.join(SNAPSHOT_DIR, slug);
   rmSync(dir, { recursive: true, force: true });
@@ -349,7 +376,7 @@ async function saveFailureSnapshot(run: Run, testInfo: TestInfo): Promise<void> 
     await attempt("trace.zip", () => run.context.tracing.stop({ path: path.join(dir, "trace.zip") }));
   }
   const source = testInfo.annotations.find((a) => a.type === "source")?.description ?? null;
-  const messages = testInfo.errors.map((e) => stripAnsi(e.message ?? e.stack ?? String(e.value ?? "")));
+  const messages = [...testInfo.errors.map((e) => stripAnsi(e.message ?? e.stack ?? String(e.value ?? ""))), ...teardown];
   if (problems.length > 0) writeFileSync(path.join(dir, "snapshot-errors.txt"), problems.join("\n") + "\n");
   const record: FailureRecord = {
     title: testInfo.title,
@@ -375,12 +402,22 @@ export const test = base.extend<{ scenario: Scenario; previousRunCrashed: boolea
     try {
       await use(run.session);
     } finally {
-      const failed = testInfo.status !== testInfo.expectedStatus || testInfo.errors.length > 0;
-      if (failed) await saveFailureSnapshot(run, testInfo);
+      noteExit(run);
+      const problems = teardownProblems(
+        { consoleLines: run.session.consoleLines, unexpectedExits: run.unexpectedExits },
+        run.allowed,
+      );
+      const failed = testInfo.status !== testInfo.expectedStatus || testInfo.errors.length > 0 || problems.length > 0;
+      if (failed) await saveFailureSnapshot(run, testInfo, problems);
       else if (run.tracing) await run.context.tracing.stop().catch(() => undefined);
-      if (!exited(run.child)) await run.session.closeWindow(15_000);
-      if (!exited(run.child)) spawnSync("taskkill", ["/PID", String(run.child.pid), "/T", "/F"], { windowsHide: true });
+      // Nothing is asserted about how the app ends here, so it is killed: closing its window started a PowerShell
+      // process and waited for a clean exit after every test. Tests of closing use closeWindow or relaunch.
+      if (!exited(run.child)) {
+        spawnSync("taskkill", ["/PID", String(run.child.pid), "/T", "/F"], { windowsHide: true });
+        await waitForExit(run.child, 5_000);
+      }
       appendFileSync(run.logPath, "\n[harness] app stopped\n");
+      if (problems.length > 0) throw new Error(problems.join("\n\n"));
     }
   },
 });

@@ -296,6 +296,127 @@ fn a_cuda_engine_that_fails_at_load_falls_back_to_the_vulkan_sidecar() {
 }
 
 #[test]
+fn the_fake_reports_a_taken_port_as_llama_server_does() {
+    // Ticket 11: the sidecar picks a port by binding port 0 and releasing it, so another socket can take it
+    // before the engine binds it. llama-server b12900 then exits with code 1 and prints that it couldn't bind.
+    // Here the port is held first, so the race is forced.
+    let machine = Machine::new();
+    let dir = machine.engine_dir("vulkan");
+    engine::install(&dir, "");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+
+    let output = std::process::Command::new(dir.join("llama-server.exe"))
+        .args(["-m", "model.gguf", "--port", &port.to_string()])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "couldn't bind HTTP server socket, hostname: 127.0.0.1, port: {port}"
+        )),
+        "{stderr}"
+    );
+}
+
+/// Loads the large tier on Vulkan from an engine with this config, and counts the engine starts it took.
+fn load_counting_starts(config: &str) -> (Result<(), BackendError>, usize) {
+    let machine = Machine::new();
+    let dir = machine.engine_dir("vulkan");
+    engine::install(&dir, config);
+    let backend = machine.vulkan();
+    let plan = machine.plan("vulkan", "large");
+    let result = backend.load(&plan, &Cancel::new()).map(|_| ());
+    (result, engine::starts(&dir))
+}
+
+#[test]
+fn an_engine_that_finds_its_port_taken_is_started_again_up_to_three_times() {
+    // Ticket 11. The embedding engine loses its port three times and gets one on the fourth start; the
+    // generation engine is the fifth start.
+    let (result, starts) = load_counting_starts("port_taken 3\n");
+    assert_eq!(result, Ok(()));
+    assert_eq!(starts, 5);
+}
+
+#[test]
+fn an_engine_whose_port_is_always_taken_is_reported_after_three_retries() {
+    let (result, starts) = load_counting_starts("port_taken 100\n");
+    assert!(
+        matches!(&result, Err(BackendError::Crashed { exit: Some(1), output }) if output.contains("couldn't bind")),
+        "{result:?}"
+    );
+    assert_eq!(starts, 4);
+}
+
+#[test]
+fn an_engine_that_fails_for_another_reason_is_not_started_again() {
+    let (result, starts) = load_counting_starts("crash_after_ms 300\n");
+    assert!(
+        matches!(&result, Err(BackendError::Crashed { exit: Some(3), .. })),
+        "{result:?}"
+    );
+    assert_eq!(starts, 1);
+}
+
+#[test]
+fn a_crash_at_load_is_reported_promptly_when_a_helper_holds_the_output_open() {
+    // The engine starts a helper that inherits its output pipes and outlives it, then exits at load. The pipes
+    // never reach end of file, so the crash must not wait for them: it is reported well within a couple of seconds,
+    // and the backend is not blocked meanwhile (ticket 12). The start runs on its own thread so that a hang
+    // fails the test instead of stalling it.
+    let machine = Machine::new();
+    engine::install(
+        &machine.engine_dir("vulkan"),
+        "crash_after_ms 300\ncrash_holds_output\n",
+    );
+    let ai = machine.ai(vec![machine.vulkan()]);
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let status = ai.start();
+        let _ = sent.send((status, started.elapsed()));
+    });
+    let (status, took) = received
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the start did not return: the crash waited for the helper's output");
+    assert!(
+        matches!(status.unavailable, Some(Unavailable::LoadCrashed { .. })),
+        "{status:?}"
+    );
+    // The start itself takes about 2.3 s with or without a helper: the health probe that was in flight when
+    // the engine died runs into its own 2 s cap. The helper adds at most READER_WAIT (1 s) on top.
+    assert!(
+        took < Duration::from_secs(5),
+        "the crash took {took:?}; it must not wait for the helper"
+    );
+}
+
+#[test]
+fn a_crash_at_load_carries_the_engine_output_in_its_error() {
+    // Ticket 11: the failure says what the engine printed, so the next flake explains itself.
+    let machine = Machine::new();
+    engine::install(&machine.engine_dir("vulkan"), "crash_after_ms 300\n");
+    let backend = SidecarBackend::with_listed_gpus(
+        machine.folder(),
+        machine.cache(),
+        machine.tiers.backend("vulkan").unwrap(),
+        vec![machine.rtx()],
+    );
+    let plan = machine.plan("vulkan", "large");
+
+    let result = backend.load(&plan, &Cancel::new());
+
+    let text = format!("{result:?}");
+    assert!(
+        text.contains("crashing at load"),
+        "the engine's output is in the error: {text}"
+    );
+}
+
+#[test]
 fn a_timed_run_whose_embedding_never_answers_stops_promptly_when_cancelled() {
     // Ticket 34, finding 2: a benchmark step waits no longer than a request needs. The embedding never answers, so
     // without a cancel check this waits for the 120 s reply limit.

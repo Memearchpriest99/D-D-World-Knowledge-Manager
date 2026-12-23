@@ -13,6 +13,10 @@ How to run a review of a branch's changes. The failure to avoid is reviewing the
 
 The `code-review` skill reviews the changes in the current working directory. Run it from the worktree, or it reviews whatever checkout the shell is in.
 
+## Risky tickets
+
+A ticket that touches the inference scheduler, delivery, migrations, or async or cancellation carries `Review: required` in its header (`docs/agents/issue-tracker.md`). Its review runs from the ticket's worktree against its integration base, as in Run it. Fix the findings before any dependent ticket starts. Then append a line starting `Review result:` to the ticket's `## Answer`; `scripts/ticket-review-gate.sh <ticket-file>` checks for it. Other tickets need no review.
+
 ## Treat findings
 
 - Reviewers and fix agents run only fast scoped checks, as in `implementer.md` (Slow CI seam). The orchestrator runs the CI seam after your fixes.

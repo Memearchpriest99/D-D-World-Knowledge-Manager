@@ -11,6 +11,9 @@ use world_engine::{
     list_unplaced, resolve_tiers, tree_view, HopLimit, NODE_CAP,
 };
 
+mod support;
+use support::bulk;
+
 fn new_world(dir: &Path) -> PathBuf {
     let path = dir.join("campaign.world");
     create_world(&path, "Eldermarch").expect("world should be created");
@@ -405,12 +408,15 @@ fn each_node_carries_its_tier_inferred_flag_and_mismatch_warning() {
 fn the_cap_pages_through_a_large_tree_and_each_edge_is_returned_once() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
-    let hub = create_node(&path, "The Great Hall").unwrap().id;
-    let mut edges = Vec::new();
-    for i in 0..600 {
-        let kid = create_node(&path, &format!("Retainer {i}")).unwrap().id;
-        edges.push(contains(&path, hub, kid));
-    }
+    let (hub, edges) = bulk::seed(&path, |w| {
+        let hub = w.node("The Great Hall");
+        let mut edges = Vec::new();
+        for i in 0..600 {
+            let kid = w.node(&format!("Retainer {i}"));
+            edges.push(w.edge(kid, hub, "located in", true));
+        }
+        (hub, edges)
+    });
 
     let first = tree_view(
         &path,
@@ -564,9 +570,11 @@ fn parent_id_is_the_first_container_even_when_that_container_is_not_in_the_resul
 fn the_unplaced_list_pages_at_the_cap() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
-    for i in 0..(NODE_CAP + 100) {
-        create_node(&path, &format!("Stray {i}")).unwrap();
-    }
+    bulk::seed(&path, |w| {
+        for i in 0..(NODE_CAP + 100) {
+            w.node(&format!("Stray {i}"));
+        }
+    });
 
     let first = list_unplaced(&path, 0, world_engine::EdgeFilter::default()).unwrap();
     let second = list_unplaced(&path, NODE_CAP, world_engine::EdgeFilter::default()).unwrap();

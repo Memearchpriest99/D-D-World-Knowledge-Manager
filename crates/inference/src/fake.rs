@@ -485,6 +485,7 @@ impl Backend for FakeBackend {
             FakeLoad::Crash => {
                 return Err(BackendError::Crashed {
                     exit: Some(CRASH_EXIT),
+                    output: String::new(),
                 })
             }
             FakeLoad::Fail(detail) => return Err(BackendError::LoadFailed { detail }),
@@ -572,6 +573,7 @@ impl Backend for FakeBackend {
                 self.lock().loaded = None;
                 return Err(BackendError::Crashed {
                     exit: Some(CRASH_EXIT),
+                    output: String::new(),
                 });
             }
         };

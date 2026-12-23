@@ -6,9 +6,18 @@ Shared preamble for implementer subagents. Your task brief names the ticket and 
 
 1. The worktree already exists, created by `scripts/new-worktree.sh`. Confirm it is your branch and based on the integration tip: `git merge-base HEAD <integration-branch>` must equal that branch's tip.
 2. Use the `tdd` skill. Write a failing test, see it fail, then make it pass.
-3. Commit in small logical commits.
+3. Commit in small logical commits. End every commit message with this exact line, whatever model you are (copy it as is, do not put your own model name in it):
+
+   ```
+   Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+   ```
+
+   The orchestrator's `scripts/check.sh` fails on any commit since `$INTEGRATION` (main when it is unset) that lacks it, merge commits included. The orchestrator sets `INTEGRATION` to the integration branch when it checks a ticket branch.
+   A commit the DM writes by hand is not an agent commit: it carries the line `Authored-By: human` instead of the trailer, and the check exempts it unless the commit also names a Claude model. Do not use that line on an agent commit. The expected trailer can be overridden with `CHECK_TRAILER` (its default is the line above); the check's fix text prints both.
 4. Merge the integration tip into your branch.
 5. Run only fast scoped checks (see Slow CI seam), fix what they show, then report in the shape below.
+
+Process steps for the whole spec (overlap check, review gate, worktree removal, the `RESULT:` line) are in `docs/agents/implement-spec.md`, the tracked copy of the implement-spec skill.
 
 ## Seams are pre-agreed
 
@@ -24,6 +33,16 @@ Do not ask the user to confirm seams. They are fixed:
 - The revision test table in `crates/world-engine/tests/revision.rs` lists each public command as Writes, Reads or NoWorldData. A new command goes in it.
 - The World revision context in `src/WorldRevision.tsx`.
 
+## Schema migrations
+
+Raising the World schema takes these steps and no others:
+
+1. Bump `CURRENT_SCHEMA_VERSION` in `crates/world-engine/src/lib.rs` and add the upgrade step to the migration loop there.
+2. Add `crates/world-engine/tests/schema_vN.rs` for the new step. It is the one test that names the new version.
+3. Freeze a World at the old version: extend `frozen_world` in `crates/world-engine/tests/support/mod.rs` with the step that writes it.
+4. Recapture the goldens with `GOLDEN_CAPTURE=1` (for example `crates/world-engine/tests/golden/world_info.json`, which records the version).
+5. Nothing else. The guard (`crates/world-engine/tests/schema_guard.rs` and `tests/ui/schemaGuard.test.ts`) fails on any other hard-coded number and names the file and line. A line that must keep an old version (a frozen World, a Checkpoint copy from before an upgrade) takes the marker `schema-guard: frozen`.
+
 ## Slow CI seam: the main Claude runs it, you do not
 
 Only the orchestrating (main) Claude runs `cargo test`, `scripts/check.sh` and `npm run e2e`. You write the tests, including e2e specs, and run only fast scoped checks:
@@ -34,6 +53,8 @@ Only the orchestrating (main) Claude runs `cargo test`, `scripts/check.sh` and `
 Tests you wrote but could not run are reported as such. The orchestrator's first CI run is their first run, so write them with that in mind. When the orchestrator sends you a failure, follow `docs/agents/ui-failures.md`.
 
 ## Test hygiene
+
+Bug-fix tickets are red-first: write the test that reproduces the bug, run it and see it fail, then fix the code. The report quotes the failing assertion from that run. Feature tickets list which tests were seen failing before the code existed. Say which tests you wrote red first and saw fail, and which you wrote after the code. Do not describe a test as red-first unless you saw it fail.
 
 Test first, as the `tdd` skill says. In your report, name each test as red-first (you saw it fail), written after the code, or written but not run. Rust and e2e tests you cannot run are never red-first.
 
@@ -46,6 +67,12 @@ Test first, as the `tdd` skill says. In your report, name each test as red-first
 ## Build cache
 
 Rust builds are slow when cold. Before the first cargo command, run the `export CARGO_TARGET_DIR=...` line that `scripts/new-worktree.sh` printed, so all worktrees share one target directory. When a check is piped through `tee` or `grep`, run `set -o pipefail` first so a failing check still fails.
+
+## Removing worktrees
+
+Remove a ticket worktree only after its agent's final report has been handed back. Never remove it on an interim notice such as "waiting on its own background work": that is not final. Removing it early makes the agent recreate it, and an empty locked folder is left behind.
+
+To clear finished worktrees, run `scripts/clean-worktrees.sh --dry-run <integration-branch>` first, then the same command without `--dry-run`. It removes a worktree only when its branch is merged into the integration branch and strictly behind its tip (a worktree at the tip with no commits of its own is kept, since it may be in use), its tree is clean, it is not locked, and no running process has its path in its command line. It keeps every other worktree and prints why. Branches are never removed.
 
 ## Report
 

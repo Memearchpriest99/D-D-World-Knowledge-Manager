@@ -17,6 +17,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 - Only the main (orchestrating) Claude runs the slow CI seam: `cargo test`, `scripts/check.sh` and `npm run e2e`. Subagents write tests, run fast scoped checks and report what they could not run (`docs/agents/implementer.md`).
 - Dev loop: grill-with-docs, to-spec, to-tickets, implement-spec (agents implement tickets, no CI), then loop (main runs the CI seam, agents fix failures) until green, then a code-review agent over the whole spec, then a retro agent updates standards and context files.
 - Before cutting an integration branch, check the schema number on its base. Two branches that both bump it must be merged first.
+- `scripts/check.sh` on a branch: set `INTEGRATION=<integration branch>` first. The commit-trailer step checks the commits since it, and unset means `main`. `scripts/new-worktree.sh` does not set it; it only reads it as the default base.
 - UI checks: `npm run e2e` drives the real app. On failure, follow `docs/agents/ui-failures.md`.
 - e2e runs must happen in the background and never appear on the user's screen. Always start them with `npm run e2e` (or `scripts/check.sh --e2e`), which runs the suite on a hidden Windows desktop. Never run `npx playwright test` directly or launch the app by hand for a test, and never set `E2E_SHOW_WINDOW` unless the user asks to watch a run.
 - Only one e2e run at a time on this machine: the app's debugging port is fixed.
@@ -24,7 +25,8 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 
 ## Commands
 
-- `scripts/check.sh` runs everything (fmt, clippy `-D warnings`, cargo test, version check, UI tests, build, no-e2e-probe-in-prod check). Flags: `--fail-fast`, `--rust-only`, `--ui-only`, `--e2e`. Logs go to `target/check-logs/`.
+- `scripts/check.sh` runs everything (fmt, clippy `-D warnings`, cargo test, version check, UI tests, build, no-e2e-probe-in-prod check). Flags: `--fail-fast`, `--rust-only`, `--ui-only`, `--e2e`, `--e2e-affected`. Logs go to `target/check-logs/`.
+- Affected e2e files only: `npm run e2e -- --affected` runs the specs that the changed paths need, from `tests/e2e/affected.json`; an unknown path runs the whole suite. `npm run e2e -- --affected --dry-run` prints the choice without starting anything. The full `--e2e` stays the gate.
 - One Rust test file: `cargo test -p world-engine --test undo`. One test by name: add `-- <name>`.
 - One UI test file: `node --test tests/ui/undo.test.ts` (`npm run test:ui` runs all; these are pure-logic tests of `src/*.ts` modules).
 - Dev app: `npm run tauri:dev`. Frontend only: `npm run dev`. Typecheck + bundle: `npm run build`.
@@ -35,12 +37,14 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 - `src-tauri/src/main.rs` only wraps engine functions as Tauri commands and owns window/close handling. Put no rules there.
 - `src/` is React plus Cytoscape. Pure logic lives in plain `.ts` modules (`treeModel.ts`, `edgeFilter.ts`, `undo.ts`, ...) so it is testable under `tests/ui/`; components are the `.tsx` files. `src/e2eProbe.ts` exists only in e2e builds and must not reach the production bundle.
 - AI features are local-only and every AI suggestion needs DM approval (ADRs 0006, 0009).
+- Three promises to users (ADR 0006): no content leaves the machine, the only download source is the project's model release, and diagnostic bundles are never uploaded. Add no network call, download source or upload without an ADR and a change to the end-user agreement.
 
 ## Gotchas
 
 - The project folder path contains spaces. Quote every path in shell loops and arguments.
 - The host is Windows and shell commands run in Git Bash: use Unix syntax and forward slashes.
 - Window close and Checkpoints (automatic copies, restore): read ADR 0019 before changing either.
+- Commit trailers: agent commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` (`scripts/check-trailers.sh`). A commit the DM wrote by hand carries the line `Authored-By: human` instead, and the check exempts it unless it also names a Claude model. `CHECK_TRAILER` overrides the expected trailer. Agent commits must not use the human line.
 - `Khazan.world` in the app-data folder is a test World you may use. Copy it to `Khazan.world.bak` before editing it, and never commit it.
 
 ## Agent skills

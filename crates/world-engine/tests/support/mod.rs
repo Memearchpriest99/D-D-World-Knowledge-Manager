@@ -17,6 +17,9 @@ use tempfile::TempDir;
 /// Wall-clock budgets and `best_of` for the scale tests (`tests/*scale*.rs`).
 pub mod timing;
 
+/// One-transaction seeding of the large graphs the query tests read.
+pub mod bulk;
+
 /// The name a frozen World is given (versions 2 and later store a name in `meta`).
 pub const FROZEN_NAME: &str = "Eldermarch";
 
@@ -285,7 +288,7 @@ pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
     let conn = Connection::open(&path).expect("frozen World should be created");
     conn.execute_batch(STEP_1_BASE).unwrap();
     conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+        "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)", // schema-guard: frozen (version 1)
         params!["1"],
     )
     .unwrap();

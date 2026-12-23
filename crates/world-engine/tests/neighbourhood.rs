@@ -9,6 +9,9 @@ use world_engine::{
     neighbourhood_page, neighbourhood_uncapped, EngineError, HopLimit, Neighbourhood,
 };
 
+mod support;
+use support::bulk;
+
 fn new_world(dir: &Path) -> PathBuf {
     let path = dir.join("campaign.world");
     create_world(&path, "Eldermarch").expect("world should be created");
@@ -238,13 +241,16 @@ fn past_edges_are_hidden_and_rumors_shown_by_the_default_filter() {
 fn a_hub_with_five_hundred_spokes_is_capped_at_the_five_hundred_nearest_nodes() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
-    let hub = create_node(&path, "The Great Hall").unwrap().id;
-    let mut spokes = Vec::new();
-    for i in 0..500 {
-        let spoke = create_node(&path, &format!("Retainer {i}")).unwrap().id;
-        create_edge(&path, hub, spoke, "employs", false).unwrap();
-        spokes.push(spoke);
-    }
+    let (hub, spokes) = bulk::seed(&path, |w| {
+        let hub = w.node("The Great Hall");
+        let mut spokes = Vec::new();
+        for i in 0..500 {
+            let spoke = w.node(&format!("Retainer {i}"));
+            w.edge(hub, spoke, "employs", false);
+            spokes.push(spoke);
+        }
+        (hub, spokes)
+    });
 
     let from_spoke = neighbourhood(&path, spokes[0], 2).unwrap();
 
@@ -276,14 +282,13 @@ fn all_hops_reaches_the_whole_connected_component_beyond_the_u8_range() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     // A chain of 300 Nodes: the far end is 299 hops away, past what a u8 distance can hold.
-    let mut chain = Vec::new();
-    for i in 0..300 {
-        chain.push(create_node(&path, &format!("Link {i}")).unwrap().id);
-    }
-    for pair in chain.windows(2) {
-        create_edge(&path, pair[0], pair[1], "leads to", false).unwrap();
-    }
-    let island = create_node(&path, "The Lone Isle").unwrap().id;
+    let (chain, island) = bulk::seed(&path, |w| {
+        let chain: Vec<i64> = (0..300).map(|i| w.node(&format!("Link {i}"))).collect();
+        for pair in chain.windows(2) {
+            w.edge(pair[0], pair[1], "leads to", false);
+        }
+        (chain, w.node("The Lone Isle"))
+    });
 
     let hood = neighbourhood_page(
         &path,
@@ -309,11 +314,14 @@ fn all_hops_reaches_the_whole_connected_component_beyond_the_u8_range() {
 fn the_next_batch_continues_nearest_first_without_repeating_nodes() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
-    let hub = create_node(&path, "The Great Hall").unwrap().id;
-    for i in 0..600 {
-        let spoke = create_node(&path, &format!("Retainer {i}")).unwrap().id;
-        create_edge(&path, hub, spoke, "employs", false).unwrap();
-    }
+    let hub = bulk::seed(&path, |w| {
+        let hub = w.node("The Great Hall");
+        for i in 0..600 {
+            let spoke = w.node(&format!("Retainer {i}"));
+            w.edge(hub, spoke, "employs", false);
+        }
+        hub
+    });
 
     let first = neighbourhood_page(
         &path,
@@ -373,11 +381,14 @@ fn the_next_batch_continues_nearest_first_without_repeating_nodes() {
 fn a_capped_batch_loads_only_the_node_rows_it_returns() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
-    let hub = create_node(&path, "The Great Hall").unwrap().id;
-    for i in 0..600 {
-        let spoke = create_node(&path, &format!("Retainer {i}")).unwrap().id;
-        create_edge(&path, hub, spoke, "employs", false).unwrap();
-    }
+    let hub = bulk::seed(&path, |w| {
+        let hub = w.node("The Great Hall");
+        for i in 0..600 {
+            let spoke = w.node(&format!("Retainer {i}"));
+            w.edge(hub, spoke, "employs", false);
+        }
+        hub
+    });
 
     let before = neighbourhood_node_rows_loaded();
     let hood = neighbourhood_page(
@@ -401,14 +412,17 @@ fn a_capped_batch_loads_only_the_node_rows_it_returns() {
 fn an_edge_crossing_a_page_boundary_appears_once_in_the_later_batch() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
-    let hub = create_node(&path, "The Great Hall").unwrap().id;
-    let mut spokes = Vec::new();
-    let mut edges = Vec::new();
-    for i in 0..600 {
-        let spoke = create_node(&path, &format!("Retainer {i}")).unwrap().id;
-        edges.push(create_edge(&path, hub, spoke, "employs", false).unwrap().id);
-        spokes.push(spoke);
-    }
+    let (hub, spokes, edges) = bulk::seed(&path, |w| {
+        let hub = w.node("The Great Hall");
+        let mut spokes = Vec::new();
+        let mut edges = Vec::new();
+        for i in 0..600 {
+            let spoke = w.node(&format!("Retainer {i}"));
+            edges.push(w.edge(hub, spoke, "employs", false));
+            spokes.push(spoke);
+        }
+        (hub, spokes, edges)
+    });
 
     let first = neighbourhood_page(
         &path,
@@ -459,26 +473,29 @@ fn the_accumulated_pages_hold_exactly_the_edges_of_one_uncapped_query() {
     let path = new_world(dir.path());
     // A hub with 600 retainers, each retainer with one further Node, and those Nodes chained:
     // 1,201 Nodes and 1,799 Edges, so three batches and Edges across both boundaries.
-    let hub = create_node(&path, "The Great Hall").unwrap().id;
-    let mut expected_edges = 0usize;
-    let mut retainers = Vec::new();
-    for i in 0..600 {
-        let retainer = create_node(&path, &format!("Retainer {i}")).unwrap().id;
-        create_edge(&path, hub, retainer, "employs", false).unwrap();
-        retainers.push(retainer);
-        expected_edges += 1;
-    }
-    let mut outer = Vec::new();
-    for (i, &retainer) in retainers.iter().enumerate() {
-        let node = create_node(&path, &format!("Steward {i}")).unwrap().id;
-        create_edge(&path, retainer, node, "answers to", false).unwrap();
-        outer.push(node);
-        expected_edges += 1;
-    }
-    for pair in outer.windows(2) {
-        create_edge(&path, pair[0], pair[1], "meets", false).unwrap();
-        expected_edges += 1;
-    }
+    let (hub, expected_edges) = bulk::seed(&path, |w| {
+        let hub = w.node("The Great Hall");
+        let mut expected_edges = 0usize;
+        let mut retainers = Vec::new();
+        for i in 0..600 {
+            let retainer = w.node(&format!("Retainer {i}"));
+            w.edge(hub, retainer, "employs", false);
+            retainers.push(retainer);
+            expected_edges += 1;
+        }
+        let mut outer = Vec::new();
+        for (i, &retainer) in retainers.iter().enumerate() {
+            let node = w.node(&format!("Steward {i}"));
+            w.edge(retainer, node, "answers to", false);
+            outer.push(node);
+            expected_edges += 1;
+        }
+        for pair in outer.windows(2) {
+            w.edge(pair[0], pair[1], "meets", false);
+            expected_edges += 1;
+        }
+        (hub, expected_edges)
+    });
 
     let uncapped = neighbourhood_uncapped(
         &path,
@@ -528,6 +545,53 @@ fn the_accumulated_pages_hold_exactly_the_edges_of_one_uncapped_query() {
         sorted, all,
         "the accumulated Edges equal the Edges of one uncapped query"
     );
+}
+
+/// Every row of the tables a seeded graph fills, and of the full-text index's view of the Nodes.
+fn graph_rows(path: &Path) -> Vec<String> {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    [
+        "SELECT * FROM nodes ORDER BY id",
+        "SELECT * FROM node_labels ORDER BY node_id, label_id",
+        "SELECT * FROM edges ORDER BY id",
+        "SELECT rowid FROM node_fts WHERE node_fts MATCH 'Retainer' ORDER BY rowid",
+    ]
+    .iter()
+    .flat_map(|sql| {
+        let mut stmt = conn.prepare(sql).unwrap();
+        let columns = stmt.column_count();
+        stmt.query_map([], |row| {
+            Ok((0..columns)
+                .map(|i| format!("{:?}", row.get::<_, rusqlite::types::Value>(i).unwrap()))
+                .collect::<Vec<_>>()
+                .join("|"))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect::<Vec<_>>()
+    })
+    .collect()
+}
+
+#[test]
+fn a_bulk_seeded_world_holds_the_rows_the_engine_would_write() {
+    let dir = tempdir().unwrap();
+    let written = new_world(dir.path());
+    let hub = create_node(&written, "The Great Hall").unwrap().id;
+    let spoke = create_node(&written, "Retainer 0").unwrap().id;
+    create_edge(&written, hub, spoke, "employs", false).unwrap();
+    create_edge(&written, spoke, hub, "located in", true).unwrap();
+
+    let seeded = dir.path().join("seeded.world");
+    create_world(&seeded, "Eldermarch").unwrap();
+    bulk::seed(&seeded, |w| {
+        let hub = w.node("The Great Hall");
+        let spoke = w.node("Retainer 0");
+        w.edge(hub, spoke, "employs", false);
+        w.edge(spoke, hub, "located in", true);
+    });
+
+    assert_eq!(graph_rows(&seeded), graph_rows(&written));
 }
 
 #[test]
