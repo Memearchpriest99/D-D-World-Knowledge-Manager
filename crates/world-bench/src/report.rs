@@ -21,11 +21,47 @@ pub struct Report {
 /// Markdown: a table with one row per score, holding the World, model, mode and `<correct>/<asked>`.
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        todo!()
+        writeln!(f, "| World | Model | Mode | Correct |")?;
+        writeln!(f, "| --- | --- | --- | --- |")?;
+        for s in &self.scores {
+            let mode = match s.mode {
+                Mode::FactsSupplied => "Facts supplied",
+            };
+            writeln!(
+                f,
+                "| {} | {} | {mode} | {}/{} |",
+                s.world, s.model, s.correct, s.asked
+            )?;
+        }
+        Ok(())
     }
 }
 
 /// The report for these records.
 pub fn report(records: &[Record]) -> Report {
-    todo!()
+    let mut scores: Vec<Score> = Vec::new();
+    for record in records {
+        let at = scores.iter().position(|s| {
+            s.world == record.world && s.model == record.model && s.mode == record.mode
+        });
+        let index = match at {
+            Some(index) => index,
+            None => {
+                scores.push(Score {
+                    world: record.world.clone(),
+                    model: record.model.clone(),
+                    mode: record.mode,
+                    asked: 0,
+                    correct: 0,
+                });
+                scores.len() - 1
+            }
+        };
+        let score = &mut scores[index];
+        score.asked += 1;
+        if record.correct() {
+            score.correct += 1;
+        }
+    }
+    Report { scores }
 }
