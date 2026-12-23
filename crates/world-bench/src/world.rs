@@ -236,7 +236,13 @@ impl WorldFolder {
 
     /// The places in `questions` of each one whose id an earlier question has.
     pub fn repeated_ids(&self) -> Vec<usize> {
-        todo!("ticket 07")
+        let mut seen = HashSet::new();
+        self.questions
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| !seen.insert(q.id.as_str()))
+            .map(|(place, _)| place)
+            .collect()
     }
 
     /// The keys in the question's `cite` and `needs` that no Node has, each once.
@@ -255,7 +261,15 @@ impl WorldFolder {
 /// Loads every folder of a run, as `load` does. Fails with BenchError::World too when two folders have the same name
 /// (naming it): a record names its World by that.
 pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchError> {
-    // Ticket 07: two folders with one name.
+    let mut names = HashSet::new();
+    for folder in folders {
+        let name = folder_name(folder);
+        if !names.insert(name.clone()) {
+            return Err(BenchError::World(format!(
+                "two folders are named {name}, and a record names its World by that"
+            )));
+        }
+    }
     folders.iter().map(|folder| load(folder)).collect()
 }
 
@@ -264,7 +278,13 @@ pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchErr
 /// question by that, so a run could not be continued.
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
     let world = read(folder)?;
-    // Ticket 07: two questions with one id (`WorldFolder::repeated_ids`).
+    if let Some(&place) = world.repeated_ids().first() {
+        let question = &world.questions[place];
+        return Err(BenchError::World(format!(
+            "{}: two questions have the id {}",
+            world.name, question.id
+        )));
+    }
     for question in &world.questions {
         if let Some(key) = world.unknown_keys(question).first() {
             return Err(BenchError::World(format!(
@@ -279,13 +299,13 @@ pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
 /// Reads a World folder without checking its questions. Fails with BenchError::World on a duplicate Node key, and
 /// on a key in an Edge (its `audiences` included) that no Node has (naming the Edge's Predicate and the key).
 pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
-    let name = folder.file_name().map_or_else(
-        || folder.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let facts: Facts = read_json(&folder.join("facts.json"))?;
-    // Ticket 07: read the text once, and hash it with `diagnostics::hash_text`.
-    let facts_hash = String::new();
+    let name = folder_name(folder);
+    let facts_path = folder.join("facts.json");
+    let facts_text =
+        fs::read_to_string(&facts_path).map_err(|e| BenchError::Io(facts_path.clone(), e))?;
+    let facts: Facts =
+        serde_json::from_str(&facts_text).map_err(|e| BenchError::Json(facts_path, e))?;
+    let facts_hash = diagnostics::hash_text(&facts_text);
     let questions: Vec<Question> = read_json(&folder.join("questions.json"))?;
 
     let mut keys = HashSet::new();
@@ -317,6 +337,14 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
         facts,
         questions,
     })
+}
+
+/// A World folder's name: its last path part, or its whole path when it has none.
+fn folder_name(folder: &Path) -> String {
+    folder.file_name().map_or_else(
+        || folder.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, BenchError> {
