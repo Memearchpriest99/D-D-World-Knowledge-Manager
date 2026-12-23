@@ -4,6 +4,7 @@
 
 use embeddings::NOT_IN_WORLD;
 
+use crate::prompt::needed_entries;
 use crate::world::Question;
 use crate::FactReached;
 
@@ -118,13 +119,26 @@ pub(crate) fn search_failures(
     pinned: &[String],
     context: &[String],
 ) -> Vec<String> {
-    todo!()
+    needed_entries(question, pinned)
+        .into_iter()
+        .filter(|&key| !context.iter().any(|c| c == key))
+        .map(|key| format!("not retrieved: {key}"))
+        .collect()
 }
 
 /// For each required fact, in order, whether `given` (`Prompt::given`) states it. Named by its first spelling. A
 /// fact with no spelling, and one that `is_count`, is left out.
 pub(crate) fn facts_reached(question: &Question, given: &str) -> Vec<FactReached> {
-    todo!()
+    let given = searchable(given);
+    question
+        .facts
+        .iter()
+        .filter(|group| !group.is_empty() && !is_count(question, group))
+        .map(|group| FactReached {
+            fact: group[0].clone(),
+            reached: states(&given, group),
+        })
+        .collect()
 }
 
 /// Why the reply is not correct, one line per reason; empty when it is.
