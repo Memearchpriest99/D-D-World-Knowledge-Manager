@@ -69,6 +69,24 @@ fn what_run_is_not_told_has_a_default() {
 }
 
 #[test]
+fn sweep_takes_one_world_and_no_temperatures() {
+    let sweep = |seconds, out: &str| Command::Sweep {
+        folder: "a".into(),
+        models: vec!["small".into(), "large".into()],
+        reply_limit: Duration::from_secs(seconds),
+        out: out.into(),
+    };
+    assert_eq!(
+        parse("sweep a --models small,large"),
+        Ok(sweep(120, DEFAULT_OUT))
+    );
+    assert_eq!(
+        parse("sweep --out there --models small,large a --timeout 60"),
+        Ok(sweep(60, "there"))
+    );
+}
+
+#[test]
 fn a_mistake_in_the_arguments_is_named() {
     for (line, named) in [
         ("", "command"),
@@ -84,6 +102,13 @@ fn a_mistake_in_the_arguments_is_named() {
         ("run a --models large --temperatures 0,warm", "warm"),
         ("run a --models large --repeats 1.5", "1.5"),
         ("run a --models large --timeout -1", "-1"),
+        ("sweep --models large", "World folder"),
+        ("sweep first second --models large", "second"),
+        ("sweep a", "--models"),
+        ("sweep a --models large --out", "--out"),
+        ("sweep a --models large --temperatures 0", "--temperatures"),
+        ("sweep a --models large --modes full", "--modes"),
+        ("sweep a --models large --timeout soon", "soon"),
     ] {
         let mistake = parse(line).unwrap_err();
         assert!(mistake.contains(named), "{line:?}: {mistake}");
@@ -135,6 +160,18 @@ fn the_program_refuses_to_run_without_the_opt_in() {
             "out",
         ],
     );
+    let text = String::from_utf8(refused.stderr).unwrap();
+    assert!(text.contains("DM_AI_REAL=1"), "{text}");
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_program_refuses_to_sweep_without_the_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = tiny();
+    let args = ["sweep", world.to_str().unwrap(), "--models", "large"];
+    let refused = program(&dir, &args);
     let text = String::from_utf8(refused.stderr).unwrap();
     assert!(text.contains("DM_AI_REAL=1"), "{text}");
     assert_eq!(refused.status.code(), Some(1));

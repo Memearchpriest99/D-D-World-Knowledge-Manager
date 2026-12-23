@@ -4,7 +4,8 @@
 //!
 //! `run` is the entry point of a run. It loads each Model Tier of the plan in turn, generates each World file from its
 //! folder through the engine, asks every question, and writes one record per reply and a report. Run again over the
-//! same output folder, it continues where it stopped. `check` finds mistakes in a World folder before that, with no
+//! same output folder, it continues where it stopped. `sweep` is the run that chooses each model's temperature.
+//! `check` finds mistakes in a World folder before that, with no
 //! AI. Only `real_models` reaches the GPU, and only when opted in.
 
 mod check;
@@ -36,7 +37,7 @@ pub use models::{model_tiers, real_models, Models, Setup, REAL_ENV};
 use plan::Ask;
 pub use plan::RunPlan;
 use records::RecordFile;
-pub use report::{report, Item, Report, Score, TypeScore, Verdict};
+pub use report::{report, Choice, Item, Report, Score, TemperatureScore, TypeScore, Verdict};
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
 
@@ -81,6 +82,10 @@ pub struct Record {
     pub world: String,
     /// Whether that World is the control, whose scores are never pooled with the others.
     pub control: bool,
+    /// The World's size class: 300, 700 or 1500. None when its `facts.json` gives none. The temperature is chosen on
+    /// the 300-Node World (`Report::choices`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_class: Option<u32>,
     /// `diagnostics::hash_text` of the text of the World's `facts.json`, so that a run is not continued over other
     /// facts.
     #[serde(default)]
@@ -300,6 +305,27 @@ pub fn run(
     })
 }
 
+/// Runs the temperature sweep (ADR 0033) of the Model Tiers `tiers` over the 300-Node World in `folder`: what
+/// `RunPlan::sweep` lists, that is Facts supplied and Full, once at temperature 0 and three times each at 0.3 and 0.6.
+/// The report names the chosen temperature per model (`Report::choices`).
+///
+/// It is a `run` in every other way: it writes the same files, refuses the same mistakes, and continues what is in
+/// `out`, so records made there by `run` are not asked again. Each model is loaded once, not once per temperature.
+///
+/// Fails with BenchError::World, before a model is loaded or `out` is created, when the World is not of size class
+/// 300 or is the control. The text names the World and says that the sweep needs the 300-Node World.
+pub fn sweep(
+    models: &Models,
+    folder: &Path,
+    tiers: &[String],
+    reply_limit: Duration,
+    out: &Path,
+) -> Result<RunOutput, BenchError> {
+    let plans = RunPlan::sweep(tiers, reply_limit);
+    let _ = (models, folder, plans, out);
+    todo!("ticket 08")
+}
+
 /// Where to generate the World `name`: `<out>/<name>.world`, or the first of `<name>-2.world`, `<name>-3.world` and so
 /// on that does not exist. A file that is there may be a user's, or half-made by a run that was interrupted.
 fn free_world_file(out: &Path, name: &str) -> PathBuf {
@@ -438,6 +464,7 @@ impl Asking<'_> {
         Record {
             world: self.world.name.clone(),
             control: self.world.facts.control,
+            size_class: self.world.facts.size_class.map(world::SizeClass::nodes),
             facts_hash: self.world.facts_hash.clone(),
             question: self.question.clone(),
             model: self.loaded.tier.id.clone(),

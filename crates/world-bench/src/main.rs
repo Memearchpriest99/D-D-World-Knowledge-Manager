@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use inference::{ModelFolder, MODEL_FOLDER_ENV};
 use world_bench::{
@@ -26,6 +27,12 @@ fn main() -> ExitCode {
     let done = match command {
         Command::Check { folders } => check_folders(&folders),
         Command::Run { folders, plan, out } => run_plan(&folders, &plan, &out).map(|()| true),
+        Command::Sweep {
+            folder,
+            models,
+            reply_limit,
+            out,
+        } => run_sweep(&folder, &models, reply_limit, &out).map(|()| true),
     };
     match done {
         Ok(true) => ExitCode::SUCCESS,
@@ -47,6 +54,17 @@ fn check_folders(folders: &[PathBuf]) -> Result<bool, BenchError> {
         println!("{found}");
     }
     Ok(ready)
+}
+
+/// As `run_plan`, for `world_bench::sweep`: the same models, opt-in and last line.
+fn run_sweep(
+    folder: &Path,
+    tiers: &[String],
+    reply_limit: Duration,
+    out: &Path,
+) -> Result<(), BenchError> {
+    let _ = (folder, tiers, reply_limit, out);
+    todo!("ticket 08")
 }
 
 fn run_plan(folders: &[PathBuf], plan: &RunPlan, out: &Path) -> Result<(), BenchError> {

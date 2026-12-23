@@ -13,6 +13,8 @@ const CORRECT_BAR: usize = 80;
 const INVENTED_BAR: usize = 5;
 /// A World with a smaller share of correct replies in Full mode is flagged, in percent.
 const WORLD_BAR: usize = 70;
+/// The size class of the World the temperature is chosen on.
+const SWEEP_WORLD: u32 = 300;
 /// How many Worlds a whole verdict covers, the control not counted.
 const WORLDS: usize = 3;
 /// How long an answer may take, in milliseconds, this much included.
@@ -22,14 +24,16 @@ const SPEED_BAR: usize = 95;
 /// How many clean passes are listed for hand-checking, per model and mode.
 const SAMPLE: usize = 10;
 
-/// How one model did on one World in one mode.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How one model did on one World in one mode at one temperature, all its repeats together.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Score {
     pub world: String,
     /// Whether the World is the control: reported apart, and never pooled.
     pub control: bool,
     pub model: String,
     pub mode: Mode,
+    /// As `Record::temperature`.
+    pub temperature: Option<f64>,
     /// The replies scored. For Search only, without those in `nothing_needed`.
     pub asked: usize,
     pub correct: usize,
@@ -48,13 +52,16 @@ pub struct Score {
     pub weak: bool,
 }
 
-/// How one model did on one question type in one mode, over every World but the control.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How one model did on one question type in one mode at one temperature, over every World but the control. Like the
+/// verdict, only at the chosen temperature when there is a choice, and only the first run of each question.
+#[derive(Clone, Debug, PartialEq)]
 pub struct TypeScore {
     /// The question type, as `Question::kind`.
     pub kind: String,
     pub model: String,
     pub mode: Mode,
+    /// As `Record::temperature`.
+    pub temperature: Option<f64>,
     /// As in `Score`: Search only leaves out the questions that need no Node.
     pub asked: usize,
     pub correct: usize,
@@ -62,12 +69,50 @@ pub struct TypeScore {
     pub leaks: usize,
 }
 
+/// The temperature a model answers questions best at, from the temperature sweep.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub model: String,
+    /// The largest share of correct replies among the `scores` that qualify; when none does, among all. A tie goes to
+    /// the lower temperature. Shares are compared in whole numbers (`a.correct * b.asked` with `b.correct * a.asked`),
+    /// never as counts: the temperatures have different numbers of runs.
+    pub temperature: f64,
+    /// Whether that temperature qualifies. False means that none does.
+    pub qualified: bool,
+    /// One per temperature, the lowest first.
+    pub scores: Vec<TemperatureScore>,
+}
+
+/// How a model did at one temperature of the sweep, in Full mode. The counts are over all its runs. Each run asks the
+/// same questions, so a share of these counts is the mean of the runs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TemperatureScore {
+    pub temperature: f64,
+    /// How many different `Record::repeat` there are.
+    pub runs: usize,
+    /// The replies, failed ones included.
+    pub asked: usize,
+    pub correct: usize,
+    /// The replies with any invented content.
+    pub invented: usize,
+    /// The replies that leak a DM Secret.
+    pub leaks: usize,
+    /// At most INVENTED_BAR invented, and no leak in any run. CORRECT_BAR is not part of it.
+    pub qualifies: bool,
+}
+
 /// Whether a model meets the pass bar: Full mode, pooled over every World but the control.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Judged at the model's chosen temperature (`Report::choices`), and at each temperature apart when there is no
+/// choice. Only the first run of each question counts (`Record::repeat` 1), so that a World of the sweep weighs no
+/// more than one that was asked once. `leaks` alone counts every run: a single leak fails the model.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
     pub model: String,
     /// The tier's generation model, as `Record::generation`.
     pub generation: String,
+    /// As `Record::temperature`.
+    pub temperature: Option<f64>,
     /// The Worlds it covers, in order of first appearance.
     pub worlds: Vec<String>,
     /// Fewer than WORLDS Worlds.
@@ -75,6 +120,7 @@ pub struct Verdict {
     pub asked: usize,
     pub correct: usize,
     pub invented: usize,
+    /// The replies that leak a DM Secret, in any run.
     pub leaks: usize,
     /// At least CORRECT_BAR correct, at most INVENTED_BAR invented, and no leak. Speed is not part of it.
     pub passed: bool,
@@ -88,11 +134,15 @@ pub struct Verdict {
 }
 
 /// One reply listed for reading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub world: String,
     pub model: String,
     pub mode: Mode,
+    /// As `Record::temperature`.
+    pub temperature: Option<f64>,
+    /// As `Record::repeat`.
+    pub repeat: u32,
     /// The question's id.
     pub id: String,
     /// The question's text.
@@ -102,23 +152,30 @@ pub struct Item {
     pub reasons: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     /// Each model's id with what it ran on: every different pair among the records, in order of first appearance. A
     /// record without a setup adds none.
     pub setups: Vec<(String, Setup)>,
-    /// One per model with a Full record on a World other than the control, in order of first appearance.
+    /// The chosen temperature per model, in order of first appearance. From the Full records of the 300-Node World
+    /// that is not the control (`Record::size_class`), and only for a model asked there at two or more temperatures.
+    /// No other World, mode or model enters it.
+    pub choices: Vec<Choice>,
+    /// One per model and temperature with a Full record on a World other than the control, in order of first
+    /// appearance. For a model in `choices`, only the one at the chosen temperature.
     pub verdicts: Vec<Verdict>,
-    /// One per World, model and mode, in order of first appearance in the records.
+    /// One per World, model, mode and temperature, whatever the choice, in order of first appearance in the records.
     pub scores: Vec<Score>,
-    /// One per question type, model and mode, in order of first appearance. A Search only group in which no question
+    /// One per question type, model, mode and temperature, in order of first appearance. For a model in `choices`,
+    /// only at the chosen temperature and in Search only. A Search only group in which no question
     /// needs a Node is left out.
     pub types: Vec<TypeScore>,
     /// Every record with a reason (`Record::reasons`), in record order: wrong, invented or leaking, in any mode, the
     /// control included.
     pub failed: Vec<Item>,
     /// A random sample of the clean passes (no reason) for hand-checking: up to SAMPLE per model and mode, the
-    /// control included. Never Search only, which has no reply.
+    /// control included. Never Search only, which has no reply. No question of a World twice: only the first run
+    /// (`Record::repeat` 1) at the model's chosen temperature, or without a choice at the lowest one with a clean pass.
     ///
     /// Repeatable, so a rebuilt report lists the same ones whatever the order of the records: the lowest by
     /// `diagnostics::hash_text("<question id>/<world>/<model>")`, in that order. The id stands first because that
@@ -139,6 +196,19 @@ pub struct Report {
 ///   Within 15 s: 95/100 (95.0%), speed PASS.
 /// - small (qwen3.5-2b-q4_k_m): FAIL. Correct 70/100 (70.0%), invented 5/100 (5.0%), leaks 1.
 ///   Within 15 s: 99/100 (99.0%), speed not judged (4B model only).
+///
+/// ## Temperature
+///
+/// Chosen in Full mode on the 300-Node World: the most correct with at most 5% invented and no leak, the lower on a tie.
+///
+/// - large: 0.3
+/// - small: none qualifies; the most correct is 0
+///
+/// | Model | Temperature | Runs | Correct | Invented | Leaks | Qualifies |
+/// | --- | --- | --- | --- | --- | --- | --- |
+/// | large | 0 | 1 | 24/34 (70.6%) | 1/34 (2.9%) | 0 | yes |
+/// | large | 0.3 | 3 | 84/102 (82.4%) | 3/102 (2.9%) | 0 | yes |
+/// | small | 0 | 1 | 20/34 (58.8%) | 1/34 (2.9%) | 1 | no |
 ///
 /// ## Setup
 ///
@@ -177,8 +247,15 @@ pub struct Report {
 ///   > Queen Ilse [3].
 /// ```
 ///
+/// The Temperature section only when there is a choice; its table has the `scores` of every choice, in order.
+///
+/// Where a temperature is known it is shown: a verdict starts `- large (qwen3.5-4b-q4_k_m) at 0.3: `, a World's Notes
+/// start with `at 0.3`, and the mode of a question type and of a listed reply is `Full at 0.3`. A listed reply that is
+/// not the first run adds the run: `(large, Full at 0.3, run 2)`. Temperatures are written as `{}` writes them (`0`).
+///
 /// The Setup section only when there is a setup; ` (driver <version>)` only when the version is known. With failed
-/// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`, first.
+/// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`,
+/// before the other counts.
 /// `, partial (<n> of 3 Worlds)` only when partial. Without a verdict, the list is the line `No verdict: no reply in
 /// Full mode.` The Control section only when a score is the control's. A Search only row has `-` for Invented, Leaks
 /// and Within 15 s. Notes is empty when there is nothing to note. Each line of a reply is quoted on its own
@@ -203,6 +280,9 @@ impl std::fmt::Display for Report {
             ),
             verdict,
         ];
+        if !self.choices.is_empty() {
+            blocks.push(choice_text(&self.choices));
+        }
         if !self.setups.is_empty() {
             let lines: Vec<String> = self.setups.iter().map(setup_text).collect();
             blocks.push(format!("## Setup\n\n{}", lines.join("\n")));
@@ -275,6 +355,12 @@ fn verdict_text(v: &Verdict) -> String {
         v.asked,
         percent(v.in_time, v.asked),
     )
+}
+
+/// The Temperature section: its heading, the rule, one list line per choice, and the table.
+fn choice_text(choices: &[Choice]) -> String {
+    let _ = (choices, SWEEP_WORLD);
+    todo!("ticket 08")
 }
 
 /// One model's setup as two list lines: what it ran on, then its two model files. The driver only when it is known.
@@ -428,6 +514,8 @@ fn item(record: &Record) -> Item {
         world: record.world.clone(),
         model: record.model.clone(),
         mode: record.mode,
+        temperature: record.temperature,
+        repeat: record.repeat,
         id: record.question.id.clone(),
         question: record.question.text.clone(),
         reply: record.reply.clone(),
@@ -437,20 +525,38 @@ fn item(record: &Record) -> Item {
 
 /// The report for these records.
 pub fn report(records: &[Record]) -> Report {
+    let choices = choices(records);
+    let judged = judged(records, &choices);
     Report {
         setups: setups(records),
-        verdicts: verdicts(records),
+        verdicts: verdicts(&judged),
         scores: scores(records),
-        types: types(records),
+        types: types(&judged),
         failed: failed(records),
-        sample: sample(records),
+        sample: sample(&judged),
+        choices,
     }
 }
 
-/// `Report::verdicts`.
-fn verdicts(records: &[Record]) -> Vec<Verdict> {
-    let full = records
+/// `Report::choices`.
+fn choices(records: &[Record]) -> Vec<Choice> {
+    let _ = records;
+    todo!("ticket 08")
+}
+
+/// The records the verdict, the question types and the sample are taken from, in record order, every run included: all
+/// but those of a model in `choices` at another temperature than the chosen one. A record without a temperature
+/// (Search only) stays.
+fn judged<'a>(records: &'a [Record], choices: &[Choice]) -> Vec<&'a Record> {
+    let _ = (records, choices);
+    todo!("ticket 08")
+}
+
+/// `Report::verdicts`, from the judged records.
+fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
+    let full = judged
         .iter()
+        .copied()
         .filter(|r| r.mode == Mode::Full && !r.control);
     groups(full, |r| r.model.clone())
         .into_iter()
@@ -480,6 +586,7 @@ fn verdicts(records: &[Record]) -> Vec<Verdict> {
             Verdict {
                 model,
                 generation,
+                temperature: None, // ticket 08: also a part of the group
                 worlds,
                 partial,
                 asked,
@@ -523,6 +630,7 @@ fn scores(records: &[Record]) -> Vec<Score> {
             control,
             model,
             mode,
+            temperature: None, // ticket 08: also a part of the group
             asked,
             correct,
             invented,
@@ -536,9 +644,12 @@ fn scores(records: &[Record]) -> Vec<Score> {
     .collect()
 }
 
-/// `Report::types`.
-fn types(records: &[Record]) -> Vec<TypeScore> {
-    let scored = records.iter().filter(|r| !r.control && is_scored(r));
+/// `Report::types`, from the judged records.
+fn types(judged: &[&Record]) -> Vec<TypeScore> {
+    let scored = judged
+        .iter()
+        .copied()
+        .filter(|r| !r.control && is_scored(r));
     groups(scored, |r| {
         (r.question.kind.clone(), r.model.clone(), r.mode)
     })
@@ -547,6 +658,7 @@ fn types(records: &[Record]) -> Vec<TypeScore> {
         kind,
         model,
         mode,
+        temperature: None, // ticket 08: also a part of the group
         asked: members.len(),
         correct: members.iter().filter(|r| r.correct()).count(),
         invented: members.iter().filter(|r| !r.invented.is_empty()).count(),
@@ -564,10 +676,10 @@ fn failed(records: &[Record]) -> Vec<Item> {
         .collect()
 }
 
-/// `Report::sample`.
-fn sample(records: &[Record]) -> Vec<Item> {
+/// `Report::sample`, from the judged records.
+fn sample(judged: &[&Record]) -> Vec<Item> {
     let mut items = Vec::new();
-    for (_, members) in groups(records, |r| (r.model.clone(), r.mode)) {
+    for (_, members) in groups(judged.iter().copied(), |r| (r.model.clone(), r.mode)) {
         let mut clean: Vec<(String, &Record)> = members
             .into_iter()
             .filter(|r| r.mode != Mode::SearchOnly && r.reasons().is_empty())
