@@ -49,6 +49,8 @@ pub const DEFAULT_OUT: &str = "target/world-bench";
 pub const RECORDS_FILE: &str = "records.jsonl";
 /// The report file in the output folder.
 pub const REPORT_FILE: &str = "report.md";
+/// The size class of the World the temperature sweep runs on.
+const SWEEP_WORLD: u32 = 300;
 
 /// What the model is given with a question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,13 +250,27 @@ pub fn run(
 ) -> Result<RunOutput, BenchError> {
     plan.check(models)?;
     let worlds = world::load_all(folders)?;
+    run_plans(models, &worlds, std::slice::from_ref(plan), out)
+}
+
+/// Asks what `plans` ask over the loaded `worlds`, as `run` does for one plan. The plans share their models, and each
+/// model is loaded once for all of them. The plans are checked by the caller.
+fn run_plans(
+    models: &Models,
+    worlds: &[WorldFolder],
+    plans: &[RunPlan],
+    out: &Path,
+) -> Result<RunOutput, BenchError> {
     let _lock = models.lock()?;
 
     fs::create_dir_all(out).map_err(io_at(out))?;
-    let mut records = RecordFile::open(&out.join(RECORDS_FILE), &worlds)?;
+    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds)?;
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
-    for model in &plan.models {
-        let left = plan.left(&worlds, model, &records);
+    for model in &plans[0].models {
+        let left: Vec<Ask> = plans
+            .iter()
+            .flat_map(|plan| plan.left(worlds, model, &records))
+            .collect();
         if left.is_empty() {
             continue;
         }
@@ -283,7 +299,7 @@ pub fn run(
                     ids,
                     ask,
                     question: &world.questions[ask.question],
-                    reply_limit: plan.reply_limit,
+                    reply_limit: plans[0].reply_limit,
                 };
                 let record = asking.record()?;
                 let failed = record.error.is_some();
@@ -322,8 +338,21 @@ pub fn sweep(
     out: &Path,
 ) -> Result<RunOutput, BenchError> {
     let plans = RunPlan::sweep(tiers, reply_limit);
-    let _ = (models, folder, plans, out);
-    todo!("ticket 08")
+    for plan in &plans {
+        plan.check(models)?;
+    }
+    let worlds = world::load_all(std::slice::from_ref(&folder.to_path_buf()))?;
+    for world in &worlds {
+        if world.facts.control
+            || world.facts.size_class.map(world::SizeClass::nodes) != Some(SWEEP_WORLD)
+        {
+            return Err(BenchError::World(format!(
+                "the sweep needs the {SWEEP_WORLD}-Node World that is not the control, and {} is not one",
+                world.name
+            )));
+        }
+    }
+    run_plans(models, &worlds, &plans, out)
 }
 
 /// Where to generate the World `name`: `<out>/<name>.world`, or the first of `<name>-2.world`, `<name>-3.world` and so

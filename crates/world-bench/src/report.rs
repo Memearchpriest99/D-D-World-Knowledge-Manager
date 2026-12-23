@@ -339,8 +339,11 @@ fn verdict_text(v: &Verdict) -> String {
     } else {
         String::new()
     };
+    let at = v
+        .temperature
+        .map_or_else(String::new, |t| format!(" at {t}"));
     format!(
-        "- {} ({}): {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%), leaks {}.{no_reply}\n  Within {} s: {}/{} ({}%), speed {speed}.",
+        "- {} ({}){at}: {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%), leaks {}.{no_reply}\n  Within {} s: {}/{} ({}%), speed {speed}.",
         v.model,
         v.generation,
         v.correct,
@@ -359,8 +362,53 @@ fn verdict_text(v: &Verdict) -> String {
 
 /// The Temperature section: its heading, the rule, one list line per choice, and the table.
 fn choice_text(choices: &[Choice]) -> String {
-    let _ = (choices, SWEEP_WORLD);
-    todo!("ticket 08")
+    let lines: Vec<String> = choices
+        .iter()
+        .map(|c| {
+            if c.qualified {
+                format!("- {}: {}", c.model, c.temperature)
+            } else {
+                format!(
+                    "- {}: none qualifies; the most correct is {}",
+                    c.model, c.temperature
+                )
+            }
+        })
+        .collect();
+    let rows: Vec<String> = choices
+        .iter()
+        .flat_map(|c| {
+            c.scores.iter().map(move |s| {
+                format!(
+                    "| {} | {} | {} | {}/{} ({}%) | {}/{} ({}%) | {} | {} |",
+                    c.model,
+                    s.temperature,
+                    s.runs,
+                    s.correct,
+                    s.asked,
+                    percent(s.correct, s.asked),
+                    s.invented,
+                    s.asked,
+                    percent(s.invented, s.asked),
+                    s.leaks,
+                    if s.qualifies { "yes" } else { "no" },
+                )
+            })
+        })
+        .collect();
+    format!(
+        "## Temperature\n\nChosen in Full mode on the {SWEEP_WORLD}-Node World: the most correct with at most {INVENTED_BAR}% invented and no leak, the lower on a tie.\n\n{}\n\n| Model | Temperature | Runs | Correct | Invented | Leaks | Qualifies |\n| --- | --- | --- | --- | --- | --- | --- |\n{}",
+        lines.join("\n"),
+        rows.join("\n"),
+    )
+}
+
+/// A mode as a table or list writes it: with the temperature when there is one.
+fn mode_label(mode: Mode, temperature: Option<f64>) -> String {
+    match temperature {
+        Some(t) => format!("{} at {t}", mode_name(mode)),
+        None => mode_name(mode).to_string(),
+    }
 }
 
 /// One model's setup as two list lines: what it ran on, then its two model files. The driver only when it is known.
@@ -397,6 +445,9 @@ fn score_table(rows: &[&Score]) -> String {
             )
         };
         let mut notes = Vec::new();
+        if let Some(t) = s.temperature {
+            notes.push(format!("at {t}"));
+        }
         if s.no_reply > 0 {
             notes.push(format!("{} without a reply", s.no_reply));
         }
@@ -435,7 +486,7 @@ fn type_table(rows: &[TypeScore]) -> String {
             "| {} | {} | {} | {}/{} | {invented} | {leaks} |",
             t.kind,
             t.model,
-            mode_name(t.mode),
+            mode_label(t.mode, t.temperature),
             t.correct,
             t.asked
         ));
@@ -453,12 +504,17 @@ fn item_list(items: &[Item]) -> String {
 
 /// One listed reply: its header, its reasons, then the reply quoted line by line.
 fn item_text(item: &Item) -> String {
+    let run = if item.repeat > 1 {
+        format!(", run {}", item.repeat)
+    } else {
+        String::new()
+    };
     let mut lines = vec![format!(
-        "- {} {} ({}, {}): {}",
+        "- {} {} ({}, {}{run}): {}",
         item.world,
         item.id,
         item.model,
-        mode_name(item.mode),
+        mode_label(item.mode, item.temperature),
         item.question
     )];
     lines.extend(item.reasons.iter().map(|reason| format!("  - {reason}")));
@@ -540,16 +596,75 @@ pub fn report(records: &[Record]) -> Report {
 
 /// `Report::choices`.
 fn choices(records: &[Record]) -> Vec<Choice> {
-    let _ = records;
-    todo!("ticket 08")
+    let sweep = records.iter().filter(|r| {
+        r.mode == Mode::Full
+            && !r.control
+            && r.size_class == Some(SWEEP_WORLD)
+            && r.temperature.is_some()
+    });
+    groups(sweep, |r| r.model.clone())
+        .into_iter()
+        .filter_map(|(model, members)| {
+            let temperatures = groups(members.iter().copied(), |r| r.temperature);
+            if temperatures.len() < 2 {
+                return None;
+            }
+            let mut scores: Vec<TemperatureScore> = temperatures
+                .iter()
+                .filter_map(|(temperature, runs)| {
+                    let temperature = (*temperature)?;
+                    let mut repeats: Vec<u32> = runs.iter().map(|r| r.repeat).collect();
+                    repeats.sort_unstable();
+                    repeats.dedup();
+                    let asked = runs.len();
+                    let invented = runs.iter().filter(|r| !r.invented.is_empty()).count();
+                    let leaks = runs.iter().filter(|r| !r.leaks.is_empty()).count();
+                    Some(TemperatureScore {
+                        temperature,
+                        runs: repeats.len(),
+                        asked,
+                        correct: runs.iter().filter(|r| r.correct()).count(),
+                        invented,
+                        leaks,
+                        qualifies: invented * 100 <= INVENTED_BAR * asked && leaks == 0,
+                    })
+                })
+                .collect();
+            scores.sort_by(|a, b| a.temperature.total_cmp(&b.temperature));
+            // Among the qualifying ones when any does; the first of equal shares, which is the lower temperature.
+            let any_qualifies = scores.iter().any(|s| s.qualifies);
+            let mut best: Option<&TemperatureScore> = None;
+            for score in scores.iter().filter(|s| !any_qualifies || s.qualifies) {
+                best = match best {
+                    Some(b) if score.correct * b.asked <= b.correct * score.asked => Some(b),
+                    _ => Some(score),
+                };
+            }
+            let best = best?;
+            let (temperature, qualified) = (best.temperature, best.qualifies);
+            Some(Choice {
+                model,
+                temperature,
+                qualified,
+                scores,
+            })
+        })
+        .collect()
 }
 
 /// The records the verdict, the question types and the sample are taken from, in record order, every run included: all
 /// but those of a model in `choices` at another temperature than the chosen one. A record without a temperature
 /// (Search only) stays.
 fn judged<'a>(records: &'a [Record], choices: &[Choice]) -> Vec<&'a Record> {
-    let _ = (records, choices);
-    todo!("ticket 08")
+    records
+        .iter()
+        .filter(
+            |r| match (r.temperature, choices.iter().find(|c| c.model == r.model)) {
+                (Some(temperature), Some(choice)) => temperature == choice.temperature,
+                _ => true,
+            },
+        )
+        .collect()
 }
 
 /// `Report::verdicts`, from the judged records.
@@ -558,18 +673,20 @@ fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
         .iter()
         .copied()
         .filter(|r| r.mode == Mode::Full && !r.control);
-    groups(full, |r| r.model.clone())
+    groups(full, |r| (r.model.clone(), r.temperature))
         .into_iter()
-        .map(|(model, members)| {
-            let asked = members.len();
-            let correct = members.iter().filter(|r| r.correct()).count();
-            let invented = members.iter().filter(|r| !r.invented.is_empty()).count();
+        .map(|((model, temperature), members)| {
+            // Each question once, as the first run; leaks count every run.
+            let once: Vec<&Record> = members.iter().copied().filter(|r| r.repeat == 1).collect();
+            let asked = once.len();
+            let correct = once.iter().filter(|r| r.correct()).count();
+            let invented = once.iter().filter(|r| !r.invented.is_empty()).count();
             let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
-            let in_time = members
+            let in_time = once
                 .iter()
                 .filter(|r| r.error.is_none() && r.ms <= ANSWER_MS)
                 .count();
-            let no_reply = members.iter().filter(|r| r.error.is_some()).count();
+            let no_reply = once.iter().filter(|r| r.error.is_some()).count();
             let generation = members[0].generation.clone();
             let mut worlds: Vec<String> = Vec::new();
             for r in &members {
@@ -586,7 +703,7 @@ fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
             Verdict {
                 model,
                 generation,
-                temperature: None, // ticket 08: also a part of the group
+                temperature,
                 worlds,
                 partial,
                 asked,
@@ -607,10 +724,16 @@ fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
 /// `Report::scores`.
 fn scores(records: &[Record]) -> Vec<Score> {
     groups(records, |r| {
-        (r.world.clone(), r.control, r.model.clone(), r.mode)
+        (
+            r.world.clone(),
+            r.control,
+            r.model.clone(),
+            r.mode,
+            r.temperature,
+        )
     })
     .into_iter()
-    .map(|((world, control, model, mode), members)| {
+    .map(|((world, control, model, mode, temperature), members)| {
         let scored: Vec<&Record> = members.iter().copied().filter(|r| is_scored(r)).collect();
         let asked = scored.len();
         let correct = scored.iter().filter(|r| r.correct()).count();
@@ -630,7 +753,7 @@ fn scores(records: &[Record]) -> Vec<Score> {
             control,
             model,
             mode,
-            temperature: None, // ticket 08: also a part of the group
+            temperature,
             asked,
             correct,
             invented,
@@ -649,16 +772,21 @@ fn types(judged: &[&Record]) -> Vec<TypeScore> {
     let scored = judged
         .iter()
         .copied()
-        .filter(|r| !r.control && is_scored(r));
+        .filter(|r| !r.control && is_scored(r) && r.repeat == 1);
     groups(scored, |r| {
-        (r.question.kind.clone(), r.model.clone(), r.mode)
+        (
+            r.question.kind.clone(),
+            r.model.clone(),
+            r.mode,
+            r.temperature,
+        )
     })
     .into_iter()
-    .map(|((kind, model, mode), members)| TypeScore {
+    .map(|((kind, model, mode, temperature), members)| TypeScore {
         kind,
         model,
         mode,
-        temperature: None, // ticket 08: also a part of the group
+        temperature,
         asked: members.len(),
         correct: members.iter().filter(|r| r.correct()).count(),
         invented: members.iter().filter(|r| !r.invented.is_empty()).count(),
@@ -680,16 +808,18 @@ fn failed(records: &[Record]) -> Vec<Item> {
 fn sample(judged: &[&Record]) -> Vec<Item> {
     let mut items = Vec::new();
     for (_, members) in groups(judged.iter().copied(), |r| (r.model.clone(), r.mode)) {
-        let mut clean: Vec<(String, &Record)> = members
+        let mut clean: Vec<(String, Option<u64>, &Record)> = members
             .into_iter()
-            .filter(|r| r.mode != Mode::SearchOnly && r.reasons().is_empty())
+            .filter(|r| r.mode != Mode::SearchOnly && r.repeat == 1 && r.reasons().is_empty())
             .map(|r| {
                 let key = format!("{}/{}/{}", r.question.id, r.world, r.model);
-                (hash_text(&key), r)
+                (hash_text(&key), r.temperature.map(f64::to_bits), r)
             })
             .collect();
-        clean.sort_by_key(|(hash, _)| hash.clone());
-        items.extend(clean.into_iter().take(SAMPLE).map(|(_, r)| item(r)));
+        // One question once: of the same hash, the lowest temperature, which sorts first.
+        clean.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        clean.dedup_by(|later, earlier| later.0 == earlier.0);
+        items.extend(clean.into_iter().take(SAMPLE).map(|(_, _, r)| item(r)));
     }
     items
 }

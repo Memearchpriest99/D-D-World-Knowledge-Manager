@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use inference::{ModelFolder, MODEL_FOLDER_ENV};
 use world_bench::{
-    check, model_tiers, parse_args, real_models, run, BenchError, Command, RunPlan, REAL_ENV,
-    REPORT_FILE, USAGE,
+    check, model_tiers, parse_args, real_models, run, sweep, BenchError, Command, Models, RunPlan,
+    REAL_ENV, REPORT_FILE, USAGE,
 };
 
 /// The app's folder in the user's application data (`identifier` in src-tauri/tauri.conf.json), where the app
@@ -63,22 +63,33 @@ fn run_sweep(
     reply_limit: Duration,
     out: &Path,
 ) -> Result<(), BenchError> {
-    let _ = (folder, tiers, reply_limit, out);
-    todo!("ticket 08")
+    let models = real_models_for(out)?;
+    let output = sweep(&models, folder, tiers, reply_limit, out)?;
+    print_done(output.records.len(), out);
+    Ok(())
 }
 
 fn run_plan(folders: &[PathBuf], plan: &RunPlan, out: &Path) -> Result<(), BenchError> {
+    let models = real_models_for(out)?;
+    let output = run(&models, folders, plan, out)?;
+    print_done(output.records.len(), out);
+    Ok(())
+}
+
+/// The models of a real run, refused unless opted in. The opt-in is checked before anything else.
+fn real_models_for(out: &Path) -> Result<Models, BenchError> {
     let app_data = std::env::var_os("APPDATA").map_or_else(PathBuf::new, PathBuf::from);
     let models = ModelFolder::resolve(
         &app_data.join(APP_DATA_FOLDER),
         std::env::var_os(MODEL_FOLDER_ENV),
     );
-    let models = real_models(std::env::var_os(REAL_ENV), &models, out)?;
-    let output = run(&models, folders, plan, out)?;
+    real_models(std::env::var_os(REAL_ENV), &models, out)
+}
+
+/// The last line of a run: how many records there are and where the report is.
+fn print_done(records: usize, out: &Path) {
     println!(
-        "{} records. Report: {}",
-        output.records.len(),
+        "{records} records. Report: {}",
         out.join(REPORT_FILE).display()
     );
-    Ok(())
 }

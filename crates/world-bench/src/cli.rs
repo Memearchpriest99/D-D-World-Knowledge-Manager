@@ -124,9 +124,32 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
 }
 
 fn parse_sweep(args: &[String]) -> Result<Command, String> {
-    let _ = args;
-    todo!("ticket 08")
+    let (folders, given) = split_arguments(args, &SWEEP_OPTIONS, "sweep")?;
+    if folders.len() > 1 {
+        return Err(format!(
+            "sweep takes one World folder, and {} is a second one",
+            folders[1].display()
+        ));
+    }
+    let value = |name: &str| given.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let Some(models) = value("--models") else {
+        return Err("sweep needs --models, such as --models small,large".to_string());
+    };
+    let reply_limit = match value("--timeout") {
+        None => RunPlan::default().reply_limit,
+        Some(text) => Duration::from_secs(whole("--timeout", text)?),
+    };
+    let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
+    Ok(Command::Sweep {
+        folder: folders[0].clone(),
+        models: models.split(',').map(str::to_string).collect(),
+        reply_limit,
+        out,
+    })
 }
+
+/// The options of `sweep` (each takes a value).
+const SWEEP_OPTIONS: [&str; 3] = ["--models", "--timeout", "--out"];
 
 /// The options given, each with its value, in the order given.
 type Given<'a> = Vec<(&'a str, &'a str)>;
