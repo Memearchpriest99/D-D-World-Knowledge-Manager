@@ -26,6 +26,15 @@ pub fn starts(engine_dir: &Path) -> usize {
     fs::read_to_string(engine_dir.join("starts.log")).map_or(0, |text| text.lines().count())
 }
 
+/// The body of every chat request the fake in this folder has answered, in order.
+pub fn chat_bodies(engine_dir: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(engine_dir.join("chats.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
 /// The ports and reported bytes of the fake servers in this folder that still answer on their port. A server
 /// that was stopped stops answering, so its report no longer counts.
 pub fn running(engine_dir: &Path) -> Vec<(u16, u64)> {

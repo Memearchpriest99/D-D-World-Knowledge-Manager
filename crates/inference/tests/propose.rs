@@ -33,6 +33,7 @@ fn request() -> inference::GenerateRequest {
         messages: vec![inference::Message::user("Propose a predicate.")],
         max_tokens: 64,
         json_schema: Some(schema()),
+        temperature: None,
     }
 }
 
