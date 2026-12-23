@@ -300,11 +300,7 @@ fn too_many_nodes(question: &Question, size: Option<SizeClass>) -> Option<String
 ///   `<spelling> is not in the World's facts` when `everything` lacks it too, else
 ///   `<spelling> is not in the Facts supplied context`.
 ///
-/// Compared as scoring does: `score::strip_markers` on `given` and `everything` first, so a Node's id is never read
-/// as a fact, then `score::normal` and `score::has_word`.
-///
-/// A count is worked out, not stated, so in a `list` question a fact with a spelling of digits only (such as
-/// `["two", "2"]`) is not looked for.
+/// Compared as scoring does (`score::searchable`, `score::states`). A count (`score::is_count`) is not looked for.
 fn untold_facts(question: &Question, given: &str, everything: &str) -> Vec<String> {
     if !question.answerable {
         return Vec::new();
@@ -312,27 +308,14 @@ fn untold_facts(question: &Question, given: &str, everything: &str) -> Vec<Strin
     if question.facts.is_empty() || question.facts.iter().any(|group| group.is_empty()) {
         return vec!["the question has no required fact, or one with no spelling".to_string()];
     }
-    let given = score::normal(&score::strip_markers(given));
-    let everything = score::normal(&score::strip_markers(everything));
+    let given = score::searchable(given);
+    let everything = score::searchable(everything);
     let mut reasons = Vec::new();
     for group in &question.facts {
-        // A count is worked out, not stated, so a list's digits are not looked for.
-        let is_count = question.kind == "list"
-            && group
-                .iter()
-                .any(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
-        if is_count {
+        if score::is_count(question, group) || score::states(&given, group) {
             continue;
         }
-        let said_in = |text: &str| {
-            group
-                .iter()
-                .any(|s| score::has_word(text, &score::normal(s)))
-        };
-        if said_in(&given) {
-            continue;
-        }
-        let place = if said_in(&everything) {
+        let place = if score::states(&everything, group) {
             "is not in the Facts supplied context"
         } else {
             "is not in the World's facts"

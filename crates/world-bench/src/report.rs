@@ -25,7 +25,9 @@ impl std::fmt::Display for Report {
         writeln!(f, "| --- | --- | --- | --- |")?;
         for s in &self.scores {
             let mode = match s.mode {
+                Mode::SearchOnly => "Search only",
                 Mode::FactsSupplied => "Facts supplied",
+                Mode::Full => "Full",
             };
             writeln!(
                 f,

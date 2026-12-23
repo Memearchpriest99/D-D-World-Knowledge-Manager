@@ -11,6 +11,7 @@ mod lore;
 mod prompt;
 mod report;
 mod score;
+mod search;
 mod world;
 
 use std::fs::{self, File};
@@ -18,13 +19,15 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use embeddings::NOT_IN_WORLD;
 use inference::{pinned_rules, Ai, AiError, Cancel};
 use serde::{Deserialize, Serialize};
-use world_engine::EngineError;
+use world_engine::{EngineError, ModelTier};
 
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use report::{report, Report, Score};
 pub use world::Question;
+use world::{NodeIds, WorldFolder};
 
 /// The request kind of a benchmark question: logged, and the fake backend keys canned replies by it.
 pub const BENCH_KIND: &str = "world-bench.answer";
@@ -39,14 +42,30 @@ pub const REPORT_FILE: &str = "report.md";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
+    /// No model reply: what the Lore Assistant's retrieval finds, cut as for Full. A question passes when every
+    /// needed Node is found.
+    SearchOnly,
     /// The needed Nodes, plus distractors up to `embeddings::CONTEXT_NODES` Nodes in all.
     FactsSupplied,
+    /// What the Lore Assistant's retrieval finds, its weak-match refusal included. At most
+    /// `embeddings::CONTEXT_NODES` Nodes on a 300-Node World; on any other, as many as fit the context, best match
+    /// first.
+    Full,
 }
 
 /// What a run asks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunPlan {
     pub modes: Vec<Mode>,
+}
+
+/// Whether a required fact was in what retrieval gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FactReached {
+    /// The fact by its first spelling.
+    pub fact: String,
+    pub reached: bool,
 }
 
 /// One reply and its verdict. Holds everything the report needs, and names Nodes by key.
@@ -56,18 +75,25 @@ pub struct Record {
     /// The World folder's name.
     pub world: String,
     pub question: Question,
-    /// The id of the Model Tier that answered.
+    /// The id of the Model Tier that answered. For Search only, the tier whose context the result was cut to.
     pub model: String,
     pub mode: Mode,
-    /// The keys of the Nodes in the prompt's lore entries, in prompt order. A pinned World Rule is not one.
+    /// The keys of the Nodes in the prompt's lore entries, in prompt order. A pinned World Rule is not one. Empty
+    /// on a weak match. For Search only, the entries the same question gets in Full.
     pub context: Vec<String>,
-    /// The reply as the model gave it.
+    /// The reply as the model gave it. On a weak match in Full, the refusal, which no model wrote. Empty for Search
+    /// only.
     pub reply: String,
     /// The keys of the Nodes the reply cites, in order of first citation. Ids the prompt did not name are left out.
     pub cited: Vec<String>,
-    /// Why the reply is not correct, one line per reason. Empty when it is correct.
+    /// Why the reply is not correct, one line per reason. Empty when it is correct. For Search only, the needed
+    /// Nodes that were not retrieved.
     pub failures: Vec<String>,
-    /// Milliseconds to the complete reply.
+    /// Search only: for each required fact whether it reached the context (World Rules and timeline included). A
+    /// count in a `list` question is worked out, not stated, so it is left out. Empty in the other modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts_reached: Vec<FactReached>,
+    /// Milliseconds to the complete reply, the search included.
     pub ms: u64,
 }
 
@@ -121,7 +147,7 @@ impl From<EngineError> for BenchError {
 /// Runs `plan` over the World `folders` with the AI, which must be ready.
 ///
 /// Loads every folder first, so a mistake in any of them stops the run before the model is asked. Then per
-/// World: generates `<out>/<folder name>.world`, and per mode asks every question in file order. Writes
+/// World: generates `<out>/<folder name>.world`, indexes it when a mode searches, and per mode asks every question in file order. Writes
 /// RECORDS_FILE (a line as each reply arrives) and REPORT_FILE to `out`, which it creates. Never writes to
 /// `folders`, and never replaces a World file that is already in `out` (the engine refuses).
 pub fn run(
@@ -134,9 +160,8 @@ pub fn run(
         .iter()
         .map(|folder| world::load(folder))
         .collect::<Result<Vec<_>, _>>()?;
-    let status = ai.status();
-    let tier = status
-        .tier
+    let tier = ai
+        .loaded_tier()
         .ok_or(BenchError::Ai(AiError::Unavailable(None)))?;
 
     fs::create_dir_all(out).map_err(io_at(out))?;
@@ -147,41 +172,19 @@ pub fn run(
     for world in &worlds {
         let world_file = out.join(format!("{}.world", world.name));
         let ids = world::generate(&world.facts, &world_file)?;
+        if plan.modes.iter().any(|&mode| mode != Mode::FactsSupplied) {
+            search::index(ai, &tier.embedding, &world_file)?;
+        }
+        let asking = Asking {
+            ai,
+            tier: &tier,
+            world,
+            world_file: &world_file,
+            ids: &ids,
+        };
         for &mode in &plan.modes {
             for question in &world.questions {
-                let pinned = pinned_rules(ai, &world_file, question.secrets)?;
-                let pinned_keys: Vec<String> = pinned
-                    .ids()
-                    .into_iter()
-                    .filter_map(|id| ids.key(id))
-                    .map(str::to_string)
-                    .collect();
-                let context = match mode {
-                    Mode::FactsSupplied => prompt::facts_supplied(world, question, &pinned_keys),
-                };
-                let prompt = prompt::build(&world_file, &ids, &pinned, &context, question)?;
-                let started = Instant::now();
-                let reply = ai
-                    .generate(&prompt.request, &mut |_| {}, &Cancel::new())
-                    .map_err(BenchError::Ai)?;
-                let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                let cited: Vec<String> = score::cited(&reply.text, &prompt.citable)
-                    .into_iter()
-                    .filter_map(|id| ids.key(id))
-                    .map(str::to_string)
-                    .collect();
-                let failures = score::failures(question, &reply.text, &cited);
-                let record = Record {
-                    world: world.name.clone(),
-                    question: question.clone(),
-                    model: tier.id.clone(),
-                    mode,
-                    context,
-                    reply: reply.text,
-                    cited,
-                    failures,
-                    ms,
-                };
+                let record = asking.ask(mode, question)?;
                 let line = serde_json::to_string(&record)
                     .map_err(|e| BenchError::Json(records_path.clone(), e))?;
                 writeln!(file, "{line}").map_err(io_at(&records_path))?;
@@ -198,6 +201,108 @@ pub fn run(
         records,
         report: summary,
     })
+}
+
+/// The generated World being asked about, and the model asked.
+struct Asking<'a> {
+    ai: &'a Ai,
+    tier: &'a ModelTier,
+    world: &'a WorldFolder,
+    world_file: &'a Path,
+    ids: &'a NodeIds,
+}
+
+impl Asking<'_> {
+    /// Asks one question in one mode and scores the reply.
+    fn ask(&self, mode: Mode, question: &Question) -> Result<Record, BenchError> {
+        let pinned = pinned_rules(self.ai, self.world_file, question.secrets)?;
+        let pinned_keys = self.keys(&pinned.ids());
+        let mut started = Instant::now();
+        let context = match mode {
+            Mode::FactsSupplied => prompt::facts_supplied(self.world, question, &pinned_keys),
+            Mode::SearchOnly | Mode::Full => {
+                let found = search::relevant(
+                    self.ai,
+                    &self.tier.embedding,
+                    self.world,
+                    self.world_file,
+                    question,
+                )?;
+                if found.is_empty() {
+                    return Ok(self.weak_match(mode, question, started));
+                }
+                // As in the Lore Assistant, a rule in the system message is not sent again.
+                let mut ranked = self.keys(&found);
+                ranked.retain(|key| !pinned_keys.contains(key));
+                prompt::fitting(
+                    self.world_file,
+                    self.ids,
+                    &pinned,
+                    &ranked,
+                    question,
+                    self.tier.context_length as usize,
+                )?
+            }
+        };
+        let prompt = prompt::build(self.world_file, self.ids, &pinned, &context, question)?;
+        if mode == Mode::SearchOnly {
+            let mut record = self.record(mode, question, started);
+            record.failures = score::search_failures(question, &pinned_keys, &context);
+            record.facts_reached = score::facts_reached(question, &prompt.given);
+            record.context = context;
+            return Ok(record);
+        }
+        if mode == Mode::FactsSupplied {
+            started = Instant::now();
+        }
+        let reply = self
+            .ai
+            .generate(&prompt.request, &mut |_| {}, &Cancel::new())
+            .map_err(BenchError::Ai)?;
+        let mut record = self.record(mode, question, started);
+        record.cited = self.keys(&score::cited(&reply.text, &prompt.citable));
+        record.failures = score::failures(question, &reply.text, &record.cited);
+        record.context = context;
+        record.reply = reply.text;
+        Ok(record)
+    }
+
+    /// The record of a question for which retrieval found nothing relevant. The model is not asked: Full gives the
+    /// refusal, as the Lore Assistant does, and nothing reached the context, World Rules included.
+    fn weak_match(&self, mode: Mode, question: &Question, started: Instant) -> Record {
+        let mut record = self.record(mode, question, started);
+        if mode == Mode::SearchOnly {
+            record.failures = score::search_failures(question, &[], &[]);
+            record.facts_reached = score::facts_reached(question, "");
+        } else {
+            record.reply = NOT_IN_WORLD.to_string();
+            record.failures = score::failures(question, NOT_IN_WORLD, &[]);
+        }
+        record
+    }
+
+    /// A record with no context, reply or verdict yet, timed from `started` to now.
+    fn record(&self, mode: Mode, question: &Question, started: Instant) -> Record {
+        Record {
+            world: self.world.name.clone(),
+            question: question.clone(),
+            model: self.tier.id.clone(),
+            mode,
+            context: Vec::new(),
+            reply: String::new(),
+            cited: Vec::new(),
+            failures: Vec::new(),
+            facts_reached: Vec::new(),
+            ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }
+    }
+
+    fn keys(&self, ids: &[i64]) -> Vec<String> {
+        ids.iter()
+            .filter_map(|&id| self.ids.key(id))
+            .map(str::to_string)
+            .collect()
+    }
 }
 
 /// Turns an I/O error on `path` into a BenchError::Io naming it.
