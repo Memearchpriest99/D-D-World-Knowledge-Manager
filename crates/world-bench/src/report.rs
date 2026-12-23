@@ -202,8 +202,12 @@ impl std::fmt::Display for Report {
                 "## Verdict\n\nFull mode, over every World but the control. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
             ),
             verdict,
-            format!("## Scores by World\n\n{}", score_table(&world)),
         ];
+        if !self.setups.is_empty() {
+            let lines: Vec<String> = self.setups.iter().map(setup_text).collect();
+            blocks.push(format!("## Setup\n\n{}", lines.join("\n")));
+        }
+        blocks.push(format!("## Scores by World\n\n{}", score_table(&world)));
         if !control.is_empty() {
             blocks.push(format!("## Control\n\n{}", score_table(&control)));
         }
@@ -250,8 +254,13 @@ fn verdict_text(v: &Verdict) -> String {
         Some(false) => "FAIL",
         None => "not judged (4B model only)",
     };
+    let no_reply = if v.no_reply > 0 {
+        format!(" No reply: {}.", v.no_reply)
+    } else {
+        String::new()
+    };
     format!(
-        "- {} ({}): {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%), leaks {}.\n  Within {} s: {}/{} ({}%), speed {speed}.",
+        "- {} ({}): {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%), leaks {}.{no_reply}\n  Within {} s: {}/{} ({}%), speed {speed}.",
         v.model,
         v.generation,
         v.correct,
@@ -265,6 +274,19 @@ fn verdict_text(v: &Verdict) -> String {
         v.in_time,
         v.asked,
         percent(v.in_time, v.asked),
+    )
+}
+
+/// One model's setup as two list lines: what it ran on, then its two model files. The driver only when it is known.
+fn setup_text((model, setup): &(String, Setup)) -> String {
+    let gpu = if setup.driver.is_empty() {
+        setup.gpu.clone()
+    } else {
+        format!("{} (driver {})", setup.gpu, setup.driver)
+    };
+    format!(
+        "- {model}: {gpu}, backend {}, context {} tokens\n  {}, {}",
+        setup.backend, setup.context_length, setup.generation_file, setup.embedding_file
     )
 }
 
@@ -289,6 +311,9 @@ fn score_table(rows: &[&Score]) -> String {
             )
         };
         let mut notes = Vec::new();
+        if s.no_reply > 0 {
+            notes.push(format!("{} without a reply", s.no_reply));
+        }
         if s.nothing_needed > 0 {
             notes.push(format!("{} needs no Node", s.nothing_needed));
         }
@@ -361,6 +386,21 @@ fn item_text(item: &Item) -> String {
     lines.join("\n")
 }
 
+/// Each model's id with its setup: every different pair among the records, in order of first appearance. A record
+/// without a setup adds none.
+fn setups(records: &[Record]) -> Vec<(String, Setup)> {
+    let mut pairs: Vec<(String, Setup)> = Vec::new();
+    for record in records {
+        if let Some(setup) = &record.setup {
+            let pair = (record.model.clone(), setup.clone());
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+    }
+    pairs
+}
+
 /// The records grouped by `key`: the groups in order of first appearance, each with its records in record order.
 fn groups<'a, K: PartialEq>(
     records: impl IntoIterator<Item = &'a Record>,
@@ -398,7 +438,7 @@ fn item(record: &Record) -> Item {
 /// The report for these records.
 pub fn report(records: &[Record]) -> Report {
     Report {
-        setups: Vec::new(), // Ticket 07.
+        setups: setups(records),
         verdicts: verdicts(records),
         scores: scores(records),
         types: types(records),
@@ -419,8 +459,11 @@ fn verdicts(records: &[Record]) -> Vec<Verdict> {
             let correct = members.iter().filter(|r| r.correct()).count();
             let invented = members.iter().filter(|r| !r.invented.is_empty()).count();
             let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
-            let in_time = members.iter().filter(|r| r.ms <= ANSWER_MS).count();
-            let no_reply = 0; // Ticket 07.
+            let in_time = members
+                .iter()
+                .filter(|r| r.error.is_none() && r.ms <= ANSWER_MS)
+                .count();
+            let no_reply = members.iter().filter(|r| r.error.is_some()).count();
             let generation = members[0].generation.clone();
             let mut worlds: Vec<String> = Vec::new();
             for r in &members {
@@ -469,9 +512,12 @@ fn scores(records: &[Record]) -> Vec<Score> {
         let in_time = if mode == Mode::SearchOnly {
             0
         } else {
-            scored.iter().filter(|r| r.ms <= ANSWER_MS).count()
+            scored
+                .iter()
+                .filter(|r| r.error.is_none() && r.ms <= ANSWER_MS)
+                .count()
         };
-        let no_reply = 0; // Ticket 07.
+        let no_reply = scored.iter().filter(|r| r.error.is_some()).count();
         Score {
             world,
             control,
