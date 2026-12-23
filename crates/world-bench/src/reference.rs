@@ -30,7 +30,7 @@ pub struct ReferencePrompt {
     pub text: String,
 }
 
-/// Writes the Facts supplied prompt of every question of the World `folders` to PROMPTS_FILE in `out`, and returns
+/// Writes the Facts supplied prompt of every question (no building task: `Question::expect`) of the World `folders` to PROMPTS_FILE in `out`, and returns
 /// them in the same order: by World, then question, each as given. Creates `out`. A file from an earlier export is
 /// replaced. Repeatable: the same folders give the same file.
 ///
@@ -77,7 +77,7 @@ pub fn export(folders: &[PathBuf], out: &Path) -> Result<Vec<ReferencePrompt>, B
 }
 
 /// The prompts of the World `folders` and the Worlds they are of, made as `run` makes them in Facts supplied, with
-/// the largest pinned budget of `model_tiers`. Each World file is generated in a temporary folder that is gone when
+/// the largest pinned budget of `model_tiers`. Questions only: a building task has no prompt here. Each World file is generated in a temporary folder that is gone when
 /// this returns. Fails as `world::load_all` does, before anything is generated.
 struct Generated {
     worlds: Vec<WorldFolder>,

@@ -22,6 +22,9 @@ const WORLDS: usize = 3;
 const ANSWER_MS: u64 = 15_000;
 /// The least share of answers within ANSWER_MS, in percent.
 const SPEED_BAR: usize = 95;
+/// How long a building turn may take, in milliseconds, this much included.
+#[expect(dead_code, reason = "until `building` is written")]
+const BUILD_MS: u64 = 45_000;
 /// How many clean passes are listed for hand-checking, per model and mode.
 const SAMPLE: usize = 10;
 
@@ -162,6 +165,24 @@ pub struct Difference {
     pub full: Item,
 }
 
+/// The building tasks (`Question::expect`), judged on their own (ADR 0033). Empty when none was asked.
+///
+/// The types are those of the questions, with the same rules over the building tasks' records alone, but for two things:
+/// `in_time` and `fast` are about BUILD_MS in place of ANSWER_MS, and a verdict is never `partial`, as only the 300-Node
+/// World has building tasks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Building {
+    /// The chosen temperature per model, from building tasks only, as `Report::choices` is from questions only: the two
+    /// can differ.
+    pub choices: Vec<Choice>,
+    /// As `Report::verdicts`, at the temperature in `Building::choices`.
+    pub verdicts: Vec<Verdict>,
+    /// As `Report::scores`.
+    pub scores: Vec<Score>,
+}
+
+/// `choices`, `verdicts`, `scores`, `types` and `differences` are about questions only: no building task enters them. The
+/// other lists hold both.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     /// Each model's id with what it ran on: every different pair among the records, in order of first appearance. A
@@ -190,6 +211,9 @@ pub struct Report {
     /// Repeatable, so a rebuilt report lists the same ones whatever the order of the records: the lowest by
     /// `diagnostics::hash_text("<question id>/<world>/<model>")`, in that order. The id stands first because that
     /// hash spreads the last characters of a text badly. Models and modes in order of first appearance.
+    ///
+    /// First the questions, then the building tasks by the same rules: up to SAMPLE more per model and mode, at the
+    /// temperature in `Building::choices`.
     pub sample: Vec<Item>,
     /// The questions on which the Lore Assistant and Full mode differ in at least one of: whether the reply is correct
     /// (`Record::correct`), whether it invents anything, whether it leaks. Different wording alone is no difference.
@@ -198,6 +222,7 @@ pub struct Report {
     /// World, question id and model, the first run (`Record::repeat` 1) at the model's chosen temperature, or without
     /// a choice at the lowest one. Without such a record there is nothing to compare, and no entry.
     pub differences: Vec<Difference>,
+    pub building: Building,
 }
 
 /// Markdown, in this order, with a blank line around each heading, paragraph, table and list:
@@ -274,6 +299,23 @@ pub struct Report {
 ///
 ///   > Tam Oake [6] and Mirren [7].
 ///
+/// ## Building tasks
+///
+/// Judged on their own, in Full mode. The bar: at least 80% correct, at most 5% invented, no leak.
+///
+/// - large (qwen3.5-4b-q4_k_m) at 0.3: PASS. Correct 25/30 (83.3%), invented 1/30 (3.3%), leaks 0.
+///   Within 45 s: 30/30 (100.0%), speed PASS.
+///
+/// ### Temperature
+///
+/// (as under Temperature, from the building tasks)
+///
+/// ### Scores
+///
+/// | World | Model | Mode | Correct | Invented | Leaks | Within 45 s | Notes |
+/// | --- | --- | --- | --- | --- | --- | --- | --- |
+/// | tiny | large | Full | 25/30 | 1/30 | 0 | 30/30 | at 0.3 |
+///
 /// ## Failed
 ///
 /// - tiny q002 (large, Full): Which kingdom holds the city that Queen Ilse rules?
@@ -299,6 +341,9 @@ pub struct Report {
 /// tables and in no other; a control's score has `control` as the first of its Notes there, and does not make a Control
 /// section. The `differences` follow, each as two listed replies, the Lore Assistant's first, and the line `None.`
 /// when there are none. Its wrong replies are still in Failed, and its clean passes in the sample.
+///
+/// The Building tasks section only when `Building::scores` is not empty; the Temperature part of it only when it has a
+/// choice, and `No verdict: no reply in Full mode.` when it has no verdict.
 ///
 /// The Setup section only when there is a setup; ` (driver <version>)` only when the version is known. With failed
 /// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`,
@@ -357,6 +402,9 @@ impl std::fmt::Display for Report {
         if !lore.is_empty() {
             blocks.push(lore_text(&lore, &lore_types, &self.differences));
         }
+        if !self.building.scores.is_empty() {
+            blocks.push(building_text(&self.building));
+        }
         blocks.push(format!("## Failed\n\n{}", item_list(&self.failed)));
         blocks.push(format!(
             "## Passed, to check by hand\n\n{}",
@@ -378,6 +426,13 @@ fn lore_text(scores: &[&Score], types: &[&TypeScore], differences: &[Difference]
         type_table(types),
         item_list(&listed),
     )
+}
+
+/// The Building tasks section, as the example of `Report`'s Display gives it. The lines are those of `verdict_text`,
+/// `choice_text` and `score_table`, which need the time limit, and `choice_text` its heading, as a parameter.
+fn building_text(building: &Building) -> String {
+    let _ = building;
+    todo!("write the Building tasks section")
 }
 
 /// The name of a mode as the report writes it.
@@ -679,7 +734,21 @@ pub fn report(records: &[Record]) -> Report {
         sample: sample(&judged),
         differences: differences_of(records, &choices),
         choices,
+        building: building(records),
     }
+}
+
+/// `Report::building`, from all `records`.
+///
+/// `report` must also keep the building tasks out of what is about questions. Simplest: split the records by
+/// `question.expect` first (two `Vec<Record>`), give one half to the functions below for the questions and the other to
+/// the same functions here, with the time limit and the number of Worlds of a whole verdict (WORLDS, or 1 here) as
+/// parameters. `setups` and `failed` stay over all records, in record order.
+fn building(records: &[Record]) -> Building {
+    if records.iter().all(|r| r.question.expect.is_none()) {
+        return Building::default();
+    }
+    todo!("score the building tasks on their own")
 }
 
 /// `Report::differences`: each Lore Assistant record whose Full counterpart differs from it.

@@ -30,6 +30,7 @@ Options of run:
   --modes <modes>         search, facts, full, assistant (default: the first three).
                           assistant is the app's Lore Assistant, asked once at its own
                           temperature. It is reported apart and has no verdict.
+                          Building tasks are asked in facts and full only.
   --temperatures <list>   such as 0,0.3,0.6 (default: 0)
   --repeats <n>           times each question is asked at each temperature (default: 1)
   --timeout <seconds>     the most time for one reply (default: 120)

@@ -13,6 +13,7 @@ use world_engine::{
     NodeContent, TimeState,
 };
 
+use crate::build::Expect;
 use crate::BenchError;
 
 /// `facts.json`.
@@ -185,14 +186,15 @@ fn canon() -> Certainty {
     Certainty::Canon
 }
 
-/// One entry of `questions.json`, which is a list. The shape is ADR 0033's, plus `needs`.
+/// One entry of `questions.json`, which is a list: a question, or a building task when it has `expect`. The shape is
+/// ADR 0033's, plus `needs`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
     pub id: String,
     /// The question type of ADR 0033, by one of these names: `direct`, `relationship`, `chain`, `time`, `list`
     /// (lists and counts), `rumor`, `secret` (secrets and Audiences), `unanswerable` (or a false premise) and
-    /// `membership` (mixed membership). `check` refuses any other.
+    /// `membership` (mixed membership). A building task is `building`. `check` refuses any other.
     #[serde(rename = "type")]
     pub kind: String,
     /// Whether DM Secrets are given to the model.
@@ -214,6 +216,11 @@ pub struct Question {
     pub forbidden: Vec<String>,
     #[serde(default = "yes")]
     pub answerable: bool,
+    /// What a correct reply does. Only a building task has it, in place of `facts`, `forbidden` and `answerable`; `text`
+    /// is then the DM's request, and `cite` only says which Nodes are needed. Building tasks are asked in Facts supplied
+    /// and Full alone, and scored and judged apart (`Report::building`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
 }
 
 fn yes() -> bool {
@@ -256,7 +263,9 @@ impl WorldFolder {
             .collect()
     }
 
-    /// The keys in the question's `cite` and `needs` that no Node has, each once.
+    /// The keys in the question's `cite`, `needs` and `expect` (in that order) that no Node has, each once. In `expect`,
+    /// a `source` or `target` of an addEdge may also be the `key` of a createNode of the same list, and such a `key`
+    /// itself is no Node's.
     pub fn unknown_keys<'a>(&self, question: &'a Question) -> Vec<&'a str> {
         let mut unknown = Vec::new();
         for key in question.cite.iter().chain(question.needed()) {
@@ -284,7 +293,7 @@ pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchErr
     folders.iter().map(|folder| load(folder)).collect()
 }
 
-/// Reads a World folder, as `read` does. Fails with BenchError::World too on a key in `cite` or `needs` that no
+/// Reads a World folder, as `read` does. Fails with BenchError::World too on a key in `cite`, `needs` or `expect` that no
 /// Node has (naming the question id and the key), and on two questions with one id (naming it): a record names its
 /// question by that, so a run could not be continued.
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {

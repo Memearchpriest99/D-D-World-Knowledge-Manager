@@ -7,7 +7,8 @@ use crate::records::RecordFile;
 use crate::world::WorldFolder;
 use crate::{BenchError, Mode};
 
-/// What a run asks of every World folder. Every mode is asked at every temperature, `repeats` times, but for the two
+/// What a run asks of every World folder: its questions, and its building tasks in the modes Facts supplied and Full.
+/// Every mode is asked at every temperature, `repeats` times, but for the two
 /// that have none (`temperatures`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunPlan {
@@ -117,7 +118,8 @@ impl RunPlan {
     /// (`RecordFile::has`). In this order: World, mode, temperature, repeat, question, each as the plan or the
     /// folder lists it.
     ///
-    /// Search only and the Lore Assistant are asked once, with temperature None and repeat 1.
+    /// Search only and the Lore Assistant are asked once, with temperature None and repeat 1. They are not asked the
+    /// building tasks (`Question::expect`).
     pub(crate) fn left(
         &self,
         worlds: &[WorldFolder],
