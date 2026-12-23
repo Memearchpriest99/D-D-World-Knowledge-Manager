@@ -13,7 +13,7 @@ use world_engine::{
     NodeContent, TimeState,
 };
 
-use crate::build::Expect;
+use crate::build::{Expect, ExpectedAction};
 use crate::BenchError;
 
 /// `facts.json`.
@@ -267,15 +267,57 @@ impl WorldFolder {
     /// a `source` or `target` of an addEdge may also be the `key` of a createNode of the same list, and such a `key`
     /// itself is no Node's.
     pub fn unknown_keys<'a>(&self, question: &'a Question) -> Vec<&'a str> {
-        let mut unknown = Vec::new();
-        for key in question.cite.iter().chain(question.needed()) {
-            let known = self.facts.nodes.iter().any(|n| n.key == *key);
-            if !known && !unknown.contains(&key.as_str()) {
-                unknown.push(key.as_str());
+        let mut keys: Vec<&'a str> = question
+            .cite
+            .iter()
+            .chain(question.needed())
+            .map(String::as_str)
+            .collect();
+        if let Some(Expect::Actions(actions)) = &question.expect {
+            keys.extend(expect_keys(actions));
+        }
+        let mut unknown: Vec<&'a str> = Vec::new();
+        for key in keys {
+            let known = self.facts.nodes.iter().any(|n| n.key == key);
+            if !known && !unknown.contains(&key) {
+                unknown.push(key);
             }
         }
         unknown
     }
+}
+
+/// The keys a building task's actions name that must be Nodes, in the order of `actions`: `inside`, `node`, and the ends
+/// of the Edges. An addEdge's end may instead be the `key` of a createNode of the same list, which is no Node's yet.
+pub(crate) fn expect_keys(actions: &[ExpectedAction]) -> Vec<&str> {
+    let created: Vec<&str> = actions
+        .iter()
+        .filter_map(|action| match action {
+            ExpectedAction::CreateNode { key, .. } => key.as_deref(),
+            _ => None,
+        })
+        .collect();
+    let mut keys = Vec::new();
+    for action in actions {
+        match action {
+            ExpectedAction::CreateNode { inside, .. } => keys.extend(inside.as_deref()),
+            ExpectedAction::EditNode { node } => keys.push(node.as_str()),
+            ExpectedAction::AddEdge { source, target } => {
+                for end in [source, target] {
+                    if !created.contains(&end.as_str()) {
+                        keys.push(end.as_str());
+                    }
+                }
+            }
+            ExpectedAction::EditEdge { source, target }
+            | ExpectedAction::EndEdge { source, target }
+            | ExpectedAction::ReverseEdge { source, target } => {
+                keys.push(source.as_str());
+                keys.push(target.as_str());
+            }
+        }
+    }
+    keys
 }
 
 /// Loads every folder of a run, as `load` does. Fails with BenchError::World too when two folders have the same name

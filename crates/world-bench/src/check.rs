@@ -6,11 +6,11 @@ use std::path::Path;
 
 use world_engine::{pinned_context, ModelTiers};
 
-use crate::build::BUILDING;
+use crate::build::{self, Expect, ExpectedAction, ASK_OPTIONS, BUILDING};
 use crate::lore::lore_entries;
 use crate::prompt::{self, Prompt};
 use crate::score;
-use crate::world::{self, Question, SizeClass, WorldFolder};
+use crate::world::{self, expect_keys, Question, SizeClass, WorldFolder};
 use crate::BenchError;
 
 /// The question types and how many of each a World of 300, 700 and 1,500 Nodes has (ADR 0033).
@@ -211,7 +211,8 @@ fn type_counts(size: SizeClass, questions: &[Question]) -> Vec<String> {
 
 /// The reason when the question's type is neither in TYPE_COUNTS nor BUILDING; it names the type. Checked on every World.
 fn unknown_type(question: &Question) -> Option<String> {
-    let known = TYPE_COUNTS.iter().any(|(kind, _)| *kind == question.kind);
+    let known =
+        question.kind == BUILDING || TYPE_COUNTS.iter().any(|(kind, _)| *kind == question.kind);
     (!known).then(|| format!("type {} is not an ADR 0033 question type", question.kind))
 }
 
@@ -242,6 +243,9 @@ fn gives_itself_away(question: &Question) -> Option<String> {
 /// and "Which members, if any, are pilots?" is not. "when" and "where" do not count as question words here, as
 /// they also open a side clause: "When the war ended, had Harrow won?" is refused.
 fn yes_or_no(question: &Question) -> Option<String> {
+    if is_task(question) {
+        return None;
+    }
     let answer_is_yes_or_no = question
         .facts
         .iter()
@@ -312,7 +316,7 @@ fn too_many_nodes(question: &Question, size: Option<SizeClass>) -> Option<String
 ///
 /// Compared as scoring does (`score::searchable`, `score::states`). A count (`score::is_count`) is not looked for.
 fn untold_facts(question: &Question, given: &str, everything: &str) -> Vec<String> {
-    if !question.answerable {
+    if !question.answerable || is_task(question) {
         return Vec::new();
     }
     if question.facts.is_empty() || question.facts.iter().any(|group| group.is_empty()) {
@@ -376,19 +380,92 @@ fn bad_task(world: &WorldFolder, question: &Question) -> Vec<String> {
     if !is_task(question) {
         return Vec::new();
     }
-    let _ = world;
-    todo!("check a building task")
+    let Some(expect) = &question.expect else {
+        return vec!["a building task needs expect".to_string()];
+    };
+    if question.kind != BUILDING {
+        return vec!["expect is only for the type building".to_string()];
+    }
+    let mut reasons = Vec::new();
+    if !question.facts.is_empty() || !question.forbidden.is_empty() || !question.answerable {
+        reasons.push(
+            "a building task has expect in place of facts, forbidden and answerable".to_string(),
+        );
+    }
+    // A World without a size class (a fixture) is not held to it.
+    let other_size = matches!(world.facts.size_class, Some(size) if size != SizeClass::Nodes300);
+    if other_size || world.facts.control {
+        reasons.push("building tasks belong on the 300-Node World only".to_string());
+    }
+    let existing = |key: &str| world.facts.nodes.iter().any(|n| n.key == key);
+    match expect {
+        Expect::Actions(actions) => {
+            let most = build::MAX_ACTIONS;
+            if actions.is_empty() {
+                reasons.push("expect has no action".to_string());
+            } else if actions.len() > most {
+                reasons.push(format!(
+                    "expect has {} actions, and a reply has at most {most}",
+                    actions.len()
+                ));
+            }
+            let mut created: Vec<&str> = Vec::new();
+            for action in actions {
+                match action {
+                    ExpectedAction::CreateNode { key: Some(key), .. } => {
+                        if existing(key) || created.contains(&key.as_str()) {
+                            reasons.push(format!("the key {key} of the new Node is taken"));
+                        }
+                        created.push(key.as_str());
+                    }
+                    ExpectedAction::EditEdge { source, target }
+                    | ExpectedAction::EndEdge { source, target }
+                    | ExpectedAction::ReverseEdge { source, target } => {
+                        let both = existing(source) && existing(target);
+                        let edge = world
+                            .facts
+                            .edges
+                            .iter()
+                            .any(|e| e.source == *source && e.target == *target);
+                        if both && !edge {
+                            reasons.push(format!("no Edge goes from {source} to {target}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Expect::Ask(options) => {
+            if !ASK_OPTIONS.contains(&options.len()) {
+                reasons.push(format!(
+                    "an Ask has two to four options, and expect has {}",
+                    options.len()
+                ));
+            }
+            if options.iter().any(|option| option.is_empty()) {
+                reasons.push("expect has an option with no spelling".to_string());
+            }
+        }
+    }
+    reasons
 }
 
 /// One reason per existing Node that `expect` names (`node`, `inside`, `source`, `target`) and that is not in `citable`,
 /// each once, in the order of `expect`:
 /// `<key> cannot be used: the Facts supplied context does not name it`. The model would have to guess its id.
 fn untold_nodes(question: &Question, citable: &[&str]) -> Vec<String> {
-    if question.expect.is_none() {
+    let Some(Expect::Actions(actions)) = &question.expect else {
         return Vec::new();
+    };
+    // Only called when every key is a Node's, so `expect_keys` names the existing Nodes alone.
+    let mut reasons: Vec<String> = Vec::new();
+    for key in expect_keys(actions) {
+        let line = format!("{key} cannot be used: the Facts supplied context does not name it");
+        if !citable.contains(&key) && !reasons.contains(&line) {
+            reasons.push(line);
+        }
     }
-    let _ = citable;
-    todo!("check that the prompt names the Nodes a building task expects")
+    reasons
 }
 
 /// The reason when `prompt.tokens()`, which includes room for the reply, is more than `context_length`:
@@ -440,13 +517,32 @@ impl fmt::Display for Check {
             let secrets = if q.secrets { "on" } else { "off" };
             writeln!(f)?;
             writeln!(f, "{} ({}, secrets {secrets})", q.id, q.kind)?;
-            writeln!(f, "Question: {}", q.text)?;
-            if q.answerable {
-                for group in &q.facts {
-                    writeln!(f, "Fact: {}", group.join(" / "))?;
+            match &q.expect {
+                Some(expect) => {
+                    writeln!(f, "Request: {}", q.text)?;
+                    match expect {
+                        Expect::Actions(actions) => {
+                            for action in actions {
+                                writeln!(f, "Expect: {action}")?;
+                            }
+                        }
+                        Expect::Ask(options) => {
+                            for option in options {
+                                writeln!(f, "Expect an option: {}", option.join(" / "))?;
+                            }
+                        }
+                    }
                 }
-            } else {
-                writeln!(f, "Answer: none, the model must refuse")?;
+                None => {
+                    writeln!(f, "Question: {}", q.text)?;
+                    if q.answerable {
+                        for group in &q.facts {
+                            writeln!(f, "Fact: {}", group.join(" / "))?;
+                        }
+                    } else {
+                        writeln!(f, "Answer: none, the model must refuse")?;
+                    }
+                }
             }
             for value in &q.forbidden {
                 writeln!(f, "Wrong value: {value}")?;

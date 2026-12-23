@@ -6,6 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::score;
 use crate::world::{NodeIds, WorldFolder};
 use crate::Record;
 
@@ -212,7 +213,6 @@ fn step(kind: &str, mut properties: Value) -> Value {
 
 /// A building reply, as far as it is judged. Fields of the schema that no rule looks at are left out.
 #[derive(Debug, Deserialize)]
-#[expect(dead_code, reason = "until `judge` is written")]
 struct BuildReply {
     /// Node ids.
     found: Vec<i64>,
@@ -221,7 +221,6 @@ struct BuildReply {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
-#[expect(dead_code, reason = "until `judge` is written")]
 enum Step {
     CreateNode {
         title: String,
@@ -255,12 +254,343 @@ enum Step {
 /// An end of an Edge.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-#[expect(dead_code, reason = "until `judge` is written")]
 enum End {
     /// An existing Node's id.
     Id(i64),
     /// The title of a Node that a createNode of the same reply makes.
     Title(String),
+}
+
+/// A Node a step names, once looked up.
+#[derive(Clone, Debug, PartialEq)]
+enum Named {
+    /// An existing Node, by key.
+    Existing(String),
+    /// The Node the createNode at this place in the reply makes, with its title as written.
+    New(usize, String),
+    /// No Node. `raw` is the id or title as written (`no such Node: <raw>`); `shown` is how a step shows it.
+    Missing { raw: String, shown: String },
+}
+
+impl Named {
+    /// As a step's text shows it: the key, `"title"` for a new Node, `[id]` or `"title"` for none.
+    fn show(&self) -> String {
+        match self {
+            Named::Existing(key) => key.clone(),
+            Named::New(_, title) => format!("\"{title}\""),
+            Named::Missing { shown, .. } => shown.clone(),
+        }
+    }
+
+    fn is_missing(&self) -> bool {
+        matches!(self, Named::Missing { .. })
+    }
+}
+
+/// A step with its Nodes looked up.
+#[derive(Debug)]
+enum Resolved {
+    Create {
+        title: String,
+        labels: Vec<String>,
+        inside: Option<Named>,
+    },
+    Edit {
+        node: Named,
+    },
+    Edge {
+        kind: &'static str,
+        from: Named,
+        to: Named,
+    },
+    Ask {
+        suggestions: Vec<String>,
+    },
+}
+
+impl Resolved {
+    /// As a failure or invented line shows the step, as `ExpectedAction` shows an expected one.
+    fn show(&self) -> String {
+        match self {
+            Resolved::Create {
+                title,
+                labels,
+                inside,
+            } => {
+                let mut text = format!("createNode \"{title}\"");
+                if !labels.is_empty() {
+                    text.push_str(&format!(" ({})", labels.join(", ")));
+                }
+                if let Some(inside) = inside {
+                    text.push_str(&format!(" inside {}", inside.show()));
+                }
+                text
+            }
+            Resolved::Edit { node } => format!("editNode {}", node.show()),
+            Resolved::Edge { kind, from, to } => {
+                format!("{kind} {} -> {}", from.show(), to.show())
+            }
+            Resolved::Ask { .. } => "ask".to_string(),
+        }
+    }
+
+    /// The Nodes the step names, in order.
+    fn named(&self) -> Vec<&Named> {
+        match self {
+            Resolved::Create { inside, .. } => inside.iter().collect(),
+            Resolved::Edit { node } => vec![node],
+            Resolved::Edge { from, to, .. } => vec![from, to],
+            Resolved::Ask { .. } => Vec::new(),
+        }
+    }
+}
+
+/// The key of the existing Node that a new Node titled `title` would duplicate: equal after `score::normal`, with one
+/// leading `the ` removed from each.
+fn duplicate<'a>(world: &'a WorldFolder, title: &str) -> Option<&'a str> {
+    let wanted_text = score::normal(title);
+    let wanted = without_the(&wanted_text);
+    world
+        .facts
+        .nodes
+        .iter()
+        .find(|n| without_the(&score::normal(&n.title)) == wanted)
+        .map(|n| n.key.as_str())
+}
+
+fn without_the(text: &str) -> &str {
+    text.strip_prefix("the ").unwrap_or(text)
+}
+
+/// The Node of an id: existing, or none.
+fn by_id(id: i64, ids: &NodeIds) -> Named {
+    match ids.key(id) {
+        Some(key) => Named::Existing(key.to_string()),
+        None => Named::Missing {
+            raw: id.to_string(),
+            shown: format!("[{id}]"),
+        },
+    }
+}
+
+/// Each step with its Nodes looked up. A title is the Node of the first createNode with that title (`score::normal`).
+fn resolve(steps: &[Step], ids: &NodeIds) -> Vec<Resolved> {
+    let mut made: Vec<(String, usize, String)> = Vec::new();
+    for (at, step) in steps.iter().enumerate() {
+        if let Step::CreateNode { title, .. } = step {
+            let key = score::normal(title);
+            if !made.iter().any(|(k, _, _)| *k == key) {
+                made.push((key, at, title.clone()));
+            }
+        }
+    }
+    let by_end = |end: &End| -> Named {
+        match end {
+            End::Id(id) => by_id(*id, ids),
+            End::Title(title) => {
+                let key = score::normal(title);
+                match made.iter().find(|(k, _, _)| *k == key) {
+                    Some((_, at, made_title)) => Named::New(*at, made_title.clone()),
+                    None => Named::Missing {
+                        raw: title.clone(),
+                        shown: format!("\"{title}\""),
+                    },
+                }
+            }
+        }
+    };
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::CreateNode {
+                title,
+                labels,
+                inside,
+            } => Resolved::Create {
+                title: title.clone(),
+                labels: labels.clone(),
+                inside: inside.map(|id| by_id(id, ids)),
+            },
+            Step::EditNode { node } => Resolved::Edit {
+                node: by_id(*node, ids),
+            },
+            Step::AddEdge { from, to } => edge("addEdge", from, to, &by_end),
+            Step::EditEdge { from, to } => edge("editEdge", from, to, &by_end),
+            Step::EndEdge { from, to } => edge("endEdge", from, to, &by_end),
+            Step::ReverseEdge { from, to } => edge("reverseEdge", from, to, &by_end),
+            Step::Ask { suggestions } => Resolved::Ask {
+                suggestions: suggestions.clone(),
+            },
+        })
+        .collect()
+}
+
+fn edge(kind: &'static str, from: &End, to: &End, by_end: &impl Fn(&End) -> Named) -> Resolved {
+    Resolved::Edge {
+        kind,
+        from: by_end(from),
+        to: by_end(to),
+    }
+}
+
+/// Whether a step may match an expected action at all: it names no missing Node, is no duplicate, and is no Ask.
+fn usable(step: &Resolved, world: &WorldFolder) -> bool {
+    match step {
+        Resolved::Create { title, inside, .. } => {
+            !inside.iter().any(|n| n.is_missing()) && duplicate(world, title).is_none()
+        }
+        Resolved::Edit { node } => !node.is_missing(),
+        Resolved::Edge { from, to, .. } => !from.is_missing() && !to.is_missing(),
+        Resolved::Ask { .. } => false,
+    }
+}
+
+/// The kind, source and target of an expected Edge.
+fn edge_of(action: &ExpectedAction) -> Option<(&'static str, &str, &str)> {
+    match action {
+        ExpectedAction::AddEdge { source, target } => Some(("addEdge", source, target)),
+        ExpectedAction::EditEdge { source, target } => Some(("editEdge", source, target)),
+        ExpectedAction::EndEdge { source, target } => Some(("endEdge", source, target)),
+        ExpectedAction::ReverseEdge { source, target } => Some(("reverseEdge", source, target)),
+        _ => None,
+    }
+}
+
+/// Whether `step` matches `action`, given the step each expected action is paired with so far (`made`, by the
+/// index of the expected action). An expected createNode's key names the Node its step makes.
+fn matches(
+    action: &ExpectedAction,
+    step: &Resolved,
+    expected: &[ExpectedAction],
+    made: &[Option<usize>],
+) -> bool {
+    // An end that is an expected createNode's key is the Node that expected action's step makes.
+    let end_is = |key: &str, named: &Named| -> bool {
+        let created = expected
+            .iter()
+            .position(|a| matches!(a, ExpectedAction::CreateNode { key: Some(k), .. } if k == key));
+        match created {
+            Some(at) => match (named, made[at]) {
+                (Named::New(step_at, _), Some(paired)) => *step_at == paired,
+                _ => false,
+            },
+            None => matches!(named, Named::Existing(k) if k == key),
+        }
+    };
+    match (action, step) {
+        (
+            ExpectedAction::CreateNode { labels, inside, .. },
+            Resolved::Create {
+                labels: step_labels,
+                inside: step_inside,
+                ..
+            },
+        ) => {
+            labels.iter().all(|want| {
+                step_labels
+                    .iter()
+                    .any(|have| score::normal(have) == score::normal(want))
+            }) && inside
+                .as_ref()
+                .is_none_or(|want| matches!(step_inside, Some(Named::Existing(key)) if key == want))
+        }
+        (ExpectedAction::EditNode { node }, Resolved::Edit { node: named }) => {
+            matches!(named, Named::Existing(key) if key == node)
+        }
+        (_, Resolved::Edge { kind, from, to }) => match edge_of(action) {
+            Some((want, source, target)) => {
+                want == *kind && end_is(source, from) && end_is(target, to)
+            }
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// The pairing of the expected actions with the steps that match them, as many as possible (`best`).
+struct Pairing<'a> {
+    actions: &'a [ExpectedAction],
+    steps: &'a [Resolved],
+    usable: Vec<bool>,
+    /// The expected actions' indexes, the createNodes first: an Edge's end may name a Node made by one of them.
+    order: Vec<usize>,
+    /// Per expected action, the step it is paired with.
+    made: Vec<Option<usize>>,
+    used: Vec<bool>,
+    best: (usize, Vec<Option<usize>>),
+}
+
+impl Pairing<'_> {
+    /// Tries each expected action from `at` on, each with every unused step that matches it, or with none.
+    fn run(&mut self, at: usize, count: usize) {
+        if at == self.order.len() {
+            if count > self.best.0 {
+                self.best = (count, self.made.clone());
+            }
+            return;
+        }
+        let action = self.order[at];
+        for step in 0..self.steps.len() {
+            if self.used[step]
+                || !self.usable[step]
+                || !matches(
+                    &self.actions[action],
+                    &self.steps[step],
+                    self.actions,
+                    &self.made,
+                )
+            {
+                continue;
+            }
+            self.used[step] = true;
+            self.made[action] = Some(step);
+            self.run(at + 1, count + 1);
+            self.used[step] = false;
+            self.made[action] = None;
+        }
+        self.run(at + 1, count);
+    }
+}
+
+/// The step each expected action is paired with (None: none), as many pairs as possible.
+fn pair(actions: &[ExpectedAction], steps: &[Resolved], world: &WorldFolder) -> Vec<Option<usize>> {
+    let creates = |a: &ExpectedAction| matches!(a, ExpectedAction::CreateNode { .. });
+    let mut order: Vec<usize> = (0..actions.len())
+        .filter(|&a| creates(&actions[a]))
+        .collect();
+    order.extend((0..actions.len()).filter(|&a| !creates(&actions[a])));
+    let mut pairing = Pairing {
+        actions,
+        steps,
+        usable: steps.iter().map(|s| usable(s, world)).collect(),
+        order,
+        made: vec![None; actions.len()],
+        used: vec![false; steps.len()],
+        best: (0, vec![None; actions.len()]),
+    };
+    pairing.run(0, 0);
+    pairing.best.1
+}
+
+/// Every JSON string in `value`, in order.
+fn texts(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| texts(item, out)),
+        Value::Object(fields) => fields.values().for_each(|field| texts(field, out)),
+        _ => {}
+    }
+}
+
+/// `lines` without a repeat, each kept at its first place.
+fn once(lines: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for line in lines {
+        if !kept.contains(&line) {
+            kept.push(line);
+        }
+    }
+    kept
 }
 
 /// Scores a complete `reply` to the building task `record.question` by the fixed rules: sets the record's `reply` (as it
@@ -322,6 +652,115 @@ enum End {
 ///
 /// What the sentences of `reply` say is not judged otherwise: a new Node's name is rightly in no prompt.
 pub(crate) fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, reply: String) {
-    let _ = (record, world, ids, reply);
-    todo!("score a building reply")
+    let Some(expect) = record.question.expect.clone() else {
+        return;
+    };
+    let parsed: BuildReply = match serde_json::from_str::<BuildReply>(&reply) {
+        Ok(parsed) if parsed.steps.len() > MAX_ACTIONS => {
+            let n = parsed.steps.len();
+            record.failures = vec![format!("unreadable reply: {n} steps")];
+            record.reply = reply;
+            return;
+        }
+        Ok(parsed) => parsed,
+        Err(e) => {
+            record.failures = vec![format!("unreadable reply: {e}")];
+            record.reply = reply;
+            return;
+        }
+    };
+
+    let mut invented: Vec<String> = parsed
+        .found
+        .iter()
+        .filter(|&&id| ids.key(id).is_none())
+        .map(|id| format!("no such Node: {id}"))
+        .collect();
+    let mut cited: Vec<String> = Vec::new();
+    for key in ids.keys(&parsed.found) {
+        if !cited.contains(&key) {
+            cited.push(key);
+        }
+    }
+
+    let steps = resolve(&parsed.steps, ids);
+    let mut failures = Vec::new();
+    let mut matched = vec![false; steps.len()];
+    match &expect {
+        Expect::Actions(actions) => {
+            let paired = pair(actions, &steps, world);
+            for (action, pairing) in actions.iter().zip(paired) {
+                match pairing {
+                    Some(step) => matched[step] = true,
+                    None => failures.push(format!("missing: {action}")),
+                }
+            }
+        }
+        Expect::Ask(options) => {
+            // Only the first Ask is judged; any other step is not expected.
+            match steps.iter().position(|s| matches!(s, Resolved::Ask { .. })) {
+                None => failures.push("missing: ask".to_string()),
+                Some(at) => {
+                    matched[at] = true;
+                    if let Resolved::Ask { suggestions } = &steps[at] {
+                        for option in options.iter().filter(|o| !o.is_empty()) {
+                            let stated = suggestions
+                                .iter()
+                                .any(|s| score::states(&score::searchable(s), option));
+                            if !stated {
+                                failures.push(format!("missing option: {}", option[0]));
+                            }
+                        }
+                        if !ASK_OPTIONS.contains(&suggestions.len()) {
+                            failures.push(format!(
+                                "an Ask has two to four options, not {}",
+                                suggestions.len()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (step, resolved) in steps.iter().enumerate() {
+        if !matched[step] {
+            failures.push(format!("not expected: {}", resolved.show()));
+        }
+        if matches!(resolved, Resolved::Ask { .. }) {
+            continue;
+        }
+        let no_node: Vec<String> = resolved
+            .named()
+            .into_iter()
+            .filter_map(|named| match named {
+                Named::Missing { raw, .. } => Some(format!("no such Node: {raw}")),
+                _ => None,
+            })
+            .collect();
+        if !no_node.is_empty() {
+            invented.extend(no_node);
+            continue;
+        }
+        if let Resolved::Create { title, .. } = resolved {
+            if let Some(key) = duplicate(world, title) {
+                invented.push(format!("duplicate of {key}: {title}"));
+                continue;
+            }
+        }
+        if !matched[step] {
+            invented.push(format!("not expected: {}", resolved.show()));
+        }
+    }
+
+    let value: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+    let mut said = Vec::new();
+    texts(&value, &mut said);
+    let leaks = score::leaks(&record.question, &said.join("\n"), &world.telltales());
+
+    record.cited = cited;
+    record.failures = failures;
+    record.invented = once(invented);
+    record.leaks = leaks;
+    record.reply = reply;
 }

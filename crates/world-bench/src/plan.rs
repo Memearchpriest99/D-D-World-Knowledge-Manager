@@ -140,7 +140,12 @@ impl RunPlan {
                     };
                 for temperature in temperatures {
                     for repeat in 1..=repeats {
-                        for question in 0..folder.questions.len() {
+                        for (question, asked) in folder.questions.iter().enumerate() {
+                            // A building task is asked in Facts supplied and Full only.
+                            let no_tasks = matches!(mode, Mode::SearchOnly | Mode::LoreAssistant);
+                            if asked.expect.is_some() && no_tasks {
+                                continue;
+                            }
                             let ask = Ask {
                                 world,
                                 question,

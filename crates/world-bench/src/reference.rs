@@ -111,6 +111,10 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
         let file = dir.path().join(format!("{at}.world"));
         let ids = world::generate(&world.facts, &file)?;
         for (place, question) in world.questions.iter().enumerate() {
+            // No building task: it has no reference prompt. `place` still counts every question.
+            if question.expect.is_some() {
+                continue;
+            }
             let pinned = pinned_context(&file, question.secrets, budget)?;
             let pinned_keys = ids.keys(&pinned.ids());
             let context = prompt::facts_supplied(world, question, &pinned_keys);
