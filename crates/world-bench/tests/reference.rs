@@ -561,7 +561,14 @@ fn the_crate_has_no_network_code_and_no_api_key() {
     for file in files(&root.join("src")) {
         let code = fs::read_to_string(root.join("src").join(&file)).unwrap();
         let code = code.to_lowercase();
-        for word in ["std::net", "http://", "https://", "api_key", "curl"] {
+        for word in [
+            "std::net",
+            "http://",
+            "https://",
+            "api_key",
+            "\"curl\"",
+            "command::new",
+        ] {
             assert!(!code.contains(word), "{file}: {word}");
         }
     }
