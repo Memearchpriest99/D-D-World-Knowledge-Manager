@@ -1,0 +1,27 @@
+{
+  "name": "The Harrow Coast",
+  "nodes": [
+    { "key": "vare", "title": "Vare", "labels": ["City"], "hook": "A harbour city built on black stilts.", "traits": ["Smells of tar", "Bells ring at low tide"] },
+    { "key": "harrow", "title": "Harrow", "labels": ["Kingdom"], "hook": "A cold coastal realm." },
+    { "key": "ilse", "title": "Queen Ilse", "labels": ["Person"], "hook": "A patient ruler who never sails.", "secrets": "A drowned bell lies beneath her palace." },
+    { "key": "aldric", "title": "King Aldric", "labels": ["Person"], "hook": "An old man living in exile." },
+    { "key": "salt_guild", "title": "The Salt Guild", "labels": ["Faction"], "hook": "Traders who own every salt pan." },
+    { "key": "tam", "title": "Tam Oake", "labels": ["Person"], "hook": "A one-eyed pilot." },
+    { "key": "mirren", "title": "Mirren", "labels": ["Person"], "hook": "A bookkeeper with ink-black hands." },
+    { "key": "lantern", "title": "The Lantern", "labels": ["Vessel", "Artifact/Object"], "hook": "A barge that burns blue lamps." },
+    { "key": "night_market", "title": "The Night Market", "hook": "Stalls that open after the last bell." },
+    { "key": "beacon", "title": "The Old Beacon", "labels": ["Dungeon/POI"], "hook": "A tower with no door." }
+  ],
+  "edges": [
+    { "source": "vare", "target": "harrow", "predicate": "located in", "containment": true },
+    { "source": "beacon", "target": "harrow", "predicate": "located in", "containment": true },
+    { "source": "ilse", "target": "vare", "predicate": "rules" },
+    { "source": "aldric", "target": "vare", "predicate": "ruled", "time": "past" },
+    { "source": "tam", "target": "salt_guild", "predicate": "member of" },
+    { "source": "mirren", "target": "salt_guild", "predicate": "member of" },
+    { "source": "tam", "target": "harrow", "predicate": "serves" },
+    { "source": "lantern", "target": "vare", "predicate": "moored at" },
+    { "source": "ilse", "target": "night_market", "predicate": "funds", "certainty": "rumor" },
+    { "source": "aldric", "target": "ilse", "predicate": "betrothed to", "time": "past", "certainty": "rumor" }
+  ]
+}
