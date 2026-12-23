@@ -127,14 +127,15 @@ impl RunPlan {
         let mut asks = Vec::new();
         for (world, folder) in worlds.iter().enumerate() {
             for &mode in &self.modes {
-                let (temperatures, repeats): (Vec<Option<f64>>, u32) = if mode == Mode::SearchOnly {
-                    (vec![None], 1)
-                } else {
-                    (
-                        self.temperatures.iter().map(|&t| Some(t)).collect(),
-                        self.repeats,
-                    )
-                };
+                let (temperatures, repeats): (Vec<Option<f64>>, u32) =
+                    if matches!(mode, Mode::SearchOnly | Mode::LoreAssistant) {
+                        (vec![None], 1)
+                    } else {
+                        (
+                            self.temperatures.iter().map(|&t| Some(t)).collect(),
+                            self.repeats,
+                        )
+                    };
                 for temperature in temperatures {
                     for repeat in 1..=repeats {
                         for question in 0..folder.questions.len() {

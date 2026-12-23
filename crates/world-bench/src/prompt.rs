@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use diagnostics::hash_text;
-use embeddings::CONTEXT_NODES;
+use embeddings::{LoreContext, CONTEXT_NODES};
 use inference::{GenerateRequest, Message};
-use world_engine::{estimate_tokens, PinnedContext};
+use world_engine::{estimate_tokens, PinnedContext, NEEDS_DETAIL_LABEL};
 
 use crate::lore::lore_entries;
 use crate::world::{NodeIds, Question, WorldFolder};
@@ -185,15 +185,45 @@ pub(crate) fn fitting(
 /// blank line, which `messages` adds.
 ///
 /// `citable` is `LoreContext::citable`, then the pinned World Rules. `given` is as for `build`.
-#[expect(dead_code, reason = "ticket 10: Asking::assistant will call it")]
 pub(crate) fn assistant(
     world_file: &Path,
     pinned: &PinnedContext,
     sources: &[i64],
     question: &Question,
 ) -> Result<Prompt, BenchError> {
-    let _ = (world_file, pinned, sources, question);
-    todo!("ticket 10")
+    let lore = embeddings::lore_context(world_file, sources, question.secrets)?;
+    let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
+    citable.extend(pinned.ids());
+    let timeline = timeline(world_file, question)?;
+    let mut entries = lore.to_text();
+    let note = provisional_note(&lore);
+    if !note.is_empty() {
+        entries = format!("{entries}\n\n{}", note.trim_end());
+    }
+    let given = join_parts(&[pinned.text.as_str(), &timeline, &entries]);
+    let messages = messages(pinned, &timeline, &entries, question);
+    Ok(Prompt {
+        request: GenerateRequest::chat(BENCH_KIND, messages, MAX_TOKENS),
+        citable,
+        given,
+    })
+}
+
+/// The Lore Assistant's note about retrieved Nodes marked Needs detail (`provisional_note` in embeddings::assistant,
+/// copied: it is private). Empty when there are none.
+fn provisional_note(lore: &LoreContext) -> String {
+    let provisional = lore.provisional();
+    if provisional.is_empty() {
+        return String::new();
+    }
+    let entries: Vec<String> = provisional
+        .iter()
+        .map(|c| format!("[{}] {}", c.id, c.title))
+        .collect();
+    format!(
+        "Provisional entries: {}. The DM has not settled these (marked {NEEDS_DETAIL_LABEL}). Say when an answer rests on one.\n\n",
+        entries.join("; ")
+    )
 }
 
 /// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message

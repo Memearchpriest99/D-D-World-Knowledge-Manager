@@ -29,7 +29,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use embeddings::NOT_IN_WORLD;
+use embeddings::{AnswerKind, AskError, Conversation, MIN_SCORE, NOT_IN_WORLD};
 use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailable};
 use serde::{Deserialize, Serialize};
 use world_engine::{EngineError, PinnedContext};
@@ -499,8 +499,48 @@ impl Asking<'_> {
     ///
     /// `AskError::Engine` becomes BenchError::Engine and `AskError::Ai` BenchError::Ai.
     fn assistant(&self, pinned: &PinnedContext) -> Result<Record, BenchError> {
-        let _ = pinned;
-        todo!("ticket 10")
+        let question = self.question;
+        let conversation = Conversation {
+            include_secrets: question.secrets,
+            ..Conversation::default()
+        };
+        let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);
+        let started = Instant::now();
+        let answer = embeddings::ask(
+            &self.loaded.ai,
+            &self.loaded.tier.embedding,
+            self.world_file,
+            &conversation,
+            &question.text,
+            MIN_SCORE,
+            &mut |_| {},
+            &cancel,
+        )
+        .map_err(|e| match e {
+            AskError::Engine(e) => BenchError::Engine(e),
+            AskError::Ai(e) => BenchError::Ai(e),
+        })?;
+        let mut record = self.blank(started);
+        if answer.cancelled {
+            record.context = self.keys(&source_ids(&answer.sources));
+            record.reply = answer.text;
+            record.error = Some(format!(
+                "timed out after {} s",
+                self.reply_limit.as_secs_f64()
+            ));
+            return Ok(record);
+        }
+        match answer.kind {
+            AnswerKind::Keyword => Err(BenchError::Ai(AiError::Unavailable(None))),
+            AnswerKind::NotInWorld => Ok(self.weak_match(started)),
+            AnswerKind::Answer => {
+                let ids = source_ids(&answer.sources);
+                let prompt = prompt::assistant(self.world_file, pinned, &ids, question)?;
+                judge(&mut record, self.world, self.ids, &prompt, answer.text);
+                record.context = self.keys(&ids);
+                Ok(record)
+            }
+        }
     }
 
     /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
@@ -563,6 +603,11 @@ impl Asking<'_> {
     fn keys(&self, ids: &[i64]) -> Vec<String> {
         self.ids.keys(ids)
     }
+}
+
+/// The Node ids of the Lore Assistant's sources, in order.
+fn source_ids(sources: &[embeddings::Citation]) -> Vec<i64> {
+    sources.iter().map(|c| c.id).collect()
 }
 
 /// Scores a complete `reply` to `record.question`, asked with `prompt`, by the fixed rules: sets the record's `reply`,

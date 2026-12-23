@@ -247,7 +247,10 @@ fn parse_mode(name: &str) -> Result<Mode, String> {
         "search" => Ok(Mode::SearchOnly),
         "facts" => Ok(Mode::FactsSupplied),
         "full" => Ok(Mode::Full),
-        other => Err(format!("unknown mode {other}: say search, facts or full")),
+        "assistant" => Ok(Mode::LoreAssistant),
+        other => Err(format!(
+            "unknown mode {other}: say search, facts, full or assistant"
+        )),
     }
 }
 
