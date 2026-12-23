@@ -21,6 +21,12 @@ use crate::BenchError;
 pub(crate) struct Facts {
     /// The World's name.
     pub name: String,
+    /// The size class: 300, 700 or 1500. Without one (a fixture World) the rules that depend on it are skipped.
+    #[serde(default, rename = "sizeClass")]
+    pub size_class: Option<SizeClass>,
+    /// Whether this is the control: the 300-Node World padded to 1,500 and asked the same questions (ADR 0033).
+    #[serde(default)]
+    pub control: bool,
     /// The Calendar, in the engine's own shape. Without one the World has no dates.
     #[serde(default)]
     pub calendar: Option<CalendarInput>,
@@ -30,6 +36,28 @@ pub(crate) struct Facts {
     pub nodes: Vec<FactNode>,
     #[serde(default)]
     pub edges: Vec<FactEdge>,
+}
+
+/// About how many Nodes a World has, written in `facts.json` as the number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "u32")]
+pub(crate) enum SizeClass {
+    Nodes300,
+    Nodes700,
+    Nodes1500,
+}
+
+impl TryFrom<u32> for SizeClass {
+    type Error = String;
+
+    fn try_from(nodes: u32) -> Result<Self, String> {
+        match nodes {
+            300 => Ok(SizeClass::Nodes300),
+            700 => Ok(SizeClass::Nodes700),
+            1500 => Ok(SizeClass::Nodes1500),
+            _ => Err(format!("sizeClass is {nodes}, not 300, 700 or 1500")),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -137,6 +165,9 @@ fn canon() -> Certainty {
 #[serde(deny_unknown_fields)]
 pub struct Question {
     pub id: String,
+    /// The question type of ADR 0033, by one of these names: `direct`, `relationship`, `chain`, `time`, `list`
+    /// (lists and counts), `rumor`, `secret` (secrets and Audiences), `unanswerable` (or a false premise) and
+    /// `membership` (mixed membership). `check` refuses any other.
     #[serde(rename = "type")]
     pub kind: String,
     /// Whether DM Secrets are given to the model.
@@ -179,9 +210,38 @@ pub(crate) struct WorldFolder {
     pub questions: Vec<Question>,
 }
 
-/// Reads a World folder. Fails with BenchError::World on a duplicate Node key, and on a key in an Edge (its
-/// `audiences` included), `cite` or `needs` that no Node has (naming the question id, or the Edge's Predicate, and the key).
+impl WorldFolder {
+    /// The keys in the question's `cite` and `needs` that no Node has, each once.
+    pub fn unknown_keys<'a>(&self, question: &'a Question) -> Vec<&'a str> {
+        let mut unknown = Vec::new();
+        for key in question.cite.iter().chain(question.needed()) {
+            let known = self.facts.nodes.iter().any(|n| n.key == *key);
+            if !known && !unknown.contains(&key.as_str()) {
+                unknown.push(key.as_str());
+            }
+        }
+        unknown
+    }
+}
+
+/// Reads a World folder, as `read` does. Fails with BenchError::World too on a key in `cite` or `needs` that no
+/// Node has (naming the question id and the key).
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
+    let world = read(folder)?;
+    for question in &world.questions {
+        if let Some(key) = world.unknown_keys(question).first() {
+            return Err(BenchError::World(format!(
+                "{}: question {} names {key}, and no Node has that key",
+                world.name, question.id
+            )));
+        }
+    }
+    Ok(world)
+}
+
+/// Reads a World folder without checking its questions. Fails with BenchError::World on a duplicate Node key, and
+/// on a key in an Edge (its `audiences` included) that no Node has (naming the Edge's Predicate and the key).
+pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
     let name = folder.file_name().map_or_else(
         || folder.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -207,16 +267,6 @@ pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
                 return Err(BenchError::World(format!(
                     "{name}: the Edge {} from {} to {} names {key}, and no Node has that key",
                     edge.predicate, edge.source, edge.target
-                )));
-            }
-        }
-    }
-    for question in &questions {
-        for key in question.cite.iter().chain(question.needed()) {
-            if !keys.contains(key.as_str()) {
-                return Err(BenchError::World(format!(
-                    "{name}: question {} names {key}, and no Node has that key",
-                    question.id
                 )));
             }
         }

@@ -2,9 +2,11 @@
 //! by fixed rules. A developer tool; the app does not depend on it. ("Benchmark" alone means the GPU speed
 //! benchmark in the inference crate.)
 //!
-//! `run` is the one entry point. It generates each World file from its folder through the engine, asks every
-//! question, and writes one record per reply and a report.
+//! `run` is the entry point of a run. It generates each World file from its folder through the engine, asks every
+//! question, and writes one record per reply and a report. `check` finds mistakes in a World folder before that, with
+//! no AI.
 
+mod check;
 mod lore;
 mod prompt;
 mod report;
@@ -20,6 +22,7 @@ use inference::{pinned_rules, Ai, AiError, Cancel};
 use serde::{Deserialize, Serialize};
 use world_engine::EngineError;
 
+pub use check::{check, Check, NeededNode, Problem, Review};
 pub use report::{report, Report, Score};
 pub use world::Question;
 

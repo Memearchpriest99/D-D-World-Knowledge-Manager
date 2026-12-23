@@ -38,7 +38,7 @@ fn is_marker(inner: &str) -> bool {
 }
 
 /// The reply with each citation marker replaced by a space. Brackets are ASCII, so the byte cuts are safe.
-fn strip_markers(text: &str) -> String {
+pub(crate) fn strip_markers(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(open) = rest.find('[') {
@@ -60,7 +60,7 @@ fn strip_markers(text: &str) -> String {
 }
 
 /// Lower case, curly apostrophes read as straight, white space collapsed and trimmed.
-fn normal(text: &str) -> String {
+pub(crate) fn normal(text: &str) -> String {
     text.replace('\u{2019}', "'")
         .to_lowercase()
         .split_whitespace()
@@ -70,7 +70,7 @@ fn normal(text: &str) -> String {
 
 /// True when `needle` occurs in `haystack` as whole words: no letter or digit next to it. Every position is
 /// tried, so an occurrence that overlaps another is not missed.
-fn has_word(haystack: &str, needle: &str) -> bool {
+pub(crate) fn has_word(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
     }

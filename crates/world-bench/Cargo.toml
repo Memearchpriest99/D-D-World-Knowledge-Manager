@@ -12,10 +12,8 @@ path = "src/lib.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3.27.0"
 diagnostics = { path = "../diagnostics" }
 embeddings = { path = "../embeddings" }
 inference = { path = "../inference" }
 world-engine = { path = "../world-engine" }
-
-[dev-dependencies]
-tempfile = "3.27.0"
