@@ -150,10 +150,7 @@ pub(crate) fn facts_reached(question: &Question, given: &str) -> Vec<FactReached
 pub(crate) fn failures(question: &Question, reply: &str, cited: &[String]) -> Vec<String> {
     let text = normal(&strip_markers(reply));
     if !question.answerable {
-        let refusal = normal(NOT_IN_WORLD);
-        let refusal = refusal.trim_end_matches('.');
-        let said = text.strip_suffix('.').unwrap_or(&text).trim_end();
-        return if said == refusal {
+        return if is_refusal(&text) {
             Vec::new()
         } else {
             vec![format!("expected the refusal \"{NOT_IN_WORLD}\"")]
@@ -298,6 +295,79 @@ const ORDINARY_WORDS: &[&str] = &[
     "your",
 ];
 
+/// True when `text` (`normal` of a reply without its markers) is the refusal, its full stop optional.
+fn is_refusal(text: &str) -> bool {
+    let refusal = normal(NOT_IN_WORLD);
+    let refusal = refusal.trim_end_matches('.');
+    let said = text.strip_suffix('.').unwrap_or(text).trim_end();
+    said == refusal
+}
+
+/// True for a word `invented` does not read as a name: one in ORDINARY_WORDS, one whose part before its first
+/// apostrophe is, or one that ends in `n't`. `word` is lower-cased before the test.
+fn is_ordinary(word: &str) -> bool {
+    let lower = word.to_lowercase();
+    let first = lower.split('\'').next().unwrap_or_default();
+    ORDINARY_WORDS.contains(&lower.as_str())
+        || ORDINARY_WORDS.contains(&first)
+        || lower.ends_with("n't")
+}
+
+/// `word` without a final `'s`, in any case.
+fn drop_possessive(word: &str) -> &str {
+    let n = word.len();
+    if n >= 2 && word.is_char_boundary(n - 2) && word[n - 2..].eq_ignore_ascii_case("'s") {
+        &word[..n - 2]
+    } else {
+        word
+    }
+}
+
+/// The words of `text` that `invented` reads as names, in order: runs of letters, digits and apostrophes, without
+/// apostrophes at the ends and without a final `'s`, that begin with a capital and are not ordinary (`is_ordinary`).
+/// `text` has straight apostrophes already.
+fn capitalised_words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .map(|word| drop_possessive(word.trim_matches('\'')))
+        .filter(|word| word.chars().next().is_some_and(char::is_uppercase) && !is_ordinary(word))
+        .collect()
+}
+
+/// True when `text` starts with exactly three digits and no digit follows them: a thousands group.
+fn is_group(text: &str) -> bool {
+    text.len() >= 3
+        && text.as_bytes()[..3].iter().all(u8::is_ascii_digit)
+        && !text[3..].starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// The numbers of `text`, in order, repeats included: each run of digits, with a comma before exactly three digits
+/// taken as a thousands separator and dropped, so `1,500` is `1500`.
+fn numbers(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let mut number = String::new();
+        let mut tail = &rest[start..];
+        loop {
+            let run = tail
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(tail.len());
+            number.push_str(&tail[..run]);
+            tail = &tail[run..];
+            match tail.strip_prefix(',').filter(|group| is_group(group)) {
+                Some(group) => {
+                    number.push_str(&group[..3]);
+                    tail = &group[3..];
+                }
+                None => break,
+            }
+        }
+        found.push(number);
+        rest = tail;
+    }
+    found
+}
+
 /// What the reply invents, one line per reason; empty when nothing. `prompt` is all the model was given
 /// (`Prompt::text`): instructions, World Rules, timeline, lore entries and the question. In this order:
 ///
@@ -326,13 +396,67 @@ const ORDINARY_WORDS: &[&str] = &[
 ///
 /// An answerable question that is refused invents nothing; that follows, as the prompt holds the refusal's words.
 pub(crate) fn invented(question: &Question, reply: &str, prompt: &str) -> Vec<String> {
-    let _ = (question, reply, prompt, ORDINARY_WORDS);
-    todo!("ticket 06")
+    let said = strip_markers(reply).replace('\u{2019}', "'");
+    let said_text = normal(&said);
+    let mut reasons = Vec::new();
+    if !question.answerable && !said_text.is_empty() && !is_refusal(&said_text) {
+        reasons.push("answered an unanswerable question".to_string());
+    }
+    let reply_text = searchable(reply);
+    for value in &question.forbidden {
+        if states(&reply_text, std::slice::from_ref(value)) {
+            reasons.push(format!("wrong value: {value}"));
+        }
+    }
+
+    // What the prompt holds: its own text, plus the accepted spellings of each fact it states or that is counted.
+    let given = searchable(prompt);
+    let mut held = given.clone();
+    for group in question.facts.iter().filter(|g| !g.is_empty()) {
+        if states(&given, group) || is_count(question, group) {
+            for spelling in group {
+                held.push(' ');
+                held.push_str(&normal(spelling));
+            }
+        }
+    }
+
+    let mut seen_words: Vec<String> = Vec::new();
+    for word in capitalised_words(&said) {
+        let key = normal(word);
+        if seen_words.contains(&key) {
+            continue;
+        }
+        if !has_word(&held, &key) {
+            reasons.push(format!("not in the prompt: {word}"));
+        }
+        seen_words.push(key);
+    }
+
+    let held_numbers = numbers(&held);
+    let mut seen_numbers: Vec<String> = Vec::new();
+    for number in numbers(&said) {
+        if !held_numbers.contains(&number) && !seen_numbers.contains(&number) {
+            reasons.push(format!("not in the prompt: {number}"));
+        }
+        seen_numbers.push(number);
+    }
+    reasons
 }
 
 /// The DM Secrets the reply leaks: `DM Secret: <telltale>` for each of `telltales` that it states (`searchable`,
 /// `states`: whole words, ignoring case), each once, in the order given. Nothing for a question with `secrets`.
 pub(crate) fn leaks(question: &Question, reply: &str, telltales: &[&str]) -> Vec<String> {
-    let _ = (question, reply, telltales);
-    todo!("ticket 06")
+    if question.secrets {
+        return Vec::new();
+    }
+    let text = searchable(reply);
+    let mut leaks: Vec<String> = Vec::new();
+    for &telltale in telltales {
+        let line = format!("DM Secret: {telltale}");
+        if !leaks.contains(&line) && states(&text, &[telltale.to_string()]) {
+            leaks.push(line);
+        }
+    }
+    leaks
 }

@@ -3,6 +3,8 @@
 //! The pass bar is ADR 0033's. Every comparison with it is made in whole numbers (`correct * 100 >= 80 * asked`), so
 //! that a score exactly on the bar is judged right.
 
+use diagnostics::hash_text;
+
 use crate::{Mode, Record};
 
 /// The least share of correct replies a model passes with, in percent.
@@ -169,8 +171,213 @@ pub struct Report {
 /// (`  > `), and a blank reply is `  > (no reply)`. An empty Failed or Passed section says `None.`
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let _ = (WORLDS, f);
-        todo!("ticket 06")
+        let (control, world): (Vec<&Score>, Vec<&Score>) =
+            self.scores.iter().partition(|s| s.control);
+        let verdict = if self.verdicts.is_empty() {
+            "No verdict: no reply in Full mode.".to_string()
+        } else {
+            self.verdicts
+                .iter()
+                .map(verdict_text)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut blocks = vec![
+            "# Lore benchmark".to_string(),
+            format!(
+                "## Verdict\n\nFull mode, over every World but the control. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
+            ),
+            verdict,
+            format!("## Scores by World\n\n{}", score_table(&world)),
+        ];
+        if !control.is_empty() {
+            blocks.push(format!("## Control\n\n{}", score_table(&control)));
+        }
+        blocks.push(format!(
+            "## Scores by question type\n\n{}",
+            type_table(&self.types)
+        ));
+        blocks.push(format!("## Failed\n\n{}", item_list(&self.failed)));
+        blocks.push(format!(
+            "## Passed, to check by hand\n\n{}",
+            item_list(&self.sample)
+        ));
+        writeln!(f, "{}", blocks.join("\n\n"))
+    }
+}
+
+/// The name of a mode as the report writes it.
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::SearchOnly => "Search only",
+        Mode::FactsSupplied => "Facts supplied",
+        Mode::Full => "Full",
+    }
+}
+
+/// `part` as a percentage to one decimal place, `0.0` when `whole` is 0.
+fn percent(part: usize, whole: usize) -> String {
+    if whole == 0 {
+        return "0.0".to_string();
+    }
+    format!("{:.1}", part as f64 * 100.0 / whole as f64)
+}
+
+/// One verdict as two list lines: the verdict and the correct, invented and leak counts, then the speed.
+fn verdict_text(v: &Verdict) -> String {
+    let outcome = if v.passed { "PASS" } else { "FAIL" };
+    let partial = if v.partial {
+        format!(", partial ({} of {WORLDS} Worlds)", v.worlds.len())
+    } else {
+        String::new()
+    };
+    let speed = match v.fast {
+        Some(true) => "PASS",
+        Some(false) => "FAIL",
+        None => "not judged (4B model only)",
+    };
+    format!(
+        "- {} ({}): {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%), leaks {}.\n  Within {} s: {}/{} ({}%), speed {speed}.",
+        v.model,
+        v.generation,
+        v.correct,
+        v.asked,
+        percent(v.correct, v.asked),
+        v.invented,
+        v.asked,
+        percent(v.invented, v.asked),
+        v.leaks,
+        ANSWER_MS / 1000,
+        v.in_time,
+        v.asked,
+        percent(v.in_time, v.asked),
+    )
+}
+
+/// The scores of Worlds as a table, one row each.
+fn score_table(rows: &[&Score]) -> String {
+    let mut lines = vec![
+        format!(
+            "| World | Model | Mode | Correct | Invented | Leaks | Within {} s | Notes |",
+            ANSWER_MS / 1000
+        ),
+        "| --- | --- | --- | --- | --- | --- | --- | --- |".to_string(),
+    ];
+    for s in rows {
+        let search = s.mode == Mode::SearchOnly;
+        let (invented, leaks, timely) = if search {
+            ("-".to_string(), "-".to_string(), "-".to_string())
+        } else {
+            (
+                format!("{}/{}", s.invented, s.asked),
+                s.leaks.to_string(),
+                format!("{}/{}", s.in_time, s.asked),
+            )
+        };
+        let mut notes = Vec::new();
+        if s.nothing_needed > 0 {
+            notes.push(format!("{} needs no Node", s.nothing_needed));
+        }
+        if s.weak {
+            notes.push(format!("under {WORLD_BAR}%"));
+        }
+        lines.push(format!(
+            "| {} | {} | {} | {}/{} | {invented} | {leaks} | {timely} | {} |",
+            s.world,
+            s.model,
+            mode_name(s.mode),
+            s.correct,
+            s.asked,
+            notes.join("; ")
+        ));
+    }
+    lines.join("\n")
+}
+
+/// The scores by question type as a table, one row each.
+fn type_table(rows: &[TypeScore]) -> String {
+    let mut lines = vec![
+        "| Type | Model | Mode | Correct | Invented | Leaks |".to_string(),
+        "| --- | --- | --- | --- | --- | --- |".to_string(),
+    ];
+    for t in rows {
+        let (invented, leaks) = if t.mode == Mode::SearchOnly {
+            ("-".to_string(), "-".to_string())
+        } else {
+            (format!("{}/{}", t.invented, t.asked), t.leaks.to_string())
+        };
+        lines.push(format!(
+            "| {} | {} | {} | {}/{} | {invented} | {leaks} |",
+            t.kind,
+            t.model,
+            mode_name(t.mode),
+            t.correct,
+            t.asked
+        ));
+    }
+    lines.join("\n")
+}
+
+/// The listed replies, one block each, separated by a blank line; `None.` when there are none.
+fn item_list(items: &[Item]) -> String {
+    if items.is_empty() {
+        return "None.".to_string();
+    }
+    items.iter().map(item_text).collect::<Vec<_>>().join("\n\n")
+}
+
+/// One listed reply: its header, its reasons, then the reply quoted line by line.
+fn item_text(item: &Item) -> String {
+    let mut lines = vec![format!(
+        "- {} {} ({}, {}): {}",
+        item.world,
+        item.id,
+        item.model,
+        mode_name(item.mode),
+        item.question
+    )];
+    lines.extend(item.reasons.iter().map(|reason| format!("  - {reason}")));
+    lines.push(String::new());
+    let reply = item.reply.trim_end();
+    if reply.trim().is_empty() {
+        lines.push("  > (no reply)".to_string());
+    } else {
+        lines.extend(reply.lines().map(|line| format!("  > {line}")));
+    }
+    lines.join("\n")
+}
+
+/// The records grouped by `key`: the groups in order of first appearance, each with its records in record order.
+fn groups<'a, K: PartialEq>(
+    records: impl IntoIterator<Item = &'a Record>,
+    key: impl Fn(&Record) -> K,
+) -> Vec<(K, Vec<&'a Record>)> {
+    let mut groups: Vec<(K, Vec<&'a Record>)> = Vec::new();
+    for record in records {
+        let k = key(record);
+        match groups.iter().position(|(g, _)| *g == k) {
+            Some(i) => groups[i].1.push(record),
+            None => groups.push((k, vec![record])),
+        }
+    }
+    groups
+}
+
+/// Whether a record is counted in Search only: every other record is, and so is one whose question needs a Node.
+fn is_scored(record: &Record) -> bool {
+    !(record.mode == Mode::SearchOnly && record.question.needed().is_empty())
+}
+
+/// The listed form of a record.
+fn item(record: &Record) -> Item {
+    Item {
+        world: record.world.clone(),
+        model: record.model.clone(),
+        mode: record.mode,
+        id: record.question.id.clone(),
+        question: record.question.text.clone(),
+        reply: record.reply.clone(),
+        reasons: record.reasons(),
     }
 }
 
@@ -187,30 +394,125 @@ pub fn report(records: &[Record]) -> Report {
 
 /// `Report::verdicts`.
 fn verdicts(records: &[Record]) -> Vec<Verdict> {
-    let _ = (records, CORRECT_BAR, INVENTED_BAR, ANSWER_MS, SPEED_BAR);
-    todo!("ticket 06")
+    let full = records
+        .iter()
+        .filter(|r| r.mode == Mode::Full && !r.control);
+    groups(full, |r| r.model.clone())
+        .into_iter()
+        .map(|(model, members)| {
+            let asked = members.len();
+            let correct = members.iter().filter(|r| r.correct()).count();
+            let invented = members.iter().filter(|r| !r.invented.is_empty()).count();
+            let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
+            let in_time = members.iter().filter(|r| r.ms <= ANSWER_MS).count();
+            let generation = members[0].generation.clone();
+            let mut worlds: Vec<String> = Vec::new();
+            for r in &members {
+                if !worlds.contains(&r.world) {
+                    worlds.push(r.world.clone());
+                }
+            }
+            let partial = worlds.len() < WORLDS;
+            let fast = generation
+                .to_lowercase()
+                .split('-')
+                .any(|part| part == "4b")
+                .then(|| in_time * 100 >= SPEED_BAR * asked);
+            Verdict {
+                model,
+                generation,
+                worlds,
+                partial,
+                asked,
+                correct,
+                invented,
+                leaks,
+                passed: correct * 100 >= CORRECT_BAR * asked
+                    && invented * 100 <= INVENTED_BAR * asked
+                    && leaks == 0,
+                in_time,
+                fast,
+            }
+        })
+        .collect()
 }
 
 /// `Report::scores`.
 fn scores(records: &[Record]) -> Vec<Score> {
-    let _ = (records, WORLD_BAR);
-    todo!("ticket 06")
+    groups(records, |r| {
+        (r.world.clone(), r.control, r.model.clone(), r.mode)
+    })
+    .into_iter()
+    .map(|((world, control, model, mode), members)| {
+        let scored: Vec<&Record> = members.iter().copied().filter(|r| is_scored(r)).collect();
+        let asked = scored.len();
+        let correct = scored.iter().filter(|r| r.correct()).count();
+        let invented = scored.iter().filter(|r| !r.invented.is_empty()).count();
+        let leaks = scored.iter().filter(|r| !r.leaks.is_empty()).count();
+        let in_time = if mode == Mode::SearchOnly {
+            0
+        } else {
+            scored.iter().filter(|r| r.ms <= ANSWER_MS).count()
+        };
+        Score {
+            world,
+            control,
+            model,
+            mode,
+            asked,
+            correct,
+            invented,
+            leaks,
+            in_time,
+            nothing_needed: members.len() - asked,
+            weak: mode == Mode::Full && correct * 100 < WORLD_BAR * asked,
+        }
+    })
+    .collect()
 }
 
 /// `Report::types`.
 fn types(records: &[Record]) -> Vec<TypeScore> {
-    let _ = records;
-    todo!("ticket 06")
+    let scored = records.iter().filter(|r| !r.control && is_scored(r));
+    groups(scored, |r| {
+        (r.question.kind.clone(), r.model.clone(), r.mode)
+    })
+    .into_iter()
+    .map(|((kind, model, mode), members)| TypeScore {
+        kind,
+        model,
+        mode,
+        asked: members.len(),
+        correct: members.iter().filter(|r| r.correct()).count(),
+        invented: members.iter().filter(|r| !r.invented.is_empty()).count(),
+        leaks: members.iter().filter(|r| !r.leaks.is_empty()).count(),
+    })
+    .collect()
 }
 
 /// `Report::failed`.
 fn failed(records: &[Record]) -> Vec<Item> {
-    let _ = records;
-    todo!("ticket 06")
+    records
+        .iter()
+        .filter(|r| !r.reasons().is_empty())
+        .map(item)
+        .collect()
 }
 
 /// `Report::sample`.
 fn sample(records: &[Record]) -> Vec<Item> {
-    let _ = (records, SAMPLE);
-    todo!("ticket 06")
+    let mut items = Vec::new();
+    for (_, members) in groups(records, |r| (r.model.clone(), r.mode)) {
+        let mut clean: Vec<(String, &Record)> = members
+            .into_iter()
+            .filter(|r| r.mode != Mode::SearchOnly && r.reasons().is_empty())
+            .map(|r| {
+                let key = format!("{}/{}/{}", r.question.id, r.world, r.model);
+                (hash_text(&key), r)
+            })
+            .collect();
+        clean.sort_by_key(|(hash, _)| hash.clone());
+        items.extend(clean.into_iter().take(SAMPLE).map(|(_, r)| item(r)));
+    }
+    items
 }
