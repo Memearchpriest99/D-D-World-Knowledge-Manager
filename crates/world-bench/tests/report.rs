@@ -978,3 +978,171 @@ fn a_reference_model_has_scores_but_no_time_verdict_or_choice() {
     let row = "| one | claude-sonnet | Facts supplied | 4/4 | 0/4 | 0 | - | reference |";
     assert!(found.to_string().lines().any(|l| l == row), "{found}");
 }
+
+// The Lore Assistant.
+
+/// These changes, for a reply of the Lore Assistant.
+fn assistant(mut changes: Value) -> Value {
+    changes["mode"] = json!("loreAssistant");
+    changes
+}
+
+#[test]
+fn the_lore_assistant_changes_no_verdict_and_no_choice() {
+    // Chosen: 0.3, where Full passes.
+    let full = sweep_of(6, [9, 9, 9], [7, 7, 7]);
+    let before = report(&full);
+    assert!(before.verdicts[0].passed);
+    for mut changes in [json!({}), wrong()] {
+        changes["sizeClass"] = json!(300);
+        changes["leaks"] = json!(["DM Secret: ledger"]);
+        changes["invented"] = json!(["not in the prompt: Gorlan"]);
+        changes["ms"] = json!(60_000);
+        let mut records = many("q", 10, assistant(changes));
+        records.extend(full.clone());
+        let after = report(&records);
+        assert_eq!(after.verdicts, before.verdicts);
+        assert_eq!(after.choices, before.choices);
+    }
+
+    let alone = report(&many("q", 10, assistant(json!({ "sizeClass": 300 }))));
+    assert!(alone.verdicts.is_empty() && alone.choices.is_empty());
+}
+
+/// Two Worlds and the control in Full mode at 0.3, and the Lore Assistant on one World and the control.
+fn compared() -> Vec<Record> {
+    let mut records = many("q", 3, json!({ "temperature": 0.3 }));
+    records.extend(many("q", 3, json!({ "world": "two", "temperature": 0.3 })));
+    let padded = json!({ "world": "padded", "control": true });
+    let mut full = padded.clone();
+    full["temperature"] = json!(0.3);
+    records.extend(many("q", 1, full));
+    let mut asked = many("q", 3, assistant(json!({})));
+    asked[1].failures.push("missing fact: Queen Ilse".into());
+    asked[1].reply = "Vare [2].".into();
+    records.extend(asked);
+    records.extend(many("q", 1, assistant(padded)));
+    records
+}
+
+#[test]
+fn the_text_reports_the_lore_assistant_in_a_section_of_its_own() {
+    let text = report(&compared()).to_string();
+    let section = "\n\n## Lore Assistant\n\n\
+        The app's current Lore Assistant, unchanged, asked each question once. It counts towards no verdict and no choice of a temperature.\n\n\
+        | World | Model | Mode | Correct | Invented | Leaks | Within 15 s | Notes |\n\
+        | --- | --- | --- | --- | --- | --- | --- | --- |\n\
+        | one | large | Lore Assistant | 2/3 | 0/3 | 0 | 3/3 |  |\n\
+        | padded | large | Lore Assistant | 1/1 | 0/1 | 0 | 1/1 | control |\n\n\
+        | Type | Model | Mode | Correct | Invented | Leaks |\n\
+        | --- | --- | --- | --- | --- | --- |\n\
+        | direct | large | Lore Assistant | 2/3 | 0/3 | 0 |\n\n\
+        ### Judged differently in Full mode\n\n\
+        - one q001 (large, Lore Assistant): Who rules Vare?\n  \
+          - missing fact: Queen Ilse\n\n  \
+          > Vare [2].\n\n\
+        - one q001 (large, Full at 0.3): Who rules Vare?\n\n  \
+          > Queen Ilse [1].\n\n\
+        ## Failed\n";
+    assert!(text.contains(section), "{text}");
+    // Its rows are in no other table. The control's own table holds Full alone.
+    let rows = text.lines().filter(|l| l.contains("| Lore Assistant |"));
+    assert_eq!(rows.count(), 3, "{text}");
+    let (_, control) = text
+        .split_once("\n## Control\n")
+        .expect("a Control section");
+    let (control, _) = control.split_once("\n## ").unwrap();
+    assert!(control.contains("| padded | large | Full |"), "{text}");
+}
+
+#[test]
+fn the_lore_assistant_section_is_there_only_when_it_was_asked() {
+    let mut records = compared();
+    records.retain(|r| r.mode == Mode::Full);
+    let text = report(&records).to_string();
+    assert!(!text.contains("Lore Assistant"), "{text}");
+
+    // The Lore Assistant alone makes no Control section, and has nothing to be compared with.
+    let mut records = compared();
+    records.retain(|r| r.mode == Mode::LoreAssistant);
+    let found = report(&records);
+    assert!(found.differences.is_empty());
+    let text = found.to_string();
+    assert!(!text.contains("## Control"), "{text}");
+    assert!(
+        text.contains("### Judged differently in Full mode\n\nNone.\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_question_that_full_judges_differently_is_listed_with_both_replies() {
+    // Per question: what Full did, what the Lore Assistant did, and whether that differs.
+    let invents = json!({ "invented": ["not in the prompt: Gorlan"] });
+    let leaks = json!({ "leaks": ["DM Secret: ledger"] });
+    let mut wrong_too = wrong();
+    wrong_too["failures"] = json!(["missing citation: ilse"]);
+    let cases = [
+        (
+            "same",
+            json!({}),
+            json!({ "reply": "It is Queen Ilse [1]." }),
+            false,
+        ),
+        ("both_wrong", wrong(), wrong_too, false),
+        ("assistant_wrong", json!({}), wrong(), true),
+        ("full_wrong", wrong(), json!({}), true),
+        ("invents", json!({}), invents, true),
+        ("leaks", json!({}), leaks, true),
+        ("no_reply", json!({}), failed(), true),
+    ];
+    let mut records = Vec::new();
+    for (id, full, asked, _) in &cases {
+        records.push(record(id, full.clone()));
+        records.push(record(id, assistant(asked.clone())));
+    }
+    // The same id in another World or for another model is another question.
+    records.push(record("lone", assistant(wrong())));
+    records.push(record("lone", json!({ "world": "two" })));
+    records.push(record("lone", json!({ "model": SMALL.0 })));
+    records.push(record("lone", json!({ "mode": "factsSupplied" })));
+
+    let differences = report(&records).differences;
+    let ids: Vec<&str> = differences
+        .iter()
+        .map(|d| d.assistant.id.as_str())
+        .collect();
+    let expected: Vec<&str> = cases.iter().filter(|c| c.3).map(|c| c.0).collect();
+    assert_eq!(ids, expected);
+    let first = &differences[0];
+    assert_eq!(first.assistant.mode, Mode::LoreAssistant);
+    assert_eq!(first.assistant.reply, "Vare [2].");
+    assert_eq!(first.assistant.reasons, ["missing fact: Queen Ilse"]);
+    assert_eq!(first.full.id, "assistant_wrong");
+    assert_eq!(first.full.mode, Mode::Full);
+    assert_eq!(first.full.reply, "Queen Ilse [1].");
+    assert!(first.full.reasons.is_empty());
+}
+
+#[test]
+fn the_lore_assistant_is_compared_with_the_first_run_at_the_chosen_temperature() {
+    // Chosen: 0.3, whose first run has q009 wrong; at 0 and in its other runs q009 is not judged so.
+    let mut records = sweep_of(6, [9, 10, 10], [7, 7, 7]);
+    records.extend(many("q", 10, assistant(json!({ "sizeClass": 300 }))));
+    let differs: Vec<(String, Option<f64>, u32)> = report(&records)
+        .differences
+        .into_iter()
+        .map(|d| (d.full.id, d.full.temperature, d.full.repeat))
+        .collect();
+    assert_eq!(differs, [("q009".into(), Some(0.3), 1)]);
+
+    // No size class, so no choice: the lowest temperature, whatever the order.
+    let mut records = many("a", 1, json!({ "temperature": 0.6 }));
+    let mut lowest = wrong();
+    lowest["temperature"] = json!(0.0);
+    records.extend(many("a", 1, lowest));
+    records.extend(many("a", 1, assistant(json!({}))));
+    let differences = report(&records).differences;
+    assert_eq!(differences.len(), 1);
+    assert_eq!(differences[0].full.temperature, Some(0.0));
+}

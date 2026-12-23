@@ -27,7 +27,9 @@ Usage:
 
 Options of run:
   --models <ids>          Model Tiers, such as small,large
-  --modes <modes>         search, facts, full (default: all three)
+  --modes <modes>         search, facts, full, assistant (default: the first three).
+                          assistant is the app's Lore Assistant, asked once at its own
+                          temperature. It is reported apart and has no verdict.
   --temperatures <list>   such as 0,0.3,0.6 (default: 0)
   --repeats <n>           times each question is asked at each temperature (default: 1)
   --timeout <seconds>     the most time for one reply (default: 120)
@@ -68,6 +70,7 @@ pub enum Command {
 /// Reads the arguments (without the program's name) as USAGE says. Options and folders may come in any order.
 ///
 /// What is not given is as in `RunPlan::default` and DEFAULT_OUT; `modes` is then Search only, Facts supplied, Full.
+/// The Lore Assistant is asked only when `--modes` names it (`assistant`).
 ///
 /// `sweep` takes one World folder, and of the options only `--models`, `--timeout` and `--out`. `export` takes only
 /// `--out`, and `score` only `--answers` and `--out`.
@@ -244,7 +247,10 @@ fn parse_mode(name: &str) -> Result<Mode, String> {
         "search" => Ok(Mode::SearchOnly),
         "facts" => Ok(Mode::FactsSupplied),
         "full" => Ok(Mode::Full),
-        other => Err(format!("unknown mode {other}: say search, facts or full")),
+        "assistant" => Ok(Mode::LoreAssistant),
+        other => Err(format!(
+            "unknown mode {other}: say search, facts, full or assistant"
+        )),
     }
 }
 

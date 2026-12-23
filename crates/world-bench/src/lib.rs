@@ -29,10 +29,10 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use embeddings::NOT_IN_WORLD;
+use embeddings::{AnswerKind, AskError, Conversation, MIN_SCORE, NOT_IN_WORLD};
 use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailable};
 use serde::{Deserialize, Serialize};
-use world_engine::EngineError;
+use world_engine::{EngineError, PinnedContext};
 
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
@@ -43,7 +43,9 @@ pub use plan::RunPlan;
 use prompt::Prompt;
 use records::RecordFile;
 pub use reference::{export, score_answers, ReferencePrompt, PROMPTS_FILE};
-pub use report::{report, Choice, Item, Report, Score, TemperatureScore, TypeScore, Verdict};
+pub use report::{
+    report, Choice, Difference, Item, Report, Score, TemperatureScore, TypeScore, Verdict,
+};
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
 
@@ -71,6 +73,9 @@ pub enum Mode {
     /// `embeddings::CONTEXT_NODES` Nodes on a 300-Node World; on any other, as many as fit the context, best match
     /// first.
     Full,
+    /// The app's current Lore Assistant (`embeddings::ask`), unchanged: a side comparison (ADR 0033). It is asked once
+    /// per question and model, sets no temperature, and enters neither the verdict nor the choice of a temperature.
+    LoreAssistant,
 }
 
 /// Whether a required fact was in what retrieval gave.
@@ -109,7 +114,8 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reference: bool,
     pub mode: Mode,
-    /// The sampling temperature. None when it was not set: for Search only and a reference model.
+    /// The sampling temperature. None when it was not set: for Search only, the Lore Assistant and a
+    /// reference model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
     /// Which of the plan's repeats at that temperature this is, from 1.
@@ -119,10 +125,11 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<Setup>,
     /// The keys of the Nodes in the prompt's lore entries, in prompt order. A pinned World Rule is not one. Empty
-    /// on a weak match. For Search only, the entries the same question gets in Full.
+    /// on a weak match. For Search only, the entries the same question gets in Full. For the Lore Assistant,
+    /// `Answer::sources`, which is empty for every refusal: it does not say what the model refused over.
     pub context: Vec<String>,
     /// The reply as the model gave it. On a weak match in Full, the refusal, which no model wrote. Empty for Search
-    /// only. When it timed out, what had arrived by then.
+    /// only. For the Lore Assistant, `Answer::text`: what the DM would see. When it timed out, what had arrived by then.
     pub reply: String,
     /// Why there is no complete reply: `timed out after <seconds> s`, or the AI's own error text. None for a complete
     /// one. A failed reply is not correct and is not scored, so `cited`, `failures`, `invented` and `leaks` are empty.
@@ -444,6 +451,7 @@ impl Asking<'_> {
                     tier.context_length as usize,
                 )?
             }
+            Mode::LoreAssistant => return self.assistant(&pinned),
         };
         let prompt = prompt::build(self.world_file, self.ids, &pinned, &context, question)?;
         if mode == Mode::SearchOnly {
@@ -472,6 +480,69 @@ impl Asking<'_> {
         Ok(record)
     }
 
+    /// Asks the Lore Assistant and scores what it shows. Fails with BenchError::Ai when the AI does.
+    ///
+    /// `embeddings::ask`, as the app calls it: the tier's embedding model, `embeddings::MIN_SCORE`, and a new
+    /// `Conversation` (no turns) with the question's `secrets` as `include_secrets`. Cut off after `reply_limit`
+    /// (`Cancel::with_deadline`, as in `generate`). The record is timed around that call alone, so make it with
+    /// `blank` before the prompt is rebuilt for scoring.
+    ///
+    /// By the answer:
+    ///
+    /// - `cancelled`: `error` is `timed out after <seconds> s`, as in `reply`, with the text so far as `reply` and the
+    ///   sources as `context`. Nothing is scored.
+    /// - `AnswerKind::Keyword`: the embedding model failed. BenchError::Ai(AiError::Unavailable(None)), as in
+    ///   `search::relevant`.
+    /// - `AnswerKind::NotInWorld`: the record of `weak_match`, whether or not the model was asked.
+    /// - `AnswerKind::Answer`: scored by `judge` against `prompt::assistant` of its sources; `context` is the sources'
+    ///   keys, in order.
+    ///
+    /// `AskError::Engine` becomes BenchError::Engine and `AskError::Ai` BenchError::Ai.
+    fn assistant(&self, pinned: &PinnedContext) -> Result<Record, BenchError> {
+        let question = self.question;
+        let conversation = Conversation {
+            include_secrets: question.secrets,
+            ..Conversation::default()
+        };
+        let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);
+        let started = Instant::now();
+        let answer = embeddings::ask(
+            &self.loaded.ai,
+            &self.loaded.tier.embedding,
+            self.world_file,
+            &conversation,
+            &question.text,
+            MIN_SCORE,
+            &mut |_| {},
+            &cancel,
+        )
+        .map_err(|e| match e {
+            AskError::Engine(e) => BenchError::Engine(e),
+            AskError::Ai(e) => BenchError::Ai(e),
+        })?;
+        let mut record = self.blank(started);
+        if answer.cancelled {
+            record.context = self.keys(&source_ids(&answer.sources));
+            record.reply = answer.text;
+            record.error = Some(format!(
+                "timed out after {} s",
+                self.reply_limit.as_secs_f64()
+            ));
+            return Ok(record);
+        }
+        match answer.kind {
+            AnswerKind::Keyword => Err(BenchError::Ai(AiError::Unavailable(None))),
+            AnswerKind::NotInWorld => Ok(self.weak_match(started)),
+            AnswerKind::Answer => {
+                let ids = source_ids(&answer.sources);
+                let prompt = prompt::assistant(self.world_file, pinned, &ids, question)?;
+                judge(&mut record, self.world, self.ids, &prompt, answer.text);
+                record.context = self.keys(&ids);
+                Ok(record)
+            }
+        }
+    }
+
     /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
     /// `reply_limit` (`Cancel::with_deadline`).
     fn generate(&self, request: &GenerateRequest) -> Result<Reply, BenchError> {
@@ -486,8 +557,9 @@ impl Asking<'_> {
             .map_err(BenchError::Ai)
     }
 
-    /// The record of a question for which retrieval found nothing relevant. The model is not asked: Full gives the
-    /// refusal, as the Lore Assistant does, and nothing reached the context, World Rules included.
+    /// The record of a question for which retrieval found nothing relevant, and of any the Lore Assistant refuses.
+    /// In Full the model is not asked: it gives the refusal, as the Lore Assistant does, and nothing reached the
+    /// context, World Rules included.
     fn weak_match(&self, started: Instant) -> Record {
         let (mode, question) = (self.ask.mode, self.question);
         let mut record = self.blank(started);
@@ -531,6 +603,11 @@ impl Asking<'_> {
     fn keys(&self, ids: &[i64]) -> Vec<String> {
         self.ids.keys(ids)
     }
+}
+
+/// The Node ids of the Lore Assistant's sources, in order.
+fn source_ids(sources: &[embeddings::Citation]) -> Vec<i64> {
+    sources.iter().map(|c| c.id).collect()
 }
 
 /// Scores a complete `reply` to `record.question`, asked with `prompt`, by the fixed rules: sets the record's `reply`,

@@ -6,6 +6,7 @@
 use diagnostics::hash_text;
 
 use crate::{Mode, Record, Setup};
+use std::cmp::Ordering;
 
 /// The least share of correct replies a model passes with, in percent.
 const CORRECT_BAR: usize = 80;
@@ -154,6 +155,13 @@ pub struct Item {
     pub reasons: Vec<String>,
 }
 
+/// A question the Lore Assistant and Full mode did differently on, with the same model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Difference {
+    pub assistant: Item,
+    pub full: Item,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     /// Each model's id with what it ran on: every different pair among the records, in order of first appearance. A
@@ -169,7 +177,7 @@ pub struct Report {
     /// One per World, model, mode and temperature, whatever the choice, in order of first appearance in the records.
     pub scores: Vec<Score>,
     /// One per question type, model, mode and temperature, in order of first appearance. For a model in `choices`,
-    /// only at the chosen temperature and in Search only. A Search only group in which no question
+    /// only at the chosen temperature, in Search only and by the Lore Assistant. A Search only group in which no question
     /// needs a Node is left out.
     pub types: Vec<TypeScore>,
     /// Every record with a reason (`Record::reasons`), in record order: wrong, invented or leaking, in any mode, the
@@ -183,6 +191,13 @@ pub struct Report {
     /// `diagnostics::hash_text("<question id>/<world>/<model>")`, in that order. The id stands first because that
     /// hash spreads the last characters of a text badly. Models and modes in order of first appearance.
     pub sample: Vec<Item>,
+    /// The questions on which the Lore Assistant and Full mode differ in at least one of: whether the reply is correct
+    /// (`Record::correct`), whether it invents anything, whether it leaks. Different wording alone is no difference.
+    ///
+    /// One per Lore Assistant record, in record order, the control included. Its Full record is the one of the same
+    /// World, question id and model, the first run (`Record::repeat` 1) at the model's chosen temperature, or without
+    /// a choice at the lowest one. Without such a record there is nothing to compare, and no entry.
+    pub differences: Vec<Difference>,
 }
 
 /// Markdown, in this order, with a blank line around each heading, paragraph, table and list:
@@ -235,6 +250,30 @@ pub struct Report {
 /// | --- | --- | --- | --- | --- | --- |
 /// | direct | large | Full | 3/6 | 1/6 | 0 |
 ///
+/// ## Lore Assistant
+///
+/// The app's current Lore Assistant, unchanged, asked each question once. It counts towards no verdict and no choice of a temperature.
+///
+/// | World | Model | Mode | Correct | Invented | Leaks | Within 15 s | Notes |
+/// | --- | --- | --- | --- | --- | --- | --- | --- |
+/// | tiny | large | Lore Assistant | 2/6 | 1/6 | 0 | 6/6 |  |
+/// | padded | large | Lore Assistant | 2/6 | 1/6 | 0 | 6/6 | control |
+///
+/// | Type | Model | Mode | Correct | Invented | Leaks |
+/// | --- | --- | --- | --- | --- | --- |
+/// | direct | large | Lore Assistant | 2/6 | 1/6 | 0 |
+///
+/// ### Judged differently in Full mode
+///
+/// - tiny q003 (large, Lore Assistant): Who are the members of the Salt Guild?
+///   - missing fact: Mirren
+///
+///   > Tam Oake [6].
+///
+/// - tiny q003 (large, Full at 0.3): Who are the members of the Salt Guild?
+///
+///   > Tam Oake [6] and Mirren [7].
+///
 /// ## Failed
 ///
 /// - tiny q002 (large, Full): Which kingdom holds the city that Queen Ilse rules?
@@ -256,6 +295,11 @@ pub struct Report {
 /// start with `at 0.3`, and the mode of a question type and of a listed reply is `Full at 0.3`. A listed reply that is
 /// not the first run adds the run: `(large, Full at 0.3, run 2)`. Temperatures are written as `{}` writes them (`0`).
 ///
+/// The Lore Assistant section only when a score is the Lore Assistant's. Its scores and question types are in its two
+/// tables and in no other; a control's score has `control` as the first of its Notes there, and does not make a Control
+/// section. The `differences` follow, each as two listed replies, the Lore Assistant's first, and the line `None.`
+/// when there are none. Its wrong replies are still in Failed, and its clean passes in the sample.
+///
 /// The Setup section only when there is a setup; ` (driver <version>)` only when the version is known. With failed
 /// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`,
 /// before the other counts.
@@ -265,8 +309,20 @@ pub struct Report {
 /// (`  > `), and a blank reply is `  > (no reply)`. An empty Failed or Passed section says `None.`
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (control, world): (Vec<&Score>, Vec<&Score>) =
-            self.scores.iter().partition(|s| s.control);
+        let (control, world): (Vec<&Score>, Vec<&Score>) = self
+            .scores
+            .iter()
+            .filter(|s| s.mode != Mode::LoreAssistant)
+            .partition(|s| s.control);
+        let lore: Vec<&Score> = self
+            .scores
+            .iter()
+            .filter(|s| s.mode == Mode::LoreAssistant)
+            .collect();
+        let (lore_types, types): (Vec<&TypeScore>, Vec<&TypeScore>) = self
+            .types
+            .iter()
+            .partition(|t| t.mode == Mode::LoreAssistant);
         let verdict = if self.verdicts.is_empty() {
             "No verdict: no reply in Full mode.".to_string()
         } else {
@@ -296,8 +352,11 @@ impl std::fmt::Display for Report {
         }
         blocks.push(format!(
             "## Scores by question type\n\n{}",
-            type_table(&self.types)
+            type_table(&types)
         ));
+        if !lore.is_empty() {
+            blocks.push(lore_text(&lore, &lore_types, &self.differences));
+        }
         blocks.push(format!("## Failed\n\n{}", item_list(&self.failed)));
         blocks.push(format!(
             "## Passed, to check by hand\n\n{}",
@@ -307,12 +366,27 @@ impl std::fmt::Display for Report {
     }
 }
 
+/// The Lore Assistant section: its heading, the rule, its scores and question types, then the differences from Full.
+fn lore_text(scores: &[&Score], types: &[&TypeScore], differences: &[Difference]) -> String {
+    let listed: Vec<Item> = differences
+        .iter()
+        .flat_map(|d| [d.assistant.clone(), d.full.clone()])
+        .collect();
+    format!(
+        "## Lore Assistant\n\nThe app's current Lore Assistant, unchanged, asked each question once. It counts towards no verdict and no choice of a temperature.\n\n{}\n\n{}\n\n### Judged differently in Full mode\n\n{}",
+        score_table(scores),
+        type_table(types),
+        item_list(&listed),
+    )
+}
+
 /// The name of a mode as the report writes it.
 fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::SearchOnly => "Search only",
         Mode::FactsSupplied => "Facts supplied",
         Mode::Full => "Full",
+        Mode::LoreAssistant => "Lore Assistant",
     }
 }
 
@@ -452,6 +526,9 @@ fn score_table(rows: &[&Score]) -> String {
             )
         };
         let mut notes = Vec::new();
+        if s.control && s.mode == Mode::LoreAssistant {
+            notes.push("control".to_string());
+        }
         if s.reference {
             notes.push("reference".to_string());
         }
@@ -481,7 +558,7 @@ fn score_table(rows: &[&Score]) -> String {
 }
 
 /// The scores by question type as a table, one row each.
-fn type_table(rows: &[TypeScore]) -> String {
+fn type_table(rows: &[&TypeScore]) -> String {
     let mut lines = vec![
         "| Type | Model | Mode | Correct | Invented | Leaks |".to_string(),
         "| --- | --- | --- | --- | --- | --- |".to_string(),
@@ -600,8 +677,56 @@ pub fn report(records: &[Record]) -> Report {
         types: types(&judged),
         failed: failed(records),
         sample: sample(&judged),
+        differences: differences_of(records, &choices),
         choices,
     }
+}
+
+/// `Report::differences`: each Lore Assistant record whose Full counterpart differs from it.
+fn differences_of(records: &[Record], choices: &[Choice]) -> Vec<Difference> {
+    records
+        .iter()
+        .filter(|r| r.mode == Mode::LoreAssistant)
+        .filter_map(|asked| {
+            let full = full_run(records, choices, asked)?;
+            differs(asked, full).then(|| Difference {
+                assistant: item(asked),
+                full: item(full),
+            })
+        })
+        .collect()
+}
+
+/// The first run of Full mode on the same question, World and model at the model's chosen temperature, or at its
+/// lowest when it has no choice.
+fn full_run<'a>(records: &'a [Record], choices: &[Choice], asked: &Record) -> Option<&'a Record> {
+    let runs: Vec<&'a Record> = records
+        .iter()
+        .filter(|r| {
+            r.mode == Mode::Full
+                && r.repeat == 1
+                && r.world == asked.world
+                && r.question.id == asked.question.id
+                && r.model == asked.model
+        })
+        .collect();
+    match choices.iter().find(|c| c.model == asked.model) {
+        Some(choice) => runs
+            .into_iter()
+            .find(|r| r.temperature == Some(choice.temperature)),
+        None => runs.into_iter().min_by(|a, b| {
+            a.temperature
+                .partial_cmp(&b.temperature)
+                .unwrap_or(Ordering::Equal)
+        }),
+    }
+}
+
+/// Whether the two replies differ in being correct, inventing something, or leaking.
+fn differs(asked: &Record, full: &Record) -> bool {
+    asked.correct() != full.correct()
+        || asked.invented.is_empty() != full.invented.is_empty()
+        || asked.leaks.is_empty() != full.leaks.is_empty()
 }
 
 /// `Report::choices`.
