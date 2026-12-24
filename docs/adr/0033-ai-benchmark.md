@@ -99,3 +99,5 @@ One tracked folder per World, holding `facts.json` and `questions.json`. The `.w
 ```
 
 `facts` lists the required facts, each as its accepted spellings. A building task has `expect` (the actions, or an Ask with its options) in place of `facts` and `forbidden`.
+
+A question may also carry `needs`: the keys of the Nodes needed to answer it, which default to `cite`. `facts.json` states `sizeClass` (300, 700 or 1500), `control` (whether the World is the control) and, for each DM Secret, its `telltales`: the spellings that give it away.
