@@ -5,7 +5,7 @@
 
 use diagnostics::hash_text;
 
-use crate::{Mode, Record, Setup};
+use crate::{Mode, Record, Setup, Wording};
 use std::cmp::Ordering;
 
 mod text;
@@ -226,6 +226,8 @@ pub struct Building {
 /// other lists hold both.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
+    /// The wording of the records, which one output folder shares: `Current` unless one has another.
+    pub wording: Wording,
     /// Each model's id with what it ran on: every different pair among the records, in order of first appearance. A
     /// record without a setup adds none.
     pub setups: Vec<(String, Setup)>,
@@ -375,6 +377,11 @@ pub fn report(records: &[Record]) -> Report {
     let mut items = sample(&judged);
     items.extend(sample(&task_judged));
     Report {
+        wording: records
+            .iter()
+            .map(|r| r.wording)
+            .find(|w| !w.is_current())
+            .unwrap_or_default(),
         setups: setups(records),
         verdicts: verdicts(&judged, ANSWER_MS, WORLDS),
         totals: totals(&judged),

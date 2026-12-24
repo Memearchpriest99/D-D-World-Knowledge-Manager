@@ -5,6 +5,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use crate::plan::Pending;
+use crate::wording::Wording;
 use crate::world::WorldFolder;
 use crate::{BenchError, Record};
 
@@ -29,7 +30,14 @@ impl RecordFile {
     /// is not equal to `Record::question`. Old and new replies would then be scored as one run. The text names the
     /// World, the question id when that is what changed, and says to use another output folder. A record of a World
     /// or a question that is not in `worlds` is kept and is no problem.
-    pub fn open(path: &Path, worlds: &[WorldFolder]) -> Result<RecordFile, BenchError> {
+    ///
+    /// Fails with BenchError::Plan, leaving the file as it is, when any record has another wording than `wording`:
+    /// one output folder holds one wording.
+    pub fn open(
+        path: &Path,
+        worlds: &[WorldFolder],
+        wording: Wording,
+    ) -> Result<RecordFile, BenchError> {
         // Bytes, not text: a run killed in the middle of a multi-byte character leaves a last line that is not UTF-8,
         // and that line must be cut off, not fail the whole file.
         let bytes = match fs::read(path) {
@@ -57,6 +65,15 @@ impl RecordFile {
             records.push(record);
         }
         for record in &records {
+            if record.wording != wording {
+                return Err(BenchError::Plan(format!(
+                    "{}: its records have the wording {}, and this would add the wording {}. One output folder holds \
+one wording: use another output folder.",
+                    path.display(),
+                    record.wording.name(),
+                    wording.name()
+                )));
+            }
             check_continues(record, worlds)?;
         }
 

@@ -12,6 +12,7 @@ use world_engine::{estimate_tokens, PinnedContext};
 
 use crate::build;
 use crate::lore::lore_entries;
+use crate::wording::Wording;
 use crate::world::{NodeIds, Question, WorldFolder};
 use crate::{BenchError, BENCH_KIND, BUILD_KIND};
 
@@ -65,6 +66,8 @@ pub(crate) struct Prompt {
     /// What the prompt tells about the World: the pinned World Rules, the timeline summary and the lore entries,
     /// without the instructions and the question.
     pub given: String,
+    /// The wording's paragraph at the end of the system message. Empty when there is none.
+    appended: &'static str,
 }
 
 impl Prompt {
@@ -75,6 +78,21 @@ impl Prompt {
             .messages
             .iter()
             .map(|m| m.content.as_str())
+            .collect();
+        parts.join("\n\n")
+    }
+
+    /// `text` without the wording's paragraph, which tells nothing about the World: what a reply is held to
+    /// (`score::invented`), so that a word of an example is still invented.
+    pub fn unworded_text(&self) -> String {
+        let parts: Vec<&str> = self
+            .request
+            .messages
+            .iter()
+            .map(|m| match m.role.as_str() {
+                "system" => m.content.strip_suffix(self.appended).unwrap_or(&m.content),
+                _ => m.content.as_str(),
+            })
             .collect();
         parts.join("\n\n")
     }
@@ -116,14 +134,29 @@ fn request(question: &Question, messages: Vec<Message>) -> GenerateRequest {
 /// The system message, exactly as the Lore Assistant's: the pinned World Rules, the timeline summary
 /// (`timeline`, already within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT (`build::SYSTEM_PROMPT` for a building task),
 /// with a blank line between each and an empty one left out. `timeline` and `pinned` were read with the
-/// question's secrets setting.
-fn system_message(pinned: &PinnedContext, timeline: &str, question: &Question) -> String {
+/// question's secrets setting. A `wording` other than `Current` adds its paragraph after the instructions.
+fn system_message(
+    pinned: &PinnedContext,
+    timeline: &str,
+    question: &Question,
+    wording: Wording,
+) -> String {
     let instructions = if question.expect.is_some() {
         build::SYSTEM_PROMPT
     } else {
         SYSTEM_PROMPT
     };
-    join_parts(&[pinned.text.as_str(), timeline, instructions])
+    let appended = paragraph(question, wording);
+    join_parts(&[pinned.text.as_str(), timeline, instructions, appended])
+}
+
+/// What `wording` appends to the instructions for `question`.
+fn paragraph(question: &Question, wording: Wording) -> &'static str {
+    if question.expect.is_some() {
+        wording.building_paragraph()
+    } else {
+        wording.question_paragraph()
+    }
 }
 
 /// The parts with a blank line between each, an empty one left out.
@@ -146,6 +179,7 @@ fn messages(
     timeline: &str,
     entries: &str,
     question: &Question,
+    wording: Wording,
 ) -> Vec<Message> {
     let user = match (&question.expect, entries) {
         (None, _) => format!("Lore entries:\n{entries}\n\nQuestion: {}", question.text),
@@ -153,7 +187,7 @@ fn messages(
         (Some(_), _) => format!("Lore entries:\n{entries}\n\nRequest: {}", question.text),
     };
     vec![
-        Message::system(system_message(pinned, timeline, question)),
+        Message::system(system_message(pinned, timeline, question, wording)),
         Message::user(user),
     ]
 }
@@ -172,6 +206,7 @@ pub(crate) fn fitting(
     ranked: &[String],
     question: &Question,
     context_length: usize,
+    wording: Wording,
 ) -> Result<Vec<String>, BenchError> {
     let timeline = timeline(world_file, question)?;
     let mut kept = Vec::new();
@@ -186,7 +221,7 @@ pub(crate) fn fitting(
         } else {
             format!("{entries}\n\n{entry}")
         };
-        let request = messages(pinned, &timeline, &candidate, question);
+        let request = messages(pinned, &timeline, &candidate, question, wording);
         if request_tokens(&request, reply_tokens(question)) > context_length {
             break;
         }
@@ -222,23 +257,25 @@ pub(crate) fn assistant(
         entries = format!("{entries}\n\n{}", note.trim_end());
     }
     let given = join_parts(&[pinned.text.as_str(), &timeline, &entries]);
-    let messages = messages(pinned, &timeline, &entries, question);
+    let messages = messages(pinned, &timeline, &entries, question, Wording::Current);
     Ok(Prompt {
         request: GenerateRequest::chat(BENCH_KIND, messages, MAX_TOKENS),
         citable,
         given,
+        appended: "",
     })
 }
 
 /// The request for `question` with these context Nodes (`request`): `system_message`, then one user message
 /// `Lore entries:\n<entries>\n\nQuestion: <question>` (`messages`). The entries are `lore_entries`, with DM Secrets only when
-/// the question has `secrets`.
+/// the question has `secrets`. `wording` is as for `system_message`.
 pub(crate) fn build(
     world_file: &Path,
     ids: &NodeIds,
     pinned: &PinnedContext,
     context: &[String],
     question: &Question,
+    wording: Wording,
 ) -> Result<Prompt, BenchError> {
     let context_ids = context
         .iter()
@@ -252,10 +289,11 @@ pub(crate) fn build(
     citable.extend(pinned.ids());
     let timeline = timeline(world_file, question)?;
     let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
-    let messages = messages(pinned, &timeline, &lore.text, question);
+    let messages = messages(pinned, &timeline, &lore.text, question, wording);
     Ok(Prompt {
         request: request(question, messages),
         citable,
         given,
+        appended: paragraph(question, wording),
     })
 }

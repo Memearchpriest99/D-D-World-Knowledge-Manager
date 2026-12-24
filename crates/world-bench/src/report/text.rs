@@ -11,6 +11,8 @@ use crate::{Mode, Setup};
 /// ```text
 /// # Lore benchmark
 ///
+/// Prompt wording: rules. Its paragraph is added to the instructions in Facts supplied and Full; ...
+///
 /// ## Verdict
 ///
 /// Full mode, over every World but the control. The bar: at least 80% correct, at most 5% invented, no leak.
@@ -117,6 +119,8 @@ use crate::{Mode, Setup};
 ///   > Queen Ilse [3].
 /// ```
 ///
+/// The wording line only when it is not `current`.
+///
 /// The paragraph on Search only and Facts supplied and its list, one line per total, only when there are `totals`. A Search
 /// only line has no invented or leak count, and ` <n> needs no Node.` at its end only when some need none.
 ///
@@ -169,13 +173,19 @@ impl std::fmt::Display for Report {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let mut blocks = vec![
-            "# Lore benchmark".to_string(),
+        let mut blocks = vec!["# Lore benchmark".to_string()];
+        if !self.wording.is_current() {
+            blocks.push(format!(
+                "Prompt wording: {}. Its paragraph is added to the instructions in Facts supplied and Full; Search only and the Lore Assistant do not use it.",
+                self.wording.name()
+            ));
+        }
+        blocks.extend([
             format!(
                 "## Verdict\n\nFull mode, over every World but the control. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
             ),
             verdict,
-        ];
+        ]);
         if !self.totals.is_empty() {
             blocks.push(totals_text(&self.totals));
         }

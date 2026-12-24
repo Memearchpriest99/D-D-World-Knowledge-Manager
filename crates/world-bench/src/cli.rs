@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::{Mode, RunPlan, DEFAULT_OUT};
+use crate::{Mode, RunPlan, Wording, DEFAULT_OUT};
 
 /// How the command is used; printed with every mistake in it.
 pub const USAGE: &str = "\
@@ -35,6 +35,10 @@ Options of run:
                           choose for the model's questions, as after a sweep, or else 0)
   --repeats <n>           times each question is asked at each temperature (default: 1)
   --timeout <seconds>     the most time for one reply (default: 120)
+  --wording <name>        current, rules, example (default: current). rules and example
+                          append a paragraph to the instructions in facts and full, to tell
+                          a fault of the prompt from one of the model. search and assistant
+                          do not use it. One output folder holds one wording.
   --out <folder>          the output folder (default: target/world-bench)
 Lists are separated by commas.";
 
@@ -103,12 +107,13 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
 }
 
 /// The options of `run` (each takes a value) and what they hold.
-const RUN_OPTIONS: [&str; 6] = [
+const RUN_OPTIONS: [&str; 7] = [
     "--models",
     "--modes",
     "--temperatures",
     "--repeats",
     "--timeout",
+    "--wording",
     "--out",
 ];
 
@@ -138,6 +143,10 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
         None => defaults.reply_limit,
         Some(text) => Duration::from_secs(whole("--timeout", text)?),
     };
+    let wording = match value("--wording") {
+        None => defaults.wording,
+        Some(text) => parse_wording(text)?,
+    };
     let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
     Ok(Command::Run {
         folders,
@@ -147,6 +156,7 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
             temperatures,
             repeats,
             reply_limit,
+            wording,
         },
         out,
     })
@@ -254,6 +264,13 @@ fn parse_mode(name: &str) -> Result<Mode, String> {
             "unknown mode {other}: say search, facts, full or assistant"
         )),
     }
+}
+
+fn parse_wording(name: &str) -> Result<Wording, String> {
+    Wording::ALL
+        .into_iter()
+        .find(|wording| wording.name() == name)
+        .ok_or_else(|| format!("unknown wording {name}: say current, rules or example"))
 }
 
 /// A comma-separated list of numbers.
