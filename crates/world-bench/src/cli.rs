@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::{Mode, RunPlan, Wording, DEFAULT_OUT};
+use crate::{Mode, Retrieval, RunPlan, Wording, DEFAULT_OUT};
 
 /// How the command is used; printed with every mistake in it.
 pub const USAGE: &str = "\
@@ -43,6 +43,11 @@ Options of run:
                           example to the instructions in facts and full, to tell a fault
                           of the prompt from one of the model. search and assistant do not
                           use it. One output folder holds one wording.
+  --retrieval <parts>     Search only and Full: what retrieval does with its hits (default: current,
+                          the app's). Parts joined by +: cutoff-none, cutoff-<score>,
+                          relative-<margin>, titles, edges, budget-<tokens>. One output folder
+                          holds one retrieval (the records say which).
+  --questions-only        leave out the building tasks in every mode
   --out <folder>          the output folder (default: target/world-bench)
 Lists are separated by commas.";
 
@@ -119,18 +124,26 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
 }
 
 /// The options of `run` (each takes a value) and what they hold.
-const RUN_OPTIONS: [&str; 7] = [
+const RUN_OPTIONS: [&str; 8] = [
     "--models",
     "--modes",
     "--temperatures",
     "--repeats",
     "--timeout",
     "--wording",
+    "--retrieval",
     "--out",
 ];
 
 fn parse_run(args: &[String]) -> Result<Command, String> {
-    let (folders, given) = split_arguments(args, &RUN_OPTIONS, "run")?;
+    // The flag takes no value, so it is taken out before the options with values are read.
+    let questions_only = args.iter().any(|arg| arg == "--questions-only");
+    let args: Vec<String> = args
+        .iter()
+        .filter(|arg| *arg != "--questions-only")
+        .cloned()
+        .collect();
+    let (folders, given) = split_arguments(&args, &RUN_OPTIONS, "run")?;
     let value = |name: &str| given.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
     let Some(models) = value("--models") else {
         return Err("run needs --models, such as --models small,large".to_string());
@@ -159,6 +172,10 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
         None => defaults.wording,
         Some(text) => parse_wording(text)?,
     };
+    let retrieval = match value("--retrieval") {
+        None => defaults.retrieval,
+        Some(text) => Retrieval::parse(text)?,
+    };
     let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
     Ok(Command::Run {
         folders,
@@ -169,6 +186,8 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
             repeats,
             reply_limit,
             wording,
+            retrieval,
+            questions_only,
         },
         out,
     })

@@ -207,11 +207,11 @@ pub(crate) fn fitting(
     question: &Question,
     context_length: usize,
     wording: Wording,
-) -> Result<Vec<String>, BenchError> {
+) -> Result<Fit, BenchError> {
     let timeline = timeline(world_file, question)?;
     let mut kept = Vec::new();
     let mut entries = String::new();
-    for key in ranked {
+    for (at, key) in ranked.iter().enumerate() {
         let id = ids
             .id(key)
             .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))?;
@@ -223,12 +223,30 @@ pub(crate) fn fitting(
         };
         let request = messages(pinned, &timeline, &candidate, question, wording);
         if request_tokens(&request, reply_tokens(question)) > context_length {
-            break;
+            return Ok(Fit {
+                kept,
+                dropped: ranked.len() - at,
+                full: true,
+            });
         }
         entries = candidate;
         kept.push(key.clone());
     }
-    Ok(kept)
+    Ok(Fit {
+        kept,
+        dropped: 0,
+        full: false,
+    })
+}
+
+/// What `fitting` kept of the ranked Nodes.
+pub(crate) struct Fit {
+    /// The keys kept, in rank order.
+    pub kept: Vec<String>,
+    /// How many of the ranked Nodes did not fit: those from the first that did not, on. Zero when all fit.
+    pub dropped: usize,
+    /// Whether the context was full: a Node did not fit, so the rest were left out for lack of room.
+    pub full: bool,
 }
 
 /// The prompt the Lore Assistant sent for `question` when its answer names these `sources` (`Answer::sources`, in

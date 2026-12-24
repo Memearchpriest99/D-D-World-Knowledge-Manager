@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::models::Models;
 use crate::records::RecordFile;
 use crate::report::chosen_temperature;
+use crate::search::Retrieval;
 use crate::wording::Wording;
 use crate::world::WorldFolder;
 use crate::{BenchError, Mode};
@@ -29,6 +30,10 @@ pub struct RunPlan {
     pub reply_limit: Duration,
     /// What is appended to the instructions in Facts supplied and Full.
     pub wording: Wording,
+    /// What retrieval does with its hits in Search only and Full (`Retrieval::current` is the app's).
+    pub retrieval: Retrieval,
+    /// Whether the building tasks are left out of every mode (the retrieval experiments ask questions only).
+    pub questions_only: bool,
 }
 
 impl Default for RunPlan {
@@ -41,6 +46,8 @@ impl Default for RunPlan {
             repeats: 1,
             reply_limit: Duration::from_secs(120),
             wording: Wording::Current,
+            retrieval: Retrieval::current(),
+            questions_only: false,
         }
     }
 }
@@ -59,6 +66,8 @@ impl RunPlan {
                 repeats,
                 reply_limit,
                 wording: Wording::Current,
+                retrieval: Retrieval::current(),
+                questions_only: false,
             })
             .collect()
     }
@@ -152,9 +161,10 @@ impl RunPlan {
                 for temperature in temperatures {
                     for repeat in 1..=repeats {
                         for (question, asked) in folder.questions.iter().enumerate() {
-                            // A building task is asked in Facts supplied and Full only.
+                            // A building task is asked in Facts supplied and Full only, and not at all when the
+                            // plan asks questions only.
                             let no_tasks = matches!(mode, Mode::SearchOnly | Mode::LoreAssistant);
-                            if asked.expect.is_some() && no_tasks {
+                            if asked.expect.is_some() && (no_tasks || self.questions_only) {
                                 continue;
                             }
                             let ask = Pending {

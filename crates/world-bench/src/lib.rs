@@ -55,6 +55,7 @@ pub use report::{
     report, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
     TypeScore, Verdict,
 };
+pub use search::{Cutoff, Retrieval};
 pub use wording::Wording;
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
@@ -181,12 +182,35 @@ pub struct Record {
     /// count in a `list` question is worked out, not stated, so it is left out. Empty in the other modes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts_reached: Vec<FactReached>,
+    /// Search only and Full: the name of the `Retrieval` the record was made with. None for the other modes, and for
+    /// records from before the retrieval experiments, which were made with `Retrieval::current`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieval: Option<String>,
+    /// The estimated tokens of the prompt, the longest reply included (`Prompt::tokens`). For Search only, the prompt
+    /// the same context would give. None when no prompt was built (a weak match, a reference model).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<usize>,
+    /// Search only and Full: how many of the retrieved Nodes were left out of the context for lack of room, from the
+    /// first that did not fit on. Zero when they all fit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dropped: usize,
+    /// Search only and Full: whether the context was full, so that a Node was left out for lack of room.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_full: bool,
+    /// Search only and Full: the score of every hit the index gave, best first, before the cutoff. Empty for a keyword
+    /// search and for the other modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scores: Vec<f32>,
     /// Milliseconds to the complete reply, the search included. 0 for a reference model, whose time is not known.
     pub ms: u64,
 }
 
 fn first() -> u32 {
     1
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl Record {
@@ -215,6 +239,11 @@ impl Record {
             invented: Vec::new(),
             leaks: Vec::new(),
             facts_reached: Vec::new(),
+            retrieval: None,
+            tokens: None,
+            dropped: 0,
+            context_full: false,
+            scores: Vec::new(),
             ms: 0,
         }
     }
@@ -345,6 +374,20 @@ fn run_plans(
     fs::create_dir_all(out).map_err(io_at(out))?;
     let wording = plans[0].wording;
     let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds, wording)?;
+    let retrieval = &plans[0].retrieval;
+    if let Some(other) = records
+        .records
+        .iter()
+        .filter_map(|r| r.retrieval.as_deref())
+        .find(|name| *name != retrieval.name)
+    {
+        return Err(BenchError::Plan(format!(
+            "{}: its records have the retrieval {other}, and this would add {}. One output folder holds one \
+retrieval: use another output folder.",
+            out.join(RECORDS_FILE).display(),
+            retrieval.name
+        )));
+    }
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
     for model in &plans[0].models {
         let left: Vec<Pending> = plans
@@ -374,6 +417,7 @@ fn run_plans(
             for ask in asks {
                 let asking = Asking {
                     loaded: &loaded,
+                    retrieval: &plans[0].retrieval,
                     world,
                     world_file,
                     ids,
@@ -462,6 +506,8 @@ fn free_world_file(out: &Path, name: &str) -> PathBuf {
 /// One question being asked: the model, the generated World, and what is asked.
 struct Asking<'a> {
     loaded: &'a LoadedModel,
+    /// What retrieval does with its hits, for Search only and Full (`search::Retrieval`).
+    retrieval: &'a Retrieval,
     world: &'a WorldFolder,
     world_file: &'a Path,
     ids: &'a NodeIds,
@@ -469,6 +515,16 @@ struct Asking<'a> {
     question: &'a Question,
     reply_limit: Duration,
     wording: Wording,
+}
+
+/// What retrieval gave a Search only or Full question, as `Asking::note_retrieval` records it.
+struct Retrieved {
+    /// The score of every hit the index gave, best first.
+    scores: Vec<f32>,
+    /// How many of the candidates did not fit the context (`prompt::Fit::dropped`).
+    dropped: usize,
+    /// Whether the context was full (`prompt::Fit::full`).
+    full: bool,
 }
 
 impl Asking<'_> {
@@ -500,26 +556,66 @@ impl Asking<'_> {
             self.wording
         };
         let mut started = Instant::now();
+        let mut retrieved: Option<Retrieved> = None;
         let context = match mode {
             Mode::FactsSupplied => prompt::facts_supplied(self.world, question, &pinned_keys),
             Mode::SearchOnly | Mode::Full => {
-                let found =
-                    search::relevant(ai, &tier.embedding, self.world, self.world_file, question)?;
-                if found.is_empty() && question.expect.is_none() {
-                    return Ok(self.weak_match(started));
+                let found = search::relevant(
+                    ai,
+                    &tier.embedding,
+                    self.world,
+                    self.world_file,
+                    question,
+                    self.retrieval,
+                )?;
+                // The candidates, best first: the Nodes the title names, then the hits that pass the cutoff, then
+                // (when asked) the Nodes two Edges out from those hits. Each Node once, the first place kept.
+                let mut ranked: Vec<String> = Vec::new();
+                if self.retrieval.titles {
+                    ranked.extend(search::titled_keys(self.world, question));
+                }
+                let hits = self.keys(&found.passed);
+                ranked.extend(hits.iter().cloned());
+                if self.retrieval.edges {
+                    ranked.extend(search::two_steps(self.world, &hits));
+                }
+                let mut seen = std::collections::HashSet::new();
+                ranked.retain(|key| seen.insert(key.clone()));
+                let scores: Vec<f32> = found.hits.iter().map(|hit| hit.1).collect();
+                if ranked.is_empty() && question.expect.is_none() {
+                    let mut record = self.weak_match(started);
+                    let none = Retrieved {
+                        scores,
+                        dropped: 0,
+                        full: false,
+                    };
+                    self.note_retrieval(&mut record, &none);
+                    return Ok(record);
                 }
                 // As in the Lore Assistant, a rule in the system message is not sent again.
-                let mut ranked = self.keys(&found);
                 ranked.retain(|key| !pinned_keys.contains(key));
-                prompt::fitting(
+                // A token budget replaces the context length, never raises it past what the model holds.
+                let length = self
+                    .retrieval
+                    .budget
+                    .map_or(tier.context_length as usize, |budget| {
+                        budget.min(tier.context_length as usize)
+                    });
+                let fit = prompt::fitting(
                     self.world_file,
                     self.ids,
                     &pinned,
                     &ranked,
                     question,
-                    tier.context_length as usize,
+                    length,
                     wording,
-                )?
+                )?;
+                retrieved = Some(Retrieved {
+                    scores,
+                    dropped: fit.dropped,
+                    full: fit.full,
+                });
+                fit.kept
             }
             Mode::LoreAssistant => return self.assistant(&pinned),
         };
@@ -531,11 +627,16 @@ impl Asking<'_> {
             question,
             wording,
         )?;
+        let tokens = prompt.tokens();
         if mode == Mode::SearchOnly {
             let mut record = self.blank(started);
             record.failures = score::search_failures(question, &pinned_keys, &context);
             record.facts_reached = score::facts_reached(question, &prompt.given);
             record.context = context;
+            record.tokens = Some(tokens);
+            if let Some(retrieved) = &retrieved {
+                self.note_retrieval(&mut record, retrieved);
+            }
             return Ok(record);
         }
         if mode == Mode::FactsSupplied {
@@ -543,6 +644,10 @@ impl Asking<'_> {
         }
         let reply = self.generate(&prompt.request)?;
         let mut record = self.blank(started);
+        record.tokens = Some(tokens);
+        if let Some(retrieved) = &retrieved {
+            self.note_retrieval(&mut record, retrieved);
+        }
         if reply.cancelled {
             record.context = context;
             record.reply = reply.text;
@@ -559,6 +664,15 @@ impl Asking<'_> {
         }
         record.context = context;
         Ok(record)
+    }
+
+    /// Records what retrieval did for a Search only or Full question: its name, the hit scores, and what was left out
+    /// for lack of room.
+    fn note_retrieval(&self, record: &mut Record, retrieved: &Retrieved) {
+        record.retrieval = Some(self.retrieval.name.clone());
+        record.scores = retrieved.scores.clone();
+        record.dropped = retrieved.dropped;
+        record.context_full = retrieved.full;
     }
 
     /// Asks the Lore Assistant and scores what it shows. Fails with BenchError::Ai when the AI does.
