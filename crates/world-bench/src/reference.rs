@@ -15,6 +15,7 @@ use world_engine::pinned_context;
 use crate::models::lock_run;
 use crate::prompt::{self, Prompt};
 use crate::records::RecordFile;
+use crate::wording::Wording;
 use crate::world::{self, NodeIds, WorldFolder};
 use crate::{finish, io_at, judge, model_tiers, BenchError, Mode, Record, RunOutput, RECORDS_FILE};
 
@@ -118,7 +119,7 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
             let pinned = pinned_context(&file, question.secrets, budget)?;
             let pinned_keys = ids.keys(&pinned.ids());
             let context = prompt::facts_supplied(world, question, &pinned_keys);
-            let prompt = prompt::build(&file, &ids, &pinned, &context, question)?;
+            let prompt = prompt::build(&file, &ids, &pinned, &context, question, Wording::Current)?;
             asked.push(Asked {
                 id: format!("{}/{}", world.name, question.id),
                 world: at,
@@ -184,7 +185,7 @@ struct AnswersFile {
 ///   The text says to export again;
 /// - BenchError::Answers when an answer's id is no prompt's, or a prompt has no answer. The text names every such id;
 /// - BenchError::Busy when a run holds `lock_file` (`models::lock_run`), as both write the records file;
-/// - as `RecordFile::open` does, on records of other content;
+/// - as `RecordFile::open` does, on records of other content or of another wording than `current`;
 /// - BenchError::Answers when this model has a record of the same question with another reply. The text names the id
 ///   and says to use another model name or output folder.
 pub fn score_answers(
@@ -255,7 +256,9 @@ pub fn score_answers(
     }
 
     let _lock = lock_run(lock_file)?;
-    let mut records = RecordFile::open(&out.join(RECORDS_FILE), &generated.worlds)?;
+    // The exported prompts have the current wording.
+    let mut records =
+        RecordFile::open(&out.join(RECORDS_FILE), &generated.worlds, Wording::Current)?;
     let mut to_add = Vec::new();
     for asked in &generated.asked {
         let world = &generated.worlds[asked.world];

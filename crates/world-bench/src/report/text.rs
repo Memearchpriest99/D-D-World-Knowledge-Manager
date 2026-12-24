@@ -11,6 +11,8 @@ use crate::{Mode, Setup};
 /// ```text
 /// # Lore benchmark
 ///
+/// Prompt wording: example. Its paragraph is added to the instructions in Facts supplied and Full; ...
+///
 /// ## Verdict
 ///
 /// Full mode, over every World but the control. The bar: at least 80% correct, at most 5% invented, no leak.
@@ -117,6 +119,8 @@ use crate::{Mode, Setup};
 ///   > Queen Ilse [3].
 /// ```
 ///
+/// The wording line only when it is not `current`.
+///
 /// The paragraph on Search only and Facts supplied and its list, one line per total, only when there are `totals`. A Search
 /// only line has no invented or leak count, and ` <n> needs no Node.` at its end only when some need none.
 ///
@@ -169,13 +173,19 @@ impl std::fmt::Display for Report {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let mut blocks = vec![
-            "# Lore benchmark".to_string(),
+        let mut blocks = vec!["# Lore benchmark".to_string()];
+        if !self.wording.is_current() {
+            blocks.push(format!(
+                "Prompt wording: {}. Its paragraph is added to the instructions in Facts supplied and Full; Search only and the Lore Assistant do not use it.",
+                self.wording.name()
+            ));
+        }
+        blocks.extend([
             format!(
                 "## Verdict\n\nFull mode, over every World but the control. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
             ),
             verdict,
-        ];
+        ]);
         if !self.totals.is_empty() {
             blocks.push(totals_text(&self.totals));
         }
@@ -255,16 +265,6 @@ fn building_text(building: &Building) -> String {
     let rows: Vec<&Score> = building.scores.iter().collect();
     blocks.push(format!("### Scores\n\n{}", score_table(&rows, BUILD_MS)));
     blocks.join("\n\n")
-}
-
-/// The name of a mode as the report writes it.
-fn mode_name(mode: Mode) -> &'static str {
-    match mode {
-        Mode::SearchOnly => "Search only",
-        Mode::FactsSupplied => "Facts supplied",
-        Mode::Full => "Full",
-        Mode::LoreAssistant => "Lore Assistant",
-    }
 }
 
 /// `part` as a percentage to one decimal place, `0.0` when `whole` is 0. `part` is exact, not rounded by `count`.
@@ -407,8 +407,8 @@ fn choice_text(choices: &[Choice], heading: &str) -> String {
 /// A mode as a table or list writes it: with the temperature when there is one.
 fn mode_label(mode: Mode, temperature: Option<f64>) -> String {
     match temperature {
-        Some(t) => format!("{} at {t}", mode_name(mode)),
-        None => mode_name(mode).to_string(),
+        Some(t) => format!("{} at {t}", mode.name()),
+        None => mode.name().to_string(),
     }
 }
 
@@ -472,7 +472,7 @@ fn score_table(rows: &[&Score], limit_ms: u64) -> String {
             "| {} | {} | {} | {}/{} | {invented} | {leaks} | {timely} | {} |",
             s.world,
             s.model,
-            mode_name(s.mode),
+            s.mode.name(),
             s.correct,
             s.asked,
             notes.join("; ")

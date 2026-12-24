@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::models::Models;
 use crate::records::RecordFile;
 use crate::report::chosen_temperature;
+use crate::wording::Wording;
 use crate::world::WorldFolder;
 use crate::{BenchError, Mode};
 
@@ -26,6 +27,8 @@ pub struct RunPlan {
     /// How long the model may take for one reply. One that is not complete by then is cut off and recorded as
     /// failed.
     pub reply_limit: Duration,
+    /// What is appended to the instructions in Facts supplied and Full.
+    pub wording: Wording,
 }
 
 impl Default for RunPlan {
@@ -37,6 +40,7 @@ impl Default for RunPlan {
             temperatures: None,
             repeats: 1,
             reply_limit: Duration::from_secs(120),
+            wording: Wording::Current,
         }
     }
 }
@@ -54,6 +58,7 @@ impl RunPlan {
                 temperatures: Some(vec![temperature]),
                 repeats,
                 reply_limit,
+                wording: Wording::Current,
             })
             .collect()
     }

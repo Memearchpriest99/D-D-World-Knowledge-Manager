@@ -10,6 +10,7 @@ use crate::build::{self, Expect, ExpectedAction, ASK_OPTIONS, BUILDING};
 use crate::lore::lore_entries;
 use crate::prompt::{self, Prompt};
 use crate::score;
+use crate::wording::Wording;
 use crate::world::{self, expect_keys, Question, SizeClass, WorldFolder};
 use crate::BenchError;
 
@@ -102,7 +103,15 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             answerable: true,
             expect: None,
         };
-        prompt::build(&world_file, &ids, &pinned, &keys, &question)?.given
+        prompt::build(
+            &world_file,
+            &ids,
+            &pinned,
+            &keys,
+            &question,
+            Wording::Current,
+        )?
+        .given
     };
 
     let mut problems: Vec<Problem> = Vec::new();
@@ -145,7 +154,14 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
                     .into_iter()
                     .map(str::to_string)
                     .collect();
-                let prompt = prompt::build(&world_file, &ids, &pinned, &context, question)?;
+                let prompt = prompt::build(
+                    &world_file,
+                    &ids,
+                    &pinned,
+                    &context,
+                    question,
+                    Wording::Current,
+                )?;
                 let citable: Vec<&str> = prompt
                     .citable
                     .iter()

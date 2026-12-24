@@ -11,10 +11,13 @@
 //!
 //! `export` and `score_answers` are for the reference models (hosted ones, asked by hand outside this crate): the
 //! prompts go to a file, and a file of answers comes back. This crate has no network code and no API key.
+//!
+//! `rescore` scores saved replies again with the harness rules, and calls no model.
 
 mod build;
 mod check;
 mod cli;
+mod harness;
 mod lore;
 mod models;
 mod plan;
@@ -24,6 +27,7 @@ mod reference;
 mod report;
 mod score;
 mod search;
+mod wording;
 mod world;
 
 use std::fs::{self, File};
@@ -39,6 +43,7 @@ use world_engine::{EngineError, PinnedContext};
 pub use build::{Expect, ExpectedAction};
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
+pub use harness::{rescore, HarnessRow, Scored, HARNESS_FILE};
 use models::LoadedModel;
 pub use models::{model_tiers, real_models, run_lock_file, Models, Setup, REAL_ENV};
 use plan::Pending;
@@ -50,6 +55,7 @@ pub use report::{
     report, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
     TypeScore, Verdict,
 };
+pub use wording::Wording;
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
 
@@ -83,6 +89,18 @@ pub enum Mode {
     /// The app's current Lore Assistant (`embeddings::ask`), unchanged: a side comparison (ADR 0033). It is asked once
     /// per question and model, sets no temperature, and enters neither the verdict nor the choice of a temperature.
     LoreAssistant,
+}
+
+impl Mode {
+    /// The name the reports write.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Mode::SearchOnly => "Search only",
+            Mode::FactsSupplied => "Facts supplied",
+            Mode::Full => "Full",
+            Mode::LoreAssistant => "Lore Assistant",
+        }
+    }
 }
 
 /// Whether a required fact was in what retrieval gave.
@@ -120,6 +138,10 @@ pub struct Record {
     /// Facts supplied, and says nothing about time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reference: bool,
+    /// The wording of the run that made the record. A record of Search only or the Lore Assistant states it too,
+    /// though their prompts do not have it.
+    #[serde(default, skip_serializing_if = "Wording::is_current")]
+    pub wording: Wording,
     pub mode: Mode,
     /// The sampling temperature. None when it was not set: for Search only, the Lore Assistant and a
     /// reference model.
@@ -180,6 +202,7 @@ impl Record {
             model: String::new(),
             generation: String::new(),
             reference: false,
+            wording: Wording::Current,
             mode: Mode::Full,
             temperature: None,
             repeat: 1,
@@ -320,7 +343,8 @@ fn run_plans(
     let _lock = models.lock()?;
 
     fs::create_dir_all(out).map_err(io_at(out))?;
-    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds)?;
+    let wording = plans[0].wording;
+    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds, wording)?;
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
     for model in &plans[0].models {
         let left: Vec<Pending> = plans
@@ -356,6 +380,7 @@ fn run_plans(
                     ask,
                     question: &world.questions[ask.question],
                     reply_limit: plans[0].reply_limit,
+                    wording,
                 };
                 let record = asking.record()?;
                 let failed = record.error.is_some();
@@ -443,6 +468,7 @@ struct Asking<'a> {
     ask: &'a Pending,
     question: &'a Question,
     reply_limit: Duration,
+    wording: Wording,
 }
 
 impl Asking<'_> {
@@ -467,6 +493,12 @@ impl Asking<'_> {
         let (ai, tier) = (&self.loaded.ai, &self.loaded.tier);
         let pinned = pinned_rules(ai, self.world_file, question.secrets)?;
         let pinned_keys = self.keys(&pinned.ids());
+        // Search only asks no model, so no wording takes room from its entries.
+        let wording = if mode == Mode::SearchOnly {
+            Wording::Current
+        } else {
+            self.wording
+        };
         let mut started = Instant::now();
         let context = match mode {
             Mode::FactsSupplied => prompt::facts_supplied(self.world, question, &pinned_keys),
@@ -486,11 +518,19 @@ impl Asking<'_> {
                     &ranked,
                     question,
                     tier.context_length as usize,
+                    wording,
                 )?
             }
             Mode::LoreAssistant => return self.assistant(&pinned),
         };
-        let prompt = prompt::build(self.world_file, self.ids, &pinned, &context, question)?;
+        let prompt = prompt::build(
+            self.world_file,
+            self.ids,
+            &pinned,
+            &context,
+            question,
+            wording,
+        )?;
         if mode == Mode::SearchOnly {
             let mut record = self.blank(started);
             record.failures = score::search_failures(question, &pinned_keys, &context);
@@ -620,6 +660,7 @@ impl Asking<'_> {
         record.model = self.loaded.tier.id.clone();
         record.generation = self.loaded.tier.generation.clone();
         record.mode = self.ask.mode;
+        record.wording = self.wording;
         record.temperature = self.ask.temperature;
         record.repeat = self.ask.repeat;
         record.setup = Some(self.loaded.setup.clone());
@@ -643,7 +684,7 @@ fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, prompt: &Promp
     let question = &record.question;
     let cited = ids.keys(&score::cited(&reply, &prompt.citable));
     let failures = score::failures(question, &reply, &cited);
-    let invented = score::invented(question, &reply, &prompt.text());
+    let invented = score::invented(question, &reply, &prompt.unworded_text());
     let leaks = score::leaks(question, &reply, &world.telltales());
     record.cited = cited;
     record.failures = failures;
