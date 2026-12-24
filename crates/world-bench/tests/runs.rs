@@ -73,6 +73,8 @@ fn questions() -> Value {
 /// Facts supplied, by the large tier.
 fn plan() -> RunPlan {
     RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into()],
         modes: vec![Mode::FactsSupplied],
         ..RunPlan::default()
@@ -149,6 +151,8 @@ fn ids(records: &[Record]) -> Vec<&str> {
 fn each_model_is_loaded_in_turn_and_the_gpu_is_freed_at_the_end() {
     let rig = rig();
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into(), "small".into()],
         modes: vec![Mode::Full, Mode::FactsSupplied],
         ..plan()
@@ -168,6 +172,8 @@ fn each_model_is_loaded_in_turn_and_the_gpu_is_freed_at_the_end() {
 fn every_question_is_asked_at_each_temperature_as_often_as_the_plan_says() {
     let rig = rig();
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         temperatures: Some(vec![0.0, 0.3]),
         repeats: 2,
         ..plan()
@@ -200,6 +206,8 @@ fn every_question_is_asked_at_each_temperature_as_often_as_the_plan_says() {
 fn search_only_is_asked_once_and_has_no_temperature() {
     let rig = rig();
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         modes: vec![Mode::SearchOnly],
         temperatures: Some(vec![0.3, 0.6]),
         repeats: 3,
@@ -272,6 +280,8 @@ fn a_model_with_nothing_left_to_ask_is_not_loaded() {
     );
 
     let both = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into(), "small".into()],
         ..plan()
     };
@@ -303,6 +313,8 @@ fn a_run_is_not_continued_over_a_world_that_changed() {
         change(&rig);
         // A second model is still to be asked, but not about another World.
         let both = RunPlan {
+            aids: Vec::new(),
+            building_only: false,
             models: vec!["large".into(), "small".into()],
             ..plan()
         };
@@ -373,6 +385,8 @@ fn a_reply_over_the_time_limit_is_cut_off_and_recorded_and_the_run_goes_on() {
         per_token: Duration::from_millis(50),
     });
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         reply_limit: Duration::from_millis(300),
         ..plan()
     };
@@ -514,6 +528,8 @@ fn a_continued_run_generates_its_world_again() {
     rig.run(&plan());
     let first = fs::read(rig.out().join("case.world")).unwrap();
     let small = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["small".into()],
         ..plan()
     };
@@ -553,18 +569,26 @@ fn a_folder_given_through_its_parent_names_its_world_file_by_the_folder() {
 #[test]
 fn a_plan_that_makes_no_sense_is_refused() {
     let models = |ids: &[&str]| RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: ids.iter().map(|id| id.to_string()).collect(),
         ..plan()
     };
     let modes = |modes: &[Mode]| RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         modes: modes.to_vec(),
         ..plan()
     };
     let temperatures = |values: &[f64]| RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         temperatures: Some(values.to_vec()),
         ..plan()
     };
     let none = |repeats, reply_limit| RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         repeats,
         reply_limit,
         ..plan()
@@ -621,6 +645,8 @@ fn two_questions_with_one_id_and_two_worlds_with_one_name_are_refused() {
 fn the_report_states_the_gpu_backend_model_files_and_context_length() {
     let rig = rig();
     let both = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into(), "small".into()],
         ..plan()
     };
@@ -830,6 +856,8 @@ fn without_temperatures_a_run_uses_the_one_chosen_for_each_model() {
         let rig = rig();
         write_sweep(&rig, leaks);
         let plan = RunPlan {
+            aids: Vec::new(),
+            building_only: false,
             models: vec!["small".into(), "large".into()],
             modes: vec![Mode::SearchOnly, Mode::FactsSupplied, Mode::Full],
             ..plan()
@@ -864,6 +892,8 @@ fn given_temperatures_win_over_the_chosen_one() {
     let rig = rig();
     write_sweep(&rig, false);
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         temperatures: Some(vec![0.0]),
         ..plan()
     };

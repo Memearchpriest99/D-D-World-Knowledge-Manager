@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::{Mode, RunPlan, Wording, DEFAULT_OUT};
+use crate::{Aid, Mode, RunPlan, Wording, DEFAULT_OUT};
 
 /// How the command is used; printed with every mistake in it.
 pub const USAGE: &str = "\
@@ -119,13 +119,15 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
 }
 
 /// The options of `run` (each takes a value) and what they hold.
-const RUN_OPTIONS: [&str; 7] = [
+const RUN_OPTIONS: [&str; 9] = [
     "--models",
     "--modes",
     "--temperatures",
     "--repeats",
     "--timeout",
     "--wording",
+    "--aids",
+    "--only",
     "--out",
 ];
 
@@ -159,6 +161,23 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
         None => defaults.wording,
         Some(text) => parse_wording(text)?,
     };
+    let aids = match value("--aids") {
+        None => Vec::new(),
+        Some(text) => text
+            .split(',')
+            .map(|name| {
+                Aid::named(name).ok_or_else(|| {
+                    let all: Vec<&str> = Aid::ALL.iter().map(|aid| aid.name()).collect();
+                    format!("unknown aid {name}: say {}", all.join(", "))
+                })
+            })
+            .collect::<Result<Vec<Aid>, String>>()?,
+    };
+    let building_only = match value("--only") {
+        None => false,
+        Some("building") => true,
+        Some(other) => return Err(format!("unknown --only {other}: say building")),
+    };
     let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
     Ok(Command::Run {
         folders,
@@ -169,6 +188,8 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
             repeats,
             reply_limit,
             wording,
+            aids,
+            building_only,
         },
         out,
     })

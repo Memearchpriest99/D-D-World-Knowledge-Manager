@@ -14,6 +14,7 @@
 //!
 //! `rescore` scores saved replies again with the harness rules, and calls no model.
 
+mod aids;
 mod build;
 mod check;
 mod cli;
@@ -40,6 +41,7 @@ use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailab
 use serde::{Deserialize, Serialize};
 use world_engine::{EngineError, PinnedContext};
 
+pub use aids::Aid;
 pub use build::{Expect, ExpectedAction};
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
@@ -142,6 +144,9 @@ pub struct Record {
     /// though their prompts do not have it.
     #[serde(default, skip_serializing_if = "Wording::is_current")]
     pub wording: Wording,
+    /// The opt-in aids of the run (`Aid`) that a building task was asked with. Empty for a question and for the default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aids: Vec<Aid>,
     pub mode: Mode,
     /// The sampling temperature. None when it was not set: for Search only, the Lore Assistant and a
     /// reference model.
@@ -203,6 +208,7 @@ impl Record {
             generation: String::new(),
             reference: false,
             wording: Wording::Current,
+            aids: Vec::new(),
             mode: Mode::Full,
             temperature: None,
             repeat: 1,
@@ -344,7 +350,8 @@ fn run_plans(
 
     fs::create_dir_all(out).map_err(io_at(out))?;
     let wording = plans[0].wording;
-    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds, wording)?;
+    let aids = plans[0].aids.clone();
+    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds, wording, &aids)?;
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
     for model in &plans[0].models {
         let left: Vec<Pending> = plans
@@ -381,6 +388,7 @@ fn run_plans(
                     question: &world.questions[ask.question],
                     reply_limit: plans[0].reply_limit,
                     wording,
+                    aids: &aids,
                 };
                 let record = asking.record()?;
                 let failed = record.error.is_some();
@@ -469,6 +477,7 @@ struct Asking<'a> {
     question: &'a Question,
     reply_limit: Duration,
     wording: Wording,
+    aids: &'a [Aid],
 }
 
 impl Asking<'_> {
@@ -499,6 +508,20 @@ impl Asking<'_> {
         } else {
             self.wording
         };
+        // The opt-in aids reach building tasks only.
+        let hints = if question.expect.is_some() && self.aids.contains(&Aid::Names) {
+            build::named_hints(&question.text, self.world, self.ids)
+        } else {
+            String::new()
+        };
+        let variant = prompt::Variant {
+            aids: if question.expect.is_some() {
+                self.aids
+            } else {
+                &[]
+            },
+            hints: &hints,
+        };
         let mut started = Instant::now();
         let context = match mode {
             Mode::FactsSupplied => prompt::facts_supplied(self.world, question, &pinned_keys),
@@ -519,6 +542,7 @@ impl Asking<'_> {
                     question,
                     tier.context_length as usize,
                     wording,
+                    variant,
                 )?
             }
             Mode::LoreAssistant => return self.assistant(&pinned),
@@ -530,6 +554,7 @@ impl Asking<'_> {
             &context,
             question,
             wording,
+            variant,
         )?;
         if mode == Mode::SearchOnly {
             let mut record = self.blank(started);
@@ -541,7 +566,11 @@ impl Asking<'_> {
         if mode == Mode::FactsSupplied {
             started = Instant::now();
         }
-        let reply = self.generate(&prompt.request)?;
+        let reply = if question.expect.is_some() {
+            self.building_reply(&prompt.request)?
+        } else {
+            self.generate(&prompt.request)?
+        };
         let mut record = self.blank(started);
         if reply.cancelled {
             record.context = context;
@@ -624,6 +653,36 @@ impl Asking<'_> {
         }
     }
 
+    /// The reply to a building task whose request is `base`, with the aids of the run that change it. With none, it is
+    /// `generate(base)`. `Aid::Steps` asks first for the kinds of change and then fills in only those kinds. `Aid::Retry`
+    /// asks once more, with the reason, when `build::retry_reason` finds one in the reply.
+    fn building_reply(&self, base: &GenerateRequest) -> Result<Reply, BenchError> {
+        let mut request = base.clone();
+        if self.aids.contains(&Aid::Steps) {
+            let choice = self.generate(&build::choose_request(base))?;
+            if choice.cancelled {
+                return Ok(choice);
+            }
+            request = build::fill_request(base, &build::chosen_kinds(&choice.text));
+        }
+        let reply = self.generate(&request)?;
+        if reply.cancelled || !self.aids.contains(&Aid::Retry) {
+            return Ok(reply);
+        }
+        let Some(reason) = build::retry_reason(&reply.text, self.world, self.ids) else {
+            return Ok(reply);
+        };
+        let mut again = request;
+        again.messages.push(inference::Message {
+            role: "assistant".into(),
+            content: reply.text.clone(),
+        });
+        again.messages.push(inference::Message::user(format!(
+            "{reason} Reply again in the same JSON format, keeping what was right and changing only what is needed."
+        )));
+        self.generate(&again)
+    }
+
     /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
     /// `reply_limit` (`Cancel::with_deadline`).
     fn generate(&self, request: &GenerateRequest) -> Result<Reply, BenchError> {
@@ -661,6 +720,9 @@ impl Asking<'_> {
         record.generation = self.loaded.tier.generation.clone();
         record.mode = self.ask.mode;
         record.wording = self.wording;
+        if self.question.expect.is_some() {
+            record.aids = self.aids.to_vec();
+        }
         record.temperature = self.ask.temperature;
         record.repeat = self.ask.repeat;
         record.setup = Some(self.loaded.setup.clone());

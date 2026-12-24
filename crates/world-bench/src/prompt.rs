@@ -10,6 +10,7 @@ use embeddings::{
 use inference::{GenerateRequest, Message};
 use world_engine::{estimate_tokens, PinnedContext};
 
+use crate::aids::Aid;
 use crate::build;
 use crate::lore::lore_entries;
 use crate::wording::Wording;
@@ -56,6 +57,26 @@ pub(crate) fn needed_entries<'a>(question: &'a Question, pinned: &[String]) -> V
         }
     }
     needed
+}
+
+/// The opt-in changes to a building task's prompt (`Aid`), and the sentence of the Names aid (`build::named_hints`,
+/// empty when none). `Variant::NONE` is the default prompt.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Variant<'a> {
+    pub aids: &'a [Aid],
+    pub hints: &'a str,
+}
+
+impl Variant<'_> {
+    /// The default prompt: no aid.
+    pub(crate) const NONE: Variant<'static> = Variant {
+        aids: &[],
+        hints: "",
+    };
+
+    fn has(&self, aid: Aid) -> bool {
+        self.aids.contains(&aid)
+    }
 }
 
 /// A question ready to send, and the Nodes its prompt names.
@@ -140,11 +161,12 @@ fn system_message(
     timeline: &str,
     question: &Question,
     wording: Wording,
+    variant: Variant,
 ) -> String {
-    let instructions = if question.expect.is_some() {
-        build::SYSTEM_PROMPT
-    } else {
-        SYSTEM_PROMPT
+    let instructions = match (question.expect.is_some(), variant.has(Aid::Examples)) {
+        (false, _) => SYSTEM_PROMPT,
+        (true, false) => build::SYSTEM_PROMPT,
+        (true, true) => build::EXAMPLE_PROMPT,
     };
     let appended = paragraph(question, wording);
     join_parts(&[pinned.text.as_str(), timeline, instructions, appended])
@@ -180,14 +202,23 @@ fn messages(
     entries: &str,
     question: &Question,
     wording: Wording,
+    variant: Variant,
 ) -> Vec<Message> {
+    let hints = if variant.hints.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n\n", variant.hints)
+    };
     let user = match (&question.expect, entries) {
         (None, _) => format!("Lore entries:\n{entries}\n\nQuestion: {}", question.text),
-        (Some(_), "") => format!("Lore entries:\n(none)\n\nRequest: {}", question.text),
-        (Some(_), _) => format!("Lore entries:\n{entries}\n\nRequest: {}", question.text),
+        (Some(_), "") => format!("Lore entries:\n(none)\n\n{hints}Request: {}", question.text),
+        (Some(_), _) => format!(
+            "Lore entries:\n{entries}\n\n{hints}Request: {}",
+            question.text
+        ),
     };
     vec![
-        Message::system(system_message(pinned, timeline, question, wording)),
+        Message::system(system_message(pinned, timeline, question, wording, variant)),
         Message::user(user),
     ]
 }
@@ -199,6 +230,7 @@ fn messages(
 /// Fits means `request_tokens` of `messages` is at most `context_length`, which is what `Prompt::tokens` of the
 /// built prompt gives. Grow the entries text by one `lore_entries` of a single Node at a time (joined by a blank
 /// line, as `lore_entries` does), rather than building every prefix again: a large World has hundreds of candidates.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fitting(
     world_file: &Path,
     ids: &NodeIds,
@@ -207,6 +239,7 @@ pub(crate) fn fitting(
     question: &Question,
     context_length: usize,
     wording: Wording,
+    variant: Variant,
 ) -> Result<Vec<String>, BenchError> {
     let timeline = timeline(world_file, question)?;
     let mut kept = Vec::new();
@@ -221,7 +254,7 @@ pub(crate) fn fitting(
         } else {
             format!("{entries}\n\n{entry}")
         };
-        let request = messages(pinned, &timeline, &candidate, question, wording);
+        let request = messages(pinned, &timeline, &candidate, question, wording, variant);
         if request_tokens(&request, reply_tokens(question)) > context_length {
             break;
         }
@@ -257,7 +290,14 @@ pub(crate) fn assistant(
         entries = format!("{entries}\n\n{}", note.trim_end());
     }
     let given = join_parts(&[pinned.text.as_str(), &timeline, &entries]);
-    let messages = messages(pinned, &timeline, &entries, question, Wording::Current);
+    let messages = messages(
+        pinned,
+        &timeline,
+        &entries,
+        question,
+        Wording::Current,
+        Variant::NONE,
+    );
     Ok(Prompt {
         request: GenerateRequest::chat(BENCH_KIND, messages, MAX_TOKENS),
         citable,
@@ -276,6 +316,7 @@ pub(crate) fn build(
     context: &[String],
     question: &Question,
     wording: Wording,
+    variant: Variant,
 ) -> Result<Prompt, BenchError> {
     let context_ids = context
         .iter()
@@ -289,9 +330,13 @@ pub(crate) fn build(
     citable.extend(pinned.ids());
     let timeline = timeline(world_file, question)?;
     let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
-    let messages = messages(pinned, &timeline, &lore.text, question, wording);
+    let messages = messages(pinned, &timeline, &lore.text, question, wording, variant);
+    let mut built = request(question, messages);
+    if question.expect.is_some() && variant.has(Aid::Schema) {
+        built.json_schema = Some(build::schema_for(Some(&citable)));
+    }
     Ok(Prompt {
-        request: request(question, messages),
+        request: built,
         citable,
         given,
         appended: paragraph(question, wording),

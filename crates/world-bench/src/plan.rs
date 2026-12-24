@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::aids::Aid;
 use crate::models::Models;
 use crate::records::RecordFile;
 use crate::report::chosen_temperature;
@@ -29,6 +30,10 @@ pub struct RunPlan {
     pub reply_limit: Duration,
     /// What is appended to the instructions in Facts supplied and Full.
     pub wording: Wording,
+    /// The opt-in changes to the building tasks (`Aid`). Empty: the default prompt and replies.
+    pub aids: Vec<Aid>,
+    /// Ask only the building tasks (the experiments of `--only building`).
+    pub building_only: bool,
 }
 
 impl Default for RunPlan {
@@ -41,6 +46,8 @@ impl Default for RunPlan {
             repeats: 1,
             reply_limit: Duration::from_secs(120),
             wording: Wording::Current,
+            aids: Vec::new(),
+            building_only: false,
         }
     }
 }
@@ -59,6 +66,8 @@ impl RunPlan {
                 repeats,
                 reply_limit,
                 wording: Wording::Current,
+                aids: Vec::new(),
+                building_only: false,
             })
             .collect()
     }
@@ -155,6 +164,9 @@ impl RunPlan {
                             // A building task is asked in Facts supplied and Full only.
                             let no_tasks = matches!(mode, Mode::SearchOnly | Mode::LoreAssistant);
                             if asked.expect.is_some() && no_tasks {
+                                continue;
+                            }
+                            if self.building_only && asked.expect.is_none() {
                                 continue;
                             }
                             let ask = Pending {

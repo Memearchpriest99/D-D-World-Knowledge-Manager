@@ -114,6 +114,8 @@ impl Rig {
     /// Runs local models over the folders in Facts supplied, into the same output folder.
     fn run_local(&self, folders: &[PathBuf], models: &[&str]) -> RunOutput {
         let plan = RunPlan {
+            aids: Vec::new(),
+            building_only: false,
             models: models.iter().map(|m| m.to_string()).collect(),
             modes: vec![Mode::FactsSupplied],
             ..RunPlan::default()

@@ -8,6 +8,7 @@ use world_engine::{pinned_context, ModelTiers};
 
 use crate::build::{self, Expect, ExpectedAction, ASK_OPTIONS, BUILDING};
 use crate::lore::lore_entries;
+use crate::prompt::Variant;
 use crate::prompt::{self, Prompt};
 use crate::score;
 use crate::wording::Wording;
@@ -110,6 +111,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             &keys,
             &question,
             Wording::Current,
+            Variant::NONE,
         )?
         .given
     };
@@ -161,6 +163,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
                     &context,
                     question,
                     Wording::Current,
+                    Variant::NONE,
                 )?;
                 let citable: Vec<&str> = prompt
                     .citable

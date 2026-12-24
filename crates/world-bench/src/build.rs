@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use inference::GenerateRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -42,6 +43,48 @@ number of the entry it is located in, or null.
 \"from\" and \"to\" are the number of an existing entry, or the exact title of an entry you create in the same reply. \
 Give an existing relationship in the direction the entries show it. To place an existing entry inside another, add an \
 Edge with the predicate located in. Never create an entry that already exists: use its number.";
+
+/// `SYSTEM_PROMPT`, with one short example per kind of change, from an invented world unlike any other (`Aid::Examples`).
+pub(crate) const EXAMPLE_PROMPT: &str = "You help a Dungeon Master build their own campaign world. \
+The World Rules and the lore entries given with the request are what the world holds now. \
+Each entry starts with its number in square brackets. Lines under Edges are relationships; (past) means it is no \
+longer true and (rumor) means it is unconfirmed.
+
+Answer in JSON with three fields. \
+\"found\": the numbers of the existing entries your reply relies on. \
+\"reply\": one to three plain sentences to the DM. \
+\"steps\": the changes that do what the DM asked, and nothing more. Each step is one of these kinds, as the examples show:
+- createNode: a new entry, with its hook, its labels, its title, and \"inside\": the number of the entry it is located in, \
+or null.
+- editNode: changes one field (title, hook, traits or labels) of the existing entry \"node\" to \"value\".
+- addEdge: a new relationship, read as \"from predicate to\".
+- editEdge: changes the existing relationship from \"from\" to \"to\"; give it as it should be afterwards.
+- endEdge: the existing relationship from \"from\" to \"to\" is no longer true.
+- reverseEdge: the existing relationship from \"from\" to \"to\" should run the other way.
+- ask: one question to the DM when the request leaves open what to do, with two to four suggestions and \"top\": the \
+one you recommend, or null. An ask is the only step of its reply.
+
+Examples, from a world unlike this one. Entries: [5] Oda Wrenfield (Person), [9] Brindle Hold (Place), [12] The \
+Tidewardens (Guild).
+- Request: a fisher called Pell lives in Brindle Hold. Step: {\"do\": \"createNode\", \"hook\": \"A fisher who knows \
+every reef.\", \"inside\": 9, \"labels\": [\"Person\"], \"title\": \"Pell\"}
+- Request: rename Brindle Hold to Brindle Keep. Step: {\"do\": \"editNode\", \"field\": \"title\", \"node\": 9, \
+\"value\": \"Brindle Keep\"}
+- Request: Oda joined the Tidewardens. Step: {\"do\": \"addEdge\", \"from\": 5, \"predicate\": \"member of\", \"to\": 12, \
+\"trueNow\": true, \"unconfirmed\": false, \"validFrom\": null, \"validTo\": null}
+- Request: Oda was only an apprentice of the Tidewardens; correct that relationship. Step: {\"do\": \"editEdge\", \
+\"from\": 5, \"predicate\": \"apprentice of\", \"to\": 12, \"trueNow\": true, \"unconfirmed\": false, \"validFrom\": null, \
+\"validTo\": null}
+- Request: Oda left the Tidewardens in 1204. Step: {\"do\": \"endEdge\", \"from\": 5, \"predicate\": \"member of\", \
+\"to\": 12, \"validTo\": \"1204\"}
+- Request: the Tidewardens hold Brindle Hold, the other way round. Step: {\"do\": \"reverseEdge\", \"from\": 12, \
+\"predicate\": \"holds\", \"to\": 9}
+- Request: put Pell somewhere. Step: {\"do\": \"ask\", \"question\": \"Where should Pell live?\", \"suggestions\": \
+[\"Brindle Hold\", \"Ashgrove\"], \"top\": \"Brindle Hold\"}
+
+Put the steps in \"steps\". \
+Give the existing Node's number for \"from\", \"to\", \"node\" and \"inside\", or the exact title of an entry you create \
+in the same reply. Never create an entry that already exists: use its number.";
 
 /// What a correct reply to a building task holds. In `questions.json` one of:
 ///
@@ -144,9 +187,32 @@ impl fmt::Display for ExpectedAction {
 /// Only keywords that the engine's schemas already use, as llama.cpp builds a grammar from it. So the least number of an
 /// Ask's suggestions is not in it, and nor is that an Ask stands alone: `judge` looks at both.
 pub(crate) fn schema() -> Value {
+    schema_for(None)
+}
+
+/// `schema`, with the ids restricted (`Aid::Schema`) to `allowed` when that is given and not empty: a Node's id is then
+/// one of them, and an end may still be the title of a Node the reply creates. Without it, the schema is `schema`'s.
+pub(crate) fn schema_for(allowed: Option<&[i64]>) -> Value {
+    let allowed = allowed.filter(|ids| !ids.is_empty());
     let text = json!({ "type": "string" });
     let or_null = json!({ "type": ["string", "null"] });
-    let end = json!({ "type": ["integer", "string"] });
+    let (id, end, inside, found) = match allowed {
+        None => (
+            json!({ "type": "integer" }),
+            json!({ "type": ["integer", "string"] }),
+            json!({ "type": ["integer", "null"] }),
+            json!({ "type": "array", "items": { "type": "integer" } }),
+        ),
+        Some(ids) => {
+            let id = json!({ "type": "integer", "enum": ids });
+            (
+                id.clone(),
+                json!({ "anyOf": [id.clone(), { "type": "string" }] }),
+                json!({ "anyOf": [id.clone(), { "type": "null" }] }),
+                json!({ "type": "array", "items": id.clone() }),
+            )
+        }
+    };
     let edge = || {
         json!({
             "from": end, "predicate": text, "to": end, "trueNow": { "type": "boolean" },
@@ -157,7 +223,7 @@ pub(crate) fn schema() -> Value {
         step(
             "createNode",
             json!({
-                "hook": text, "inside": { "type": ["integer", "null"] },
+                "hook": text, "inside": inside,
                 "labels": { "type": "array", "items": text }, "title": text
             }),
         ),
@@ -165,7 +231,7 @@ pub(crate) fn schema() -> Value {
             "editNode",
             json!({
                 "field": { "type": "string", "enum": ["title", "hook", "traits", "labels"] },
-                "node": { "type": "integer" }, "value": text
+                "node": id, "value": text
             }),
         ),
         step("addEdge", edge()),
@@ -190,7 +256,7 @@ pub(crate) fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "found": { "type": "array", "items": { "type": "integer" } },
+            "found": found,
             "reply": text,
             "steps": { "type": "array", "maxItems": MAX_ACTIONS, "items": { "anyOf": steps } }
         },
@@ -209,6 +275,186 @@ fn step(kind: &str, mut properties: Value) -> Value {
     json!({
         "type": "object", "properties": properties, "required": required, "additionalProperties": false
     })
+}
+
+/// The kinds of step a reply may hold, as `do` names them.
+const KINDS: [&str; 7] = [
+    "createNode",
+    "editNode",
+    "addEdge",
+    "editEdge",
+    "endEdge",
+    "reverseEdge",
+    "ask",
+];
+
+/// The first request of `Aid::Steps`: the messages of `base` with a last instruction, and a schema that asks only for
+/// the kinds of change the request needs (`changes`).
+pub(crate) fn choose_request(base: &GenerateRequest) -> GenerateRequest {
+    let mut request = base.clone();
+    request.json_schema = Some(json!({
+        "type": "object",
+        "properties": {
+            "changes": { "type": "array", "maxItems": MAX_ACTIONS, "items": { "type": "string", "enum": KINDS } }
+        },
+        "required": ["changes"],
+        "additionalProperties": false
+    }));
+    if let Some(last) = request.messages.last_mut() {
+        last.content = format!(
+            "{}\n\nFirst answer only with \"changes\": the kinds of change this request needs, each one of createNode, \
+editNode, addEdge, editEdge, endEdge or reverseEdge; or just ask when the request leaves open what to do.",
+            last.content
+        );
+    }
+    request
+}
+
+/// The kinds that `choose_request`'s reply names, in the order of `KINDS`; `ask` alone when it names one. Empty when the
+/// reply is unreadable or names none.
+pub(crate) fn chosen_kinds(reply: &str) -> Vec<&'static str> {
+    let Ok(value) = serde_json::from_str::<Value>(reply) else {
+        return Vec::new();
+    };
+    let named: Vec<&str> = value["changes"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let kinds: Vec<&'static str> = KINDS
+        .into_iter()
+        .filter(|kind| named.contains(kind))
+        .collect();
+    if kinds.contains(&"ask") {
+        return vec!["ask"];
+    }
+    kinds
+}
+
+/// The second request of `Aid::Steps`: `base` with its steps limited to `kinds` (the kinds of `base`'s schema that are
+/// among them), and the choice said in its last message. `base` as it is when `kinds` is empty.
+pub(crate) fn fill_request(base: &GenerateRequest, kinds: &[&str]) -> GenerateRequest {
+    let mut request = base.clone();
+    if kinds.is_empty() {
+        return request;
+    }
+    let steps = request
+        .json_schema
+        .as_mut()
+        .and_then(|schema| schema.pointer_mut("/properties/steps/items/anyOf"))
+        .and_then(Value::as_array_mut);
+    if let Some(steps) = steps {
+        let kept: Vec<Value> = steps
+            .iter()
+            .filter(|step| {
+                step.pointer("/properties/do/const")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| kinds.contains(&kind))
+            })
+            .cloned()
+            .collect();
+        if !kept.is_empty() {
+            *steps = kept;
+        }
+    }
+    if let Some(last) = request.messages.last_mut() {
+        last.content = format!(
+            "{}\n\nThe kinds of change chosen for this request: {}. Give the full reply, with steps of these kinds only.",
+            last.content,
+            kinds.join(", ")
+        );
+    }
+    request
+}
+
+/// The Nodes whose title the request names (as whole words, with or without a leading "the"), each with its number, as
+/// one sentence for the prompt (`Aid::Names`). Empty when none is named. Reads the request and the World's titles only.
+pub(crate) fn named_hints(request: &str, world: &WorldFolder, ids: &NodeIds) -> String {
+    let text = score::searchable(request);
+    let named: Vec<String> = world
+        .facts
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let title = without_the(&score::normal(&node.title)).to_string();
+            if title.is_empty() || !score::has_word(&text, &title) {
+                return None;
+            }
+            Some(format!("[{}] {}", ids.id(&node.key)?, node.title))
+        })
+        .collect();
+    if named.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Named in the request, already in the World: {}. Use these numbers; do not create them again.",
+        named.join("; ")
+    )
+}
+
+/// What is wrong with a building reply that code can see, as one sentence for the model (`Aid::Retry`), or None when
+/// nothing is: a createNode of a Node that exists (`duplicate`), an addEdge whose Edge exists (same ends and predicate),
+/// or an editNode that sets the title or hook a Node already has. An unreadable reply has none.
+pub(crate) fn retry_reason(reply: &str, world: &WorldFolder, ids: &NodeIds) -> Option<String> {
+    let value: Value = serde_json::from_str(reply).ok()?;
+    let steps = value.get("steps")?.as_array()?;
+    let key_of = |value: Option<&Value>| -> Option<(i64, &str)> {
+        let id = value?.as_i64()?;
+        Some((id, ids.key(id)?))
+    };
+    let mut problems: Vec<String> = Vec::new();
+    for step in steps {
+        match step.get("do").and_then(Value::as_str) {
+            Some("createNode") => {
+                let Some(title) = step.get("title").and_then(Value::as_str) else {
+                    continue;
+                };
+                if let Some(id) = duplicate(world, title).and_then(|key| ids.id(key)) {
+                    problems.push(format!(
+                        "\"{title}\" already exists as [{id}]; use that number instead of creating it"
+                    ));
+                }
+            }
+            Some("addEdge") => {
+                let (Some((from_id, from)), Some((to_id, to))) =
+                    (key_of(step.get("from")), key_of(step.get("to")))
+                else {
+                    continue;
+                };
+                let predicate =
+                    score::normal(step.get("predicate").and_then(Value::as_str).unwrap_or(""));
+                let exists = world.facts.edges.iter().any(|edge| {
+                    edge.source == from
+                        && edge.target == to
+                        && score::normal(&edge.predicate) == predicate
+                });
+                if exists {
+                    problems.push(format!(
+                        "the relationship [{from_id}] to [{to_id}] already exists; do not add it again"
+                    ));
+                }
+            }
+            Some("editNode") => {
+                let Some((id, key)) = key_of(step.get("node")) else {
+                    continue;
+                };
+                let Some(node) = world.facts.nodes.iter().find(|n| n.key == key) else {
+                    continue;
+                };
+                let field = step.get("field").and_then(Value::as_str).unwrap_or("");
+                let current = match field {
+                    "title" => node.title.as_str(),
+                    "hook" => node.hook.as_str(),
+                    _ => continue,
+                };
+                let value = step.get("value").and_then(Value::as_str).unwrap_or("");
+                if score::normal(current) == score::normal(value) {
+                    problems.push(format!("[{id}] already has that {field}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    (!problems.is_empty()).then(|| format!("{}.", once(problems).join("; ")))
 }
 
 /// A building reply, as far as it is judged. Fields of the schema that no rule looks at are left out.

@@ -119,7 +119,15 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
             let pinned = pinned_context(&file, question.secrets, budget)?;
             let pinned_keys = ids.keys(&pinned.ids());
             let context = prompt::facts_supplied(world, question, &pinned_keys);
-            let prompt = prompt::build(&file, &ids, &pinned, &context, question, Wording::Current)?;
+            let prompt = prompt::build(
+                &file,
+                &ids,
+                &pinned,
+                &context,
+                question,
+                Wording::Current,
+                prompt::Variant::NONE,
+            )?;
             asked.push(Asked {
                 id: format!("{}/{}", world.name, question.id),
                 world: at,
@@ -257,8 +265,12 @@ pub fn score_answers(
 
     let _lock = lock_run(lock_file)?;
     // The exported prompts have the current wording.
-    let mut records =
-        RecordFile::open(&out.join(RECORDS_FILE), &generated.worlds, Wording::Current)?;
+    let mut records = RecordFile::open(
+        &out.join(RECORDS_FILE),
+        &generated.worlds,
+        Wording::Current,
+        &[],
+    )?;
     let mut to_add = Vec::new();
     for asked in &generated.asked {
         let world = &generated.worlds[asked.world];

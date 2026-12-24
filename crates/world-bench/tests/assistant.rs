@@ -44,6 +44,8 @@ fn rig() -> Rig {
 
 fn plan(modes: &[Mode]) -> RunPlan {
     RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into()],
         modes: modes.to_vec(),
         ..RunPlan::default()
@@ -123,6 +125,8 @@ fn it_is_asked_once_per_question_and_model_whatever_the_temperatures_and_repeats
     let rig = rig();
     rig.fake.set_reply(ASSISTANT_KIND, "Queen Ilse [1].");
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into(), "small".into()],
         temperatures: Some(vec![0.3, 0.6]),
         repeats: 3,
@@ -321,6 +325,8 @@ fn a_crash_and_a_late_answer_are_recorded_and_the_run_goes_on() {
         per_token: Duration::from_millis(50),
     });
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         reply_limit: Duration::from_secs(1),
         ..plan(&[Mode::LoreAssistant])
     };
@@ -357,6 +363,8 @@ fn asked_into_the_output_of_a_run_it_leaves_the_verdict_and_the_choice_alone() {
         .set_reply(ASSISTANT_KIND, "Gorlan has a drowned bell.");
     let questions = json!([question("c1"), question("c2")]);
     let full = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         temperatures: Some(vec![0.0, 0.3]),
         ..plan(&[Mode::Full])
     };

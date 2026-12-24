@@ -73,6 +73,8 @@ fn asked(facts: &Value, question: &Value, reply: &str, mode: Mode) -> Record {
         lock_file: dir.path().join("run.lock"),
     };
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into()],
         modes: vec![mode],
         ..RunPlan::default()

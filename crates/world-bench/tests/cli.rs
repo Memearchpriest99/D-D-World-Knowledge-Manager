@@ -39,6 +39,8 @@ fn run_takes_the_whole_plan() {
     let expected = Command::Run {
         folders: vec!["a".into(), "b".into()],
         plan: RunPlan {
+            aids: Vec::new(),
+            building_only: false,
             models: vec!["small".into(), "large".into()],
             modes: vec![Mode::Full, Mode::SearchOnly, Mode::FactsSupplied],
             temperatures: Some(vec![0.0, 0.3, 0.6]),
@@ -68,6 +70,8 @@ fn what_run_is_not_told_has_a_default() {
     let expected = Command::Run {
         folders: vec!["a".into()],
         plan: RunPlan {
+            aids: Vec::new(),
+            building_only: false,
             models: vec!["large".into()],
             modes: vec![Mode::SearchOnly, Mode::FactsSupplied, Mode::Full],
             temperatures: None,

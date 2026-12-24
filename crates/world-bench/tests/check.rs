@@ -445,6 +445,8 @@ fn the_context_must_also_hold_the_reply() {
         lock_file: dir.path().join("run.lock"),
     };
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into()],
         modes: vec![Mode::FactsSupplied],
         ..RunPlan::default()

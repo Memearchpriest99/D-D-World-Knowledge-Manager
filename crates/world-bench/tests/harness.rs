@@ -96,6 +96,8 @@ fn ran(questions: Value, replies: &[String], modes: &[Mode]) -> Rig {
         lock_file: rig.dir.path().join("run.lock"),
     };
     let plan = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into()],
         modes: modes.to_vec(),
         ..RunPlan::default()

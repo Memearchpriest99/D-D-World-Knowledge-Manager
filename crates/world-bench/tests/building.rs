@@ -51,6 +51,8 @@ fn rig() -> Rig {
 
 fn plan(modes: &[Mode]) -> RunPlan {
     RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         models: vec!["large".into()],
         modes: modes.to_vec(),
         ..RunPlan::default()
@@ -179,6 +181,8 @@ fn a_task_is_sent_in_the_frame_of_a_question_with_instructions_and_a_schema_of_i
     let folder = rig.folder(&tiny_facts(), &json!([question]));
     run(&rig.models(), &[folder], &mode, &rig.out()).unwrap();
     let warm = RunPlan {
+        aids: Vec::new(),
+        building_only: false,
         temperatures: Some(vec![0.3]),
         ..mode
     };

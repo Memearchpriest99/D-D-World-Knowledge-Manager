@@ -4,6 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use crate::aids::Aid;
 use crate::plan::Pending;
 use crate::wording::Wording;
 use crate::world::WorldFolder;
@@ -37,6 +38,7 @@ impl RecordFile {
         path: &Path,
         worlds: &[WorldFolder],
         wording: Wording,
+        aids: &[Aid],
     ) -> Result<RecordFile, BenchError> {
         let Contents {
             records,
@@ -44,6 +46,15 @@ impl RecordFile {
             len,
         } = read(path, worlds)?;
         for record in &records {
+            if record.question.expect.is_some() && record.aids != aids {
+                return Err(BenchError::Plan(format!(
+                    "{}: its building tasks were asked with the aids {:?}, and this would add {:?}. One output folder \
+holds one set of aids: use another output folder.",
+                    path.display(),
+                    record.aids,
+                    aids
+                )));
+            }
             if record.wording != wording {
                 return Err(BenchError::Plan(format!(
                     "{}: its records have the wording {}, and this would add the wording {}. One output folder holds \
