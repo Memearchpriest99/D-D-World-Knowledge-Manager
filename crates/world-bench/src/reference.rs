@@ -279,29 +279,12 @@ pub fn score_answers(
     for asked in to_add {
         let world = &generated.worlds[asked.world];
         let question = &world.questions[asked.question];
-        let mut record = Record {
-            world: world.name.clone(),
-            control: world.facts.control,
-            size_class: world.facts.size_class.map(world::SizeClass::nodes),
-            facts_hash: world.facts_hash.clone(),
-            question: question.clone(),
-            model: model.to_string(),
-            generation: model.to_string(),
-            reference: true,
-            mode: Mode::FactsSupplied,
-            temperature: None,
-            repeat: 1,
-            setup: None,
-            context: asked.context.clone(),
-            reply: String::new(),
-            error: None,
-            cited: Vec::new(),
-            failures: Vec::new(),
-            invented: Vec::new(),
-            leaks: Vec::new(),
-            facts_reached: Vec::new(),
-            ms: 0,
-        };
+        let mut record = Record::blank(world, question);
+        record.model = model.to_string();
+        record.generation = model.to_string();
+        record.reference = true;
+        record.mode = Mode::FactsSupplied;
+        record.context = asked.context.clone();
         let reply = file.answers[&asked.id].clone();
         judge(
             &mut record,

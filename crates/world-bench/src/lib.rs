@@ -168,6 +168,34 @@ fn first() -> u32 {
 }
 
 impl Record {
+    /// A record of `question` in `world` with no model, context, reply or verdict yet, as a Full record at temperature
+    /// None, first run. The callers set what differs.
+    pub(crate) fn blank(world: &WorldFolder, question: &Question) -> Record {
+        Record {
+            world: world.name.clone(),
+            control: world.facts.control,
+            size_class: world.facts.size_class.map(world::SizeClass::nodes),
+            facts_hash: world.facts_hash.clone(),
+            question: question.clone(),
+            model: String::new(),
+            generation: String::new(),
+            reference: false,
+            mode: Mode::Full,
+            temperature: None,
+            repeat: 1,
+            setup: None,
+            context: Vec::new(),
+            reply: String::new(),
+            error: None,
+            cited: Vec::new(),
+            failures: Vec::new(),
+            invented: Vec::new(),
+            leaks: Vec::new(),
+            facts_reached: Vec::new(),
+            ms: 0,
+        }
+    }
+
     /// Whether the reply is complete and has no `failures`.
     pub fn correct(&self) -> bool {
         self.error.is_none() && self.failures.is_empty()
@@ -588,29 +616,15 @@ impl Asking<'_> {
 
     /// A record with no context, reply or verdict yet, timed from `started` to now.
     fn blank(&self, started: Instant) -> Record {
-        Record {
-            world: self.world.name.clone(),
-            control: self.world.facts.control,
-            size_class: self.world.facts.size_class.map(world::SizeClass::nodes),
-            facts_hash: self.world.facts_hash.clone(),
-            question: self.question.clone(),
-            model: self.loaded.tier.id.clone(),
-            generation: self.loaded.tier.generation.clone(),
-            reference: false,
-            mode: self.ask.mode,
-            temperature: self.ask.temperature,
-            repeat: self.ask.repeat,
-            setup: Some(self.loaded.setup.clone()),
-            context: Vec::new(),
-            reply: String::new(),
-            error: None,
-            cited: Vec::new(),
-            failures: Vec::new(),
-            invented: Vec::new(),
-            leaks: Vec::new(),
-            facts_reached: Vec::new(),
-            ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        }
+        let mut record = Record::blank(self.world, self.question);
+        record.model = self.loaded.tier.id.clone();
+        record.generation = self.loaded.tier.generation.clone();
+        record.mode = self.ask.mode;
+        record.temperature = self.ask.temperature;
+        record.repeat = self.ask.repeat;
+        record.setup = Some(self.loaded.setup.clone());
+        record.ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        record
     }
 
     fn keys(&self, ids: &[i64]) -> Vec<String> {
