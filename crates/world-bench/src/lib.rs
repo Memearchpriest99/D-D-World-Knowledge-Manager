@@ -5,12 +5,14 @@
 //! `run` is the entry point of a run. It loads each Model Tier of the plan in turn, generates each World file from its
 //! folder through the engine, asks every question, and writes one record per reply and a report. Run again over the
 //! same output folder, it continues where it stopped. `sweep` is the run that chooses each model's temperature.
+//! The building tasks among the questions are asked the same way and judged on their own (`Question::expect`).
 //! `check` finds mistakes in a World folder before that, with no
 //! AI. Only `real_models` reaches the GPU, and only when opted in.
 //!
 //! `export` and `score_answers` are for the reference models (hosted ones, asked by hand outside this crate): the
 //! prompts go to a file, and a file of answers comes back. This crate has no network code and no API key.
 
+mod build;
 mod check;
 mod cli;
 mod lore;
@@ -34,6 +36,7 @@ use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailab
 use serde::{Deserialize, Serialize};
 use world_engine::{EngineError, PinnedContext};
 
+pub use build::{Expect, ExpectedAction};
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
 use models::LoadedModel;
@@ -44,13 +47,15 @@ use prompt::Prompt;
 use records::RecordFile;
 pub use reference::{export, score_answers, ReferencePrompt, PROMPTS_FILE};
 pub use report::{
-    report, Choice, Difference, Item, Report, Score, TemperatureScore, TypeScore, Verdict,
+    report, Building, Choice, Difference, Item, Report, Score, TemperatureScore, TypeScore, Verdict,
 };
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
 
 /// The request kind of a benchmark question: logged, and the fake backend keys canned replies by it.
 pub const BENCH_KIND: &str = "world-bench.answer";
+/// The request kind of a building task, as BENCH_KIND.
+pub const BUILD_KIND: &str = "world-bench.build";
 /// Where runs go by default, from the repository root. Inside `target/`, so run output is never tracked.
 pub const DEFAULT_OUT: &str = "target/world-bench";
 /// The records file in the output folder: one JSON object per line.
@@ -69,7 +74,8 @@ pub enum Mode {
     SearchOnly,
     /// The needed Nodes, plus distractors up to `embeddings::CONTEXT_NODES` Nodes in all.
     FactsSupplied,
-    /// What the Lore Assistant's retrieval finds, its weak-match refusal included. At most
+    /// What the Lore Assistant's retrieval finds, its weak-match refusal included (but a building task is asked without
+    /// entries then: a request for something new may well match nothing). At most
     /// `embeddings::CONTEXT_NODES` Nodes on a 300-Node World; on any other, as many as fit the context, best match
     /// first.
     Full,
@@ -128,19 +134,20 @@ pub struct Record {
     /// on a weak match. For Search only, the entries the same question gets in Full. For the Lore Assistant,
     /// `Answer::sources`, which is empty for every refusal: it does not say what the model refused over.
     pub context: Vec<String>,
-    /// The reply as the model gave it. On a weak match in Full, the refusal, which no model wrote. Empty for Search
+    /// The reply as the model gave it: for a building task, its JSON. On a weak match in Full, the refusal, which no model wrote. Empty for Search
     /// only. For the Lore Assistant, `Answer::text`: what the DM would see. When it timed out, what had arrived by then.
     pub reply: String,
     /// Why there is no complete reply: `timed out after <seconds> s`, or the AI's own error text. None for a complete
     /// one. A failed reply is not correct and is not scored, so `cited`, `failures`, `invented` and `leaks` are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// The keys of the Nodes the reply cites, in order of first citation. Ids the prompt did not name are left out.
+    /// The keys of the Nodes the reply cites, in order of first citation. Ids the prompt did not name are left out. For a
+    /// building task, the Nodes it says it found (`build::judge`).
     pub cited: Vec<String>,
     /// Why the reply is not correct, one line per reason. Empty when it is correct. For Search only, the needed
     /// Nodes that were not retrieved.
     pub failures: Vec<String>,
-    /// What the reply invented, one line per reason (`score::invented`). Apart from `failures`: a reply can hold
+    /// What the reply invented, one line per reason (`score::invented`, `build::judge` for a building task). Apart from `failures`: a reply can hold
     /// every required fact and invent something too. Empty for Search only and on a weak match.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invented: Vec<String>,
@@ -347,8 +354,9 @@ fn finish(records: RecordFile, out: &Path) -> Result<RunOutput, BenchError> {
 }
 
 /// Runs the temperature sweep (ADR 0033) of the Model Tiers `tiers` over the 300-Node World in `folder`: what
-/// `RunPlan::sweep` lists, that is Facts supplied and Full, once at temperature 0 and three times each at 0.3 and 0.6.
-/// The report names the chosen temperature per model (`Report::choices`).
+/// `RunPlan::sweep` lists, that is Facts supplied and Full, for questions and building tasks, once at temperature 0 and three times each at 0.3 and 0.6.
+/// The report names the chosen temperature per model, for questions (`Report::choices`) and for building tasks
+/// (`Building::choices`).
 ///
 /// It is a `run` in every other way: it writes the same files, refuses the same mistakes, and continues what is in
 /// `out`, so records made there by `run` are not asked again. Each model is loaded once, not once per temperature.
@@ -436,7 +444,7 @@ impl Asking<'_> {
             Mode::SearchOnly | Mode::Full => {
                 let found =
                     search::relevant(ai, &tier.embedding, self.world, self.world_file, question)?;
-                if found.is_empty() {
+                if found.is_empty() && question.expect.is_none() {
                     return Ok(self.weak_match(started));
                 }
                 // As in the Lore Assistant, a rule in the system message is not sent again.
@@ -475,7 +483,11 @@ impl Asking<'_> {
             ));
             return Ok(record);
         }
-        judge(&mut record, self.world, self.ids, &prompt, reply.text);
+        if question.expect.is_some() {
+            build::judge(&mut record, self.world, self.ids, reply.text);
+        } else {
+            judge(&mut record, self.world, self.ids, &prompt, reply.text);
+        }
         record.context = context;
         Ok(record)
     }

@@ -22,6 +22,8 @@ const WORLDS: usize = 3;
 const ANSWER_MS: u64 = 15_000;
 /// The least share of answers within ANSWER_MS, in percent.
 const SPEED_BAR: usize = 95;
+/// How long a building turn may take, in milliseconds, this much included.
+const BUILD_MS: u64 = 45_000;
 /// How many clean passes are listed for hand-checking, per model and mode.
 const SAMPLE: usize = 10;
 
@@ -162,6 +164,24 @@ pub struct Difference {
     pub full: Item,
 }
 
+/// The building tasks (`Question::expect`), judged on their own (ADR 0033). Empty when none was asked.
+///
+/// The types are those of the questions, with the same rules over the building tasks' records alone, but for two things:
+/// `in_time` and `fast` are about BUILD_MS in place of ANSWER_MS, and a verdict is never `partial`, as only the 300-Node
+/// World has building tasks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Building {
+    /// The chosen temperature per model, from building tasks only, as `Report::choices` is from questions only: the two
+    /// can differ.
+    pub choices: Vec<Choice>,
+    /// As `Report::verdicts`, at the temperature in `Building::choices`.
+    pub verdicts: Vec<Verdict>,
+    /// As `Report::scores`.
+    pub scores: Vec<Score>,
+}
+
+/// `choices`, `verdicts`, `scores`, `types` and `differences` are about questions only: no building task enters them. The
+/// other lists hold both.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     /// Each model's id with what it ran on: every different pair among the records, in order of first appearance. A
@@ -190,6 +210,9 @@ pub struct Report {
     /// Repeatable, so a rebuilt report lists the same ones whatever the order of the records: the lowest by
     /// `diagnostics::hash_text("<question id>/<world>/<model>")`, in that order. The id stands first because that
     /// hash spreads the last characters of a text badly. Models and modes in order of first appearance.
+    ///
+    /// First the questions, then the building tasks by the same rules: up to SAMPLE more per model and mode, at the
+    /// temperature in `Building::choices`.
     pub sample: Vec<Item>,
     /// The questions on which the Lore Assistant and Full mode differ in at least one of: whether the reply is correct
     /// (`Record::correct`), whether it invents anything, whether it leaks. Different wording alone is no difference.
@@ -198,6 +221,7 @@ pub struct Report {
     /// World, question id and model, the first run (`Record::repeat` 1) at the model's chosen temperature, or without
     /// a choice at the lowest one. Without such a record there is nothing to compare, and no entry.
     pub differences: Vec<Difference>,
+    pub building: Building,
 }
 
 /// Markdown, in this order, with a blank line around each heading, paragraph, table and list:
@@ -274,6 +298,23 @@ pub struct Report {
 ///
 ///   > Tam Oake [6] and Mirren [7].
 ///
+/// ## Building tasks
+///
+/// Judged on their own, in Full mode. The bar: at least 80% correct, at most 5% invented, no leak.
+///
+/// - large (qwen3.5-4b-q4_k_m) at 0.3: PASS. Correct 25/30 (83.3%), invented 1/30 (3.3%), leaks 0.
+///   Within 45 s: 30/30 (100.0%), speed PASS.
+///
+/// ### Temperature
+///
+/// (as under Temperature, from the building tasks)
+///
+/// ### Scores
+///
+/// | World | Model | Mode | Correct | Invented | Leaks | Within 45 s | Notes |
+/// | --- | --- | --- | --- | --- | --- | --- | --- |
+/// | tiny | large | Full | 25/30 | 1/30 | 0 | 30/30 | at 0.3 |
+///
 /// ## Failed
 ///
 /// - tiny q002 (large, Full): Which kingdom holds the city that Queen Ilse rules?
@@ -299,6 +340,9 @@ pub struct Report {
 /// tables and in no other; a control's score has `control` as the first of its Notes there, and does not make a Control
 /// section. The `differences` follow, each as two listed replies, the Lore Assistant's first, and the line `None.`
 /// when there are none. Its wrong replies are still in Failed, and its clean passes in the sample.
+///
+/// The Building tasks section only when `Building::scores` is not empty; the Temperature part of it only when it has a
+/// choice, and `No verdict: no reply in Full mode.` when it has no verdict.
 ///
 /// The Setup section only when there is a setup; ` (driver <version>)` only when the version is known. With failed
 /// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`,
@@ -328,7 +372,7 @@ impl std::fmt::Display for Report {
         } else {
             self.verdicts
                 .iter()
-                .map(verdict_text)
+                .map(|v| verdict_text(v, ANSWER_MS))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
@@ -340,15 +384,21 @@ impl std::fmt::Display for Report {
             verdict,
         ];
         if !self.choices.is_empty() {
-            blocks.push(choice_text(&self.choices));
+            blocks.push(choice_text(&self.choices, "## Temperature"));
         }
         if !self.setups.is_empty() {
             let lines: Vec<String> = self.setups.iter().map(setup_text).collect();
             blocks.push(format!("## Setup\n\n{}", lines.join("\n")));
         }
-        blocks.push(format!("## Scores by World\n\n{}", score_table(&world)));
+        blocks.push(format!(
+            "## Scores by World\n\n{}",
+            score_table(&world, ANSWER_MS)
+        ));
         if !control.is_empty() {
-            blocks.push(format!("## Control\n\n{}", score_table(&control)));
+            blocks.push(format!(
+                "## Control\n\n{}",
+                score_table(&control, ANSWER_MS)
+            ));
         }
         blocks.push(format!(
             "## Scores by question type\n\n{}",
@@ -356,6 +406,9 @@ impl std::fmt::Display for Report {
         ));
         if !lore.is_empty() {
             blocks.push(lore_text(&lore, &lore_types, &self.differences));
+        }
+        if !self.building.scores.is_empty() {
+            blocks.push(building_text(&self.building));
         }
         blocks.push(format!("## Failed\n\n{}", item_list(&self.failed)));
         blocks.push(format!(
@@ -374,10 +427,38 @@ fn lore_text(scores: &[&Score], types: &[&TypeScore], differences: &[Difference]
         .collect();
     format!(
         "## Lore Assistant\n\nThe app's current Lore Assistant, unchanged, asked each question once. It counts towards no verdict and no choice of a temperature.\n\n{}\n\n{}\n\n### Judged differently in Full mode\n\n{}",
-        score_table(scores),
+        score_table(scores, ANSWER_MS),
         type_table(types),
         item_list(&listed),
     )
+}
+
+/// The Building tasks section, as the example of `Report`'s Display gives it. The lines are those of `verdict_text`,
+/// `choice_text` and `score_table`, which need the time limit, and `choice_text` its heading, as a parameter.
+fn building_text(building: &Building) -> String {
+    let verdict = if building.verdicts.is_empty() {
+        "No verdict: no reply in Full mode.".to_string()
+    } else {
+        building
+            .verdicts
+            .iter()
+            .map(|v| verdict_text(v, BUILD_MS))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut blocks = vec![
+        "## Building tasks".to_string(),
+        format!(
+            "Judged on their own, in Full mode. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
+        ),
+        verdict,
+    ];
+    if !building.choices.is_empty() {
+        blocks.push(choice_text(&building.choices, "### Temperature"));
+    }
+    let rows: Vec<&Score> = building.scores.iter().collect();
+    blocks.push(format!("### Scores\n\n{}", score_table(&rows, BUILD_MS)));
+    blocks.join("\n\n")
 }
 
 /// The name of a mode as the report writes it.
@@ -399,7 +480,7 @@ fn percent(part: usize, whole: usize) -> String {
 }
 
 /// One verdict as two list lines: the verdict and the correct, invented and leak counts, then the speed.
-fn verdict_text(v: &Verdict) -> String {
+fn verdict_text(v: &Verdict, limit_ms: u64) -> String {
     let outcome = if v.passed { "PASS" } else { "FAIL" };
     let partial = if v.partial {
         format!(", partial ({} of {WORLDS} Worlds)", v.worlds.len())
@@ -430,7 +511,7 @@ fn verdict_text(v: &Verdict) -> String {
         v.asked,
         percent(v.invented, v.asked),
         v.leaks,
-        ANSWER_MS / 1000,
+        limit_ms / 1000,
         v.in_time,
         v.asked,
         percent(v.in_time, v.asked),
@@ -438,7 +519,7 @@ fn verdict_text(v: &Verdict) -> String {
 }
 
 /// The Temperature section: its heading, the rule, one list line per choice, and the table.
-fn choice_text(choices: &[Choice]) -> String {
+fn choice_text(choices: &[Choice], heading: &str) -> String {
     let lines: Vec<String> = choices
         .iter()
         .map(|c| {
@@ -474,7 +555,7 @@ fn choice_text(choices: &[Choice]) -> String {
         })
         .collect();
     format!(
-        "## Temperature\n\nChosen in Full mode on the {SWEEP_WORLD}-Node World: the most correct with at most {INVENTED_BAR}% invented and no leak, the lower on a tie.\n\n{}\n\n| Model | Temperature | Runs | Correct | Invented | Leaks | Qualifies |\n| --- | --- | --- | --- | --- | --- | --- |\n{}",
+        "{heading}\n\nChosen in Full mode on the {SWEEP_WORLD}-Node World: the most correct with at most {INVENTED_BAR}% invented and no leak, the lower on a tie.\n\n{}\n\n| Model | Temperature | Runs | Correct | Invented | Leaks | Qualifies |\n| --- | --- | --- | --- | --- | --- | --- |\n{}",
         lines.join("\n"),
         rows.join("\n"),
     )
@@ -502,11 +583,11 @@ fn setup_text((model, setup): &(String, Setup)) -> String {
 }
 
 /// The scores of Worlds as a table, one row each.
-fn score_table(rows: &[&Score]) -> String {
+fn score_table(rows: &[&Score], limit_ms: u64) -> String {
     let mut lines = vec![
         format!(
             "| World | Model | Mode | Correct | Invented | Leaks | Within {} s | Notes |",
-            ANSWER_MS / 1000
+            limit_ms / 1000
         ),
         "| --- | --- | --- | --- | --- | --- | --- | --- |".to_string(),
     ];
@@ -668,16 +749,50 @@ fn item(record: &Record) -> Item {
 
 /// The report for these records.
 pub fn report(records: &[Record]) -> Report {
-    let choices = choices(records);
-    let judged = judged(records, &choices);
+    let questions: Vec<Record> = records
+        .iter()
+        .filter(|r| r.question.expect.is_none())
+        .cloned()
+        .collect();
+    let tasks: Vec<Record> = records
+        .iter()
+        .filter(|r| r.question.expect.is_some())
+        .cloned()
+        .collect();
+    let choices = choices(&questions);
+    let judged = judged(&questions, &choices);
+    let building = building(&tasks);
+    let task_judged = self::judged(&tasks, &building.choices);
+    let mut items = sample(&judged);
+    items.extend(sample(&task_judged));
     Report {
         setups: setups(records),
-        verdicts: verdicts(&judged),
-        scores: scores(records),
+        verdicts: verdicts(&judged, ANSWER_MS, WORLDS),
+        scores: scores(&questions, ANSWER_MS),
         types: types(&judged),
         failed: failed(records),
-        sample: sample(&judged),
-        differences: differences_of(records, &choices),
+        sample: items,
+        differences: differences_of(&questions, &choices),
+        choices,
+        building,
+    }
+}
+
+/// `Report::building`, from all `records`.
+///
+/// `report` must also keep the building tasks out of what is about questions. Simplest: split the records by
+/// `question.expect` first (two `Vec<Record>`), give one half to the functions below for the questions and the other to
+/// the same functions here, with the time limit and the number of Worlds of a whole verdict (WORLDS, or 1 here) as
+/// parameters. `setups` and `failed` stay over all records, in record order.
+fn building(records: &[Record]) -> Building {
+    if records.iter().all(|r| r.question.expect.is_none()) {
+        return Building::default();
+    }
+    let choices = choices(records);
+    let judged = judged(records, &choices);
+    Building {
+        verdicts: verdicts(&judged, BUILD_MS, 1),
+        scores: scores(records, BUILD_MS),
         choices,
     }
 }
@@ -803,7 +918,7 @@ fn judged<'a>(records: &'a [Record], choices: &[Choice]) -> Vec<&'a Record> {
 }
 
 /// `Report::verdicts`, from the judged records.
-fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
+fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdict> {
     let full = judged
         .iter()
         .copied()
@@ -819,7 +934,7 @@ fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
             let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
             let in_time = once
                 .iter()
-                .filter(|r| r.error.is_none() && r.ms <= ANSWER_MS)
+                .filter(|r| r.error.is_none() && r.ms <= limit_ms)
                 .count();
             let no_reply = once.iter().filter(|r| r.error.is_some()).count();
             let generation = members[0].generation.clone();
@@ -829,7 +944,7 @@ fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
                     worlds.push(r.world.clone());
                 }
             }
-            let partial = worlds.len() < WORLDS;
+            let partial = worlds.len() < world_count;
             let fast = generation
                 .to_lowercase()
                 .split('-')
@@ -857,7 +972,7 @@ fn verdicts(judged: &[&Record]) -> Vec<Verdict> {
 }
 
 /// `Report::scores`.
-fn scores(records: &[Record]) -> Vec<Score> {
+fn scores(records: &[Record], limit_ms: u64) -> Vec<Score> {
     groups(records, |r| {
         (
             r.world.clone(),
@@ -879,7 +994,7 @@ fn scores(records: &[Record]) -> Vec<Score> {
         } else {
             scored
                 .iter()
-                .filter(|r| r.error.is_none() && r.ms <= ANSWER_MS)
+                .filter(|r| r.error.is_none() && r.ms <= limit_ms)
                 .count()
         };
         let no_reply = scored.iter().filter(|r| r.error.is_some()).count();

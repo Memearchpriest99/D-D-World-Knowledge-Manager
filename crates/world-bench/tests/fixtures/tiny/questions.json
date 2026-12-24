@@ -23,5 +23,23 @@
     "facts": [["Tam Oake", "Tam"], ["Queen Ilse", "Ilse"], ["King Aldric", "Aldric"]],
     "cite": ["tam", "ilse", "aldric"],
     "needs": ["tam", "mirren", "salt_guild", "harrow", "vare", "ilse", "aldric"],
-    "forbidden": ["Mirren"], "answerable": true }
+    "forbidden": ["Mirren"], "answerable": true },
+  { "id": "b001", "type": "building",
+    "question": "Mirren now serves the kingdom of Harrow too. Add that.",
+    "needs": ["mirren", "harrow"],
+    "expect": { "actions": [{ "do": "addEdge", "source": "mirren", "target": "harrow" }] } },
+  { "id": "b002", "type": "building",
+    "question": "Create a smith who lives in Vare and is a member of the Salt Guild.",
+    "needs": ["vare", "salt_guild"],
+    "expect": { "actions": [
+      { "do": "createNode", "key": "smith", "labels": ["Person"], "inside": "vare" },
+      { "do": "addEdge", "source": "smith", "target": "salt_guild" }] } },
+  { "id": "b003", "type": "building",
+    "question": "The Lantern has left Vare for good.",
+    "needs": ["lantern", "vare"],
+    "expect": { "actions": [{ "do": "endEdge", "source": "lantern", "target": "vare" }] } },
+  { "id": "b004", "type": "building",
+    "question": "Create a lamplighter in one of the places in Harrow. I have not said which.",
+    "needs": ["harrow", "vare", "beacon"],
+    "expect": { "ask": [["Vare"], ["The Old Beacon", "Old Beacon"]] } }
 ]

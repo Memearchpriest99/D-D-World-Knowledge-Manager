@@ -637,7 +637,8 @@ fn no_dm_secret_of_a_node_a_world_rule_or_an_era_reaches_a_prompt_with_secrets_o
 #[test]
 fn the_context_is_the_needed_nodes_plus_distractors_up_to_six() {
     let rig = rig();
-    let records = rig.run(&tiny()).records;
+    let mut records = rig.run(&tiny()).records;
+    records.retain(|r| r.question.expect.is_none());
     let prompts = rig.prompts();
     // The needed Nodes of the fixture's questions, by hand; q006 needs seven, so it gets no distractor.
     let needed: [(&str, &[&str], usize); 6] = [
@@ -896,7 +897,7 @@ fn a_refusal_of_an_answerable_question_is_not_correct() {
 
 // Records and report.
 
-/// The fixture World with three of its six questions answered correctly (q001, q003, q004).
+/// The fixture World with three of its six questions answered correctly (q001, q003, q004), and no building task.
 fn mixed_run(rig: &Rig) -> RunOutput {
     for reply in [
         "Queen Ilse {ilse}.",
@@ -930,7 +931,11 @@ fn a_run_writes_one_record_per_reply_in_question_order() {
             ("q003", true),
             ("q004", true),
             ("q005", false),
-            ("q006", false)
+            ("q006", false),
+            ("b001", false),
+            ("b002", false),
+            ("b003", false),
+            ("b004", false)
         ]
     );
     for record in &output.records {
@@ -939,7 +944,7 @@ fn a_run_writes_one_record_per_reply_in_question_order() {
         assert_eq!(record.mode, Mode::FactsSupplied);
     }
     let file = rig.out().join(RECORDS_FILE);
-    assert_eq!(fs::read_to_string(&file).unwrap().lines().count(), 6);
+    assert_eq!(fs::read_to_string(&file).unwrap().lines().count(), 10);
     assert_eq!(read_records(&file).unwrap(), output.records);
 }
 

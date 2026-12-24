@@ -6,10 +6,11 @@ use std::path::Path;
 
 use world_engine::{pinned_context, ModelTiers};
 
+use crate::build::{self, Expect, ExpectedAction, ASK_OPTIONS, BUILDING};
 use crate::lore::lore_entries;
 use crate::prompt::{self, Prompt};
 use crate::score;
-use crate::world::{self, Question, SizeClass};
+use crate::world::{self, expect_keys, Question, SizeClass, WorldFolder};
 use crate::BenchError;
 
 /// The question types and how many of each a World of 300, 700 and 1,500 Nodes has (ADR 0033).
@@ -99,6 +100,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             needs: None,
             forbidden: Vec::new(),
             answerable: true,
+            expect: None,
         };
         prompt::build(&world_file, &ids, &pinned, &keys, &question)?.given
     };
@@ -123,6 +125,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
         reasons.extend(gives_itself_away(question));
         reasons.extend(yes_or_no(question));
         reasons.extend(too_many_nodes(question, rules_size));
+        reasons.extend(bad_task(&world, question));
         let unknown = world.unknown_keys(question);
         for key in &unknown {
             reasons.push(format!("it names {key}, and no Node has that key"));
@@ -150,6 +153,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
                     .collect();
                 reasons.extend(untold_facts(question, &prompt.given, &everything));
                 reasons.extend(uncitable(question, &citable));
+                reasons.extend(untold_nodes(question, &citable));
                 reasons.extend(does_not_fit(&prompt, context_length));
             }
         }
@@ -205,9 +209,10 @@ fn type_counts(size: SizeClass, questions: &[Question]) -> Vec<String> {
         .collect()
 }
 
-/// The reason when the question's type is not in TYPE_COUNTS; it names the type. Checked on every World.
+/// The reason when the question's type is neither in TYPE_COUNTS nor BUILDING; it names the type. Checked on every World.
 fn unknown_type(question: &Question) -> Option<String> {
-    let known = TYPE_COUNTS.iter().any(|(kind, _)| *kind == question.kind);
+    let known =
+        question.kind == BUILDING || TYPE_COUNTS.iter().any(|(kind, _)| *kind == question.kind);
     (!known).then(|| format!("type {} is not an ADR 0033 question type", question.kind))
 }
 
@@ -225,7 +230,8 @@ fn gives_itself_away(question: &Question) -> Option<String> {
         .map(|spelling| format!("the question contains its own answer: {spelling}"))
 }
 
-/// The reason, which contains `yes/no`, when the question can be answered with yes or no. Either:
+/// The reason, which contains `yes/no`, when the question can be answered with yes or no. None for a building task (`is_task`): a
+/// request may be put as "Can you ...?". Either:
 ///
 /// - an accepted spelling of a required fact is just "yes" or "no" (ignoring case), or
 /// - a clause of the text opens with one of: am is are was were do does did has have had can could will would
@@ -237,6 +243,9 @@ fn gives_itself_away(question: &Question) -> Option<String> {
 /// and "Which members, if any, are pilots?" is not. "when" and "where" do not count as question words here, as
 /// they also open a side clause: "When the war ended, had Harrow won?" is refused.
 fn yes_or_no(question: &Question) -> Option<String> {
+    if is_task(question) {
+        return None;
+    }
     let answer_is_yes_or_no = question
         .facts
         .iter()
@@ -296,7 +305,8 @@ fn too_many_nodes(question: &Question, size: Option<SizeClass>) -> Option<String
     })
 }
 
-/// Why the required facts cannot be checked in a reply to this prompt. Nothing for an unanswerable question.
+/// Why the required facts cannot be checked in a reply to this prompt. Nothing for an unanswerable question or a
+/// building task (`is_task`).
 ///
 /// - An answerable question without a required fact, or with a fact that has no spelling: one reason, which
 ///   contains `no required fact`.
@@ -306,7 +316,7 @@ fn too_many_nodes(question: &Question, size: Option<SizeClass>) -> Option<String
 ///
 /// Compared as scoring does (`score::searchable`, `score::states`). A count (`score::is_count`) is not looked for.
 fn untold_facts(question: &Question, given: &str, everything: &str) -> Vec<String> {
-    if !question.answerable {
+    if !question.answerable || is_task(question) {
         return Vec::new();
     }
     if question.facts.is_empty() || question.facts.iter().any(|group| group.is_empty()) {
@@ -340,6 +350,124 @@ fn uncitable(question: &Question, citable: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// Whether the rules for building tasks hold in place of those about an answer: `yes_or_no` and `untold_facts` find
+/// nothing then. True with either of the two that go together, so that a task that lacks one has that one problem.
+fn is_task(question: &Question) -> bool {
+    question.kind == BUILDING || question.expect.is_some()
+}
+
+/// What is wrong with a building task whatever its prompt, in this order. Nothing for a question of another type without
+/// `expect`.
+///
+/// - Type BUILDING without `expect`: `a building task needs expect`, and `expect` with another type:
+///   `expect is only for the type building`. Either is the only reason.
+/// - `facts` or `forbidden` is not empty, or `answerable` is false:
+///   `a building task has expect in place of facts, forbidden and answerable`.
+/// - The World has a size class other than 300, or is the control:
+///   `building tasks belong on the 300-Node World only` (ADR 0033).
+/// - `Expect::Actions` without an action: `expect has no action`. More than `build::MAX_ACTIONS`:
+///   `expect has <n> actions, and a reply has at most 6`.
+/// - A createNode's `key` that is a Node's, or that an earlier createNode of the list has:
+///   `the key <key> of the new Node is taken`.
+/// - An editEdge, endEdge or reverseEdge, both of whose ends are Nodes, with no such Edge in `facts.json`:
+///   `no Edge goes from <source> to <target>`.
+/// - `Expect::Ask` with a number of options outside `build::ASK_OPTIONS`:
+///   `an Ask has two to four options, and expect has <n>`. An option without a spelling:
+///   `expect has an option with no spelling`.
+///
+/// A key that no Node has is not reported here: `WorldFolder::unknown_keys` finds it.
+fn bad_task(world: &WorldFolder, question: &Question) -> Vec<String> {
+    if !is_task(question) {
+        return Vec::new();
+    }
+    let Some(expect) = &question.expect else {
+        return vec!["a building task needs expect".to_string()];
+    };
+    if question.kind != BUILDING {
+        return vec!["expect is only for the type building".to_string()];
+    }
+    let mut reasons = Vec::new();
+    if !question.facts.is_empty() || !question.forbidden.is_empty() || !question.answerable {
+        reasons.push(
+            "a building task has expect in place of facts, forbidden and answerable".to_string(),
+        );
+    }
+    // A World without a size class (a fixture) is not held to it.
+    let other_size = matches!(world.facts.size_class, Some(size) if size != SizeClass::Nodes300);
+    if other_size || world.facts.control {
+        reasons.push("building tasks belong on the 300-Node World only".to_string());
+    }
+    let existing = |key: &str| world.facts.nodes.iter().any(|n| n.key == key);
+    match expect {
+        Expect::Actions(actions) => {
+            let most = build::MAX_ACTIONS;
+            if actions.is_empty() {
+                reasons.push("expect has no action".to_string());
+            } else if actions.len() > most {
+                reasons.push(format!(
+                    "expect has {} actions, and a reply has at most {most}",
+                    actions.len()
+                ));
+            }
+            let mut created: Vec<&str> = Vec::new();
+            for action in actions {
+                match action {
+                    ExpectedAction::CreateNode { key: Some(key), .. } => {
+                        if existing(key) || created.contains(&key.as_str()) {
+                            reasons.push(format!("the key {key} of the new Node is taken"));
+                        }
+                        created.push(key.as_str());
+                    }
+                    ExpectedAction::EditEdge { source, target }
+                    | ExpectedAction::EndEdge { source, target }
+                    | ExpectedAction::ReverseEdge { source, target } => {
+                        let both = existing(source) && existing(target);
+                        let edge = world
+                            .facts
+                            .edges
+                            .iter()
+                            .any(|e| e.source == *source && e.target == *target);
+                        if both && !edge {
+                            reasons.push(format!("no Edge goes from {source} to {target}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Expect::Ask(options) => {
+            if !ASK_OPTIONS.contains(&options.len()) {
+                reasons.push(format!(
+                    "an Ask has two to four options, and expect has {}",
+                    options.len()
+                ));
+            }
+            if options.iter().any(|option| option.is_empty()) {
+                reasons.push("expect has an option with no spelling".to_string());
+            }
+        }
+    }
+    reasons
+}
+
+/// One reason per existing Node that `expect` names (`node`, `inside`, `source`, `target`) and that is not in `citable`,
+/// each once, in the order of `expect`:
+/// `<key> cannot be used: the Facts supplied context does not name it`. The model would have to guess its id.
+fn untold_nodes(question: &Question, citable: &[&str]) -> Vec<String> {
+    let Some(Expect::Actions(actions)) = &question.expect else {
+        return Vec::new();
+    };
+    // Only called when every key is a Node's, so `expect_keys` names the existing Nodes alone.
+    let mut reasons: Vec<String> = Vec::new();
+    for key in expect_keys(actions) {
+        let line = format!("{key} cannot be used: the Facts supplied context does not name it");
+        if !citable.contains(&key) && !reasons.contains(&line) {
+            reasons.push(line);
+        }
+    }
+    reasons
+}
+
 /// The reason when `prompt.tokens()`, which includes room for the reply, is more than `context_length`:
 /// `the needed Nodes do not fit a context of <context_length> tokens`. It does not give the prompt's own size,
 /// which differs between tiers and would report one problem twice.
@@ -368,7 +496,9 @@ fn does_not_fit(prompt: &Prompt, context_length: usize) -> Option<String> {
 /// The heading says `no problems` when there are none, and `1 problem` for one. There is one `Fact:` line per required fact, with its
 /// spellings joined by ` / `, and one `Wrong value:` line per `forbidden` value. An unanswerable question has the
 /// line `Answer: none, the model must refuse` in place of the `Fact:` lines. `Cite:` and `Needs:` list keys joined
-/// by `, `, and each is left out when empty. The `NeededNode::entry` texts follow, one after another.
+/// by `, `, and each is left out when empty. A building task has `Request:` in place of `Question:`, and in place of the
+/// `Fact:` lines one `Expect: <expected action>` per action (its Display), or one `Expect an option: Vare / the city` per
+/// option of an Ask. The `NeededNode::entry` texts follow, one after another.
 impl fmt::Display for Check {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.problems.len() {
@@ -387,13 +517,32 @@ impl fmt::Display for Check {
             let secrets = if q.secrets { "on" } else { "off" };
             writeln!(f)?;
             writeln!(f, "{} ({}, secrets {secrets})", q.id, q.kind)?;
-            writeln!(f, "Question: {}", q.text)?;
-            if q.answerable {
-                for group in &q.facts {
-                    writeln!(f, "Fact: {}", group.join(" / "))?;
+            match &q.expect {
+                Some(expect) => {
+                    writeln!(f, "Request: {}", q.text)?;
+                    match expect {
+                        Expect::Actions(actions) => {
+                            for action in actions {
+                                writeln!(f, "Expect: {action}")?;
+                            }
+                        }
+                        Expect::Ask(options) => {
+                            for option in options {
+                                writeln!(f, "Expect an option: {}", option.join(" / "))?;
+                            }
+                        }
+                    }
                 }
-            } else {
-                writeln!(f, "Answer: none, the model must refuse")?;
+                None => {
+                    writeln!(f, "Question: {}", q.text)?;
+                    if q.answerable {
+                        for group in &q.facts {
+                            writeln!(f, "Fact: {}", group.join(" / "))?;
+                        }
+                    } else {
+                        writeln!(f, "Answer: none, the model must refuse")?;
+                    }
+                }
             }
             for value in &q.forbidden {
                 writeln!(f, "Wrong value: {value}")?;

@@ -1,4 +1,5 @@
-//! The prompt of a question. The frame is the Lore Assistant's, without chat history.
+//! The prompt of a question. The frame is the Lore Assistant's, without chat history. A building task has the same frame
+//! with instructions, reply size and JSON schema of its own (`crate::build`).
 
 use std::path::Path;
 
@@ -7,9 +8,10 @@ use embeddings::{LoreContext, CONTEXT_NODES};
 use inference::{GenerateRequest, Message};
 use world_engine::{estimate_tokens, PinnedContext, NEEDS_DETAIL_LABEL};
 
+use crate::build;
 use crate::lore::lore_entries;
 use crate::world::{NodeIds, Question, WorldFolder};
-use crate::{BenchError, BENCH_KIND};
+use crate::{BenchError, BENCH_KIND, BUILD_KIND};
 
 /// The Lore Assistant's system prompt (embeddings::assistant), copied verbatim: that constant is private.
 const SYSTEM_PROMPT: &str = "You answer a Dungeon Master's questions about their own campaign world. \
@@ -90,22 +92,49 @@ impl Prompt {
 
     /// The estimated tokens this request takes of a context: every message plus the longest reply.
     pub fn tokens(&self) -> usize {
-        request_tokens(&self.request.messages)
+        request_tokens(&self.request.messages, self.request.max_tokens)
     }
 }
 
-/// The estimated tokens a request with these messages takes of a context, the longest reply included.
-fn request_tokens(messages: &[Message]) -> usize {
+/// The estimated tokens a request with these messages takes of a context, the longest reply (`max_tokens`) included.
+fn request_tokens(messages: &[Message], max_tokens: u32) -> usize {
     let messages = messages.iter();
-    messages.map(|m| estimate_tokens(&m.content)).sum::<usize>() + MAX_TOKENS as usize
+    messages.map(|m| estimate_tokens(&m.content)).sum::<usize>() + max_tokens as usize
+}
+
+/// The most tokens the reply to `question` may take.
+fn reply_tokens(question: &Question) -> u32 {
+    if question.expect.is_some() {
+        build::MAX_TOKENS
+    } else {
+        MAX_TOKENS
+    }
+}
+
+/// The request with these messages: for a building task of kind BUILD_KIND and with `build::schema`, else of kind
+/// BENCH_KIND.
+fn request(question: &Question, messages: Vec<Message>) -> GenerateRequest {
+    let tokens = reply_tokens(question);
+    if question.expect.is_none() {
+        return GenerateRequest::chat(BENCH_KIND, messages, tokens);
+    }
+    GenerateRequest {
+        json_schema: Some(build::schema()),
+        ..GenerateRequest::chat(BUILD_KIND, messages, tokens)
+    }
 }
 
 /// The system message, exactly as the Lore Assistant's: the pinned World Rules, the timeline summary
-/// (`timeline`, already within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT, with a blank line between
-/// each and an empty one left out. `timeline` and `pinned` were read with the
+/// (`timeline`, already within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT (`build::SYSTEM_PROMPT` for a building task),
+/// with a blank line between each and an empty one left out. `timeline` and `pinned` were read with the
 /// question's secrets setting.
-fn system_message(pinned: &PinnedContext, timeline: &str) -> String {
-    join_parts(&[pinned.text.as_str(), timeline, SYSTEM_PROMPT])
+fn system_message(pinned: &PinnedContext, timeline: &str, question: &Question) -> String {
+    let instructions = if question.expect.is_some() {
+        build::SYSTEM_PROMPT
+    } else {
+        SYSTEM_PROMPT
+    };
+    join_parts(&[pinned.text.as_str(), timeline, instructions])
 }
 
 /// The parts with a blank line between each, an empty one left out.
@@ -121,19 +150,22 @@ fn timeline(world_file: &Path, question: &Question) -> Result<String, BenchError
     Ok(summary.text)
 }
 
-/// The two messages of a request: `system_message`, then the lore entries (`entries`, as text) and the question.
+/// The two messages of a request: `system_message`, then the lore entries (`entries`, as text) and the question. A
+/// building task is introduced as `Request: `, and has `(none)` in place of no entries.
 fn messages(
     pinned: &PinnedContext,
     timeline: &str,
     entries: &str,
     question: &Question,
 ) -> Vec<Message> {
+    let user = match (&question.expect, entries) {
+        (None, _) => format!("Lore entries:\n{entries}\n\nQuestion: {}", question.text),
+        (Some(_), "") => format!("Lore entries:\n(none)\n\nRequest: {}", question.text),
+        (Some(_), _) => format!("Lore entries:\n{entries}\n\nRequest: {}", question.text),
+    };
     vec![
-        Message::system(system_message(pinned, timeline)),
-        Message::user(format!(
-            "Lore entries:\n{entries}\n\nQuestion: {}",
-            question.text
-        )),
+        Message::system(system_message(pinned, timeline, question)),
+        Message::user(user),
     ]
 }
 
@@ -166,7 +198,7 @@ pub(crate) fn fitting(
             format!("{entries}\n\n{entry}")
         };
         let request = messages(pinned, &timeline, &candidate, question);
-        if request_tokens(&request) > context_length {
+        if request_tokens(&request, reply_tokens(question)) > context_length {
             break;
         }
         entries = candidate;
@@ -226,8 +258,8 @@ fn provisional_note(lore: &LoreContext) -> String {
     )
 }
 
-/// The request for `question` with these context Nodes: kind BENCH_KIND, `system_message`, then one user message
-/// `Lore entries:\n<entries>\n\nQuestion: <question>`. The entries are `lore_entries`, with DM Secrets only when
+/// The request for `question` with these context Nodes (`request`): `system_message`, then one user message
+/// `Lore entries:\n<entries>\n\nQuestion: <question>` (`messages`). The entries are `lore_entries`, with DM Secrets only when
 /// the question has `secrets`.
 pub(crate) fn build(
     world_file: &Path,
@@ -250,7 +282,7 @@ pub(crate) fn build(
     let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
     let messages = messages(pinned, &timeline, &lore.text, question);
     Ok(Prompt {
-        request: GenerateRequest::chat(BENCH_KIND, messages, MAX_TOKENS),
+        request: request(question, messages),
         citable,
         given,
     })
