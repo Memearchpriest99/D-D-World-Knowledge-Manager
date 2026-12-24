@@ -1142,7 +1142,7 @@ fn first_key(date: &InWorldDate) -> (u8, i64, u32, u32) {
 fn last_day(calendar: &Calendar, date: &InWorldDate) -> Option<(i64, u32, u32)> {
     let year = date.year?;
     let month = match date.precision {
-        DatePrecision::Year => 12,
+        DatePrecision::Year => calendar.months.len() as u32,
         _ => date.month?,
     };
     let day = match date.precision {
