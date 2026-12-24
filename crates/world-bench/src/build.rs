@@ -621,8 +621,9 @@ fn once(lines: Vec<String>) -> Vec<String> {
 ///   an expected createNode is the Node made by the step matched with it.
 ///
 /// Every step matches at most one action and every action one step, paired so that as many as possible match: of two new
-/// Persons, each must find its own Edge. Do it by trying: put the expected createNodes first, and for each expected
-/// action in turn try every unused step that matches it, and leaving it out; keep the best. Six against six is small.
+/// Persons, each must find its own Edge. The pairing is searched: the expected createNodes come first, then for each
+/// expected action in turn every unused step that matches it is tried, and leaving it out; the best pairing is kept.
+/// Six against six is small.
 ///
 /// **failures**, in this order:
 ///
@@ -643,7 +644,8 @@ fn once(lines: Vec<String>) -> Vec<String> {
 /// 1. `no such Node: 99` per id in `found` that no Node has.
 /// 2. Per step in the order of the reply, the first of these that applies: `no such Node: <id or title>` (one line for
 ///    each such Node, `from` before `to`, not in quotes); `duplicate of <key>: <title>`; `not expected: <step>` when it
-///    has no match. Never for an Ask: it changes nothing in the World, so a needless one is wrong but invents nothing.
+///    has no match. That holds for an Ask too: a needless one is an action nothing expects. The first Ask of a reply to
+///    an `Expect::Ask` has its match, whatever its options.
 ///
 /// The same line is given once.
 ///
@@ -726,9 +728,6 @@ pub(crate) fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, rep
     for (step, resolved) in steps.iter().enumerate() {
         if !matched[step] {
             failures.push(format!("not expected: {}", resolved.show()));
-        }
-        if matches!(resolved, Resolved::Ask { .. }) {
-            continue;
         }
         let no_node: Vec<String> = resolved
             .named()

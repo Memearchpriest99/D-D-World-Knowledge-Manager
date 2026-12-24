@@ -41,7 +41,7 @@ fn run_takes_the_whole_plan() {
         plan: RunPlan {
             models: vec!["small".into(), "large".into()],
             modes: vec![Mode::Full, Mode::SearchOnly, Mode::FactsSupplied],
-            temperatures: vec![0.0, 0.3, 0.6],
+            temperatures: Some(vec![0.0, 0.3, 0.6]),
             repeats: 3,
             reply_limit: Duration::from_secs(60),
         },
@@ -69,7 +69,7 @@ fn what_run_is_not_told_has_a_default() {
         plan: RunPlan {
             models: vec!["large".into()],
             modes: vec![Mode::SearchOnly, Mode::FactsSupplied, Mode::Full],
-            temperatures: vec![0.0],
+            temperatures: None,
             repeats: 1,
             reply_limit: Duration::from_secs(120),
         },

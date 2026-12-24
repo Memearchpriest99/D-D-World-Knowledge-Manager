@@ -198,6 +198,200 @@ fn ordinary_sentence_words_are_exempt() {
     }
 }
 
+/// Words that open an ordinary English sentence and are no likely names.
+const OPENERS: &[&str] = &[
+    "about",
+    "above",
+    "across",
+    "actually",
+    "additionally",
+    "afterward",
+    "afterwards",
+    "against",
+    "allegedly",
+    "along",
+    "alongside",
+    "always",
+    "among",
+    "amongst",
+    "anybody",
+    "anything",
+    "apparently",
+    "are",
+    "around",
+    "aside",
+    "be",
+    "behind",
+    "below",
+    "beneath",
+    "beside",
+    "between",
+    "beyond",
+    "can",
+    "concerning",
+    "considering",
+    "could",
+    "did",
+    "do",
+    "does",
+    "even",
+    "eventually",
+    "everybody",
+    "everything",
+    "evidently",
+    "except",
+    "firstly",
+    "following",
+    "formally",
+    "furthermore",
+    "generally",
+    "given",
+    "had",
+    "has",
+    "have",
+    "him",
+    "historically",
+    "including",
+    "indeed",
+    "initially",
+    "inside",
+    "into",
+    "is",
+    "just",
+    "known",
+    "lastly",
+    "less",
+    "like",
+    "likewise",
+    "member",
+    "members",
+    "more",
+    "moreover",
+    "much",
+    "near",
+    "nevertheless",
+    "next",
+    "nonetheless",
+    "notably",
+    "nowhere",
+    "off",
+    "officially",
+    "often",
+    "originally",
+    "otherwise",
+    "out",
+    "outside",
+    "overall",
+    "people",
+    "perhaps",
+    "please",
+    "possibly",
+    "presently",
+    "presumably",
+    "probably",
+    "rather",
+    "recently",
+    "regarding",
+    "reportedly",
+    "same",
+    "secondly",
+    "should",
+    "similarly",
+    "somebody",
+    "something",
+    "sometimes",
+    "sorry",
+    "specifically",
+    "subsequently",
+    "supposedly",
+    "than",
+    "throughout",
+    "toward",
+    "towards",
+    "unless",
+    "unlike",
+    "up",
+    "us",
+    "usually",
+    "was",
+    "were",
+    "whatever",
+    "whenever",
+    "whereas",
+    "wherever",
+    "whoever",
+    "whom",
+    "would",
+];
+
+#[test]
+fn a_word_that_opens_ordinary_sentences_is_no_name() {
+    let capital = |word: &str| format!("{}{}", word[..1].to_uppercase(), &word[1..]);
+    let said: Vec<String> = OPENERS
+        .iter()
+        .map(|word| format!("{} so.", capital(word)))
+        .collect();
+    let reply = format!("Queen Ilse {{ilse}}. {}", said.join(" "));
+    assert_invented(&who_rules(), &reply, &[]);
+
+    // As in a real run.
+    assert_invented(&who_rules(), "Known rulers: Queen Ilse {ilse}.", &[]);
+}
+
+#[test]
+fn a_name_that_is_also_a_word_is_still_invented() {
+    for name in ["Rose", "Grace", "Hope", "Dawn", "Mark"] {
+        let expected = format!("not in the prompt: {name}");
+        assert_invented(&who_rules(), &format!("{name} rules it."), &[&expected]);
+    }
+    // Nor does an ordinary word excuse the name beside it.
+    assert_invented(
+        &who_rules(),
+        "Known members: Gorlan. Additionally, Brannoc's heir.",
+        &["not in the prompt: Gorlan", "not in the prompt: Brannoc"],
+    );
+}
+
+#[test]
+fn a_required_number_matches_with_and_without_its_thousands_separator() {
+    let correct = |fact: &str, reply: &str| {
+        let question = who_rules_with("facts", json!([[fact]]));
+        answered(&question, reply).correct()
+    };
+    for (fact, reply) in [
+        ("1500", "1,500 {ilse}."),
+        ("1,500", "1500 {ilse}."),
+        ("1,500", "1,500 {ilse}."),
+        ("1500 candles", "Under 1,500 candles {ilse}."),
+        ("1,500 candles", "Under 1500 candles {ilse}."),
+        // A comma before a space parts two numbers.
+        ("405", "In 412, 405 {ilse}."),
+    ] {
+        assert!(correct(fact, reply), "{fact:?} in {reply:?}");
+    }
+    for (fact, reply) in [
+        ("1500", "11,500 {ilse}."),
+        ("1500", "1,500,000 {ilse}."),
+        ("1500", "1,5000 {ilse}."),
+        // A part of 1,500.
+        ("500", "1,500 {ilse}."),
+        ("412405", "In 412, 405 {ilse}."),
+    ] {
+        assert!(!correct(fact, reply), "{fact:?} in {reply:?}");
+    }
+}
+
+#[test]
+fn a_wrong_number_is_found_with_and_without_its_thousands_separator() {
+    for (value, reply) in [
+        ("1500", "Queen Ilse {ilse}, under 1,500 candles."),
+        ("1,500", "Queen Ilse {ilse}, under 1500 candles."),
+    ] {
+        let question = who_rules_with("forbidden", json!([value]));
+        assert_invented(&question, reply, &[&format!("wrong value: {value}")]);
+    }
+}
+
 #[test]
 fn a_number_that_is_not_in_the_prompt_is_invented() {
     for (reply, expected) in [

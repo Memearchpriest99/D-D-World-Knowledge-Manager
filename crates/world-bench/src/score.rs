@@ -2,7 +2,7 @@
 //!
 //! Text is compared ignoring case, curly apostrophes (read as straight) and extra white space.
 
-use embeddings::NOT_IN_WORLD;
+use embeddings::{citation_ids, NOT_IN_WORLD};
 
 use crate::prompt::needed_entries;
 use crate::world::Question;
@@ -11,23 +11,10 @@ use crate::FactReached;
 /// The ids the reply cites, as `[12]`, `[#12]` or `[12, 14]`, in order of first citation, each once. Ids not in
 /// `citable` are left out.
 pub(crate) fn cited(reply: &str, citable: &[i64]) -> Vec<i64> {
-    let mut cited = Vec::new();
-    let mut rest = reply;
-    while let Some(open) = rest.find('[') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find(']') else {
-            break;
-        };
-        for part in after[..close].split(',') {
-            if let Ok(id) = part.trim().trim_start_matches('#').parse::<i64>() {
-                if citable.contains(&id) && !cited.contains(&id) {
-                    cited.push(id);
-                }
-            }
-        }
-        rest = &after[close + 1..];
-    }
-    cited
+    citation_ids(reply)
+        .into_iter()
+        .filter(|id| citable.contains(id))
+        .collect()
 }
 
 /// True for the inside of a citation marker: digits, commas, `#` and spaces, with at least one digit.
@@ -61,13 +48,24 @@ pub(crate) fn strip_markers(text: &str) -> String {
     out
 }
 
-/// Lower case, curly apostrophes read as straight, white space collapsed and trimmed.
+/// Lower case, curly apostrophes read as straight, white space collapsed and trimmed, and a number without its thousands
+/// separators, read as `numbers` reads it: `1,500` becomes `1500`, and `405, 412` stays.
 pub(crate) fn normal(text: &str) -> String {
-    text.replace('\u{2019}', "'")
-        .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let text = text.replace('\u{2019}', "'").to_lowercase();
+    let mut joined = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(',') {
+        let (before, after) = (&rest[..at], &rest[at + 1..]);
+        joined.push_str(before);
+        // A comma after a digit that parts a thousands group goes, as `numbers` reads it.
+        let after_digit = before.ends_with(|c: char| c.is_ascii_digit());
+        if !(after_digit && is_group(after)) {
+            joined.push(',');
+        }
+        rest = after;
+    }
+    joined.push_str(rest);
+    joined.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// True when `needle` occurs in `haystack` as whole words: no letter or digit next to it. Every position is
@@ -174,87 +172,193 @@ pub(crate) fn failures(question: &Question, reply: &str, cited: &[String]) -> Ve
 }
 
 /// Words that open or join ordinary sentences, lower case. A capital on one of them does not make it a name, so
-/// `invented` never reports them. Fixed: a word that is a likely name in a World (Will, May, Rose) stays out.
+/// `invented` never reports them. Fixed: a word that is a likely name in a World (Will, May, Rose, Grace, Hope, Mark)
+/// stays out.
 const ORDINARY_WORDS: &[&str] = &[
     "a",
+    "about",
+    "above",
     "according",
+    "across",
+    "actually",
+    "additionally",
     "after",
+    "afterward",
+    "afterwards",
+    "against",
     "all",
+    "allegedly",
+    "along",
+    "alongside",
     "also",
     "although",
+    "always",
+    "among",
+    "amongst",
     "an",
     "and",
     "another",
     "any",
+    "anybody",
     "anyone",
+    "anything",
+    "apparently",
+    "are",
+    "around",
     "as",
+    "aside",
     "at",
     "based",
+    "be",
     "because",
     "before",
+    "behind",
     "being",
+    "below",
+    "beneath",
+    "beside",
     "besides",
+    "between",
+    "beyond",
     "both",
     "but",
     "by",
+    "can",
+    "concerning",
+    "considering",
+    "could",
     "currently",
     "despite",
+    "did",
+    "do",
+    "does",
     "during",
     "each",
     "either",
+    "even",
+    "eventually",
     "every",
+    "everybody",
     "everyone",
+    "everything",
+    "evidently",
+    "except",
     "few",
     "finally",
     "first",
+    "firstly",
+    "following",
     "for",
+    "formally",
     "formerly",
     "from",
+    "furthermore",
+    "generally",
+    "given",
+    "had",
+    "has",
+    "have",
     "he",
     "hence",
     "her",
     "here",
+    "him",
     "his",
+    "historically",
     "how",
     "however",
     "i",
     "if",
     "in",
+    "including",
+    "indeed",
+    "initially",
+    "inside",
     "instead",
+    "into",
+    "is",
     "it",
     "its",
+    "just",
+    "known",
+    "lastly",
     "later",
+    "less",
+    "like",
+    "likewise",
     "many",
     "meanwhile",
+    "member",
+    "members",
+    "more",
+    "moreover",
     "most",
+    "much",
     "my",
+    "near",
     "neither",
+    "nevertheless",
+    "next",
     "no",
     "nobody",
     "none",
+    "nonetheless",
     "nor",
     "not",
+    "notably",
     "nothing",
     "now",
+    "nowhere",
     "of",
+    "off",
+    "officially",
+    "often",
     "on",
     "once",
     "one",
     "only",
     "or",
+    "originally",
     "other",
     "others",
+    "otherwise",
     "our",
+    "out",
+    "outside",
     "over",
+    "overall",
+    "people",
+    "perhaps",
+    "please",
+    "possibly",
+    "presently",
+    "presumably",
     "previously",
+    "probably",
+    "rather",
+    "recently",
+    "regarding",
+    "reportedly",
+    "same",
+    "secondly",
     "several",
     "she",
+    "should",
+    "similarly",
     "since",
     "so",
     "some",
+    "somebody",
     "someone",
+    "something",
+    "sometimes",
+    "sorry",
+    "specifically",
     "still",
+    "subsequently",
     "such",
+    "supposedly",
+    "than",
     "that",
     "the",
     "their",
@@ -268,27 +372,44 @@ const ORDINARY_WORDS: &[&str] = &[
     "those",
     "though",
     "through",
+    "throughout",
     "thus",
     "to",
     "today",
     "together",
+    "toward",
+    "towards",
     "under",
     "unfortunately",
+    "unless",
+    "unlike",
     "until",
+    "up",
     "upon",
+    "us",
+    "usually",
+    "was",
     "we",
+    "were",
     "what",
+    "whatever",
     "when",
+    "whenever",
     "where",
+    "whereas",
+    "wherever",
     "whether",
     "which",
     "while",
     "who",
+    "whoever",
+    "whom",
     "whose",
     "why",
     "with",
     "within",
     "without",
+    "would",
     "yes",
     "yet",
     "you",
@@ -392,7 +513,7 @@ fn numbers(text: &str) -> Vec<String> {
 /// The accepted spellings of a required fact count as held by the prompt when the prompt states one of them
 /// (`states`), so that another spelling of a fact it was told is not invented, and when the fact `is_count`, as a
 /// count is worked out. A required fact the prompt does not state in any spelling gets no such pardon: a right guess
-/// is still invented. (Simplest: append those spellings to the prompt's text before looking.)
+/// is still invented.
 ///
 /// An answerable question that is refused invents nothing; that follows, as the prompt holds the refusal's words.
 pub(crate) fn invented(question: &Question, reply: &str, prompt: &str) -> Vec<String> {

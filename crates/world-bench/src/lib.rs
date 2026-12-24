@@ -41,13 +41,14 @@ pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
 use models::LoadedModel;
 pub use models::{model_tiers, real_models, run_lock_file, Models, Setup, REAL_ENV};
-use plan::Ask;
+use plan::Pending;
 pub use plan::RunPlan;
 use prompt::Prompt;
 use records::RecordFile;
 pub use reference::{export, score_answers, ReferencePrompt, PROMPTS_FILE};
 pub use report::{
-    report, Building, Choice, Difference, Item, Report, Score, TemperatureScore, TypeScore, Verdict,
+    report, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
+    TypeScore, Verdict,
 };
 pub use world::Question;
 use world::{NodeIds, WorldFolder};
@@ -167,6 +168,34 @@ fn first() -> u32 {
 }
 
 impl Record {
+    /// A record of `question` in `world` with no model, context, reply or verdict yet, as a Full record at temperature
+    /// None, first run. The callers set what differs.
+    pub(crate) fn blank(world: &WorldFolder, question: &Question) -> Record {
+        Record {
+            world: world.name.clone(),
+            control: world.facts.control,
+            size_class: world.facts.size_class.map(world::SizeClass::nodes),
+            facts_hash: world.facts_hash.clone(),
+            question: question.clone(),
+            model: String::new(),
+            generation: String::new(),
+            reference: false,
+            mode: Mode::Full,
+            temperature: None,
+            repeat: 1,
+            setup: None,
+            context: Vec::new(),
+            reply: String::new(),
+            error: None,
+            cited: Vec::new(),
+            failures: Vec::new(),
+            invented: Vec::new(),
+            leaks: Vec::new(),
+            facts_reached: Vec::new(),
+            ms: 0,
+        }
+    }
+
     /// Whether the reply is complete and has no `failures`.
     pub fn correct(&self) -> bool {
         self.error.is_none() && self.failures.is_empty()
@@ -294,7 +323,7 @@ fn run_plans(
     let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds)?;
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
     for model in &plans[0].models {
-        let left: Vec<Ask> = plans
+        let left: Vec<Pending> = plans
             .iter()
             .flat_map(|plan| plan.left(worlds, model, &records))
             .collect();
@@ -303,7 +332,7 @@ fn run_plans(
         }
         let mut loaded = models.load(model)?;
         for (at, world) in worlds.iter().enumerate() {
-            let asks: Vec<&Ask> = left.iter().filter(|ask| ask.world == at).collect();
+            let asks: Vec<&Pending> = left.iter().filter(|ask| ask.world == at).collect();
             if asks.is_empty() {
                 continue;
             }
@@ -411,7 +440,7 @@ struct Asking<'a> {
     world: &'a WorldFolder,
     world_file: &'a Path,
     ids: &'a NodeIds,
-    ask: &'a Ask,
+    ask: &'a Pending,
     question: &'a Question,
     reply_limit: Duration,
 }
@@ -587,29 +616,15 @@ impl Asking<'_> {
 
     /// A record with no context, reply or verdict yet, timed from `started` to now.
     fn blank(&self, started: Instant) -> Record {
-        Record {
-            world: self.world.name.clone(),
-            control: self.world.facts.control,
-            size_class: self.world.facts.size_class.map(world::SizeClass::nodes),
-            facts_hash: self.world.facts_hash.clone(),
-            question: self.question.clone(),
-            model: self.loaded.tier.id.clone(),
-            generation: self.loaded.tier.generation.clone(),
-            reference: false,
-            mode: self.ask.mode,
-            temperature: self.ask.temperature,
-            repeat: self.ask.repeat,
-            setup: Some(self.loaded.setup.clone()),
-            context: Vec::new(),
-            reply: String::new(),
-            error: None,
-            cited: Vec::new(),
-            failures: Vec::new(),
-            invented: Vec::new(),
-            leaks: Vec::new(),
-            facts_reached: Vec::new(),
-            ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        }
+        let mut record = Record::blank(self.world, self.question);
+        record.model = self.loaded.tier.id.clone();
+        record.generation = self.loaded.tier.generation.clone();
+        record.mode = self.ask.mode;
+        record.temperature = self.ask.temperature;
+        record.repeat = self.ask.repeat;
+        record.setup = Some(self.loaded.setup.clone());
+        record.ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        record
     }
 
     fn keys(&self, ids: &[i64]) -> Vec<String> {

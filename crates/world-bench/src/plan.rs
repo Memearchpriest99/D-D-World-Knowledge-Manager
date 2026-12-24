@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::models::Models;
 use crate::records::RecordFile;
+use crate::report::chosen_temperature;
 use crate::world::WorldFolder;
 use crate::{BenchError, Mode};
 
@@ -15,9 +16,11 @@ pub struct RunPlan {
     /// The ids of the Model Tiers to run, in order, such as `small` and `large`. Each is loaded in turn.
     pub models: Vec<String>,
     pub modes: Vec<Mode>,
-    /// The sampling temperatures, in order. Search only has no reply and the Lore Assistant sets no
+    /// The sampling temperatures, in order. None: each model is asked at the temperature chosen for its questions
+    /// (`Report::choices`, whether or not it qualifies) by the records already in the output folder, building tasks too,
+    /// and at 0 when they give no choice. Search only has no reply and the Lore Assistant sets no
     /// temperature, so those two are asked once whatever they are.
-    pub temperatures: Vec<f64>,
+    pub temperatures: Option<Vec<f64>>,
     /// How often each question is asked at each temperature.
     pub repeats: u32,
     /// How long the model may take for one reply. One that is not complete by then is cut off and recorded as
@@ -26,12 +29,12 @@ pub struct RunPlan {
 }
 
 impl Default for RunPlan {
-    /// No model and no mode, which must be given; temperature 0, once, with two minutes for a reply.
+    /// No model and no mode, which must be given; the chosen temperature or else 0, once, with two minutes for a reply.
     fn default() -> Self {
         RunPlan {
             models: Vec::new(),
             modes: Vec::new(),
-            temperatures: vec![0.0],
+            temperatures: None,
             repeats: 1,
             reply_limit: Duration::from_secs(120),
         }
@@ -48,7 +51,7 @@ impl RunPlan {
             .map(|(temperature, repeats)| RunPlan {
                 models: models.to_vec(),
                 modes: modes.clone(),
-                temperatures: vec![temperature],
+                temperatures: Some(vec![temperature]),
                 repeats,
                 reply_limit,
             })
@@ -57,7 +60,7 @@ impl RunPlan {
 
     /// Fails with BenchError::Plan, whose text names the value that is wrong, unless:
     ///
-    /// - `models`, `modes` and `temperatures` each have at least one value, and none twice,
+    /// - `models`, `modes` and `temperatures` (when given) each have at least one value, and none twice,
     /// - every model is the id of a tier in the tier file, for at least one of the backends in `models`,
     /// - every temperature is a number from 0 to 2 (so not NaN),
     /// - `repeats` and `reply_limit` are more than zero.
@@ -69,7 +72,8 @@ impl RunPlan {
         if self.modes.is_empty() {
             return plan_error("no mode is given".into());
         }
-        if self.temperatures.is_empty() {
+        let temperatures = self.temperatures.as_deref();
+        if temperatures.is_some_and(<[f64]>::is_empty) {
             return plan_error("no temperature is given".into());
         }
         if let Some(i) =
@@ -80,12 +84,13 @@ impl RunPlan {
         if let Some(i) = (1..self.modes.len()).find(|&i| self.modes[..i].contains(&self.modes[i])) {
             return plan_error(format!("the mode {:?} is given twice", self.modes[i]));
         }
-        if let Some(i) = (1..self.temperatures.len())
-            .find(|&i| self.temperatures[..i].contains(&self.temperatures[i]))
+        let temperatures = temperatures.unwrap_or_default();
+        if let Some(i) =
+            (1..temperatures.len()).find(|&i| temperatures[..i].contains(&temperatures[i]))
         {
             return plan_error(format!(
                 "the temperature {} is given twice",
-                self.temperatures[i]
+                temperatures[i]
             ));
         }
         let tiers = &models.tiers;
@@ -100,7 +105,7 @@ impl RunPlan {
                 ));
             }
         }
-        for &temperature in &self.temperatures {
+        for &temperature in temperatures {
             if !(0.0..=2.0).contains(&temperature) {
                 return plan_error(format!("the temperature {temperature} is not from 0 to 2"));
             }
@@ -125,7 +130,11 @@ impl RunPlan {
         worlds: &[WorldFolder],
         model: &str,
         records: &RecordFile,
-    ) -> Vec<Ask> {
+    ) -> Vec<Pending> {
+        let given = match &self.temperatures {
+            Some(temperatures) => temperatures.clone(),
+            None => vec![chosen_temperature(&records.records, model).unwrap_or(0.0)],
+        };
         let mut asks = Vec::new();
         for (world, folder) in worlds.iter().enumerate() {
             for &mode in &self.modes {
@@ -133,10 +142,7 @@ impl RunPlan {
                     if matches!(mode, Mode::SearchOnly | Mode::LoreAssistant) {
                         (vec![None], 1)
                     } else {
-                        (
-                            self.temperatures.iter().map(|&t| Some(t)).collect(),
-                            self.repeats,
-                        )
+                        (given.iter().map(|&t| Some(t)).collect(), self.repeats)
                     };
                 for temperature in temperatures {
                     for repeat in 1..=repeats {
@@ -146,7 +152,7 @@ impl RunPlan {
                             if asked.expect.is_some() && no_tasks {
                                 continue;
                             }
-                            let ask = Ask {
+                            let ask = Pending {
                                 world,
                                 question,
                                 mode,
@@ -165,9 +171,9 @@ impl RunPlan {
     }
 }
 
-/// One question to ask, once. With the model's id it is what makes a record unique.
+/// One question to send to a model, once. With the model's id it is what makes a record unique.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Ask {
+pub(crate) struct Pending {
     /// The index of the World among the run's.
     pub world: usize,
     /// The index of the question in that World.

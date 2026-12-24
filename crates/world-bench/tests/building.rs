@@ -179,7 +179,7 @@ fn a_task_is_sent_in_the_frame_of_a_question_with_instructions_and_a_schema_of_i
     let folder = rig.folder(&tiny_facts(), &json!([question]));
     run(&rig.models(), &[folder], &mode, &rig.out()).unwrap();
     let warm = RunPlan {
-        temperatures: vec![0.3],
+        temperatures: Some(vec![0.3]),
         ..mode
     };
     let edits = actions(json!([{ "do": "editNode", "node": "vare" }]));
@@ -611,17 +611,19 @@ fn an_unclear_request_passes_only_with_an_ask_that_stands_alone() {
     let record = built(where_to(), json!([good, new]));
     assert_wrong(&record, &[extra], &[extra]);
     let record = built(where_to(), json!([good, good]));
-    assert_wrong(&record, &["not expected: ask"], &[]);
+    // The second is one too many, as any action given twice.
+    let extra = "not expected: ask";
+    assert_wrong(&record, &[extra], &[extra]);
 }
 
 #[test]
-fn a_needless_ask_is_wrong_but_invents_nothing() {
+fn a_needless_ask_is_wrong_and_invented() {
     let step = edge("addEdge", json!(id("mirren")), json!(id("harrow")));
     let record = built(mirren_serves(), json!([ask(&["Yes", "No"])]));
-    let missing = "missing: addEdge mirren -> harrow";
-    assert_wrong(&record, &[missing, "not expected: ask"], &[]);
+    let (missing, extra) = ("missing: addEdge mirren -> harrow", "not expected: ask");
+    assert_wrong(&record, &[missing, extra], &[extra]);
     let record = built(mirren_serves(), json!([step, ask(&["Yes", "No"])]));
-    assert_wrong(&record, &["not expected: ask"], &[]);
+    assert_wrong(&record, &[extra], &[extra]);
 }
 
 // Replies that cannot be read.
@@ -770,8 +772,24 @@ fn the_temperature_is_chosen_apart_for_questions_and_building_tasks() {
     assert_eq!(chosen(&report.building.choices), [(0.6, vec![5, 8])]);
     let (asked, built) = (&report.verdicts, &report.building.verdicts);
     assert_eq!((asked.len(), built.len()), (1, 1));
-    assert_eq!((asked[0].temperature, asked[0].correct), (Some(0.0), 9));
-    assert_eq!((built[0].temperature, built[0].correct), (Some(0.6), 8));
+    assert_eq!((asked[0].temperature, asked[0].correct), (Some(0.0), 9.0));
+    assert_eq!((built[0].temperature, built[0].correct), (Some(0.6), 8.0));
+}
+
+#[test]
+fn a_building_task_counts_as_the_mean_of_its_runs() {
+    // The last two of ten go wrong in the first run and the last one in the third: together one task of ten.
+    let mut records = Vec::new();
+    for (repeat, correct, invented) in [(1, 8, 0), (2, 10, 0), (3, 9, 1)] {
+        let mut run = ten(true, 0.3, correct, invented);
+        run.iter_mut().for_each(|r| r.repeat = repeat);
+        records.extend(run);
+    }
+    let verdicts = report(&records).building.verdicts;
+    assert_eq!((verdicts.len(), verdicts[0].asked), (1, 10));
+    assert!((verdicts[0].correct - 9.0).abs() < 1e-6, "{verdicts:?}");
+    assert!((verdicts[0].invented - 1.0 / 3.0).abs() < 1e-6);
+    assert!(verdicts[0].passed, "3.3% invented");
 }
 
 #[test]
@@ -817,7 +835,7 @@ fn building_passes_at_80_percent_correct_5_percent_invented_and_no_leak_on_its_o
             verdict.invented,
             verdict.leaks,
         );
-        assert_eq!(counts, (20, correct, invented, leaks));
+        assert_eq!(counts, (20, correct as f64, invented as f64, leaks));
         assert_eq!(verdict.passed, passed, "{counts:?}");
         assert!(
             !verdict.partial,
@@ -831,12 +849,15 @@ fn a_building_turn_has_45_seconds() {
     let mut records = ten(true, 0.0, 10, 0);
     records.iter_mut().for_each(|r| r.ms = 45_000);
     let good = report(&records).building;
-    assert_eq!((good.verdicts[0].in_time, good.scores[0].in_time), (10, 10));
+    assert_eq!(
+        (good.verdicts[0].in_time, good.scores[0].in_time),
+        (10.0, 10)
+    );
     assert_eq!(good.verdicts[0].fast, Some(true));
 
     records[0].ms = 45_001;
     let slow = report(&records).building;
-    assert_eq!((slow.verdicts[0].in_time, slow.scores[0].in_time), (9, 9));
+    assert_eq!((slow.verdicts[0].in_time, slow.scores[0].in_time), (9.0, 9));
     assert_eq!(slow.verdicts[0].fast, Some(false));
     assert!(slow.verdicts[0].passed, "speed is apart from the pass bar");
 

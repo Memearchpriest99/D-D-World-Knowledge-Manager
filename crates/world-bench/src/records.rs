@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-use crate::plan::Ask;
+use crate::plan::Pending;
 use crate::world::WorldFolder;
 use crate::{BenchError, Record};
 
@@ -85,7 +85,7 @@ impl RecordFile {
 
     /// Whether there is a record of this question for this model: the same World name, question id, model, mode,
     /// temperature and repeat. A record of a failed reply counts, so it is not asked again.
-    pub fn has(&self, worlds: &[WorldFolder], model: &str, ask: &Ask) -> bool {
+    pub fn has(&self, worlds: &[WorldFolder], model: &str, ask: &Pending) -> bool {
         let Some(folder) = worlds.get(ask.world) else {
             return false;
         };

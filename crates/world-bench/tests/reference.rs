@@ -559,7 +559,20 @@ fn the_crate_has_no_network_code_and_no_api_key() {
         "world-engine",
     ];
     assert_eq!(names, allowed);
-    for file in files(&root.join("src")) {
+    // Every file under src, subfolders included (report/text.rs), by its path from src.
+    fn walk(dir: &Path, base: &Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, base, found);
+            } else {
+                found.push(path.strip_prefix(base).unwrap().display().to_string());
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    walk(&root.join("src"), &root.join("src"), &mut sources);
+    for file in sources {
         let code = fs::read_to_string(root.join("src").join(&file)).unwrap();
         let code = code.to_lowercase();
         for word in [

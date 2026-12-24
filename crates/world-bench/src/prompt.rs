@@ -4,27 +4,16 @@
 use std::path::Path;
 
 use diagnostics::hash_text;
-use embeddings::{LoreContext, CONTEXT_NODES};
+use embeddings::{
+    provisional_note, CONTEXT_NODES, MAX_TOKENS, SYSTEM_PROMPT, TIMELINE_BUDGET_TOKENS,
+};
 use inference::{GenerateRequest, Message};
-use world_engine::{estimate_tokens, PinnedContext, NEEDS_DETAIL_LABEL};
+use world_engine::{estimate_tokens, PinnedContext};
 
 use crate::build;
 use crate::lore::lore_entries;
 use crate::world::{NodeIds, Question, WorldFolder};
 use crate::{BenchError, BENCH_KIND, BUILD_KIND};
-
-/// The Lore Assistant's system prompt (embeddings::assistant), copied verbatim: that constant is private.
-const SYSTEM_PROMPT: &str = "You answer a Dungeon Master's questions about their own campaign world. \
-Use only the World Rules and the lore entries given with the question; never add names, places or facts that \
-are not in them. \
-Each entry starts with its number in square brackets. Cite every entry you use with that number in square \
-brackets, for example [12]. Lines under Edges are relationships; (past) means it is no longer true and \
-(rumor) means it is unconfirmed. If the entries do not answer the question, reply exactly: \
-I don't have that in your world. Otherwise answer in one to three plain sentences.";
-/// The most tokens a reply may take, as the Lore Assistant's.
-const MAX_TOKENS: u32 = 512;
-/// The most estimated tokens of the timeline summary, as the Lore Assistant's (that constant is private).
-const TIMELINE_BUDGET_TOKENS: usize = 192;
 
 /// The keys of the Nodes a Facts supplied prompt holds, in prompt order: every needed Node, plus distractors
 /// (other Nodes of the World) up to `embeddings::CONTEXT_NODES` in all; none when that many or more are needed.
@@ -213,7 +202,7 @@ pub(crate) fn fitting(
 /// The system message is `system_message`. The entries are `embeddings::lore_context(..).to_text()`, without the dates
 /// and Audiences that `lore_entries` adds: the Lore Assistant was not given those, so a reply that names one invents
 /// it. When `LoreContext::provisional` is not empty, the entries are followed by a blank line and the Lore
-/// Assistant's note (`provisional_note` in embeddings::assistant, copied: it is private), without the note's final
+/// Assistant's note (`embeddings::provisional_note`), without the note's final
 /// blank line, which `messages` adds.
 ///
 /// `citable` is `LoreContext::citable`, then the pinned World Rules. `given` is as for `build`.
@@ -239,23 +228,6 @@ pub(crate) fn assistant(
         citable,
         given,
     })
-}
-
-/// The Lore Assistant's note about retrieved Nodes marked Needs detail (`provisional_note` in embeddings::assistant,
-/// copied: it is private). Empty when there are none.
-fn provisional_note(lore: &LoreContext) -> String {
-    let provisional = lore.provisional();
-    if provisional.is_empty() {
-        return String::new();
-    }
-    let entries: Vec<String> = provisional
-        .iter()
-        .map(|c| format!("[{}] {}", c.id, c.title))
-        .collect();
-    format!(
-        "Provisional entries: {}. The DM has not settled these (marked {NEEDS_DETAIL_LABEL}). Say when an answer rests on one.\n\n",
-        entries.join("; ")
-    )
 }
 
 /// The request for `question` with these context Nodes (`request`): `system_message`, then one user message

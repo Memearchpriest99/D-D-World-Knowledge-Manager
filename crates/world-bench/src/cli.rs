@@ -31,7 +31,8 @@ Options of run:
                           assistant is the app's Lore Assistant, asked once at its own
                           temperature. It is reported apart and has no verdict.
                           Building tasks are asked in facts and full only.
-  --temperatures <list>   such as 0,0.3,0.6 (default: 0)
+  --temperatures <list>   such as 0,0.3,0.6 (default: the one the records in the output folder
+                          choose for the model's questions, as after a sweep, or else 0)
   --repeats <n>           times each question is asked at each temperature (default: 1)
   --timeout <seconds>     the most time for one reply (default: 120)
   --out <folder>          the output folder (default: target/world-bench)
@@ -127,7 +128,7 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
     };
     let temperatures = match value("--temperatures") {
         None => defaults.temperatures,
-        Some(text) => list("--temperatures", text)?,
+        Some(text) => Some(list("--temperatures", text)?),
     };
     let repeats = match value("--repeats") {
         None => defaults.repeats,

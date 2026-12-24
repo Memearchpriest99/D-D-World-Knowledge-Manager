@@ -6,7 +6,6 @@
 //! include-secrets toggle is off by default and selects the full index for retrieval (DM Secrets in the
 //! context) for the questions asked while it is on. Nothing here writes the World.
 
-use std::collections::HashSet;
 use std::path::Path;
 use std::time::Instant;
 
@@ -36,12 +35,14 @@ pub const MIN_SCORE: f32 = 0.5;
 pub const NOT_IN_WORLD: &str = "I don't have that in your world.";
 /// Earlier turns sent with each question, most recent last.
 const HISTORY_TURNS: usize = 3;
-const MAX_TOKENS: u32 = 512;
+/// The most tokens a Lore Assistant reply may take.
+pub const MAX_TOKENS: u32 = 512;
 /// The estimated tokens the timeline summary may take in the system message (ADR 0031, ticket 13): the present
 /// date and as many Eras as fit. Small beside the pinned rules' budget.
 pub const TIMELINE_BUDGET_TOKENS: usize = 192;
 
-const SYSTEM_PROMPT: &str = "You answer a Dungeon Master's questions about their own campaign world. \
+/// The Lore Assistant's system prompt. The benchmark sends the same one (`world-bench` `prompt`).
+pub const SYSTEM_PROMPT: &str = "You answer a Dungeon Master's questions about their own campaign world. \
 Use only the World Rules and the lore entries given with the question; never add names, places or facts that \
 are not in them. \
 Each entry starts with its number in square brackets. Cite every entry you use with that number in square \
@@ -462,7 +463,7 @@ fn messages(
 
 /// The harness's note to the model about retrieved Nodes marked Needs detail (ADR 0030): a guess, not settled
 /// lore. Empty when none is retrieved, so the prompt is unchanged.
-fn provisional_note(context: &LoreContext) -> String {
+pub fn provisional_note(context: &LoreContext) -> String {
     let provisional = context.provisional();
     if provisional.is_empty() {
         return String::new();
@@ -486,8 +487,16 @@ fn refuses(text: &str) -> bool {
 
 /// The citable Nodes the text cites as [id] (or [id, id]), in order of first citation.
 fn citations(text: &str, sources: &[Citation]) -> Vec<Citation> {
-    let mut seen = HashSet::new();
-    let mut cited = Vec::new();
+    citation_ids(text)
+        .into_iter()
+        .filter_map(|id| sources.iter().find(|s| s.id == id).cloned())
+        .collect()
+}
+
+/// The ids the text cites as [id], [#id] or [id, id], in order of first citation, each once. Any number is read as an
+/// id; the caller keeps those that are citable.
+pub fn citation_ids(text: &str) -> Vec<i64> {
+    let mut cited: Vec<i64> = Vec::new();
     let mut rest = text;
     while let Some(open) = rest.find('[') {
         let after = &rest[open + 1..];
@@ -495,10 +504,8 @@ fn citations(text: &str, sources: &[Citation]) -> Vec<Citation> {
         for part in after[..close].split(',') {
             let part = part.trim().trim_start_matches('#');
             if let Ok(id) = part.parse::<i64>() {
-                if let Some(source) = sources.iter().find(|s| s.id == id) {
-                    if seen.insert(id) {
-                        cited.push(source.clone());
-                    }
+                if !cited.contains(&id) {
+                    cited.push(id);
                 }
             }
         }
