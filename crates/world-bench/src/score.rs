@@ -513,7 +513,7 @@ fn numbers(text: &str) -> Vec<String> {
 /// The accepted spellings of a required fact count as held by the prompt when the prompt states one of them
 /// (`states`), so that another spelling of a fact it was told is not invented, and when the fact `is_count`, as a
 /// count is worked out. A required fact the prompt does not state in any spelling gets no such pardon: a right guess
-/// is still invented. (Simplest: append those spellings to the prompt's text before looking.)
+/// is still invented.
 ///
 /// An answerable question that is refused invents nothing; that follows, as the prompt holds the refusal's words.
 pub(crate) fn invented(question: &Question, reply: &str, prompt: &str) -> Vec<String> {

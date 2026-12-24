@@ -924,10 +924,9 @@ pub fn report(records: &[Record]) -> Report {
 
 /// `Report::building`, from all `records`.
 ///
-/// `report` must also keep the building tasks out of what is about questions. Simplest: split the records by
-/// `question.expect` first (two `Vec<Record>`), give one half to the functions below for the questions and the other to
-/// the same functions here, with the time limit and the number of Worlds of a whole verdict (WORLDS, or 1 here) as
-/// parameters. `setups` and `failed` stay over all records, in record order.
+/// `report` keeps the building tasks out of what is about questions. The same functions serve both halves, with the
+/// time limit and the number of Worlds of a whole verdict (WORLDS, or 1 here) as parameters. `setups` and `failed`
+/// stay over all records, in record order.
 fn building(records: &[Record]) -> Building {
     if records.iter().all(|r| r.question.expect.is_none()) {
         return Building::default();

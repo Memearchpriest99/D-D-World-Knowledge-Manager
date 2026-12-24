@@ -621,8 +621,9 @@ fn once(lines: Vec<String>) -> Vec<String> {
 ///   an expected createNode is the Node made by the step matched with it.
 ///
 /// Every step matches at most one action and every action one step, paired so that as many as possible match: of two new
-/// Persons, each must find its own Edge. Do it by trying: put the expected createNodes first, and for each expected
-/// action in turn try every unused step that matches it, and leaving it out; keep the best. Six against six is small.
+/// Persons, each must find its own Edge. The pairing is searched: the expected createNodes come first, then for each
+/// expected action in turn every unused step that matches it is tried, and leaving it out; the best pairing is kept.
+/// Six against six is small.
 ///
 /// **failures**, in this order:
 ///
