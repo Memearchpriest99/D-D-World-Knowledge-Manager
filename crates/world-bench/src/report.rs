@@ -27,6 +27,9 @@ const BUILD_MS: u64 = 45_000;
 /// How many clean passes are listed for hand-checking, per model and mode.
 const SAMPLE: usize = 10;
 
+/// The allowance for rounding in a sum of means, so that a score exactly on a bar passes.
+const ROUNDING: f64 = 1e-6;
+
 /// How one model did on one World in one mode at one temperature, all its repeats together.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Score {
@@ -233,7 +236,7 @@ pub struct Report {
     pub verdicts: Vec<Verdict>,
     /// One per model, mode (Search only and Facts supplied) and temperature with a record on a World other than the
     /// control, reference models included, in order of first appearance. For a model in `choices`, only at the chosen
-    /// temperature and in Search only. A Search only group in which no question needs a Node is left out.
+    /// temperature. A Search only group in which no question needs a Node is left out.
     pub totals: Vec<ModeTotal>,
     /// One per World, model, mode and temperature, whatever the choice, in order of first appearance in the records.
     pub scores: Vec<Score>,
@@ -435,6 +438,9 @@ impl std::fmt::Display for Report {
             ),
             verdict,
         ];
+        if !self.totals.is_empty() {
+            blocks.push(totals_text(&self.totals));
+        }
         if !self.choices.is_empty() {
             blocks.push(choice_text(&self.choices, "## Temperature"));
         }
@@ -523,12 +529,17 @@ fn mode_name(mode: Mode) -> &'static str {
     }
 }
 
-/// `part` as a percentage to one decimal place, `0.0` when `whole` is 0.
+/// `part` as a percentage to one decimal place, `0.0` when `whole` is 0. `part` is exact, not rounded by `count`.
 fn percent(part: f64, whole: usize) -> String {
     if whole == 0 {
         return "0.0".to_string();
     }
     format!("{:.1}", part * 100.0 / whole as f64)
+}
+
+/// A count that is a sum of means, to one decimal place and without one when that is 0: `8.3`, `8`.
+fn count(x: f64) -> String {
+    format!("{}", (x * 10.0).round() / 10.0)
 }
 
 /// One verdict as two list lines: the verdict and the correct, invented and leak counts, then the speed.
@@ -545,7 +556,7 @@ fn verdict_text(v: &Verdict, limit_ms: u64) -> String {
         None => "not judged (4B model only)",
     };
     let no_reply = if v.no_reply > 0.0 {
-        format!(" No reply: {}.", v.no_reply)
+        format!(" No reply: {}.", count(v.no_reply))
     } else {
         String::new()
     };
@@ -556,18 +567,60 @@ fn verdict_text(v: &Verdict, limit_ms: u64) -> String {
         "- {} ({}){at}: {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%), leaks {}.{no_reply}\n  Within {} s: {}/{} ({}%), speed {speed}.",
         v.model,
         v.generation,
-        v.correct,
+        count(v.correct),
         v.asked,
         percent(v.correct, v.asked),
-        v.invented,
+        count(v.invented),
         v.asked,
         percent(v.invented, v.asked),
         v.leaks,
         limit_ms / 1000,
-        v.in_time,
+        count(v.in_time),
         v.asked,
         percent(v.in_time, v.asked),
     )
+}
+
+/// The Search only and Facts supplied paragraph, with one list line per total. No heading, as in the verdict.
+fn totals_text(totals: &[ModeTotal]) -> String {
+    let lines: Vec<String> = totals.iter().map(total_text).collect();
+    format!(
+        "Search only and Facts supplied, pooled the same way, to trace a failure to retrieval or to the model. No bar applies.\n\n{}",
+        lines.join("\n")
+    )
+}
+
+/// One total as a list line. A Search only line has no invented or leak count.
+fn total_text(t: &ModeTotal) -> String {
+    let partial = if t.partial {
+        format!(", partial ({} of {WORLDS} Worlds)", t.worlds.len())
+    } else {
+        String::new()
+    };
+    let label = mode_label(t.mode, t.temperature);
+    let correct = format!(
+        "correct {}/{} ({}%)",
+        count(t.correct),
+        t.asked,
+        percent(t.correct, t.asked)
+    );
+    if t.mode == Mode::SearchOnly {
+        let nothing = if t.nothing_needed > 0 {
+            format!(" {} needs no Node.", t.nothing_needed)
+        } else {
+            String::new()
+        };
+        format!("- {}, {label}{partial}: {correct}.{nothing}", t.model)
+    } else {
+        format!(
+            "- {}, {label}{partial}: {correct}, invented {}/{} ({}%), leaks {}.",
+            t.model,
+            count(t.invented),
+            t.asked,
+            percent(t.invented, t.asked),
+            t.leaks
+        )
+    }
 }
 
 /// The Temperature section: its heading, the rule, one list line per choice, and the table.
@@ -700,14 +753,17 @@ fn type_table(rows: &[&TypeScore]) -> String {
         let (invented, leaks) = if t.mode == Mode::SearchOnly {
             ("-".to_string(), "-".to_string())
         } else {
-            (format!("{}/{}", t.invented, t.asked), t.leaks.to_string())
+            (
+                format!("{}/{}", count(t.invented), t.asked),
+                t.leaks.to_string(),
+            )
         };
         lines.push(format!(
             "| {} | {} | {} | {}/{} | {invented} | {leaks} |",
             t.kind,
             t.model,
             mode_label(t.mode, t.temperature),
-            t.correct,
+            count(t.correct),
             t.asked
         ));
     }
@@ -799,6 +855,41 @@ fn item(record: &Record) -> Item {
     }
 }
 
+/// The questions among `members`: their runs grouped by World and question id, in order of first appearance.
+fn questions<'a>(members: &[&'a Record]) -> Vec<Vec<&'a Record>> {
+    groups(members.iter().copied(), |r| {
+        (r.world.clone(), r.question.id.clone())
+    })
+    .into_iter()
+    .map(|(_, runs)| runs)
+    .collect()
+}
+
+/// The sum over the questions of `members` of the share of its runs that `test` holds for. A question asked once
+/// counts 0 or 1; one asked three times counts 0, 1/3, 2/3 or 1.
+fn mean_count(members: &[&Record], test: impl Fn(&Record) -> bool) -> f64 {
+    questions(members)
+        .iter()
+        .map(|runs| {
+            let hits = runs.iter().copied().filter(|r| test(r)).count();
+            hits as f64 / runs.len() as f64
+        })
+        .sum()
+}
+
+/// `Report::chosen_temperature`: the temperature `model` is asked at by default, from the questions in `records`.
+pub(crate) fn chosen_temperature(records: &[Record], model: &str) -> Option<f64> {
+    let asked: Vec<Record> = records
+        .iter()
+        .filter(|r| r.question.expect.is_none())
+        .cloned()
+        .collect();
+    choices(&asked)
+        .into_iter()
+        .find(|c| c.model == model)
+        .map(|c| c.temperature)
+}
+
 /// The report for these records.
 pub fn report(records: &[Record]) -> Report {
     let questions: Vec<Record> = records
@@ -820,7 +911,7 @@ pub fn report(records: &[Record]) -> Report {
     Report {
         setups: setups(records),
         verdicts: verdicts(&judged, ANSWER_MS, WORLDS),
-        totals: Vec::new(),
+        totals: totals(&judged),
         scores: scores(&questions, ANSWER_MS),
         types: types(&judged),
         failed: failed(records),
@@ -970,6 +1061,11 @@ fn judged<'a>(records: &'a [Record], choices: &[Choice]) -> Vec<&'a Record> {
         .collect()
 }
 
+/// The number of questions out of `asked` that a bar of `bar` percent asks for.
+fn share(bar: usize, asked: usize) -> f64 {
+    bar as f64 / 100.0 * asked as f64
+}
+
 /// `Report::verdicts`, from the judged records.
 fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdict> {
     let full = judged
@@ -979,17 +1075,13 @@ fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdic
     groups(full, |r| (r.model.clone(), r.temperature))
         .into_iter()
         .map(|((model, temperature), members)| {
-            // Each question once, as the first run; leaks count every run.
-            let once: Vec<&Record> = members.iter().copied().filter(|r| r.repeat == 1).collect();
-            let asked = once.len();
-            let correct = once.iter().filter(|r| r.correct()).count();
-            let invented = once.iter().filter(|r| !r.invented.is_empty()).count();
+            // Each question counts as the mean of its runs; leaks count every run.
+            let asked = questions(&members).len();
+            let correct = mean_count(&members, |r| r.correct());
+            let invented = mean_count(&members, |r| !r.invented.is_empty());
             let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
-            let in_time = once
-                .iter()
-                .filter(|r| r.error.is_none() && r.ms <= limit_ms)
-                .count();
-            let no_reply = once.iter().filter(|r| r.error.is_some()).count();
+            let in_time = mean_count(&members, |r| r.error.is_none() && r.ms <= limit_ms);
+            let no_reply = mean_count(&members, |r| r.error.is_some());
             let generation = members[0].generation.clone();
             let mut worlds: Vec<String> = Vec::new();
             for r in &members {
@@ -1002,7 +1094,7 @@ fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdic
                 .to_lowercase()
                 .split('-')
                 .any(|part| part == "4b")
-                .then(|| in_time * 100 >= SPEED_BAR * asked);
+                .then(|| in_time + ROUNDING >= share(SPEED_BAR, asked));
             Verdict {
                 model,
                 generation,
@@ -1010,14 +1102,14 @@ fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdic
                 worlds,
                 partial,
                 asked,
-                correct: correct as f64,
-                invented: invented as f64,
+                correct,
+                invented,
                 leaks,
-                no_reply: no_reply as f64,
-                passed: correct * 100 >= CORRECT_BAR * asked
-                    && invented * 100 <= INVENTED_BAR * asked
+                no_reply,
+                passed: correct + ROUNDING >= share(CORRECT_BAR, asked)
+                    && invented <= share(INVENTED_BAR, asked) + ROUNDING
                     && leaks == 0,
-                in_time: in_time as f64,
+                in_time,
                 fast,
             }
         })
@@ -1076,7 +1168,7 @@ fn types(judged: &[&Record]) -> Vec<TypeScore> {
     let scored = judged
         .iter()
         .copied()
-        .filter(|r| !r.control && is_scored(r) && r.repeat == 1);
+        .filter(|r| !r.control && is_scored(r));
     groups(scored, |r| {
         (
             r.question.kind.clone(),
@@ -1091,12 +1183,47 @@ fn types(judged: &[&Record]) -> Vec<TypeScore> {
         model,
         mode,
         temperature,
-        asked: members.len(),
-        correct: members.iter().filter(|r| r.correct()).count() as f64,
-        invented: members.iter().filter(|r| !r.invented.is_empty()).count() as f64,
+        asked: questions(&members).len(),
+        correct: mean_count(&members, |r| r.correct()),
+        invented: mean_count(&members, |r| !r.invented.is_empty()),
         leaks: members.iter().filter(|r| !r.leaks.is_empty()).count(),
     })
     .collect()
+}
+
+/// `Report::totals`, from the judged records: Search only and Facts supplied, by model, mode and temperature.
+fn totals(judged: &[&Record]) -> Vec<ModeTotal> {
+    let pooled = judged
+        .iter()
+        .copied()
+        .filter(|r| !r.control && matches!(r.mode, Mode::SearchOnly | Mode::FactsSupplied));
+    groups(pooled, |r| (r.model.clone(), r.mode, r.temperature))
+        .into_iter()
+        .filter_map(|((model, mode, temperature), members)| {
+            let scored: Vec<&Record> = members.iter().copied().filter(|r| is_scored(r)).collect();
+            if scored.is_empty() {
+                return None;
+            }
+            let mut worlds: Vec<String> = Vec::new();
+            for r in &members {
+                if !worlds.contains(&r.world) {
+                    worlds.push(r.world.clone());
+                }
+            }
+            Some(ModeTotal {
+                model,
+                mode,
+                temperature,
+                partial: worlds.len() < WORLDS,
+                worlds,
+                asked: questions(&scored).len(),
+                correct: mean_count(&scored, |r| r.correct()),
+                invented: mean_count(&scored, |r| !r.invented.is_empty()),
+                leaks: scored.iter().filter(|r| !r.leaks.is_empty()).count(),
+                nothing_needed: members.len() - scored.len(),
+            })
+        })
+        .collect()
 }
 
 /// `Report::failed`.

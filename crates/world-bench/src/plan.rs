@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::models::Models;
 use crate::records::RecordFile;
+use crate::report::chosen_temperature;
 use crate::world::WorldFolder;
 use crate::{BenchError, Mode};
 
@@ -129,8 +130,11 @@ impl RunPlan {
         worlds: &[WorldFolder],
         model: &str,
         records: &RecordFile,
-    ) -> Vec<Ask> {
-        let given = self.temperatures.clone().unwrap_or_else(|| vec![0.0]);
+    ) -> Vec<Pending> {
+        let given = match &self.temperatures {
+            Some(temperatures) => temperatures.clone(),
+            None => vec![chosen_temperature(&records.records, model).unwrap_or(0.0)],
+        };
         let mut asks = Vec::new();
         for (world, folder) in worlds.iter().enumerate() {
             for &mode in &self.modes {
@@ -148,7 +152,7 @@ impl RunPlan {
                             if asked.expect.is_some() && no_tasks {
                                 continue;
                             }
-                            let ask = Ask {
+                            let ask = Pending {
                                 world,
                                 question,
                                 mode,
@@ -167,9 +171,9 @@ impl RunPlan {
     }
 }
 
-/// One question to ask, once. With the model's id it is what makes a record unique.
+/// One question to send to a model, once. With the model's id it is what makes a record unique.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Ask {
+pub(crate) struct Pending {
     /// The index of the World among the run's.
     pub world: usize,
     /// The index of the question in that World.

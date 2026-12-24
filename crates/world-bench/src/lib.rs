@@ -41,7 +41,7 @@ pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
 use models::LoadedModel;
 pub use models::{model_tiers, real_models, run_lock_file, Models, Setup, REAL_ENV};
-use plan::Ask;
+use plan::Pending;
 pub use plan::RunPlan;
 use prompt::Prompt;
 use records::RecordFile;
@@ -295,7 +295,7 @@ fn run_plans(
     let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds)?;
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
     for model in &plans[0].models {
-        let left: Vec<Ask> = plans
+        let left: Vec<Pending> = plans
             .iter()
             .flat_map(|plan| plan.left(worlds, model, &records))
             .collect();
@@ -304,7 +304,7 @@ fn run_plans(
         }
         let mut loaded = models.load(model)?;
         for (at, world) in worlds.iter().enumerate() {
-            let asks: Vec<&Ask> = left.iter().filter(|ask| ask.world == at).collect();
+            let asks: Vec<&Pending> = left.iter().filter(|ask| ask.world == at).collect();
             if asks.is_empty() {
                 continue;
             }
@@ -412,7 +412,7 @@ struct Asking<'a> {
     world: &'a WorldFolder,
     world_file: &'a Path,
     ids: &'a NodeIds,
-    ask: &'a Ask,
+    ask: &'a Pending,
     question: &'a Question,
     reply_limit: Duration,
 }

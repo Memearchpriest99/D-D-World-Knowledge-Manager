@@ -728,9 +728,6 @@ pub(crate) fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, rep
         if !matched[step] {
             failures.push(format!("not expected: {}", resolved.show()));
         }
-        if matches!(resolved, Resolved::Ask { .. }) {
-            continue;
-        }
         let no_node: Vec<String> = resolved
             .named()
             .into_iter()
