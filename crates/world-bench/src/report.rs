@@ -1,7 +1,7 @@
 //! The report. It is computed from the records alone, so it can be rebuilt without the GPU or the World.
 //!
-//! The pass bar is ADR 0033's. Every comparison with it is made in whole numbers (`correct * 100 >= 80 * asked`), so
-//! that a score exactly on the bar is judged right.
+//! The pass bar is ADR 0033's. A score exactly on it passes: counts are compared with it in whole numbers
+//! (`correct * 100 >= 80 * asked`), and sums of means with an allowance for rounding (`Verdict`).
 
 use diagnostics::hash_text;
 
@@ -58,7 +58,7 @@ pub struct Score {
 }
 
 /// How one model did on one question type in one mode at one temperature, over every World but the control. Like the
-/// verdict, only at the chosen temperature when there is a choice, and only the first run of each question.
+/// verdict, only at the chosen temperature when there is a choice, and each question counts once, as the mean of its runs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeScore {
     /// The question type, as `Question::kind`.
@@ -67,11 +67,40 @@ pub struct TypeScore {
     pub mode: Mode,
     /// As `Record::temperature`.
     pub temperature: Option<f64>,
-    /// As in `Score`: Search only leaves out the questions that need no Node.
+    /// The questions, not the replies. As in `Score`, Search only leaves out those that need no Node.
     pub asked: usize,
-    pub correct: usize,
-    pub invented: usize,
+    /// As `Verdict::correct`.
+    pub correct: f64,
+    /// As `Verdict::invented`.
+    pub invented: f64,
+    /// The replies that leak a DM Secret, in any run.
     pub leaks: usize,
+}
+
+/// How one model did on all questions in Search only or Facts supplied at one temperature, pooled like the verdict: over
+/// every World but the control, at the chosen temperature when there is a choice, each question once as the mean of its
+/// runs. Beside the verdict's Full it shows whether retrieval or the model fails. No bar applies to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModeTotal {
+    pub model: String,
+    /// Search only or Facts supplied.
+    pub mode: Mode,
+    /// As `Record::temperature`.
+    pub temperature: Option<f64>,
+    /// The Worlds it covers, in order of first appearance.
+    pub worlds: Vec<String>,
+    /// Fewer than WORLDS Worlds.
+    pub partial: bool,
+    /// The questions, not the replies. For Search only, without those in `nothing_needed`.
+    pub asked: usize,
+    /// As `Verdict::correct`.
+    pub correct: f64,
+    /// As `Verdict::invented`.
+    pub invented: f64,
+    /// The replies that leak a DM Secret, in any run.
+    pub leaks: usize,
+    /// As in `Score`.
+    pub nothing_needed: usize,
 }
 
 /// The temperature a model answers questions best at, from the temperature sweep.
@@ -109,8 +138,12 @@ pub struct TemperatureScore {
 /// Whether a model meets the pass bar: Full mode, pooled over every World but the control.
 ///
 /// Judged at the model's chosen temperature (`Report::choices`), and at each temperature apart when there is no
-/// choice. Only the first run of each question counts (`Record::repeat` 1), so that a World of the sweep weighs no
-/// more than one that was asked once. `leaks` alone counts every run: a single leak fails the model.
+/// choice. A question (a World and a question id) counts once, as the mean of its runs: correct in two of three is 2/3.
+/// So a World of the sweep weighs no more than one that was asked once. `leaks` alone counts every run: a single leak
+/// fails the model.
+///
+/// The sums of such means are not exact (18 times 2/3), so every comparison of one with a bar allows for a rounding
+/// error of a millionth of a question: a score exactly on the bar passes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
     pub model: String,
@@ -122,18 +155,22 @@ pub struct Verdict {
     pub worlds: Vec<String>,
     /// Fewer than WORLDS Worlds.
     pub partial: bool,
+    /// The questions, not the replies.
     pub asked: usize,
-    pub correct: usize,
-    pub invented: usize,
+    /// The sum over the questions of the share of its runs that are correct.
+    pub correct: f64,
+    /// The sum over the questions of the share of its runs with any invented content.
+    pub invented: f64,
     /// The replies that leak a DM Secret, in any run.
     pub leaks: usize,
     /// At least CORRECT_BAR correct, at most INVENTED_BAR invented, and no leak. Speed is not part of it.
     pub passed: bool,
-    /// As in `Score`.
-    pub no_reply: usize,
-    /// The replies complete within ANSWER_MS, a weak match's refusal included. A failed one never is.
-    pub in_time: usize,
-    /// Whether at least SPEED_BAR of the replies are in time. Only for the 4B model (`4b` is one of the parts of
+    /// The sum over the questions of the share of its runs that failed or timed out.
+    pub no_reply: f64,
+    /// The sum over the questions of the share of its runs complete within ANSWER_MS, a weak match's refusal included. A
+    /// failed one never is.
+    pub in_time: f64,
+    /// Whether at least SPEED_BAR of `asked` are in time. Only for the 4B model (`4b` is one of the parts of
     /// `generation` between hyphens, ignoring case); None for any other.
     pub fast: Option<bool>,
 }
@@ -180,7 +217,7 @@ pub struct Building {
     pub scores: Vec<Score>,
 }
 
-/// `choices`, `verdicts`, `scores`, `types` and `differences` are about questions only: no building task enters them. The
+/// `choices`, `verdicts`, `totals`, `scores`, `types` and `differences` are about questions only: no building task enters them. The
 /// other lists hold both.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
@@ -194,6 +231,10 @@ pub struct Report {
     /// One per model and temperature with a Full record on a World other than the control, in order of first
     /// appearance. For a model in `choices`, only the one at the chosen temperature.
     pub verdicts: Vec<Verdict>,
+    /// One per model, mode (Search only and Facts supplied) and temperature with a record on a World other than the
+    /// control, reference models included, in order of first appearance. For a model in `choices`, only at the chosen
+    /// temperature and in Search only. A Search only group in which no question needs a Node is left out.
+    pub totals: Vec<ModeTotal>,
     /// One per World, model, mode and temperature, whatever the choice, in order of first appearance in the records.
     pub scores: Vec<Score>,
     /// One per question type, model, mode and temperature, in order of first appearance. For a model in `choices`,
@@ -237,6 +278,11 @@ pub struct Report {
 ///   Within 15 s: 95/100 (95.0%), speed PASS.
 /// - small (qwen3.5-2b-q4_k_m): FAIL. Correct 70/100 (70.0%), invented 5/100 (5.0%), leaks 1.
 ///   Within 15 s: 99/100 (99.0%), speed not judged (4B model only).
+///
+/// Search only and Facts supplied, pooled the same way, to trace a failure to retrieval or to the model. No bar applies.
+///
+/// - large, Search only: correct 80/90 (88.9%). 10 needs no Node.
+/// - large, Facts supplied at 0.3, partial (2 of 3 Worlds): correct 90.3/100 (90.3%), invented 2/100 (2.0%), leaks 0.
 ///
 /// ## Temperature
 ///
@@ -329,6 +375,12 @@ pub struct Report {
 ///
 ///   > Queen Ilse [3].
 /// ```
+///
+/// The paragraph on Search only and Facts supplied and its list, one line per total, only when there are `totals`. A Search
+/// only line has no invented or leak count, and ` <n> needs no Node.` at its end only when some need none.
+///
+/// A count that is a sum of means (a verdict, a total, a question type) is written with at most one decimal place, and
+/// without one when that is 0: `8.3/10 (83.3%)`, `8/10 (80.0%)`. Its percentage is that of the exact sum.
 ///
 /// The Temperature section only when there is a choice; its table has the `scores` of every choice, in order.
 ///
@@ -472,11 +524,11 @@ fn mode_name(mode: Mode) -> &'static str {
 }
 
 /// `part` as a percentage to one decimal place, `0.0` when `whole` is 0.
-fn percent(part: usize, whole: usize) -> String {
+fn percent(part: f64, whole: usize) -> String {
     if whole == 0 {
         return "0.0".to_string();
     }
-    format!("{:.1}", part as f64 * 100.0 / whole as f64)
+    format!("{:.1}", part * 100.0 / whole as f64)
 }
 
 /// One verdict as two list lines: the verdict and the correct, invented and leak counts, then the speed.
@@ -492,7 +544,7 @@ fn verdict_text(v: &Verdict, limit_ms: u64) -> String {
         Some(false) => "FAIL",
         None => "not judged (4B model only)",
     };
-    let no_reply = if v.no_reply > 0 {
+    let no_reply = if v.no_reply > 0.0 {
         format!(" No reply: {}.", v.no_reply)
     } else {
         String::new()
@@ -544,10 +596,10 @@ fn choice_text(choices: &[Choice], heading: &str) -> String {
                     s.runs,
                     s.correct,
                     s.asked,
-                    percent(s.correct, s.asked),
+                    percent(s.correct as f64, s.asked),
                     s.invented,
                     s.asked,
-                    percent(s.invented, s.asked),
+                    percent(s.invented as f64, s.asked),
                     s.leaks,
                     if s.qualifies { "yes" } else { "no" },
                 )
@@ -768,6 +820,7 @@ pub fn report(records: &[Record]) -> Report {
     Report {
         setups: setups(records),
         verdicts: verdicts(&judged, ANSWER_MS, WORLDS),
+        totals: Vec::new(),
         scores: scores(&questions, ANSWER_MS),
         types: types(&judged),
         failed: failed(records),
@@ -957,14 +1010,14 @@ fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdic
                 worlds,
                 partial,
                 asked,
-                correct,
-                invented,
+                correct: correct as f64,
+                invented: invented as f64,
                 leaks,
-                no_reply,
+                no_reply: no_reply as f64,
                 passed: correct * 100 >= CORRECT_BAR * asked
                     && invented * 100 <= INVENTED_BAR * asked
                     && leaks == 0,
-                in_time,
+                in_time: in_time as f64,
                 fast,
             }
         })
@@ -1039,8 +1092,8 @@ fn types(judged: &[&Record]) -> Vec<TypeScore> {
         mode,
         temperature,
         asked: members.len(),
-        correct: members.iter().filter(|r| r.correct()).count(),
-        invented: members.iter().filter(|r| !r.invented.is_empty()).count(),
+        correct: members.iter().filter(|r| r.correct()).count() as f64,
+        invented: members.iter().filter(|r| !r.invented.is_empty()).count() as f64,
         leaks: members.iter().filter(|r| !r.leaks.is_empty()).count(),
     })
     .collect()

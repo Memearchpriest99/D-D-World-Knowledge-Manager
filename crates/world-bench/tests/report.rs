@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
-use world_bench::{report, Choice, Item, Mode, Record, Verdict};
+use world_bench::{report, Choice, Item, Mode, ModeTotal, Record, Verdict};
 
 const LARGE: (&str, &str) = ("large", "qwen3.5-4b-q4_k_m");
 const SMALL: (&str, &str) = ("small", "qwen3.5-2b-q4_k_m");
@@ -73,7 +73,8 @@ fn a_model_passes_at_80_percent_correct_5_percent_invented_and_no_leak() {
         let case = (correct, invented, leaks);
         assert_eq!(verdict.passed, passed, "{case:?}");
         assert_eq!(verdict.asked, 100);
-        assert_eq!((verdict.correct, verdict.invented, verdict.leaks), case);
+        let counts = (verdict.correct, verdict.invented, verdict.leaks);
+        assert_eq!(counts, (correct as f64, invented as f64, leaks));
         assert_eq!((verdict.model.as_str(), verdict.generation.as_str()), LARGE);
         assert_eq!(verdict.worlds, WORLDS);
         assert!(!verdict.partial);
@@ -84,7 +85,7 @@ fn a_model_passes_at_80_percent_correct_5_percent_invented_and_no_leak() {
 fn a_reply_that_invents_two_things_counts_once() {
     let mut records = hundred(100, 0, 0);
     records[0].invented = vec!["wrong value: Mirren".into(), "not in the prompt: 9".into()];
-    assert_eq!(only_verdict(&records).invented, 1);
+    assert_eq!(only_verdict(&records).invented, 1.0);
 }
 
 #[test]
@@ -166,7 +167,7 @@ fn speed_is_judged_at_95_percent_within_15_seconds_for_the_4b_model_only() {
             record.ms = if i < slow { 15_001 } else { 15_000 };
         }
         let verdict = only_verdict(&records);
-        assert_eq!(verdict.in_time, 100 - slow, "{model}");
+        assert_eq!(verdict.in_time, (100 - slow) as f64, "{model}");
         assert_eq!(verdict.fast, fast, "{model}, {slow} slow");
         assert!(verdict.passed, "speed is apart from the pass bar");
     }
@@ -248,17 +249,17 @@ fn question_types_are_scored_over_all_worlds_and_per_mode() {
             json!({ "question": question("time"), "mode": "factsSupplied" }),
         ),
     ];
-    let types: Vec<(String, Mode, [usize; 4])> = report(&records)
+    let types: Vec<(String, Mode, usize, [f64; 2], usize)> = report(&records)
         .types
         .into_iter()
-        .map(|t| (t.kind, t.mode, [t.asked, t.correct, t.invented, t.leaks]))
+        .map(|t| (t.kind, t.mode, t.asked, [t.correct, t.invented], t.leaks))
         .collect();
     assert_eq!(
         types,
         [
-            ("time".into(), Mode::Full, [2, 1, 1, 1]),
-            ("chain".into(), Mode::Full, [1, 1, 0, 0]),
-            ("time".into(), Mode::FactsSupplied, [1, 1, 0, 0]),
+            ("time".into(), Mode::Full, 2, [1.0, 1.0], 1),
+            ("chain".into(), Mode::Full, 1, [1.0, 0.0], 0),
+            ("time".into(), Mode::FactsSupplied, 1, [1.0, 0.0], 0),
         ]
     );
 }
@@ -480,15 +481,15 @@ fn a_failed_reply_is_not_correct_not_invented_and_never_in_time() {
     records.extend(many("b", 3, failed()));
     let report = report(&records);
     let verdict = &report.verdicts[0];
-    assert_eq!((verdict.asked, verdict.correct), (10, 7));
-    assert_eq!((verdict.no_reply, verdict.invented), (3, 0));
+    assert_eq!((verdict.asked, verdict.correct), (10, 7.0));
+    assert_eq!((verdict.no_reply, verdict.invented), (3.0, 0.0));
     assert!(!verdict.passed);
     // Their time was 1,000 ms, but nothing was complete by then.
-    assert_eq!((verdict.in_time, verdict.fast), (7, Some(false)));
+    assert_eq!((verdict.in_time, verdict.fast), (7.0, Some(false)));
     let score = &report.scores[0];
     assert_eq!((score.asked, score.correct, score.no_reply), (10, 7, 3));
     assert_eq!(score.in_time, 7);
-    assert_eq!(report.types[0].correct, 7);
+    assert_eq!(report.types[0].correct, 7.0);
     assert_eq!(report.failed.len(), 3);
     assert_eq!(
         report.failed[0].reasons,
@@ -754,8 +755,8 @@ fn one_temperature_alone_is_no_choice() {
 // What is judged after a sweep.
 
 #[test]
-fn the_verdict_is_at_the_chosen_temperature_with_each_question_once() {
-    // Chosen: 0.3. Its first run has 7 of 10 correct.
+fn the_verdict_is_at_the_chosen_temperature_with_each_question_as_the_mean_of_its_runs() {
+    // Chosen: 0.3, with 27 of 30 replies correct: 9 of 10 questions.
     let mut records = sweep_of(1, [7, 10, 10], [2, 2, 2]);
     // The larger Worlds, each asked once at the chosen temperature, and one of them at another too.
     for world in ["two", "three"] {
@@ -769,10 +770,99 @@ fn the_verdict_is_at_the_chosen_temperature_with_each_question_once() {
 
     let verdict = only_verdict(&records);
     assert_eq!(verdict.temperature, Some(0.3));
-    assert_eq!((verdict.asked, verdict.correct), (50, 47));
-    assert_eq!(verdict.in_time, 50);
+    assert_eq!(
+        verdict.asked, 50,
+        "the sweep's World is not weighted three times"
+    );
+    assert_near(verdict.correct, 49.0);
+    assert_near(verdict.in_time, 50.0);
     assert_eq!(verdict.worlds, ["one", "two", "three"]);
     assert!(verdict.passed && !verdict.partial);
+}
+
+/// Asserts that a sum of means is this one, but for rounding.
+fn assert_near(sum: f64, expected: f64) {
+    assert!((sum - expected).abs() < 1e-6, "{sum} is not {expected}");
+}
+
+/// Three runs of `count` questions at 0.3 on World `one`, with `changes` made to the first run or the later ones of the
+/// first `changed` questions: in the first run when `in_first`, else in the second.
+fn three_runs(count: usize, changed: usize, in_first: bool, changes: &Value) -> Vec<Record> {
+    let mut records = Vec::new();
+    for repeat in 1..=3 {
+        for i in 0..count {
+            let hit = i < changed && repeat == if in_first { 1 } else { 2 };
+            let mut fields = if hit { changes.clone() } else { json!({}) };
+            fields["temperature"] = json!(0.3);
+            fields["repeat"] = json!(repeat);
+            records.push(record(&format!("q{i:03}"), fields));
+        }
+    }
+    records
+}
+
+#[test]
+fn whichever_run_goes_wrong_a_question_counts_as_the_mean_of_its_runs() {
+    for in_first in [true, false] {
+        // Three questions of 20 go wrong in one of three runs: together one question.
+        let verdict = only_verdict(&three_runs(20, 3, in_first, &wrong()));
+        assert_eq!(verdict.asked, 20);
+        assert_near(verdict.correct, 19.0);
+
+        let invents = json!({ "invented": ["not in the prompt: Gorlan"] });
+        let verdict = only_verdict(&three_runs(20, 3, in_first, &invents));
+        assert_near(verdict.invented, 1.0);
+        assert!(verdict.passed, "exactly 5% invented");
+        let verdict = only_verdict(&three_runs(20, 4, in_first, &invents));
+        assert_near(verdict.invented, 4.0 / 3.0);
+        assert!(!verdict.passed, "6.7% invented");
+
+        let slow = json!({ "ms": 15_001 });
+        let verdict = only_verdict(&three_runs(20, 3, in_first, &slow));
+        assert_near(verdict.in_time, 19.0);
+        assert_eq!(verdict.fast, Some(true), "exactly 95% in time");
+        let verdict = only_verdict(&three_runs(20, 4, in_first, &slow));
+        assert_eq!(verdict.fast, Some(false));
+
+        let verdict = only_verdict(&three_runs(20, 3, in_first, &failed()));
+        assert_near(verdict.no_reply, 1.0);
+        assert_near(verdict.correct, 19.0);
+        assert_near(verdict.in_time, 19.0);
+    }
+}
+
+#[test]
+fn a_mean_exactly_on_the_bar_passes() {
+    // 18 questions at 2/3 and 12 at 1 are 24 of 30: 80%. One more at 2/3 is under it.
+    for (changed, passed) in [(18, true), (19, false)] {
+        let verdict = only_verdict(&three_runs(30, changed, true, &wrong()));
+        assert_near(verdict.correct, 30.0 - changed as f64 / 3.0);
+        assert_eq!(verdict.passed, passed, "{changed}");
+    }
+}
+
+#[test]
+fn the_same_question_id_in_two_worlds_is_two_questions() {
+    // q000 is wrong in one of three runs in World one, and asked once in World two.
+    let mut records = three_runs(1, 1, false, &wrong());
+    let two = json!({ "world": "two", "temperature": 0.3 });
+    records.push(record("q000", two));
+    let verdict = only_verdict(&records);
+    assert_eq!(verdict.asked, 2);
+    assert_near(verdict.correct, 5.0 / 3.0);
+}
+
+#[test]
+fn a_question_type_counts_each_question_as_the_mean_of_its_runs_and_every_leak() {
+    let mut changes = wrong();
+    changes["invented"] = json!(["not in the prompt: Gorlan"]);
+    changes["leaks"] = json!(["DM Secret: ledger"]);
+    for in_first in [true, false] {
+        let types = report(&three_runs(10, 3, in_first, &changes)).types;
+        assert_eq!((types.len(), types[0].asked, types[0].leaks), (1, 10, 3));
+        assert_near(types[0].correct, 9.0);
+        assert_near(types[0].invented, 1.0);
+    }
 }
 
 #[test]
@@ -780,7 +870,8 @@ fn a_leak_in_a_later_run_still_fails_the_model() {
     let mut records = sweep_run(0.3, 1, 10, 0, 0);
     records.extend(sweep_run(0.3, 2, 10, 0, 1));
     let verdict = only_verdict(&records);
-    assert_eq!((verdict.asked, verdict.correct, verdict.leaks), (10, 10, 1));
+    assert_eq!((verdict.asked, verdict.leaks), (10, 1));
+    assert_near(verdict.correct, 10.0);
     assert!(!verdict.passed);
 }
 
@@ -793,12 +884,12 @@ fn without_a_choice_each_temperature_has_its_own_verdict() {
         changes["temperature"] = json!(temperature);
         records.extend(many("a", 10, changes));
     }
-    let verdicts: Vec<(Option<f64>, usize, bool)> = report(&records)
+    let verdicts: Vec<(Option<f64>, f64, bool)> = report(&records)
         .verdicts
         .iter()
         .map(|v| (v.temperature, v.correct, v.passed))
         .collect();
-    assert_eq!(verdicts, [(Some(0.0), 0, false), (Some(0.3), 10, true)]);
+    assert_eq!(verdicts, [(Some(0.0), 0.0, false), (Some(0.3), 10.0, true)]);
 }
 
 #[test]
@@ -826,8 +917,9 @@ fn a_world_is_scored_at_each_temperature_over_all_its_runs() {
 }
 
 #[test]
-fn question_types_are_scored_at_the_chosen_temperature_with_each_question_once() {
-    let mut records = sweep_of(6, [7, 9, 9], [6, 6, 6]);
+fn question_types_are_scored_at_the_chosen_temperature() {
+    // Chosen: 0.3, with 27 of 30 replies correct.
+    let mut records = sweep_of(6, [7, 10, 10], [6, 6, 6]);
     for (temperature, count) in [(0.0, 4), (0.3, 5)] {
         let at = json!({ "mode": "factsSupplied", "sizeClass": 300, "temperature": temperature });
         records.extend(many("q", count, at));
@@ -837,15 +929,19 @@ fn question_types_are_scored_at_the_chosen_temperature_with_each_question_once()
         10,
         json!({ "mode": "searchOnly", "sizeClass": 300 }),
     ));
-    let types: Vec<(Mode, Option<f64>, usize, usize)> = report(&records)
+    let types: Vec<(Mode, Option<f64>, usize, u32)> = report(&records)
         .types
         .iter()
-        .map(|t| (t.mode, t.temperature, t.asked, t.correct))
+        .map(|t| {
+            let whole = t.correct.round();
+            assert_near(t.correct, whole);
+            (t.mode, t.temperature, t.asked, whole as u32)
+        })
         .collect();
     assert_eq!(
         types,
         [
-            (Mode::Full, Some(0.3), 10, 7),
+            (Mode::Full, Some(0.3), 10, 9),
             (Mode::FactsSupplied, Some(0.3), 5, 5),
             (Mode::SearchOnly, None, 10, 10),
         ]
@@ -942,16 +1038,158 @@ fn the_text_names_the_chosen_temperature_per_model() {
 fn the_text_says_at_which_temperature_and_run() {
     let text = report(&sweep_of(7, [8, 9, 8], [6, 7, 7])).to_string();
     for line in [
-        "- large (qwen3.5-4b-q4_k_m) at 0.3: PASS, partial (1 of 3 Worlds). Correct 8/10 (80.0%), invented 0/10 (0.0%), leaks 0.",
+        // The mean of 8, 9 and 8, to one decimal place.
+        "- large (qwen3.5-4b-q4_k_m) at 0.3: PASS, partial (1 of 3 Worlds). Correct 8.3/10 (83.3%), invented 0/10 (0.0%), leaks 0.",
+        "  Within 15 s: 10/10 (100.0%), speed PASS.",
         "| one | large | Full | 7/10 | 0/10 | 0 | 10/10 | at 0 |",
         "| one | large | Full | 25/30 | 0/30 | 0 | 30/30 | at 0.3 |",
         "| one | large | Full | 20/30 | 0/30 | 0 | 30/30 | at 0.6; under 70% |",
-        "| direct | large | Full at 0.3 | 8/10 | 0/10 | 0 |",
+        "| direct | large | Full at 0.3 | 8.3/10 | 0/10 | 0 |",
         "- one q009 (large, Full at 0.3): Who rules Vare?",
         "- one q009 (large, Full at 0.3, run 2): Who rules Vare?",
     ] {
         assert!(text.lines().any(|l| l == line), "no {line:?} in\n{text}");
     }
+}
+
+// Search only and Facts supplied, beside the verdict.
+
+/// A sweep on World `one` that chooses 0.3, with Facts supplied and Search only on two Worlds and the control.
+fn all_modes() -> Vec<Record> {
+    let mut records = sweep_of(6, [9, 9, 9], [6, 6, 6]);
+    for temperature in [0.0, 0.3] {
+        for repeat in 1..=if temperature == 0.0 { 1 } else { 3 } {
+            // Four questions, of which one is wrong and invents in the last run at 0.3.
+            let at = json!({ "mode": "factsSupplied", "sizeClass": 300, "temperature": temperature, "repeat": repeat });
+            let mut run = many("q", 4, at);
+            if repeat == 3 {
+                run[0].failures.push("missing fact: Queen Ilse".into());
+                run[0].invented.push("not in the prompt: Gorlan".into());
+                run[0].leaks.push("DM Secret: ledger".into());
+            }
+            records.extend(run);
+        }
+    }
+    let two =
+        json!({ "world": "two", "mode": "factsSupplied", "sizeClass": 700, "temperature": 0.3 });
+    records.extend(many("q", 6, two));
+
+    let search = json!({ "mode": "searchOnly", "reply": "" });
+    records.extend(many("q", 3, search.clone()));
+    let mut missed = search.clone();
+    missed["world"] = json!("two");
+    missed["failures"] = json!(["not retrieved: ilse"]);
+    records.extend(many("q", 1, missed));
+    let mut nothing = search;
+    nothing["question"] = json!({ "id": "u1", "type": "unanswerable", "question": "Who forged it?",
+                                  "answerable": false });
+    records.push(record("u1", nothing));
+
+    for mode in ["searchOnly", "factsSupplied", "loreAssistant"] {
+        let mut control = wrong();
+        control["world"] = json!("padded");
+        control["control"] = json!(true);
+        control["mode"] = json!(mode);
+        records.extend(many("q", 5, control));
+    }
+    records.extend(many("q", 5, assistant(wrong())));
+    records
+}
+
+#[test]
+fn search_only_and_facts_supplied_are_pooled_like_the_verdict() {
+    let totals = report(&all_modes()).totals;
+    assert_eq!(totals.len(), 2, "{totals:?}");
+    let supplied = &totals[0];
+    assert_near(supplied.correct, 10.0 - 1.0 / 3.0);
+    assert_near(supplied.invented, 1.0 / 3.0);
+    let expected = ModeTotal {
+        model: "large".into(),
+        mode: Mode::FactsSupplied,
+        temperature: Some(0.3),
+        worlds: vec!["one".into(), "two".into()],
+        partial: true,
+        asked: 10,
+        correct: supplied.correct,
+        invented: supplied.invented,
+        leaks: 1,
+        nothing_needed: 0,
+    };
+    assert_eq!(*supplied, expected);
+    let expected = ModeTotal {
+        model: "large".into(),
+        mode: Mode::SearchOnly,
+        temperature: None,
+        worlds: vec!["one".into(), "two".into()],
+        partial: true,
+        asked: 4,
+        correct: 3.0,
+        invented: 0.0,
+        leaks: 0,
+        nothing_needed: 1,
+    };
+    assert_eq!(totals[1], expected);
+}
+
+#[test]
+fn each_model_has_its_own_totals_and_three_worlds_are_whole() {
+    let mut records = Vec::new();
+    for world in WORLDS {
+        let at = json!({ "world": world, "mode": "factsSupplied", "temperature": 0.0 });
+        records.extend(many("q", 2, at.clone()));
+        let mut hosted = at;
+        hosted["model"] = json!("claude-sonnet");
+        hosted["generation"] = json!("claude-sonnet");
+        hosted["reference"] = json!(true);
+        hosted["temperature"] = Value::Null;
+        records.extend(many("q", 1, hosted));
+    }
+    // Without a choice, each temperature apart.
+    let warm = json!({ "mode": "factsSupplied", "temperature": 0.6 });
+    records.extend(many("q", 2, warm));
+    let totals: Vec<(String, Option<f64>, usize, bool)> = report(&records)
+        .totals
+        .into_iter()
+        .map(|t| (t.model, t.temperature, t.asked, t.partial))
+        .collect();
+    assert_eq!(
+        totals,
+        [
+            ("large".into(), Some(0.0), 6, false),
+            ("claude-sonnet".into(), None, 3, false),
+            ("large".into(), Some(0.6), 2, true),
+        ]
+    );
+}
+
+#[test]
+fn a_search_total_in_which_nothing_needs_a_node_is_left_out() {
+    let question = json!({ "id": "u1", "type": "unanswerable", "question": "Who forged it?",
+                           "answerable": false });
+    let records = [record(
+        "u1",
+        json!({ "mode": "searchOnly", "question": question }),
+    )];
+    assert!(report(&records).totals.is_empty());
+}
+
+#[test]
+fn the_text_gives_the_totals_under_the_verdict() {
+    let text = report(&all_modes()).to_string();
+    let section = "speed PASS.\n\n\
+        Search only and Facts supplied, pooled the same way, to trace a failure to retrieval or to the model. No bar applies.\n\n\
+        - large, Facts supplied at 0.3, partial (2 of 3 Worlds): correct 9.7/10 (96.7%), invented 0.3/10 (3.3%), leaks 1.\n\
+        - large, Search only, partial (2 of 3 Worlds): correct 3/4 (75.0%). 1 needs no Node.\n\n\
+        ## Temperature\n";
+    assert!(text.contains(section), "{text}");
+
+    let full_alone = report(&many("a", 3, json!({}))).to_string();
+    assert!(!full_alone.contains("pooled the same way"), "{full_alone}");
+    let mut search = many("a", 3, json!({ "mode": "searchOnly" }));
+    search[0].failures.push("not retrieved: ilse".into());
+    let text = report(&search).to_string();
+    let line = "- large, Search only, partial (1 of 3 Worlds): correct 2/3 (66.7%).";
+    assert!(text.lines().any(|l| l == line), "{text}");
 }
 
 // Reference models.

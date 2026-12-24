@@ -47,7 +47,8 @@ use prompt::Prompt;
 use records::RecordFile;
 pub use reference::{export, score_answers, ReferencePrompt, PROMPTS_FILE};
 pub use report::{
-    report, Building, Choice, Difference, Item, Report, Score, TemperatureScore, TypeScore, Verdict,
+    report, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
+    TypeScore, Verdict,
 };
 pub use world::Question;
 use world::{NodeIds, WorldFolder};

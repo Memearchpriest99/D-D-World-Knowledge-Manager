@@ -643,7 +643,8 @@ fn once(lines: Vec<String>) -> Vec<String> {
 /// 1. `no such Node: 99` per id in `found` that no Node has.
 /// 2. Per step in the order of the reply, the first of these that applies: `no such Node: <id or title>` (one line for
 ///    each such Node, `from` before `to`, not in quotes); `duplicate of <key>: <title>`; `not expected: <step>` when it
-///    has no match. Never for an Ask: it changes nothing in the World, so a needless one is wrong but invents nothing.
+///    has no match. That holds for an Ask too: a needless one is an action nothing expects. The first Ask of a reply to
+///    an `Expect::Ask` has its match, whatever its options.
 ///
 /// The same line is given once.
 ///

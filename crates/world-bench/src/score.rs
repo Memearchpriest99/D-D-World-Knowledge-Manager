@@ -61,7 +61,8 @@ pub(crate) fn strip_markers(text: &str) -> String {
     out
 }
 
-/// Lower case, curly apostrophes read as straight, white space collapsed and trimmed.
+/// Lower case, curly apostrophes read as straight, white space collapsed and trimmed, and a number without its thousands
+/// separators, read as `numbers` reads it: `1,500` becomes `1500`, and `405, 412` stays.
 pub(crate) fn normal(text: &str) -> String {
     text.replace('\u{2019}', "'")
         .to_lowercase()
@@ -174,7 +175,8 @@ pub(crate) fn failures(question: &Question, reply: &str, cited: &[String]) -> Ve
 }
 
 /// Words that open or join ordinary sentences, lower case. A capital on one of them does not make it a name, so
-/// `invented` never reports them. Fixed: a word that is a likely name in a World (Will, May, Rose) stays out.
+/// `invented` never reports them. Fixed: a word that is a likely name in a World (Will, May, Rose, Grace, Hope, Mark)
+/// stays out.
 const ORDINARY_WORDS: &[&str] = &[
     "a",
     "according",

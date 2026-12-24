@@ -124,7 +124,7 @@ fn it_is_asked_once_per_question_and_model_whatever_the_temperatures_and_repeats
     rig.fake.set_reply(ASSISTANT_KIND, "Queen Ilse [1].");
     let plan = RunPlan {
         models: vec!["large".into(), "small".into()],
-        temperatures: vec![0.3, 0.6],
+        temperatures: Some(vec![0.3, 0.6]),
         repeats: 3,
         ..plan(&[Mode::LoreAssistant])
     };
@@ -357,7 +357,7 @@ fn asked_into_the_output_of_a_run_it_leaves_the_verdict_and_the_choice_alone() {
         .set_reply(ASSISTANT_KIND, "Gorlan has a drowned bell.");
     let questions = json!([question("c1"), question("c2")]);
     let full = RunPlan {
-        temperatures: vec![0.0, 0.3],
+        temperatures: Some(vec![0.0, 0.3]),
         ..plan(&[Mode::Full])
     };
     let before = rig.run(&facts, &questions, &full);

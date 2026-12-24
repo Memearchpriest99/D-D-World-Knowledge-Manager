@@ -141,6 +141,23 @@ fn a_question_that_contains_its_own_answer_is_refused() {
 }
 
 #[test]
+fn a_number_is_the_same_with_and_without_its_thousands_separator() {
+    let mut facts = tiny_facts();
+    assert_eq!(facts["nodes"][2]["key"], "ilse");
+    facts["nodes"][2]["hook"] = json!("Crowned under 1,500 candles.");
+    let reasons = |text: &str| -> Vec<String> {
+        let question = json!({ "id": "c1", "type": "direct", "question": text,
+                               "facts": [["1500"]], "cite": ["ilse"] });
+        let found = check_of(&facts, &json!([question]));
+        found.problems.into_iter().map(|p| p.reason).collect()
+    };
+    let good = reasons("How many candles did Queen Ilse have?");
+    assert!(good.is_empty(), "the context states it: {good:?}");
+    let given_away = reasons("Who was crowned under 1,500 candles?");
+    assert_one(&given_away, &["contains its own answer", "1500"]);
+}
+
+#[test]
 fn an_answer_inside_a_longer_word_does_not_give_it_away() {
     let text = "Who rules the city where the Ilsean fleet lies?";
     let found = reasons(who_rules_with("question", json!(text)));

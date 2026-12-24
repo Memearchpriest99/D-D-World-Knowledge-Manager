@@ -168,7 +168,7 @@ fn each_model_is_loaded_in_turn_and_the_gpu_is_freed_at_the_end() {
 fn every_question_is_asked_at_each_temperature_as_often_as_the_plan_says() {
     let rig = rig();
     let plan = RunPlan {
-        temperatures: vec![0.0, 0.3],
+        temperatures: Some(vec![0.0, 0.3]),
         repeats: 2,
         ..plan()
     };
@@ -201,7 +201,7 @@ fn search_only_is_asked_once_and_has_no_temperature() {
     let rig = rig();
     let plan = RunPlan {
         modes: vec![Mode::SearchOnly],
-        temperatures: vec![0.3, 0.6],
+        temperatures: Some(vec![0.3, 0.6]),
         repeats: 3,
         ..plan()
     };
@@ -561,7 +561,7 @@ fn a_plan_that_makes_no_sense_is_refused() {
         ..plan()
     };
     let temperatures = |values: &[f64]| RunPlan {
-        temperatures: values.to_vec(),
+        temperatures: Some(values.to_vec()),
         ..plan()
     };
     let none = |repeats, reply_limit| RunPlan {
@@ -782,4 +782,98 @@ fn a_sweep_of_models_that_make_no_sense_is_refused() {
     }
     assert!(rig.fake.loads().is_empty());
     assert!(!rig.out().exists());
+}
+
+// A run after the sweep.
+
+/// Writes a sweep of another World to the records of the rig: two questions in Full mode at 0 and at 0.3 by `large`,
+/// best at 0.3, and at 0.6 alone by `small`. With `leaks`, no temperature qualifies.
+fn write_sweep(rig: &Rig, leaks: bool) {
+    let mut lines = String::new();
+    for (model, temperature, correct) in [("large", 0.0, 1), ("large", 0.3, 2), ("small", 0.6, 2)] {
+        for i in 0..2 {
+            let failures = if i < correct {
+                json!([])
+            } else {
+                json!(["missing fact: Queen Ilse"])
+            };
+            let leaked = if leaks {
+                json!(["DM Secret: ledger"])
+            } else {
+                json!([])
+            };
+            let record = json!({
+                "world": "sweep", "control": false, "sizeClass": 300, "question": question(&format!("s{i}")),
+                "model": model, "generation": model, "mode": "full", "temperature": temperature, "context": [],
+                "reply": "A reply.", "cited": [], "failures": failures, "leaks": leaked, "ms": 1000
+            });
+            lines.push_str(&format!("{record}\n"));
+        }
+    }
+    fs::create_dir_all(rig.out()).unwrap();
+    fs::write(rig.records_file(), lines).unwrap();
+}
+
+/// The temperatures `model` was asked at about the World of the rig, in Facts supplied and Full.
+fn temperatures_of(records: &[Record], model: &str) -> Vec<Option<f64>> {
+    records
+        .iter()
+        .filter(|r| r.world == "case" && r.model == model && r.mode != Mode::SearchOnly)
+        .map(|r| r.temperature)
+        .collect()
+}
+
+#[test]
+fn without_temperatures_a_run_uses_the_one_chosen_for_each_model() {
+    // Also when none qualifies: the most correct is still named, and the verdict is at it.
+    for leaks in [false, true] {
+        let rig = rig();
+        write_sweep(&rig, leaks);
+        let plan = RunPlan {
+            models: vec!["small".into(), "large".into()],
+            modes: vec![Mode::SearchOnly, Mode::FactsSupplied, Mode::Full],
+            ..plan()
+        };
+        let output = rig.run(&plan);
+        assert_eq!(temperatures_of(&output.records, "large"), [Some(0.3); 6]);
+        // One temperature is no choice.
+        assert_eq!(temperatures_of(&output.records, "small"), [Some(0.0); 6]);
+        let sent: Vec<Option<f64>> = rig.asked().into_iter().map(|(t, _)| t).collect();
+        assert!(
+            sent.contains(&Some(0.3)) && !sent.contains(&Some(0.6)),
+            "{sent:?}"
+        );
+
+        let large: Vec<_> = output
+            .report
+            .verdicts
+            .iter()
+            .filter(|v| v.model == "large")
+            .collect();
+        assert_eq!(large.len(), 1);
+        assert_eq!(large[0].temperature, Some(0.3));
+        assert_eq!(large[0].worlds, ["sweep", "case"]);
+
+        // Continued, nothing is left.
+        assert_eq!(rig.run(&plan).records, output.records);
+    }
+}
+
+#[test]
+fn given_temperatures_win_over_the_chosen_one() {
+    let rig = rig();
+    write_sweep(&rig, false);
+    let plan = RunPlan {
+        temperatures: Some(vec![0.0]),
+        ..plan()
+    };
+    let records = rig.run(&plan).records;
+    assert_eq!(temperatures_of(&records, "large"), [Some(0.0); 3]);
+}
+
+#[test]
+fn without_temperatures_and_without_a_choice_a_run_is_at_0() {
+    let rig = rig();
+    let records = rig.run(&plan()).records;
+    assert_eq!(temperatures_of(&records, "large"), [Some(0.0); 3]);
 }
