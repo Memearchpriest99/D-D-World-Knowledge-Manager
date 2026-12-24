@@ -34,6 +34,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 ## Architecture
 
 - `crates/world-engine` is the single owner of persistence and rules. One SQLite file per World (ADR 0002). On open, the graph is loaded into an in-memory cache keyed by the World's revision; every write bumps the revision, so the next query sees it (ADR 0008). All writes, including undo/redo, go through one shared write path (ADR 0020). Tests live in `crates/world-engine/tests/`.
+- `crates/world-bench` is the lore benchmark (ADR 0033): a library and the `world-bench` CLI that measure the local models on invented Worlds. The app does not depend on it. `check`, `export` and `score` need no GPU; `run` and `sweep` load real models and need `DM_AI_REAL=1`. Only the main Claude runs those two, one at a time.
 - `src-tauri/src/main.rs` only wraps engine functions as Tauri commands and owns window/close handling. Put no rules there.
 - `src/` is React plus Cytoscape. Pure logic lives in plain `.ts` modules (`treeModel.ts`, `edgeFilter.ts`, `undo.ts`, ...) so it is testable under `tests/ui/`; components are the `.tsx` files. `src/e2eProbe.ts` exists only in e2e builds and must not reach the production bundle.
 - AI features are local-only and every AI suggestion needs DM approval (ADRs 0006, 0009).

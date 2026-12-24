@@ -21,4 +21,5 @@ Judgement calls for review. A rule that a test or script enforces names it on it
 - A component rendered per list row issues no request of its own. The parent reads shared data once and batches per-row reads.
 - Read a shared fact (the calendar, as-of, Audience) through one loader or hook, and keep its pure helpers (`meanYearDays`) in a `.ts` module, not a component.
 - When two parameters travel together through several commands (`as_of` and `audience`), pass them as one struct so adding a third touches one place.
+- Code that measures or mirrors what the app does (the lore benchmark's prompts, limits and citation reading) calls the owning crate's exports. It holds no copy, which would drift unnoticed.
 - A component past about 300 lines splits its pure logic and sub-views into modules (`TimelineMode.tsx` reached 515).
