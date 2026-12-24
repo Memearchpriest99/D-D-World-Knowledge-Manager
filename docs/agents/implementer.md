@@ -25,6 +25,9 @@ Do not ask the user to confirm seams. They are fixed:
 
 - Engine behaviour: test the World Engine's public command interface against real temporary `.world` files (`crates/world-engine/tests/`).
 - UI logic: pure-function tests in `tests/ui/`.
+- Lore benchmark: the public operations of `crates/world-bench` over the fake backend.
+
+Never set `DM_AI_REAL`: it loads real models on the one GPU, which only the orchestrator does.
 
 ## Where state lives
 
@@ -58,6 +61,9 @@ Bug-fix tickets are red-first: write the test that reproduces the bug, run it an
 
 Test first, as the `tdd` skill says. In your report, name each test as red-first (you saw it fail), written after the code, or written but not run. Rust and e2e tests you cannot run are never red-first.
 
+- Take expected values from the spec's own words, not from a ticket's summary of them. A test once pinned scoring one of three runs where the spec said their mean.
+- A scan test that bans a word matches whole words (`curl` also matched `curly`) and walks subfolders (splitting a module broke a flat listing).
+- When you implement a stub, remove the how-to notes and `#[expect(dead_code)]` written for it.
 - Every serde type that crosses the Tauri wire is camelCase and is added to `crates/world-engine/tests/wire_names.rs`. A missing rename reads as `undefined` in the UI, and only e2e shows it.
 - Define wire types in the engine. `scan.rs` forbids a serde type in `src-tauri/` for an engine value.
 - A component mounted per list row reads no data of its own. Read shared data once in the parent (a hook such as `useCalendar`) and batch per-row reads into one command. One-per-row requests once sent about 1,200 requests for a 599-Edge Node and starved the canvas.
