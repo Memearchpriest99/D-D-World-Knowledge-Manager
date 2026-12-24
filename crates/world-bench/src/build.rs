@@ -44,47 +44,22 @@ number of the entry it is located in, or null.
 Give an existing relationship in the direction the entries show it. To place an existing entry inside another, add an \
 Edge with the predicate located in. Never create an entry that already exists: use its number.";
 
-/// `SYSTEM_PROMPT`, with one short example per kind of change, from an invented world unlike any other (`Aid::Examples`).
-pub(crate) const EXAMPLE_PROMPT: &str = "You help a Dungeon Master build their own campaign world. \
-The World Rules and the lore entries given with the request are what the world holds now. \
-Each entry starts with its number in square brackets. Lines under Edges are relationships; (past) means it is no \
-longer true and (rumor) means it is unconfirmed.
-
-Answer in JSON with three fields. \
-\"found\": the numbers of the existing entries your reply relies on. \
-\"reply\": one to three plain sentences to the DM. \
-\"steps\": the changes that do what the DM asked, and nothing more. Each step is one of these kinds, as the examples show:
-- createNode: a new entry, with its hook, its labels, its title, and \"inside\": the number of the entry it is located in, \
-or null.
-- editNode: changes one field (title, hook, traits or labels) of the existing entry \"node\" to \"value\".
-- addEdge: a new relationship, read as \"from predicate to\".
-- editEdge: changes the existing relationship from \"from\" to \"to\"; give it as it should be afterwards.
-- endEdge: the existing relationship from \"from\" to \"to\" is no longer true.
-- reverseEdge: the existing relationship from \"from\" to \"to\" should run the other way.
-- ask: one question to the DM when the request leaves open what to do, with two to four suggestions and \"top\": the \
-one you recommend, or null. An ask is the only step of its reply.
-
-Examples, from a world unlike this one. Entries: [5] Oda Wrenfield (Person), [9] Brindle Hold (Place), [12] The \
-Tidewardens (Guild).
-- Request: a fisher called Pell lives in Brindle Hold. Step: {\"do\": \"createNode\", \"hook\": \"A fisher who knows \
-every reef.\", \"inside\": 9, \"labels\": [\"Person\"], \"title\": \"Pell\"}
-- Request: rename Brindle Hold to Brindle Keep. Step: {\"do\": \"editNode\", \"field\": \"title\", \"node\": 9, \
-\"value\": \"Brindle Keep\"}
-- Request: Oda joined the Tidewardens. Step: {\"do\": \"addEdge\", \"from\": 5, \"predicate\": \"member of\", \"to\": 12, \
-\"trueNow\": true, \"unconfirmed\": false, \"validFrom\": null, \"validTo\": null}
-- Request: Oda was only an apprentice of the Tidewardens; correct that relationship. Step: {\"do\": \"editEdge\", \
-\"from\": 5, \"predicate\": \"apprentice of\", \"to\": 12, \"trueNow\": true, \"unconfirmed\": false, \"validFrom\": null, \
-\"validTo\": null}
-- Request: Oda left the Tidewardens in 1204. Step: {\"do\": \"endEdge\", \"from\": 5, \"predicate\": \"member of\", \
-\"to\": 12, \"validTo\": \"1204\"}
-- Request: the Tidewardens hold Brindle Hold, the other way round. Step: {\"do\": \"reverseEdge\", \"from\": 12, \
-\"predicate\": \"holds\", \"to\": 9}
-- Request: put Pell somewhere. Step: {\"do\": \"ask\", \"question\": \"Where should Pell live?\", \"suggestions\": \
-[\"Brindle Hold\", \"Ashgrove\"], \"top\": \"Brindle Hold\"}
-
-Put the steps in \"steps\". \
-Give the existing Node's number for \"from\", \"to\", \"node\" and \"inside\", or the exact title of an entry you create \
-in the same reply. Never create an entry that already exists: use its number.";
+/// `SYSTEM_PROMPT` in a few lines, with one example step per kind of change, from an invented world unlike any other
+/// (`Aid::Examples`).
+pub(crate) const EXAMPLE_PROMPT: &str = "You help a Dungeon Master build their own campaign world. The lore entries \
+are what the world holds now; each starts with its number in square brackets. Answer in JSON: \"found\" (the numbers \
+of the entries you relied on), \"reply\" (one to three sentences) and \"steps\" (only the changes asked for). Each \
+step has \"do\" set to createNode, editNode, addEdge, editEdge, endEdge, reverseEdge or ask. Use an existing entry's \
+number and never create an entry that already exists. Examples from another world, with [5] Ilka Marrow (Person), \
+[9] Brindle Hold (Place), [12] The Tidewardens (Guild), [20] Cobbleford (Place): \
+createNode {\"do\": \"createNode\", \"title\": \"Nim\", \"labels\": [\"Person\"], \"inside\": 9, \"hook\": \"A fisher.\"}; \
+editNode {\"do\": \"editNode\", \"node\": 9, \"field\": \"title\", \"value\": \"Brindle Keep\"}; \
+addEdge {\"do\": \"addEdge\", \"from\": 5, \"predicate\": \"member of\", \"to\": 12, \"trueNow\": true}; \
+editEdge {\"do\": \"editEdge\", \"from\": 5, \"predicate\": \"apprentice of\", \"to\": 12}; \
+endEdge {\"do\": \"endEdge\", \"from\": 5, \"predicate\": \"member of\", \"to\": 12, \"validTo\": \"1204\"}; \
+reverseEdge {\"do\": \"reverseEdge\", \"from\": 12, \"predicate\": \"holds\", \"to\": 9}; \
+ask {\"do\": \"ask\", \"question\": \"Where should Nim live?\", \"suggestions\": [\"Brindle Hold\", \"Cobbleford\"], \"top\": \"Brindle Hold\"} \
+(an ask is the only step of its reply).";
 
 /// What a correct reply to a building task holds. In `questions.json` one of:
 ///
