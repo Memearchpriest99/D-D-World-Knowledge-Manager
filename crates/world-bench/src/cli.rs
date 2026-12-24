@@ -24,6 +24,10 @@ Usage:
       Scores a reference model's answers to those prompts and adds them to the records and the
       report in the same output folder. Give the World folders that were exported. The file:
       {\"model\": \"claude-sonnet\", \"answers\": {\"<prompt id>\": \"<reply>\"}}. Needs no GPU.
+  world-bench rescore <World folder>... [--out <folder>]
+      Scores the replies saved in the output folder again with the harness rules (repairs
+      by code) and writes report-harness.md there, with and without them. The records and
+      report.md stay as they are. Needs no GPU.
 
 Options of run:
   --models <ids>          Model Tiers, such as small,large
@@ -35,10 +39,10 @@ Options of run:
                           choose for the model's questions, as after a sweep, or else 0)
   --repeats <n>           times each question is asked at each temperature (default: 1)
   --timeout <seconds>     the most time for one reply (default: 120)
-  --wording <name>        current, rules, example (default: current). rules and example
-                          append a paragraph to the instructions in facts and full, to tell
-                          a fault of the prompt from one of the model. search and assistant
-                          do not use it. One output folder holds one wording.
+  --wording <name>        current, example (default: current). example appends a worked
+                          example to the instructions in facts and full, to tell a fault
+                          of the prompt from one of the model. search and assistant do not
+                          use it. One output folder holds one wording.
   --out <folder>          the output folder (default: target/world-bench)
 Lists are separated by commas.";
 
@@ -71,6 +75,11 @@ pub enum Command {
         answers: PathBuf,
         out: PathBuf,
     },
+    /// The arguments of `rescore`.
+    Rescore {
+        folders: Vec<PathBuf>,
+        out: PathBuf,
+    },
 }
 
 /// Reads the arguments (without the program's name) as USAGE says. Options and folders may come in any order.
@@ -79,7 +88,7 @@ pub enum Command {
 /// The Lore Assistant is asked only when `--modes` names it (`assistant`).
 ///
 /// `sweep` takes one World folder, and of the options only `--models`, `--timeout` and `--out`. `export` takes only
-/// `--out`, and `score` only `--answers` and `--out`.
+/// `--out`, `score` only `--answers` and `--out`, and `rescore` only `--out`.
 ///
 /// Fails with one line that names the argument that is wrong: no command or an unknown one, no World folder, a second
 /// one for `sweep` (naming it), `run` or `sweep` without `--models` or `score` without
@@ -89,7 +98,9 @@ pub enum Command {
 /// left to `run`.
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
     let Some((command, rest)) = args.split_first() else {
-        return Err("no command given: say check, run, sweep, export or score".to_string());
+        return Err(
+            "no command given: say check, run, sweep, export, score or rescore".to_string(),
+        );
     };
     match command.as_str() {
         "check" => {
@@ -100,8 +111,9 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         "sweep" => parse_sweep(rest),
         "export" => parse_export(rest),
         "score" => parse_score(rest),
+        "rescore" => parse_rescore(rest),
         other => Err(format!(
-            "unknown command {other}: say check, run, sweep, export or score"
+            "unknown command {other}: say check, run, sweep, export, score or rescore"
         )),
     }
 }
@@ -210,7 +222,16 @@ fn parse_score(args: &[String]) -> Result<Command, String> {
     })
 }
 
-/// The options of `export` (each takes a value).
+fn parse_rescore(args: &[String]) -> Result<Command, String> {
+    let (folders, given) = split_arguments(args, &EXPORT_OPTIONS, "rescore")?;
+    let out = given
+        .iter()
+        .find(|(n, _)| *n == "--out")
+        .map_or_else(|| PathBuf::from(DEFAULT_OUT), |(_, v)| PathBuf::from(v));
+    Ok(Command::Rescore { folders, out })
+}
+
+/// The options of `export` and `rescore` (each takes a value).
 const EXPORT_OPTIONS: [&str; 1] = ["--out"];
 
 /// The options of `score` (each takes a value).
@@ -270,7 +291,7 @@ fn parse_wording(name: &str) -> Result<Wording, String> {
     Wording::ALL
         .into_iter()
         .find(|wording| wording.name() == name)
-        .ok_or_else(|| format!("unknown wording {name}: say current, rules or example"))
+        .ok_or_else(|| format!("unknown wording {name}: say current or example"))
 }
 
 /// A comma-separated list of numbers.

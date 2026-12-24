@@ -11,7 +11,7 @@ use crate::{Mode, Setup};
 /// ```text
 /// # Lore benchmark
 ///
-/// Prompt wording: rules. Its paragraph is added to the instructions in Facts supplied and Full; ...
+/// Prompt wording: example. Its paragraph is added to the instructions in Facts supplied and Full; ...
 ///
 /// ## Verdict
 ///
@@ -267,16 +267,6 @@ fn building_text(building: &Building) -> String {
     blocks.join("\n\n")
 }
 
-/// The name of a mode as the report writes it.
-fn mode_name(mode: Mode) -> &'static str {
-    match mode {
-        Mode::SearchOnly => "Search only",
-        Mode::FactsSupplied => "Facts supplied",
-        Mode::Full => "Full",
-        Mode::LoreAssistant => "Lore Assistant",
-    }
-}
-
 /// `part` as a percentage to one decimal place, `0.0` when `whole` is 0. `part` is exact, not rounded by `count`.
 fn percent(part: f64, whole: usize) -> String {
     if whole == 0 {
@@ -417,8 +407,8 @@ fn choice_text(choices: &[Choice], heading: &str) -> String {
 /// A mode as a table or list writes it: with the temperature when there is one.
 fn mode_label(mode: Mode, temperature: Option<f64>) -> String {
     match temperature {
-        Some(t) => format!("{} at {t}", mode_name(mode)),
-        None => mode_name(mode).to_string(),
+        Some(t) => format!("{} at {t}", mode.name()),
+        None => mode.name().to_string(),
     }
 }
 
@@ -482,7 +472,7 @@ fn score_table(rows: &[&Score], limit_ms: u64) -> String {
             "| {} | {} | {} | {}/{} | {invented} | {leaks} | {timely} | {} |",
             s.world,
             s.model,
-            mode_name(s.mode),
+            s.mode.name(),
             s.correct,
             s.asked,
             notes.join("; ")

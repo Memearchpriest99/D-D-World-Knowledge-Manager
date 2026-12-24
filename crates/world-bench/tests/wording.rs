@@ -16,8 +16,6 @@ const MIB: u64 = 1024 * 1024;
 /// The most tokens of a reply to a question, which a prompt leaves room for.
 const REPLY_TOKENS: usize = 512;
 
-const RULES_QUESTION: &str = "Cite the number of every entry your answer rests on, including the own entry of each person, place or thing you name, not only an entry that mentions it. Name only what the question asks for; do not mention others, even to exclude them.";
-const RULES_BUILDING: &str = "Refer to an existing entry by its number, never by its name. Never create an entry that already exists. Make only the changes the request states.";
 const EXAMPLE_QUESTION: &str = "Example, from another world. Entries: [3] Mira (Person), Edges: Mira lives in Oakford. [4] Oakford (Village). Question: Where does Mira live? Answer: Mira lives in Oakford [3][4].";
 const EXAMPLE_BUILDING: &str = r#"Example, from another world. Entries: [3] Mira (Person). [4] Oakford (Village). Request: Mira now lives in Oakford. Reply: {"found": [3, 4], "reply": "Mira now lives in Oakford.", "steps": [{"do": "addEdge", "from": 3, "predicate": "lives in", "to": 4, "trueNow": true, "unconfirmed": false, "validFrom": null, "validTo": null}]}"#;
 
@@ -158,18 +156,13 @@ fn messages_of(wording: Wording) -> [(String, String); 2] {
 fn a_wording_only_appends_its_paragraph_to_the_instructions() {
     assert_eq!(RunPlan::default().wording, Wording::Current);
     let current = messages_of(Wording::Current);
-    let cases = [
-        (Wording::Rules, [RULES_QUESTION, RULES_BUILDING]),
-        (Wording::Example, [EXAMPLE_QUESTION, EXAMPLE_BUILDING]),
-    ];
-    for (wording, paragraphs) in cases {
-        let worded = messages_of(wording);
-        for ((system, user), ((plain, plain_user), paragraph)) in
-            worded.iter().zip(current.iter().zip(paragraphs))
-        {
-            assert_eq!(*system, format!("{plain}\n\n{paragraph}"));
-            assert_eq!(user, plain_user);
-        }
+    let worded = messages_of(Wording::Example);
+    let paragraphs = [EXAMPLE_QUESTION, EXAMPLE_BUILDING];
+    for ((system, user), ((plain, plain_user), paragraph)) in
+        worded.iter().zip(current.iter().zip(paragraphs))
+    {
+        assert_eq!(*system, format!("{plain}\n\n{paragraph}"));
+        assert_eq!(user, plain_user);
     }
 }
 
@@ -203,7 +196,7 @@ fn the_building_example_has_the_shape_of_the_schema() {
 
 #[test]
 fn the_lore_assistant_is_asked_the_same_whatever_the_wording() {
-    let sent = [Wording::Current, Wording::Rules].map(|wording| {
+    let sent = [Wording::Current, Wording::Example].map(|wording| {
         let rig = rig();
         rig.run(
             &salt_world(),
@@ -221,7 +214,7 @@ fn the_lore_assistant_is_asked_the_same_whatever_the_wording() {
 #[test]
 fn records_and_the_report_state_a_wording_that_is_not_current() {
     let rig = rig();
-    for (wording, out) in [(Wording::Current, "plain"), (Wording::Rules, "rules")] {
+    for (wording, out) in [(Wording::Current, "plain"), (Wording::Example, "example")] {
         let output = rig.run(
             &tiny_facts(),
             json!([who_rules()]),
@@ -236,8 +229,10 @@ fn records_and_the_report_state_a_wording_that_is_not_current() {
             assert!(!records.contains("\"wording\""), "{records}");
             assert!(!report.contains("wording"), "{report}");
         } else {
-            assert!(records.lines().all(|l| l.contains("\"wording\":\"rules\"")));
-            assert!(report.contains("Prompt wording: rules."), "{report}");
+            assert!(records
+                .lines()
+                .all(|l| l.contains("\"wording\":\"example\"")));
+            assert!(report.contains("Prompt wording: example."), "{report}");
         }
         assert_eq!(
             read_records(&rig.out(out).join(RECORDS_FILE)).unwrap(),
@@ -250,9 +245,8 @@ fn records_and_the_report_state_a_wording_that_is_not_current() {
 fn an_output_folder_holds_one_wording() {
     let cases = [
         // A record without a wording, as every earlier one, means current.
-        (Wording::Current, Wording::Rules),
-        (Wording::Rules, Wording::Current),
-        (Wording::Rules, Wording::Example),
+        (Wording::Current, Wording::Example),
+        (Wording::Example, Wording::Current),
     ];
     for (first, second) in cases {
         let rig = rig();
@@ -313,7 +307,7 @@ fn full_counts_the_appended_paragraph_when_it_fits_the_entries() {
         &facts,
         json!([salt_question()]),
         &[Mode::Full],
-        Wording::Rules,
+        Wording::Example,
         "out",
     );
     let messages = roomy.sent(BENCH_KIND).remove(0).messages;
@@ -329,7 +323,7 @@ fn full_counts_the_appended_paragraph_when_it_fits_the_entries() {
             &facts,
             json!([salt_question()]),
             &[Mode::Full],
-            Wording::Rules,
+            Wording::Example,
             "out",
         );
         assert_eq!(output.records[0].context.len(), fit);
@@ -345,7 +339,6 @@ fn run_takes_a_wording_by_name() {
     let cases = [
         ("", Wording::Current),
         ("--wording current", Wording::Current),
-        ("--wording rules", Wording::Rules),
         ("--wording example", Wording::Example),
     ];
     for (option, wording) in cases {
@@ -359,5 +352,6 @@ fn run_takes_a_wording_by_name() {
         mistake.contains("loud") && mistake.contains("example"),
         "{mistake}"
     );
-    assert!(parse("sweep a --models large --wording rules").is_err());
+    assert!(parse("run a --models large --wording rules").is_err());
+    assert!(parse("sweep a --models large --wording example").is_err());
 }

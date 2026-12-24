@@ -38,32 +38,11 @@ impl RecordFile {
         worlds: &[WorldFolder],
         wording: Wording,
     ) -> Result<RecordFile, BenchError> {
-        // Bytes, not text: a run killed in the middle of a multi-byte character leaves a last line that is not UTF-8,
-        // and that line must be cut off, not fail the whole file.
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(BenchError::Io(path.to_path_buf(), e)),
-        };
-        let complete_len = bytes
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(0, |at| at + 1);
-        let text = std::str::from_utf8(&bytes[..complete_len]).map_err(|e| {
-            BenchError::Io(
-                path.to_path_buf(),
-                std::io::Error::new(ErrorKind::InvalidData, e),
-            )
-        })?;
-        let mut records = Vec::new();
-        for line in text.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let record: Record =
-                serde_json::from_str(line).map_err(|e| BenchError::Json(path.to_path_buf(), e))?;
-            records.push(record);
-        }
+        let Contents {
+            records,
+            complete_len,
+            len,
+        } = read(path, worlds)?;
         for record in &records {
             if record.wording != wording {
                 return Err(BenchError::Plan(format!(
@@ -74,12 +53,11 @@ one wording: use another output folder.",
                     wording.name()
                 )));
             }
-            check_continues(record, worlds)?;
         }
 
         // Windows refuses set_len on a handle opened for append only, so the cut-off tail is removed through a
         // handle of its own, which is closed before the append handle is opened.
-        if complete_len < bytes.len() {
+        if complete_len < len {
             let truncating = OpenOptions::new()
                 .write(true)
                 .open(path)
@@ -131,6 +109,51 @@ one wording: use another output folder.",
         self.records.push(record);
         Ok(())
     }
+}
+
+/// What a records file holds.
+pub(crate) struct Contents {
+    pub records: Vec<Record>,
+    /// The bytes up to and including the last line break, and all of them.
+    complete_len: usize,
+    len: usize,
+}
+
+/// Reads the records file at `path` without changing it; none when there is no file. Fails as `RecordFile::open`
+/// does on a line that is no record, and on a record of other content of one of `worlds`.
+pub(crate) fn read(path: &Path, worlds: &[WorldFolder]) -> Result<Contents, BenchError> {
+    // Bytes, not text: a run killed in the middle of a multi-byte character leaves a last line that is not UTF-8,
+    // and that line must be cut off, not fail the whole file.
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(BenchError::Io(path.to_path_buf(), e)),
+    };
+    let complete_len = bytes
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |at| at + 1);
+    let text = std::str::from_utf8(&bytes[..complete_len]).map_err(|e| {
+        BenchError::Io(
+            path.to_path_buf(),
+            std::io::Error::new(ErrorKind::InvalidData, e),
+        )
+    })?;
+    let mut records = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: Record =
+            serde_json::from_str(line).map_err(|e| BenchError::Json(path.to_path_buf(), e))?;
+        check_continues(&record, worlds)?;
+        records.push(record);
+    }
+    Ok(Contents {
+        records,
+        complete_len,
+        len: bytes.len(),
+    })
 }
 
 /// Whether a record may be continued over the Worlds of this run: its World, if one has the record's name, must have

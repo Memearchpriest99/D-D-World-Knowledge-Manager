@@ -358,7 +358,7 @@ fn duplicate<'a>(world: &'a WorldFolder, title: &str) -> Option<&'a str> {
         .map(|n| n.key.as_str())
 }
 
-fn without_the(text: &str) -> &str {
+pub(crate) fn without_the(text: &str) -> &str {
     text.strip_prefix("the ").unwrap_or(text)
 }
 

@@ -11,10 +11,13 @@
 //!
 //! `export` and `score_answers` are for the reference models (hosted ones, asked by hand outside this crate): the
 //! prompts go to a file, and a file of answers comes back. This crate has no network code and no API key.
+//!
+//! `rescore` scores saved replies again with the harness rules, and calls no model.
 
 mod build;
 mod check;
 mod cli;
+mod harness;
 mod lore;
 mod models;
 mod plan;
@@ -40,6 +43,7 @@ use world_engine::{EngineError, PinnedContext};
 pub use build::{Expect, ExpectedAction};
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
+pub use harness::{rescore, HarnessRow, Scored, HARNESS_FILE};
 use models::LoadedModel;
 pub use models::{model_tiers, real_models, run_lock_file, Models, Setup, REAL_ENV};
 use plan::Pending;
@@ -85,6 +89,18 @@ pub enum Mode {
     /// The app's current Lore Assistant (`embeddings::ask`), unchanged: a side comparison (ADR 0033). It is asked once
     /// per question and model, sets no temperature, and enters neither the verdict nor the choice of a temperature.
     LoreAssistant,
+}
+
+impl Mode {
+    /// The name the reports write.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Mode::SearchOnly => "Search only",
+            Mode::FactsSupplied => "Facts supplied",
+            Mode::Full => "Full",
+            Mode::LoreAssistant => "Lore Assistant",
+        }
+    }
 }
 
 /// Whether a required fact was in what retrieval gave.
