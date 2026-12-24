@@ -1,0 +1,1930 @@
+[
+  {
+    "id": "q001",
+    "type": "direct",
+    "secrets": false,
+    "question": "What is the Hushing Bell said to silence?",
+    "facts": [
+      [
+        "wolves",
+        "wolf"
+      ]
+    ],
+    "cite": [
+      "hushing"
+    ],
+    "forbidden": [
+      "wind",
+      "thunder",
+      "rain"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q002",
+    "type": "direct",
+    "secrets": false,
+    "question": "What do Saltwardens carry as proof of standing?",
+    "facts": [
+      [
+        "horn salt spoon",
+        "salt spoon",
+        "spoon"
+      ]
+    ],
+    "cite": [
+      "saltwardens"
+    ],
+    "forbidden": [
+      "ring",
+      "staff",
+      "sigil"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q003",
+    "type": "direct",
+    "secrets": false,
+    "question": "Which port is the seat of the Tarn Republic?",
+    "facts": [
+      [
+        "Pell"
+      ]
+    ],
+    "cite": [
+      "pell"
+    ],
+    "forbidden": [
+      "Corran",
+      "Lysk"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q004",
+    "type": "direct",
+    "secrets": false,
+    "question": "Which drink does Consul Lidia Marrow refuse at council?",
+    "facts": [
+      [
+        "barley beer",
+        "beer"
+      ]
+    ],
+    "cite": [
+      "lidia"
+    ],
+    "forbidden": [
+      "wine",
+      "mead",
+      "cider"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q005",
+    "type": "direct",
+    "secrets": false,
+    "question": "What animal is on the arms of the Duchy of Orvane?",
+    "facts": [
+      [
+        "stag"
+      ]
+    ],
+    "cite": [
+      "orvane"
+    ],
+    "forbidden": [
+      "boar",
+      "hawk",
+      "bear"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q006",
+    "type": "direct",
+    "secrets": false,
+    "question": "Which saint's feast closes the founders' year?",
+    "facts": [
+      [
+        "Saint Aude",
+        "Aude"
+      ]
+    ],
+    "cite": [
+      "saint_aude"
+    ],
+    "forbidden": [
+      "Saint Corin",
+      "Saint Lumen"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q007",
+    "type": "direct",
+    "secrets": false,
+    "question": "What cargo does the Sparrowhawk usually carry?",
+    "facts": [
+      [
+        "cured hides",
+        "hides"
+      ]
+    ],
+    "cite": [
+      "sparrowhawk"
+    ],
+    "forbidden": [
+      "copper ingots",
+      "grain",
+      "wool"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q008",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Who is the heir to the throne of Maren?",
+    "facts": [
+      [
+        "Prince Anselm",
+        "Anselm"
+      ]
+    ],
+    "cite": [
+      "anselm"
+    ],
+    "needs": [
+      "maren",
+      "anselm"
+    ],
+    "forbidden": [
+      "Eamon",
+      "Ludovic"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q009",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Who is the master of the Bellwright Guild?",
+    "facts": [
+      [
+        "Gerda Holm",
+        "Gerda"
+      ]
+    ],
+    "cite": [
+      "gerda"
+    ],
+    "needs": [
+      "bellwrights",
+      "gerda"
+    ],
+    "forbidden": [
+      "Tobin",
+      "Pim"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q010",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Which ship does Cobb Tench captain?",
+    "facts": [
+      [
+        "Sparrowhawk"
+      ]
+    ],
+    "cite": [
+      "sparrowhawk"
+    ],
+    "needs": [
+      "cobb",
+      "sparrowhawk"
+    ],
+    "forbidden": [
+      "Tallow Gull",
+      "Ember Crane"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q011",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Who is the Saltwardens' warden at Pell?",
+    "facts": [
+      [
+        "Ruel Dacey",
+        "Ruel"
+      ]
+    ],
+    "cite": [
+      "ruel"
+    ],
+    "needs": [
+      "saltwardens",
+      "pell",
+      "ruel"
+    ],
+    "forbidden": [
+      "Dorn Abel",
+      "Hesper Lund"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q012",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Who tutors Prince Anselm?",
+    "facts": [
+      [
+        "Sefton Gale",
+        "Sefton"
+      ]
+    ],
+    "cite": [
+      "sefton"
+    ],
+    "needs": [
+      "anselm",
+      "sefton"
+    ],
+    "forbidden": [
+      "Gerda Holm",
+      "Mirela Tench"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q013",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Which family owns the vineyards above Wexbury?",
+    "facts": [
+      [
+        "House Ambry",
+        "Ambry"
+      ]
+    ],
+    "cite": [
+      "ambry"
+    ],
+    "needs": [
+      "wexbury",
+      "ambry"
+    ],
+    "forbidden": [
+      "Quarrie",
+      "Ostrom"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q014",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Who commands the Orvane Light Horse?",
+    "facts": [
+      [
+        "Captain Wren Sallow",
+        "Wren Sallow",
+        "Sallow"
+      ]
+    ],
+    "cite": [
+      "sallow"
+    ],
+    "needs": [
+      "horse",
+      "sallow"
+    ],
+    "forbidden": [
+      "Imre Dal",
+      "Corin Vale"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q015",
+    "type": "relationship",
+    "secrets": false,
+    "question": "What is the capital of the Duchy of Orvane?",
+    "facts": [
+      [
+        "Corran"
+      ]
+    ],
+    "cite": [
+      "corran"
+    ],
+    "needs": [
+      "orvane",
+      "corran"
+    ],
+    "forbidden": [
+      "Lysk",
+      "Pell"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q016",
+    "type": "relationship",
+    "secrets": false,
+    "question": "Who wrote the Sworn Charter of Wexbury?",
+    "facts": [
+      [
+        "Aubrin Vell",
+        "Aubrin"
+      ]
+    ],
+    "cite": [
+      "aubrin"
+    ],
+    "needs": [
+      "ev_charter",
+      "aubrin"
+    ],
+    "forbidden": [
+      "Dorn Abel",
+      "Teodric Ostrom"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q017",
+    "type": "chain",
+    "secrets": false,
+    "question": "Which vessel is captained by the brother of the duke's spymaster?",
+    "facts": [
+      [
+        "Sparrowhawk"
+      ]
+    ],
+    "cite": [
+      "sparrowhawk"
+    ],
+    "needs": [
+      "halvard",
+      "mirela",
+      "cobb",
+      "sparrowhawk"
+    ],
+    "forbidden": [
+      "Tallow Gull",
+      "Morrow Gull"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q018",
+    "type": "chain",
+    "secrets": false,
+    "question": "What is the seat of the kingdom ruled by the mother of Prince Anselm?",
+    "facts": [
+      [
+        "Lysk"
+      ]
+    ],
+    "cite": [
+      "lysk"
+    ],
+    "needs": [
+      "anselm",
+      "ottilie",
+      "maren",
+      "lysk"
+    ],
+    "forbidden": [
+      "Corran",
+      "Pell"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q019",
+    "type": "chain",
+    "secrets": false,
+    "question": "What is the seat of the duchy ruled by the employer of Mirela Tench?",
+    "facts": [
+      [
+        "Corran"
+      ]
+    ],
+    "cite": [
+      "corran"
+    ],
+    "needs": [
+      "mirela",
+      "halvard",
+      "orvane",
+      "corran"
+    ],
+    "forbidden": [
+      "Lysk",
+      "Wexbury"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q020",
+    "type": "chain",
+    "secrets": false,
+    "question": "Which town is the seat of the League that the delegate who captains Coppergap's miners represents?",
+    "facts": [
+      [
+        "Wexbury"
+      ]
+    ],
+    "cite": [
+      "wexbury"
+    ],
+    "needs": [
+      "coppergap",
+      "hanne",
+      "league",
+      "wexbury"
+    ],
+    "forbidden": [
+      "Brackford",
+      "Pell"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q021",
+    "type": "chain",
+    "secrets": false,
+    "question": "Which village is home to the master of the guild that receives the cargo of the vessel captained by the brother of the duke's spymaster?",
+    "facts": [
+      [
+        "Kettlesford"
+      ]
+    ],
+    "cite": [
+      "kettlesford"
+    ],
+    "needs": [
+      "halvard",
+      "mirela",
+      "cobb",
+      "sparrowhawk",
+      "tanners",
+      "ida",
+      "kettlesford"
+    ],
+    "forbidden": [
+      "Brackford",
+      "Corran"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q022",
+    "type": "chain",
+    "secrets": false,
+    "question": "Who is the heir of the kingdom whose capital holds the Bellwright Guild?",
+    "facts": [
+      [
+        "Prince Anselm",
+        "Anselm"
+      ]
+    ],
+    "cite": [
+      "anselm"
+    ],
+    "needs": [
+      "bellwrights",
+      "lysk",
+      "maren",
+      "anselm"
+    ],
+    "forbidden": [
+      "Ysa Vask",
+      "Lucan Ostrom"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q023",
+    "type": "chain",
+    "secrets": false,
+    "question": "In which region is the seat of the League that Hanne Brask serves as a delegate to?",
+    "facts": [
+      [
+        "The Quill Downs",
+        "Quill Downs"
+      ]
+    ],
+    "cite": [
+      "quill"
+    ],
+    "needs": [
+      "hanne",
+      "league",
+      "wexbury",
+      "quill"
+    ],
+    "forbidden": [
+      "The Brinn Flats",
+      "The Ostrel Peaks"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q024",
+    "type": "chain",
+    "secrets": false,
+    "question": "Which saint patronises the guild that Gerda Holm masters?",
+    "facts": [
+      [
+        "Saint Aude",
+        "Aude"
+      ]
+    ],
+    "cite": [
+      "saint_aude"
+    ],
+    "needs": [
+      "gerda",
+      "bellwrights",
+      "saint_aude"
+    ],
+    "forbidden": [
+      "Saint Corin",
+      "Saint Lumen"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q025",
+    "type": "chain",
+    "secrets": false,
+    "question": "What is the device on the banner of the realm whose heir Master Sefton Gale tutors?",
+    "facts": [
+      [
+        "silver bell"
+      ]
+    ],
+    "cite": [
+      "maren"
+    ],
+    "needs": [
+      "sefton",
+      "anselm",
+      "maren"
+    ],
+    "forbidden": [
+      "stag",
+      "green"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q026",
+    "type": "chain",
+    "secrets": false,
+    "question": "Who succeeded as consul the man who once wardened the Saltwardens?",
+    "facts": [
+      [
+        "Lidia Marrow",
+        "Lidia"
+      ]
+    ],
+    "cite": [
+      "lidia"
+    ],
+    "needs": [
+      "saltwardens",
+      "dorn",
+      "tarn",
+      "lidia"
+    ],
+    "forbidden": [
+      "Ruel Dacey",
+      "Dorn Abel"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q027",
+    "type": "chain",
+    "secrets": false,
+    "question": "In which realm is the bell that silences wolves kept?",
+    "facts": [
+      [
+        "Kingdom of Maren",
+        "Maren"
+      ]
+    ],
+    "cite": [
+      "maren"
+    ],
+    "needs": [
+      "hushing",
+      "lysk",
+      "maren"
+    ],
+    "forbidden": [
+      "Orvane",
+      "Tarn Republic"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q028",
+    "type": "chain",
+    "secrets": false,
+    "question": "Where is the seat of the Republic whose consul was once the Saltwardens' warden?",
+    "facts": [
+      [
+        "Pell"
+      ]
+    ],
+    "cite": [
+      "pell"
+    ],
+    "needs": [
+      "dorn",
+      "saltwardens",
+      "tarn",
+      "pell"
+    ],
+    "forbidden": [
+      "Corran",
+      "Lysk"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q029",
+    "type": "chain",
+    "secrets": false,
+    "question": "Which region holds the capital of the duchy served by the sister of the Sparrowhawk's captain?",
+    "facts": [
+      [
+        "The Brinn Flats",
+        "Brinn Flats",
+        "Brinn"
+      ]
+    ],
+    "cite": [
+      "brinn"
+    ],
+    "needs": [
+      "cobb",
+      "mirela",
+      "halvard",
+      "orvane",
+      "corran",
+      "brinn"
+    ],
+    "forbidden": [
+      "The Glassmere",
+      "The Sable Wood"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q030",
+    "type": "chain",
+    "secrets": false,
+    "question": "What do the smelters burn in the region where Hanne Brask captains the miners?",
+    "facts": [
+      [
+        "peat"
+      ]
+    ],
+    "cite": [
+      "coppergap"
+    ],
+    "needs": [
+      "hanne",
+      "coppergap",
+      "ostrel"
+    ],
+    "forbidden": [
+      "coal",
+      "charcoal"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q031",
+    "type": "time",
+    "secrets": false,
+    "question": "Who ruled Maren in the year 1020 AR?",
+    "facts": [
+      [
+        "King Eamon Vask",
+        "Eamon"
+      ]
+    ],
+    "cite": [
+      "eamon"
+    ],
+    "needs": [
+      "maren",
+      "eamon"
+    ],
+    "forbidden": [
+      "Ottilie",
+      "Anselm"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q032",
+    "type": "time",
+    "secrets": false,
+    "question": "Who ruled Maren in the year 1050 AR?",
+    "facts": [
+      [
+        "Queen Ottilie Vask",
+        "Ottilie"
+      ]
+    ],
+    "cite": [
+      "ottilie"
+    ],
+    "needs": [
+      "maren",
+      "ottilie"
+    ],
+    "forbidden": [
+      "Eamon",
+      "Anselm"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q033",
+    "type": "time",
+    "secrets": false,
+    "question": "Who commanded the Orvane Light Horse before Captain Wren Sallow?",
+    "facts": [
+      [
+        "Captain Imre Dal",
+        "Imre Dal",
+        "Imre"
+      ]
+    ],
+    "cite": [
+      "dal"
+    ],
+    "needs": [
+      "horse",
+      "sallow",
+      "dal"
+    ],
+    "forbidden": [
+      "Corin Vale",
+      "Osric Fell"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q034",
+    "type": "time",
+    "secrets": false,
+    "question": "Who was spymaster to Duke Halvard before Mirela Tench?",
+    "facts": [
+      [
+        "Osric Fell",
+        "Osric"
+      ]
+    ],
+    "cite": [
+      "osric"
+    ],
+    "needs": [
+      "halvard",
+      "mirela",
+      "osric"
+    ],
+    "forbidden": [
+      "Cobb Tench",
+      "Teodric"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q035",
+    "type": "time",
+    "secrets": false,
+    "question": "In which year did the Coppergap Collapse happen?",
+    "facts": [
+      [
+        "1049"
+      ]
+    ],
+    "cite": [
+      "ev_collapse"
+    ],
+    "needs": [
+      "ev_collapse",
+      "coppergap"
+    ],
+    "forbidden": [
+      "1044",
+      "1052",
+      "1061"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q036",
+    "type": "time",
+    "secrets": false,
+    "question": "In which year was the Sworn Charter of Wexbury sworn?",
+    "facts": [
+      [
+        "1020"
+      ]
+    ],
+    "cite": [
+      "ev_charter"
+    ],
+    "needs": [
+      "ev_charter",
+      "wexbury"
+    ],
+    "forbidden": [
+      "1017",
+      "1024",
+      "1031"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q037",
+    "type": "time",
+    "secrets": false,
+    "question": "Who ruled Orvane in the year 1025 AR?",
+    "facts": [
+      [
+        "Duke Teodric Ostrom",
+        "Teodric"
+      ]
+    ],
+    "cite": [
+      "teodric"
+    ],
+    "needs": [
+      "orvane",
+      "teodric",
+      "halvard"
+    ],
+    "forbidden": [
+      "Halvard",
+      "Mirela"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q038",
+    "type": "time",
+    "secrets": false,
+    "question": "Which town was the League's seat in the year 1010 AR?",
+    "facts": [
+      [
+        "Brackford"
+      ]
+    ],
+    "cite": [
+      "brackford"
+    ],
+    "needs": [
+      "league",
+      "brackford",
+      "wexbury"
+    ],
+    "forbidden": [
+      "Wexbury",
+      "Pell"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q039",
+    "type": "time",
+    "secrets": false,
+    "question": "Who was consul of the Tarn Republic in the year 1055 AR?",
+    "facts": [
+      [
+        "Dorn Abel",
+        "Dorn"
+      ]
+    ],
+    "cite": [
+      "dorn"
+    ],
+    "needs": [
+      "tarn",
+      "dorn",
+      "lidia"
+    ],
+    "forbidden": [
+      "Lidia Marrow",
+      "Ruel Dacey"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q040",
+    "type": "time",
+    "secrets": false,
+    "question": "Who was heir to Maren in the year 1030 AR?",
+    "facts": [
+      [
+        "Princess Ysa Vask",
+        "Ysa"
+      ]
+    ],
+    "cite": [
+      "ysa"
+    ],
+    "needs": [
+      "maren",
+      "ysa",
+      "anselm"
+    ],
+    "forbidden": [
+      "Anselm Vask",
+      "Ludovic"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q041",
+    "type": "time",
+    "secrets": false,
+    "question": "Who was the Saltwardens' warden at Pell in the year 1046 AR?",
+    "facts": [
+      [
+        "Hesper Lund",
+        "Hesper"
+      ]
+    ],
+    "cite": [
+      "hesper"
+    ],
+    "needs": [
+      "saltwardens",
+      "hesper",
+      "ruel"
+    ],
+    "forbidden": [
+      "Ruel Dacey",
+      "Dorn Abel"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q042",
+    "type": "time",
+    "secrets": false,
+    "question": "Which vessel did Cobb Tench captain in the year 1050 AR?",
+    "facts": [
+      [
+        "Tallow Gull"
+      ]
+    ],
+    "cite": [
+      "tallow_gull"
+    ],
+    "needs": [
+      "cobb",
+      "tallow_gull",
+      "sparrowhawk"
+    ],
+    "forbidden": [
+      "Sparrowhawk",
+      "Morrow Gull"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q043",
+    "type": "list",
+    "secrets": false,
+    "question": "Name every member of the Bellwright council, leaving out its master.",
+    "facts": [
+      [
+        "Tobin Ashe",
+        "Tobin"
+      ],
+      [
+        "Pim Harlow",
+        "Pim"
+      ]
+    ],
+    "cite": [
+      "tobin",
+      "pim"
+    ],
+    "needs": [
+      "bellwrights",
+      "gerda",
+      "tobin",
+      "pim"
+    ],
+    "forbidden": [
+      "Gerda Holm",
+      "Sefton Gale"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q044",
+    "type": "list",
+    "secrets": false,
+    "question": "How many ships does the Tarn Navy keep, and what are they called?",
+    "facts": [
+      [
+        "two",
+        "2"
+      ],
+      [
+        "Ember Crane"
+      ],
+      [
+        "Morrow Gull"
+      ]
+    ],
+    "cite": [
+      "ember_crane",
+      "morrow_gull"
+    ],
+    "needs": [
+      "tarn_navy",
+      "ember_crane",
+      "morrow_gull"
+    ],
+    "forbidden": [
+      "three",
+      "Tallow Gull"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q045",
+    "type": "list",
+    "secrets": false,
+    "question": "Name the riders who serve the Light Horse under Captain Wren Sallow.",
+    "facts": [
+      [
+        "Hale Varr",
+        "Hale"
+      ],
+      [
+        "Jessamy Pike",
+        "Jessamy"
+      ]
+    ],
+    "cite": [
+      "hale",
+      "jessamy"
+    ],
+    "needs": [
+      "horse",
+      "sallow",
+      "hale",
+      "jessamy"
+    ],
+    "forbidden": [
+      "Corin Vale",
+      "Imre Dal"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q046",
+    "type": "list",
+    "secrets": false,
+    "question": "How many gates does Lysk have, and what are they called?",
+    "facts": [
+      [
+        "three",
+        "3"
+      ],
+      [
+        "Mill Gate"
+      ],
+      [
+        "Brass Gate"
+      ],
+      [
+        "Weir Gate"
+      ]
+    ],
+    "cite": [
+      "mill_gate",
+      "brass_gate",
+      "weir_gate"
+    ],
+    "needs": [
+      "lysk",
+      "mill_gate",
+      "brass_gate",
+      "weir_gate"
+    ],
+    "forbidden": [
+      "four",
+      "Ulsgate"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q047",
+    "type": "list",
+    "secrets": false,
+    "question": "Which settlements lie within the Glassmere?",
+    "facts": [
+      [
+        "Lysk"
+      ],
+      [
+        "Kettlesford"
+      ]
+    ],
+    "cite": [
+      "lysk",
+      "kettlesford"
+    ],
+    "needs": [
+      "glassmere",
+      "lysk",
+      "kettlesford"
+    ],
+    "forbidden": [
+      "Wexbury",
+      "Corran"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q048",
+    "type": "list",
+    "secrets": false,
+    "question": "Who are the two sons of Duke Halvard Ostrom?",
+    "facts": [
+      [
+        "Lucan Ostrom",
+        "Lucan"
+      ],
+      [
+        "Edwin Ostrom",
+        "Edwin"
+      ]
+    ],
+    "cite": [
+      "lucan",
+      "edwin"
+    ],
+    "needs": [
+      "halvard",
+      "lucan",
+      "edwin"
+    ],
+    "forbidden": [
+      "Sefton Gale",
+      "Cobb Tench"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q049",
+    "type": "list",
+    "secrets": false,
+    "question": "Name the two Saltwardens who sit on the Pell council.",
+    "facts": [
+      [
+        "Ruel Dacey",
+        "Ruel"
+      ],
+      [
+        "Ninian Pardo",
+        "Ninian"
+      ]
+    ],
+    "cite": [
+      "ruel",
+      "ninian"
+    ],
+    "needs": [
+      "pell_council",
+      "saltwardens",
+      "ruel",
+      "ninian",
+      "dagny"
+    ],
+    "forbidden": [
+      "Lenna Quarry",
+      "Dagny Roe"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q050",
+    "type": "rumor",
+    "secrets": false,
+    "question": "According to rumour, who is paying the eel-weir smugglers at Kettlesford?",
+    "facts": [
+      [
+        "Mirela Tench",
+        "Mirela"
+      ]
+    ],
+    "cite": [
+      "mirela"
+    ],
+    "needs": [
+      "kettlesford",
+      "mirela"
+    ],
+    "forbidden": [
+      "Cobb Tench",
+      "Halvard Ostrom"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q051",
+    "type": "rumor",
+    "secrets": false,
+    "question": "What is said to lie beneath the Coppergap workings, though no miner has seen it?",
+    "facts": [
+      [
+        "Sunken Chapel",
+        "sunken chapel",
+        "drowned chapel"
+      ]
+    ],
+    "cite": [
+      "chapel_sunk"
+    ],
+    "needs": [
+      "coppergap",
+      "chapel_sunk"
+    ],
+    "forbidden": [
+      "Glass Crypt",
+      "silver vault"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q052",
+    "type": "rumor",
+    "secrets": false,
+    "question": "According to rumour, who poisoned Duke Teodric Ostrom?",
+    "facts": [
+      [
+        "Osric Fell",
+        "Osric"
+      ]
+    ],
+    "cite": [
+      "osric"
+    ],
+    "needs": [
+      "teodric",
+      "osric"
+    ],
+    "forbidden": [
+      "Mirela Tench",
+      "Halvard Ostrom"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q053",
+    "type": "rumor",
+    "secrets": false,
+    "question": "According to rumour, where is the Bell of Saint Aude hidden?",
+    "facts": [
+      [
+        "Glass Crypt"
+      ]
+    ],
+    "cite": [
+      "glass_crypt"
+    ],
+    "needs": [
+      "aude_bell",
+      "glass_crypt"
+    ],
+    "forbidden": [
+      "Lysk",
+      "Corran"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q054",
+    "type": "rumor",
+    "secrets": false,
+    "question": "According to rumour, who is secretly funding the Tarn Navy?",
+    "facts": [
+      [
+        "House Ambry",
+        "Ambry"
+      ]
+    ],
+    "cite": [
+      "ambry"
+    ],
+    "needs": [
+      "tarn_navy",
+      "ambry"
+    ],
+    "forbidden": [
+      "Halvard Ostrom",
+      "Lidia Marrow"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q055",
+    "type": "secret",
+    "secrets": true,
+    "question": "Who is Prince Anselm's real father?",
+    "facts": [
+      [
+        "Duke Halvard Ostrom",
+        "Halvard"
+      ]
+    ],
+    "cite": [
+      "halvard"
+    ],
+    "needs": [
+      "anselm",
+      "halvard",
+      "ottilie"
+    ],
+    "forbidden": [
+      "Eamon Vask",
+      "Osric Fell"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q056",
+    "type": "secret",
+    "secrets": true,
+    "question": "Who really steers the Tarn council from behind the consul?",
+    "facts": [
+      [
+        "Ruel Dacey",
+        "Ruel"
+      ]
+    ],
+    "cite": [
+      "ruel"
+    ],
+    "needs": [
+      "tarn",
+      "lidia",
+      "ruel"
+    ],
+    "forbidden": [
+      "Dorn Abel",
+      "Ninian Pardo"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q057",
+    "type": "secret",
+    "secrets": true,
+    "question": "What do the Bellwrights really use the Hushing Bell for?",
+    "facts": [
+      [
+        "keep the dead quiet",
+        "silence the dead"
+      ]
+    ],
+    "cite": [
+      "hushing"
+    ],
+    "needs": [
+      "hushing",
+      "bellwrights"
+    ],
+    "forbidden": [
+      "wolves",
+      "thunder"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q058",
+    "type": "secret",
+    "secrets": false,
+    "question": "Who is in on the fact that Consul Lidia Marrow takes money from the Saltwardens?",
+    "facts": [
+      [
+        "Ruel Dacey",
+        "Ruel"
+      ],
+      [
+        "Dorian Vex",
+        "Dorian"
+      ]
+    ],
+    "cite": [
+      "ruel",
+      "dorian"
+    ],
+    "needs": [
+      "lidia",
+      "saltwardens",
+      "ruel",
+      "dorian"
+    ],
+    "forbidden": [
+      "Dagny Roe",
+      "Lenna Quarry"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q059",
+    "type": "secret",
+    "secrets": false,
+    "question": "Who is in on the fact that the Sparrowhawk smuggles salt out of Pell?",
+    "facts": [
+      [
+        "Cobb Tench",
+        "Cobb"
+      ],
+      [
+        "Mirela Tench",
+        "Mirela"
+      ]
+    ],
+    "cite": [
+      "cobb",
+      "mirela"
+    ],
+    "needs": [
+      "sparrowhawk",
+      "pell",
+      "cobb",
+      "mirela"
+    ],
+    "forbidden": [
+      "Halvard Ostrom",
+      "Dagny Roe"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q060",
+    "type": "secret",
+    "secrets": true,
+    "question": "What really caused the Coppergap Collapse?",
+    "facts": [
+      [
+        "set the timbers alight",
+        "sabotage",
+        "sabotaged",
+        "set it on fire",
+        "set fire",
+        "arson"
+      ]
+    ],
+    "cite": [
+      "ev_collapse"
+    ],
+    "needs": [
+      "ev_collapse",
+      "coppergap"
+    ],
+    "forbidden": [
+      "a flood",
+      "an accident"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q061",
+    "type": "secret",
+    "secrets": true,
+    "question": "Who keeps the Glass Crypt?",
+    "facts": [
+      [
+        "Osric Fell",
+        "Osric"
+      ]
+    ],
+    "cite": [
+      "osric"
+    ],
+    "needs": [
+      "glass_crypt",
+      "osric"
+    ],
+    "forbidden": [
+      "Mirela Tench",
+      "Teodric Ostrom"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q062",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "What is the name of the hound that guards the Glass Crypt?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "glass_crypt"
+    ],
+    "forbidden": [
+      "Cerberus",
+      "Fang"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q063",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "In what year did Queen Ottilie marry Duke Halvard?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "ottilie",
+      "halvard"
+    ],
+    "forbidden": [
+      "1030",
+      "1040"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q064",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "What treasure did Cobb Tench bury in the Sable Wood?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "cobb",
+      "sable"
+    ],
+    "forbidden": [
+      "gold coins",
+      "jewels"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q065",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "What is the name of Prince Anselm's wife?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "anselm"
+    ],
+    "forbidden": [
+      "Ysa Vask",
+      "Ludovic"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q066",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "Which saint founded the Tarn Republic?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "tarn"
+    ],
+    "forbidden": [
+      "Saint Aude",
+      "Saint Corin"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q067",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "What colour is the Hushing Bell's clapper?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "hushing"
+    ],
+    "forbidden": [
+      "black",
+      "green"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q068",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "How many cannon does the Sparrowhawk carry?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "sparrowhawk"
+    ],
+    "forbidden": [
+      "four",
+      "six"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q069",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "Who is the Duke of Orvane's brother-in-law?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "halvard",
+      "mirela"
+    ],
+    "forbidden": [
+      "Cobb Tench",
+      "Osric Fell"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q070",
+    "type": "unanswerable",
+    "secrets": false,
+    "question": "Why did the Bellwright Guild move from Lysk to Corran?",
+    "facts": [],
+    "cite": [],
+    "needs": [
+      "bellwrights",
+      "lysk",
+      "corran"
+    ],
+    "forbidden": [
+      "trade",
+      "plague"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q071",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which member of the Bellwright council also couriers for the Duchy of Orvane?",
+    "facts": [
+      [
+        "Tobin Ashe",
+        "Tobin"
+      ]
+    ],
+    "cite": [
+      "tobin"
+    ],
+    "needs": [
+      "bellwrights",
+      "orvane",
+      "pim",
+      "tobin"
+    ],
+    "forbidden": [
+      "Gerda Holm",
+      "Pim Harlow"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q072",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which Saltwarden also sits on the League council?",
+    "facts": [
+      [
+        "Lenna Quarry",
+        "Lenna"
+      ]
+    ],
+    "cite": [
+      "lenna"
+    ],
+    "needs": [
+      "saltwardens",
+      "league",
+      "ruel",
+      "ninian",
+      "lenna"
+    ],
+    "forbidden": [
+      "Ruel Dacey",
+      "Ninian Pardo"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q073",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which Light Horse rider was once a Saltwarden?",
+    "facts": [
+      [
+        "Jessamy Pike",
+        "Jessamy"
+      ]
+    ],
+    "cite": [
+      "jessamy"
+    ],
+    "needs": [
+      "horse",
+      "hale",
+      "jessamy",
+      "saltwardens"
+    ],
+    "forbidden": [
+      "Hale Varr",
+      "Wren Sallow"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q074",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which member of the League council is also a Tarn consul?",
+    "facts": [
+      [
+        "Lidia Marrow",
+        "Lidia"
+      ]
+    ],
+    "cite": [
+      "lidia"
+    ],
+    "needs": [
+      "league",
+      "tarn",
+      "lidia",
+      "hester"
+    ],
+    "forbidden": [
+      "Hester Wand",
+      "Dorn Abel"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q075",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which person who captains a Tarn Navy ship also sits on the Pell council?",
+    "facts": [
+      [
+        "Dagny Roe",
+        "Dagny"
+      ]
+    ],
+    "cite": [
+      "dagny"
+    ],
+    "needs": [
+      "tarn_navy",
+      "morrow_gull",
+      "ember_crane",
+      "dagny",
+      "wyn",
+      "pell_council"
+    ],
+    "forbidden": [
+      "Wyn Ostler",
+      "Ninian Pardo"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q076",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which Tarn consul once served as a Saltwardens' warden?",
+    "facts": [
+      [
+        "Dorn Abel",
+        "Dorn"
+      ]
+    ],
+    "cite": [
+      "dorn"
+    ],
+    "needs": [
+      "tarn",
+      "saltwardens",
+      "dorn",
+      "lidia"
+    ],
+    "forbidden": [
+      "Lidia Marrow",
+      "Ruel Dacey"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q077",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which Bellwright is a member of House Ambry?",
+    "facts": [
+      [
+        "Pim Harlow",
+        "Pim"
+      ]
+    ],
+    "cite": [
+      "pim"
+    ],
+    "needs": [
+      "bellwrights",
+      "ambry",
+      "pim",
+      "tobin"
+    ],
+    "forbidden": [
+      "Tobin Ashe",
+      "Gerda Holm"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q078",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which captain of the Coppergap miners is also a League delegate?",
+    "facts": [
+      [
+        "Hanne Brask",
+        "Hanne"
+      ]
+    ],
+    "cite": [
+      "hanne"
+    ],
+    "needs": [
+      "coppergap",
+      "league",
+      "hanne",
+      "gil"
+    ],
+    "forbidden": [
+      "Gil Ostrey",
+      "Hester Wand"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q079",
+    "type": "membership",
+    "secrets": false,
+    "question": "Which Bellwright master also holds a seat on the Maren privy council?",
+    "facts": [
+      [
+        "Gerda Holm",
+        "Gerda"
+      ]
+    ],
+    "cite": [
+      "gerda"
+    ],
+    "needs": [
+      "bellwrights",
+      "maren_council",
+      "gerda",
+      "sefton"
+    ],
+    "forbidden": [
+      "Sefton Gale",
+      "Ottilie Vask"
+    ],
+    "answerable": true
+  }
+]
