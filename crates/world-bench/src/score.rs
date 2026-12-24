@@ -2,7 +2,7 @@
 //!
 //! Text is compared ignoring case, curly apostrophes (read as straight) and extra white space.
 
-use embeddings::NOT_IN_WORLD;
+use embeddings::{citation_ids, NOT_IN_WORLD};
 
 use crate::prompt::needed_entries;
 use crate::world::Question;
@@ -11,23 +11,10 @@ use crate::FactReached;
 /// The ids the reply cites, as `[12]`, `[#12]` or `[12, 14]`, in order of first citation, each once. Ids not in
 /// `citable` are left out.
 pub(crate) fn cited(reply: &str, citable: &[i64]) -> Vec<i64> {
-    let mut cited = Vec::new();
-    let mut rest = reply;
-    while let Some(open) = rest.find('[') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find(']') else {
-            break;
-        };
-        for part in after[..close].split(',') {
-            if let Ok(id) = part.trim().trim_start_matches('#').parse::<i64>() {
-                if citable.contains(&id) && !cited.contains(&id) {
-                    cited.push(id);
-                }
-            }
-        }
-        rest = &after[close + 1..];
-    }
-    cited
+    citation_ids(reply)
+        .into_iter()
+        .filter(|id| citable.contains(id))
+        .collect()
 }
 
 /// True for the inside of a citation marker: digits, commas, `#` and spaces, with at least one digit.
