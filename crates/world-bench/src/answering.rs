@@ -27,6 +27,9 @@ pub struct Answering {
     /// The second call that trims the answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub check: bool,
+    /// Three replies; the refusal unless they agree.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vote: bool,
 }
 
 /// The instructions of the checking call.
@@ -54,6 +57,7 @@ impl Answering {
                 "sentence" => answering.sentence = true,
                 "json" => answering.json = true,
                 "check" => answering.check = true,
+                "vote" => answering.vote = true,
                 other => {
                     return Err(format!(
                         "unknown answering rule {other}: say sentence, json or check, joined by +"
@@ -75,6 +79,9 @@ impl Answering {
         }
         if self.check {
             parts.push("check");
+        }
+        if self.vote {
+            parts.push("vote");
         }
         if parts.is_empty() {
             "current".to_string()

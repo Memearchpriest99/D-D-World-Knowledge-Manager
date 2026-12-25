@@ -592,7 +592,11 @@ impl Asking<'_> {
                 let hits = self.keys(&found.passed);
                 ranked.extend(hits.iter().cloned());
                 if self.retrieval.edges {
-                    ranked.extend(search::two_steps(self.world, &hits));
+                    ranked.extend(search::two_steps(
+                        self.world,
+                        &hits,
+                        self.retrieval.edge_steps,
+                    ));
                 }
                 let mut seen = std::collections::HashSet::new();
                 ranked.retain(|key| seen.insert(key.clone()));
@@ -677,7 +681,11 @@ impl Asking<'_> {
         if question.expect.is_some() {
             build::judge(&mut record, self.world, self.ids, reply.text);
         } else {
-            let mut text = answering.read(&reply.text);
+            let mut answer = reply.text;
+            if answering.vote {
+                answer = self.vote(&prompt.request, answer)?;
+            }
+            let mut text = answering.read(&answer);
             if answering.check && text != NOT_IN_WORLD {
                 text = self.check(&prompt, &text, answering)?;
             }
@@ -757,6 +765,22 @@ impl Asking<'_> {
                 Ok(record)
             }
         }
+    }
+
+    /// The agreement rule (`Answering::vote`): two more replies to `request` at the asked temperature. When the three
+    /// agree once their citation markers and case are set aside, the first is kept; otherwise the refusal.
+    fn vote(&self, request: &GenerateRequest, first: String) -> Result<String, BenchError> {
+        let key = |text: &str| score::normal(&score::strip_markers(text));
+        let mut replies = vec![first.clone()];
+        for _ in 0..2 {
+            replies.push(self.generate(request)?.text);
+        }
+        let agree = replies.iter().all(|r| key(r) == key(&first));
+        Ok(if agree {
+            first
+        } else {
+            NOT_IN_WORLD.to_string()
+        })
     }
 
     /// The checking call of the `check` rule (`Answering::check_messages`): the model's trimmed `reply`, asked with the
