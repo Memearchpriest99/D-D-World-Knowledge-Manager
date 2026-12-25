@@ -1383,7 +1383,9 @@
           "lurks",
           "Mill",
           "Brass",
-          "Weir"
+          "Weir",
+          "which one",
+          "which of"
         ],
         "values": [
           [
@@ -1431,7 +1433,12 @@
           "Varr",
           "Jessamy",
           "Pike",
-          "Sallow"
+          "Sallow",
+          "which member",
+          "what member",
+          "member",
+          "members",
+          "name"
         ],
         "values": [
           [
@@ -1501,23 +1508,24 @@
   {
     "id": "a006",
     "type": "building-asks",
-    "question": "I entered one of House Ambry's relationships backwards. Turn it around.",
+    "question": "One of the money relationships I recorded is the wrong way round: the money really flows in the other direction. Reverse it.",
     "needs": [
       "ambry",
       "tarn_navy",
-      "pim",
-      "wexbury"
+      "lidia",
+      "saltwardens"
     ],
     "dmKnows": [
       {
-        "answer": "The one with the Tarn Navy: the navy secretly funds the house.",
+        "answer": "The one between House Ambry and the Tarn Navy: it is the navy that secretly funds the house.",
         "about": [
           "which",
-          "what link",
-          "link",
-          "links",
+          "what relationship",
+          "what money",
           "relationship",
           "relationships",
+          "link",
+          "links",
           "connection",
           "tie",
           "edge",
@@ -1526,16 +1534,28 @@
           "wrong way",
           "who",
           "whom",
-          "Navy",
-          "Pim",
-          "Harlow",
-          "Wexbury",
-          "vineyard",
-          "vineyards",
+          "whose",
+          "money",
+          "lender",
+          "lends",
+          "lending",
+          "loan",
+          "debt",
           "funds",
-          "funding"
+          "funding",
+          "pays",
+          "payment",
+          "Ambry",
+          "Navy",
+          "Lidia",
+          "Marrow",
+          "Saltwardens"
         ],
         "values": [
+          [
+            "House Ambry",
+            "Ambry"
+          ],
           [
             "Tarn Navy",
             "navy"
@@ -1597,7 +1617,11 @@
           "creature",
           "inn",
           "tavern",
-          "dungeon"
+          "dungeon",
+          "what should it be",
+          "what is this",
+          "what's the amber thorn",
+          "represent"
         ],
         "values": [
           [
@@ -1871,10 +1895,11 @@
     "question": "New Person: Bettany Crake, located in Corran, a member of the Corran Tanners' Guild.",
     "needs": [
       "corran",
+      "brackford",
       "tanners"
     ],
     "followUps": [
-      "There is a second new Person as well, Joss Crake, also located in Corran.",
+      "There is a second new Person as well, Joss Crake, located in Brackford.",
       "I gave the guild membership to the wrong one. Joss is the member of the Tanners' Guild, and Bettany is not."
     ],
     "expect": {
@@ -1893,7 +1918,7 @@
           "labels": [
             "Person"
           ],
-          "inside": "corran"
+          "inside": "brackford"
         },
         {
           "do": "addEdge",
