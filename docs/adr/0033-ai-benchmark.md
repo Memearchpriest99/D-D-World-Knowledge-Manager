@@ -1,6 +1,6 @@
 # The local models are measured on invented Worlds, with deterministic scoring
 
-status: accepted. Not built yet. Replaces the Benchmark section of ADR 0032.
+status: accepted. Not built yet. Replaces the Benchmark section of ADR 0032. Its pass bar was changed by ADR 0038.
 
 What the World Agent can do depends on what the bundled local models can do, so that is measured before the rest is designed. The benchmark is a planning instrument and a quality bar, not a hard release gate. It runs only on a real GPU and only when opted in (like `DM_AI_REAL`), never in CI, and never two runs at once.
 
@@ -63,7 +63,7 @@ A made-up relationship between two real names goes unseen unless it is a listed 
 
 ## Building tasks
 
-About 30 tasks on the 300-Node World only, scored separately from the questions. A task is checked on the reply's actions: their types and endpoints, that existing Nodes are reused, and that nothing extra is proposed. An unclear request passes only with an Ask that contains the expected options.
+About 30 tasks on the 300-Node World, and on the 1,500-Node World for the final exam (ADR 0038), scored separately from the questions. A task is checked on the reply's actions: their types and endpoints, that existing Nodes are reused, and that nothing extra is proposed. An unclear request passes only with an Ask that contains the expected options.
 
 Building tasks run like the questions: in the Facts supplied and Full modes, through the temperature sweep below. They are judged on their own, on the Full mode, against the same 80% correct and 5% invented.
 
@@ -89,9 +89,11 @@ Added 2026-12-25, to see whether a model does better over several messages than 
 
 Judged per model, on the Full mode, over all 283 questions of the three Worlds together (the control is reported beside them):
 
-- at least 80% correct,
-- at most 5% invented,
+- a DM_Score (ADR 0038) of at least 0.85,
+- at most 10% invented,
 - no secret leak at all.
+
+This replaces the first bar of 80% correct and 5% invented, here and wherever this ADR still names it.
 
 Each World and question type is also reported, and a World under 70% correct is flagged. A single World's questions are too few to pass or fail on alone. The report also gives the Search only and Facts supplied scores, each on its own, so a failure can be traced to retrieval or to the model.
 

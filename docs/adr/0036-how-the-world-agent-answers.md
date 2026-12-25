@@ -56,9 +56,9 @@ The question is: **would a DM asking the same questions get better answers from 
 - Both run exactly as they would ship, citations included, with the same questions, model and hardware, once each for now.
 - They run on the original 1,500-Node World (ADR 0033), once it is written. No setting may be tuned on it. The 700-Node World has already been run while settings were being chosen, so its results are only a guide.
 - **The gate:** on both Model Tiers, the World Agent has more correct answers and fewer invented ones. Otherwise the swap is not worth making.
-- ADR 0033's 80% correct and 5% invented stays the goal, not the gate.
+- The pass bar (ADR 0038) stays the goal, not the gate.
 
-**New abilities are scored apart,** because the Lore Assistant does not have them: "what does X know" questions and follow-ups, against the same 80% and 5% goal. One rule is strict on both tiers: an answer that says X knows something the World says X does not blocks the release. That includes saying X knows that Y knows, when the World does not record it.
+**New abilities are scored apart,** because the Lore Assistant does not have them: "what does X know" questions and follow-ups, against the same pass bar as a goal. One rule is strict on both tiers: an answer that says X knows something the World says X does not blocks the release. That includes saying X knows that Y knows, when the World does not record it.
 
 ## Consequences
 
