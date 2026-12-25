@@ -41,6 +41,7 @@ fn run_takes_the_whole_plan() {
         plan: RunPlan {
             aids: Vec::new(),
             building_only: false,
+            multi_step_only: false,
             models: vec!["small".into(), "large".into()],
             modes: vec![Mode::Full, Mode::SearchOnly, Mode::FactsSupplied],
             temperatures: Some(vec![0.0, 0.3, 0.6]),
@@ -72,6 +73,7 @@ fn what_run_is_not_told_has_a_default() {
         plan: RunPlan {
             aids: Vec::new(),
             building_only: false,
+            multi_step_only: false,
             models: vec!["large".into()],
             modes: vec![Mode::SearchOnly, Mode::FactsSupplied, Mode::Full],
             temperatures: None,
@@ -285,4 +287,21 @@ fn wrong_arguments_print_the_usage() {
         "{text}"
     );
     assert_eq!(refused.status.code(), Some(2));
+}
+
+#[test]
+fn only_takes_the_single_message_building_tasks_or_the_multi_step_ones() {
+    let only = |line: &str| {
+        let Ok(Command::Run { plan, .. }) = parse(line) else {
+            panic!("not a run: {line}");
+        };
+        (plan.building_only, plan.multi_step_only)
+    };
+    assert_eq!(only("run a --models large --only building"), (true, false));
+    assert_eq!(
+        only("run a --models large --only multi-step"),
+        (false, true)
+    );
+    let mistake = parse("run a --models large --only questions").unwrap_err();
+    assert!(mistake.contains("building or multi-step"), "{mistake}");
 }

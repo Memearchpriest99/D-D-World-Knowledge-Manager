@@ -43,6 +43,8 @@ Options of run:
                           example to the instructions in facts and full, to tell a fault
                           of the prompt from one of the model. search and assistant do not
                           use it. One output folder holds one wording.
+  --only <tasks>          building asks only the single-message building tasks, multi-step only
+                          those of several messages (default: everything)
   --out <folder>          the output folder (default: target/world-bench)
 Lists are separated by commas.";
 
@@ -173,10 +175,15 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
             })
             .collect::<Result<Vec<Aid>, String>>()?,
     };
-    let building_only = match value("--only") {
-        None => false,
-        Some("building") => true,
-        Some(other) => return Err(format!("unknown --only {other}: say building")),
+    let (building_only, multi_step_only) = match value("--only") {
+        None => (false, false),
+        Some("building") => (true, false),
+        Some("multi-step") => (false, true),
+        Some(other) => {
+            return Err(format!(
+                "unknown --only {other}: say building or multi-step"
+            ))
+        }
     };
     let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
     Ok(Command::Run {
@@ -190,6 +197,7 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
             wording,
             aids,
             building_only,
+            multi_step_only,
         },
         out,
     })

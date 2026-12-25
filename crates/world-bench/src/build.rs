@@ -7,6 +7,7 @@ use inference::GenerateRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::conversation;
 use crate::score;
 use crate::world::{NodeIds, WorldFolder};
 use crate::Record;
@@ -794,7 +795,7 @@ fn pair(actions: &[ExpectedAction], steps: &[Resolved], world: &WorldFolder) -> 
 }
 
 /// Every JSON string in `value`, in order.
-fn texts(value: &Value, out: &mut Vec<String>) {
+pub(crate) fn texts(value: &Value, out: &mut Vec<String>) {
     match value {
         Value::String(text) => out.push(text.clone()),
         Value::Array(items) => items.iter().for_each(|item| texts(item, out)),
@@ -874,22 +875,32 @@ fn once(lines: Vec<String>) -> Vec<String> {
 /// (read it as a `Value` once more), joined with line breaks.
 ///
 /// What the sentences of `reply` say is not judged otherwise: a new Node's name is rightly in no prompt.
+///
+/// **Multi-step tasks.** `reply` is the last one, and `conversation::judge` then adds its rules. The record's `turns`
+/// must be set.
 pub(crate) fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, reply: String) {
+    if judge_reply(record, world, ids, reply) {
+        conversation::judge(record, world, ids);
+    }
+}
+
+/// `judge` without the rules on a conversation. Whether the reply was readable, and so judged.
+fn judge_reply(record: &mut Record, world: &WorldFolder, ids: &NodeIds, reply: String) -> bool {
     let Some(expect) = record.question.expect.clone() else {
-        return;
+        return false;
     };
     let parsed: BuildReply = match serde_json::from_str::<BuildReply>(&reply) {
         Ok(parsed) if parsed.steps.len() > MAX_ACTIONS => {
             let n = parsed.steps.len();
             record.failures = vec![format!("unreadable reply: {n} steps")];
             record.reply = reply;
-            return;
+            return false;
         }
         Ok(parsed) => parsed,
         Err(e) => {
             record.failures = vec![format!("unreadable reply: {e}")];
             record.reply = reply;
-            return;
+            return false;
         }
     };
 
@@ -983,6 +994,7 @@ pub(crate) fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, rep
     record.invented = once(invented);
     record.leaks = leaks;
     record.reply = reply;
+    true
 }
 
 /// The numeric strings of `from`, `to`, `node`, `inside` and `found` read as the numbers they spell (`Aid::Numeric`).
@@ -1156,14 +1168,20 @@ fn extract_schema() -> Value {
     })
 }
 
-/// The extraction request for a request's text (`Aid::Resolve`): only the request is given.
-pub(crate) fn extract_request(request: &str) -> GenerateRequest {
+/// The extraction request for a request's text (`Aid::Resolve`): only the request is given. For a multi-step task
+/// (`multi_step`) that is the conversation (`conversation::outline`), and the instructions say so.
+pub(crate) fn extract_request(request: &str, multi_step: bool) -> GenerateRequest {
+    let instructions = if multi_step {
+        format!("{EXTRACT_PROMPT}\n\n{}", conversation::EXTRACT_PROMPT)
+    } else {
+        EXTRACT_PROMPT.to_string()
+    };
     GenerateRequest {
         json_schema: Some(extract_schema()),
         ..GenerateRequest::chat(
             crate::BUILD_KIND,
             vec![
-                inference::Message::system(EXTRACT_PROMPT),
+                inference::Message::system(instructions),
                 inference::Message::user(format!("Request: {request}")),
             ],
             MAX_TOKENS,

@@ -5,7 +5,7 @@
 
 use diagnostics::hash_text;
 
-use crate::{Mode, Record, Setup, Wording};
+use crate::{conversation, Mode, MultiStep, Record, Setup, Wording};
 use std::cmp::Ordering;
 
 mod text;
@@ -53,13 +53,23 @@ pub struct Score {
     pub leaks: usize,
     /// The replies that failed or timed out (`Record::error`). They are in `asked`, and not correct.
     pub no_reply: usize,
-    /// The replies complete within ANSWER_MS. A failed one never is. 0 for a reference model, whose time is not known.
+    /// The replies complete within ANSWER_MS (for a multi-step building task every one of them, within BUILD_MS). A failed one never is. 0 for a reference model, whose time is not known.
     pub in_time: usize,
     /// Search only: the questions that need no Node (`Question::needed` is empty). They always pass, which says
     /// nothing about retrieval, so they are in no other count. 0 in the other modes.
     pub nothing_needed: usize,
     /// Full only: less than WORLD_BAR of the replies are correct. The control is flagged like any World.
     pub weak: bool,
+    /// Multi-step building tasks only: the questions the model asked in all the conversations.
+    pub questions: Option<Asked>,
+}
+
+/// The questions a model asked the scripted DM.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub questions: usize,
+    /// Those the script had no answer to ("No preference."), to be checked by hand (ADR 0033).
+    pub unanswered: usize,
 }
 
 /// How one model did on one question type in one mode at one temperature, over every World but the control. Like the
@@ -206,11 +216,12 @@ pub struct Difference {
     pub full: Item,
 }
 
-/// The building tasks (`Question::expect`), judged on their own (ADR 0033). Empty when none was asked.
+/// The building tasks of one kind (`Question::expect`, `Question::multi_step`), judged on their own (ADR 0033). Empty
+/// when none was asked.
 ///
 /// The types are those of the questions, with the same rules over the building tasks' records alone, but for two things:
 /// `in_time` and `fast` are about BUILD_MS in place of ANSWER_MS, and a verdict is never `partial`, as only the 300-Node
-/// World has building tasks.
+/// World has single-message tasks and the multi-step ones have two Worlds.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Building {
     /// The chosen temperature per model, from building tasks only, as `Report::choices` is from questions only: the two
@@ -259,8 +270,8 @@ pub struct Report {
     /// `diagnostics::hash_text("<question id>/<world>/<model>")`, in that order. The id stands first because that
     /// hash spreads the last characters of a text badly. Models and modes in order of first appearance.
     ///
-    /// First the questions, then the building tasks by the same rules: up to SAMPLE more per model and mode, at the
-    /// temperature in `Building::choices`.
+    /// First the questions, then each kind of building task by the same rules: up to SAMPLE more per model and mode, at
+    /// the temperature in its `Building::choices`.
     pub sample: Vec<Item>,
     /// The questions on which the Lore Assistant and Full mode differ in at least one of: whether the reply is correct
     /// (`Record::correct`), whether it invents anything, whether it leaks. Different wording alone is no difference.
@@ -269,7 +280,12 @@ pub struct Report {
     /// World, question id and model, the first run (`Record::repeat` 1) at the model's chosen temperature, or without
     /// a choice at the lowest one. Without such a record there is nothing to compare, and no entry.
     pub differences: Vec<Difference>,
+    /// The single-message building tasks.
     pub building: Building,
+    /// The multi-step ones in which the model may ask (`MultiStep::Asks`).
+    pub asks: Building,
+    /// The multi-step ones in which the DM follows up (`MultiStep::FollowUps`).
+    pub follow_ups: Building,
 }
 
 /// Each model's id with its setup: every different pair among the records, in order of first appearance. A record
@@ -308,7 +324,17 @@ fn is_scored(record: &Record) -> bool {
     !(record.mode == Mode::SearchOnly && record.question.needed().is_empty())
 }
 
-/// The listed form of a record.
+/// Whether the reply is complete within `limit_ms`: for a multi-step building task, every turn's.
+fn in_time(record: &Record, limit_ms: u64) -> bool {
+    let fits = if record.turns.is_empty() {
+        record.ms <= limit_ms
+    } else {
+        record.turns.iter().all(|turn| turn.ms <= limit_ms)
+    };
+    record.error.is_none() && fits
+}
+
+/// The listed form of a record. The reply of a multi-step building task is the whole conversation.
 fn item(record: &Record) -> Item {
     Item {
         world: record.world.clone(),
@@ -318,7 +344,11 @@ fn item(record: &Record) -> Item {
         repeat: record.repeat,
         id: record.question.id.clone(),
         question: record.question.text.clone(),
-        reply: record.reply.clone(),
+        reply: if record.turns.is_empty() {
+            record.reply.clone()
+        } else {
+            conversation::listing(&record.turns)
+        },
         reasons: record.reasons(),
     }
 }
@@ -365,17 +395,25 @@ pub fn report(records: &[Record]) -> Report {
         .filter(|r| r.question.expect.is_none())
         .cloned()
         .collect();
-    let tasks: Vec<Record> = records
-        .iter()
-        .filter(|r| r.question.expect.is_some())
-        .cloned()
-        .collect();
+    let tasks = |kind: Option<MultiStep>| -> Vec<Record> {
+        records
+            .iter()
+            .filter(|r| r.question.expect.is_some() && r.question.multi_step() == kind)
+            .cloned()
+            .collect()
+    };
     let choices = choices(&questions);
     let judged = judged(&questions, &choices);
-    let building = building(&tasks);
-    let task_judged = self::judged(&tasks, &building.choices);
     let mut items = sample(&judged);
-    items.extend(sample(&task_judged));
+    let mut of_kind = |kind: Option<MultiStep>| -> Building {
+        let tasks = tasks(kind);
+        let building = building(&tasks);
+        items.extend(sample(&self::judged(&tasks, &building.choices)));
+        building
+    };
+    let building = of_kind(None);
+    let asks = of_kind(Some(MultiStep::Asks));
+    let follow_ups = of_kind(Some(MultiStep::FollowUps));
     Report {
         wording: records
             .iter()
@@ -392,10 +430,12 @@ pub fn report(records: &[Record]) -> Report {
         differences: differences_of(&questions, &choices),
         choices,
         building,
+        asks,
+        follow_ups,
     }
 }
 
-/// `Report::building`, from all `records`.
+/// `Report::building`, `asks` or `follow_ups`, from the `records` of its kind.
 ///
 /// `report` keeps the building tasks out of what is about questions. The same functions serve both halves, with the
 /// time limit and the number of Worlds of a whole verdict (WORLDS, or 1 here) as parameters. `setups` and `failed`
@@ -552,7 +592,7 @@ fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdic
             let correct = mean_count(&members, |r| r.correct());
             let invented = mean_count(&members, |r| !r.invented.is_empty());
             let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
-            let in_time = mean_count(&members, |r| r.error.is_none() && r.ms <= limit_ms);
+            let in_time = mean_count(&members, |r| in_time(r, limit_ms));
             let no_reply = mean_count(&members, |r| r.error.is_some());
             let generation = members[0].generation.clone();
             let mut worlds: Vec<String> = Vec::new();
@@ -606,13 +646,10 @@ fn scores(records: &[Record], limit_ms: u64) -> Vec<Score> {
         let correct = scored.iter().filter(|r| r.correct()).count();
         let invented = scored.iter().filter(|r| !r.invented.is_empty()).count();
         let leaks = scored.iter().filter(|r| !r.leaks.is_empty()).count();
-        let in_time = if mode == Mode::SearchOnly || members[0].reference {
+        let timely = if mode == Mode::SearchOnly || members[0].reference {
             0
         } else {
-            scored
-                .iter()
-                .filter(|r| r.error.is_none() && r.ms <= limit_ms)
-                .count()
+            scored.iter().filter(|r| in_time(r, limit_ms)).count()
         };
         let no_reply = scored.iter().filter(|r| r.error.is_some()).count();
         Score {
@@ -627,12 +664,25 @@ fn scores(records: &[Record], limit_ms: u64) -> Vec<Score> {
             invented,
             leaks,
             no_reply,
-            in_time,
+            in_time: timely,
             nothing_needed: members.len() - asked,
             weak: mode == Mode::Full && correct * 100 < WORLD_BAR * asked,
+            questions: questions_asked(&members),
         }
     })
     .collect()
+}
+
+/// `Score::questions` of records of one kind.
+fn questions_asked(members: &[&Record]) -> Option<Asked> {
+    members.first()?.question.multi_step()?;
+    let mut asked = Asked::default();
+    for record in members {
+        let (questions, unanswered) = conversation::asked(&record.question, &record.turns);
+        asked.questions += questions;
+        asked.unanswered += unanswered;
+    }
+    Some(asked)
 }
 
 /// `Report::types`, from the judged records.

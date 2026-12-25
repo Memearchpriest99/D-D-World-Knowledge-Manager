@@ -104,6 +104,14 @@ use crate::{Mode, Setup};
 /// | --- | --- | --- | --- | --- | --- | --- | --- |
 /// | tiny | large | Full | 25/30 | 1/30 | 0 | 30/30 | at 0.3 |
 ///
+/// ## Multi-step building tasks: model asks
+///
+/// (as Building tasks; the Notes of its scores end in `7 questions asked, 2 without an answer`)
+///
+/// ## Multi-step building tasks: DM follows up
+///
+/// (the same, for the other kind)
+///
 /// ## Failed
 ///
 /// - tiny q002 (large, Full): Which kingdom holds the city that Queen Ilse rules?
@@ -138,7 +146,7 @@ use crate::{Mode, Setup};
 /// section. The `differences` follow, each as two listed replies, the Lore Assistant's first, and the line `None.`
 /// when there are none. Its wrong replies are still in Failed, and its clean passes in the sample.
 ///
-/// The Building tasks section only when `Building::scores` is not empty; the Temperature part of it only when it has a
+/// The Building tasks section, and each one of the multi-step tasks, only when its `Building::scores` is not empty; the Temperature part of it only when it has a
 /// choice, and `No verdict: no reply in Full mode.` when it has no verdict.
 ///
 /// The Setup section only when there is a setup; ` (driver <version>)` only when the version is known. With failed
@@ -213,8 +221,17 @@ impl std::fmt::Display for Report {
         if !lore.is_empty() {
             blocks.push(lore_text(&lore, &lore_types, &self.differences));
         }
-        if !self.building.scores.is_empty() {
-            blocks.push(building_text(&self.building));
+        for (heading, building) in [
+            ("## Building tasks", &self.building),
+            ("## Multi-step building tasks: model asks", &self.asks),
+            (
+                "## Multi-step building tasks: DM follows up",
+                &self.follow_ups,
+            ),
+        ] {
+            if !building.scores.is_empty() {
+                blocks.push(building_text(heading, building));
+            }
         }
         blocks.push(format!("## Failed\n\n{}", item_list(&self.failed)));
         blocks.push(format!(
@@ -239,9 +256,9 @@ fn lore_text(scores: &[&Score], types: &[&TypeScore], differences: &[Difference]
     )
 }
 
-/// The Building tasks section, as the example of `Report`'s Display gives it. The lines are those of `verdict_text`,
+/// The section of one kind of building task under `heading`, as the example of `Report`'s Display gives it. The lines are those of `verdict_text`,
 /// `choice_text` and `score_table`, which need the time limit, and `choice_text` its heading, as a parameter.
-fn building_text(building: &Building) -> String {
+fn building_text(heading: &str, building: &Building) -> String {
     let verdict = if building.verdicts.is_empty() {
         "No verdict: no reply in Full mode.".to_string()
     } else {
@@ -253,7 +270,7 @@ fn building_text(building: &Building) -> String {
             .join("\n")
     };
     let mut blocks = vec![
-        "## Building tasks".to_string(),
+        heading.to_string(),
         format!(
             "Judged on their own, in Full mode. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
         ),
@@ -467,6 +484,14 @@ fn score_table(rows: &[&Score], limit_ms: u64) -> String {
         }
         if s.weak {
             notes.push(format!("under {WORLD_BAR}%"));
+        }
+        if let Some(asked) = s.questions {
+            let unanswered = if asked.unanswered > 0 {
+                format!(", {} without an answer", asked.unanswered)
+            } else {
+                String::new()
+            };
+            notes.push(format!("{} questions asked{unanswered}", asked.questions));
         }
         lines.push(format!(
             "| {} | {} | {} | {}/{} | {invented} | {leaks} | {timely} | {} |",

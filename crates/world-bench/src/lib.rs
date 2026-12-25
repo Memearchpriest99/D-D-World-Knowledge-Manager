@@ -18,6 +18,7 @@ mod aids;
 mod build;
 mod check;
 mod cli;
+mod conversation;
 mod harness;
 mod lore;
 mod models;
@@ -45,6 +46,7 @@ pub use aids::Aid;
 pub use build::{Expect, ExpectedAction};
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
+pub use conversation::{DmAnswer, MultiStep, Turn};
 pub use harness::{rescore, HarnessRow, Scored, HARNESS_FILE};
 use models::LoadedModel;
 pub use models::{model_tiers, real_models, run_lock_file, Models, Setup, REAL_ENV};
@@ -54,7 +56,7 @@ use prompt::Prompt;
 use records::RecordFile;
 pub use reference::{export, score_answers, ReferencePrompt, PROMPTS_FILE};
 pub use report::{
-    report, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
+    report, Asked, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
     TypeScore, Verdict,
 };
 pub use wording::Wording;
@@ -150,6 +152,10 @@ pub struct Record {
     /// For a building task asked with `Aid::Resolve`: the model's reply to the extraction, as it gave it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extraction: Option<String>,
+    /// For a multi-step building task (`Question::multi_step`): every message of the DM with the reply to it, in order.
+    /// Then `context`, `reply` and `extraction` are the last turn's, and `ms` is the time of them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<Turn>,
     pub mode: Mode,
     /// The sampling temperature. None when it was not set: for Search only, the Lore Assistant and a
     /// reference model.
@@ -213,6 +219,7 @@ impl Record {
             wording: Wording::Current,
             aids: Vec::new(),
             extraction: None,
+            turns: Vec::new(),
             mode: Mode::Full,
             temperature: None,
             repeat: 1,
@@ -506,6 +513,9 @@ impl Asking<'_> {
         let (ai, tier) = (&self.loaded.ai, &self.loaded.tier);
         let pinned = pinned_rules(ai, self.world_file, question.secrets)?;
         let pinned_keys = self.keys(&pinned.ids());
+        if question.multi_step().is_some() {
+            return self.conversation(&pinned, &pinned_keys);
+        }
         // Search only asks no model, so no wording takes room from its entries.
         let wording = if mode == Mode::SearchOnly {
             Wording::Current
@@ -535,19 +545,7 @@ impl Asking<'_> {
                 if found.is_empty() && question.expect.is_none() {
                     return Ok(self.weak_match(started));
                 }
-                // As in the Lore Assistant, a rule in the system message is not sent again.
-                let mut ranked = self.keys(&found);
-                ranked.retain(|key| !pinned_keys.contains(key));
-                prompt::fitting(
-                    self.world_file,
-                    self.ids,
-                    &pinned,
-                    &ranked,
-                    question,
-                    tier.context_length as usize,
-                    wording,
-                    variant,
-                )?
+                self.fitting(&found, &pinned, &pinned_keys, question, wording, variant)?
             }
             Mode::LoreAssistant => return self.assistant(&pinned),
         };
@@ -571,7 +569,7 @@ impl Asking<'_> {
             started = Instant::now();
         }
         let (reply, extraction) = if question.expect.is_some() {
-            self.building_reply(question, &prompt.request)?
+            self.building_reply(&question.text, &question.text, &prompt.request)?
         } else {
             (self.generate(&prompt.request)?, None)
         };
@@ -593,6 +591,132 @@ impl Asking<'_> {
         }
         record.context = context;
         Ok(record)
+    }
+
+    /// The keys of the `found` Nodes that fit the prompt of `question` (`prompt::fitting`).
+    fn fitting(
+        &self,
+        found: &[i64],
+        pinned: &PinnedContext,
+        pinned_keys: &[String],
+        question: &Question,
+        wording: Wording,
+        variant: prompt::Variant,
+    ) -> Result<Vec<String>, BenchError> {
+        // As in the Lore Assistant, a rule in the system message is not sent again.
+        let mut ranked = self.keys(found);
+        ranked.retain(|key| !pinned_keys.contains(key));
+        prompt::fitting(
+            self.world_file,
+            self.ids,
+            pinned,
+            &ranked,
+            question,
+            self.loaded.tier.context_length as usize,
+            wording,
+            variant,
+        )
+    }
+
+    /// Holds the conversation of a multi-step building task to its end (`conversation::next_message`) and scores the last
+    /// reply. A turn that fails or times out ends it: the record then has that `error` and is not scored, as for a
+    /// question, but keeps the turns.
+    fn conversation(
+        &self,
+        pinned: &PinnedContext,
+        pinned_keys: &[String],
+    ) -> Result<Record, BenchError> {
+        let began = Instant::now();
+        let mut turns = vec![Turn::new(self.question.text.clone())];
+        let mut context = Vec::new();
+        let error = loop {
+            let started = Instant::now();
+            let replied = self.turn(&turns, pinned, pinned_keys);
+            let at = turns.len() - 1;
+            turns[at].ms = millis(started);
+            let (given, reply, extraction) = match replied {
+                Ok(replied) => replied,
+                Err(BenchError::Ai(e)) => break Some(e.to_string()),
+                Err(e) => return Err(e),
+            };
+            context = given;
+            turns[at].reply = reply.text;
+            turns[at].extraction = extraction;
+            if reply.cancelled {
+                break Some(format!(
+                    "timed out after {} s",
+                    self.reply_limit.as_secs_f64()
+                ));
+            }
+            turns[at].question = conversation::question_in(&turns[at].reply);
+            match conversation::next_message(self.question, &turns) {
+                Some(message) => turns.push(Turn::new(message)),
+                None => break None,
+            }
+        };
+        let mut record = self.blank(began);
+        let last = &turns[turns.len() - 1];
+        let reply = last.reply.clone();
+        record.extraction = last.extraction.clone();
+        record.context = context;
+        record.turns = turns;
+        if error.is_some() {
+            record.reply = reply;
+            record.error = error;
+        } else {
+            build::judge(&mut record, self.world, self.ids, reply);
+        }
+        Ok(record)
+    }
+
+    /// The reply to the last of `turns`, with the keys of the entries in its prompt and the extraction as in
+    /// `building_reply`. The request shows the whole conversation. Full searches for all of the DM's messages together,
+    /// and the aids read the request from the same.
+    fn turn(
+        &self,
+        turns: &[Turn],
+        pinned: &PinnedContext,
+        pinned_keys: &[String],
+    ) -> Result<(Vec<String>, Reply, Option<String>), BenchError> {
+        let with_text = |text: String| Question {
+            text,
+            ..self.question.clone()
+        };
+        let said = with_text(conversation::said(turns));
+        let asked = with_text(conversation::transcript(turns));
+        let hints = if self.aids.contains(&Aid::Names) {
+            build::named_hints(&said.text, self.world, self.ids)
+        } else {
+            String::new()
+        };
+        let variant = prompt::Variant {
+            aids: self.aids,
+            hints: &hints,
+        };
+        let context = if self.ask.mode == Mode::FactsSupplied {
+            prompt::facts_supplied(self.world, &asked, pinned_keys)
+        } else {
+            let found = search::relevant(
+                &self.loaded.ai,
+                &self.loaded.tier.embedding,
+                self.world,
+                self.world_file,
+                &said,
+            )?;
+            self.fitting(&found, pinned, pinned_keys, &asked, self.wording, variant)?
+        };
+        let prompt = prompt::build(
+            self.world_file,
+            self.ids,
+            pinned,
+            &context,
+            &asked,
+            self.wording,
+            variant,
+        )?;
+        let (reply, extraction) =
+            self.building_reply(&said.text, &conversation::outline(turns), &prompt.request)?;
+        Ok((context, reply, extraction))
     }
 
     /// Asks the Lore Assistant and scores what it shows. Fails with BenchError::Ai when the AI does.
@@ -661,14 +785,21 @@ impl Asking<'_> {
     /// The reply to a building task whose request is `base`, with the aids of the run that change it. With none, it is
     /// `generate(base)`. `Aid::Steps` asks first for the kinds of change and then fills in only those kinds. `Aid::Retry`
     /// asks once more, with the reason, when `build::retry_reason` finds one in the reply.
+    ///
+    /// `said` is what the DM said, where names are looked for, and `outline` what the calls that show only the request
+    /// give. Both are the request itself for a single-message task (`conversation::said`, `conversation::outline`).
     fn building_reply(
         &self,
-        question: &Question,
+        said: &str,
+        outline: &str,
         base: &GenerateRequest,
     ) -> Result<(Reply, Option<String>), BenchError> {
         let mut extraction = None;
         let mut reply = if self.aids.contains(&Aid::Resolve) {
-            let extract = self.generate(&build::extract_request(&question.text))?;
+            let extract = self.generate(&build::extract_request(
+                outline,
+                self.question.multi_step().is_some(),
+            ))?;
             if extract.cancelled {
                 return Ok((extract, None));
             }
@@ -689,21 +820,16 @@ impl Asking<'_> {
             }
         }
         if self.aids.contains(&Aid::Ground) {
-            if let Some(text) =
-                build::ground_reply(&reply.text, &question.text, self.world, self.ids)
-            {
+            if let Some(text) = build::ground_reply(&reply.text, said, self.world, self.ids) {
                 reply.text = text;
             }
         }
         if self.aids.contains(&Aid::Complete) && !reply.cancelled {
             if let Some((created, candidates)) =
-                build::unlinked(&reply.text, &question.text, self.world, self.ids)
+                build::unlinked(&reply.text, said, self.world, self.ids)
             {
-                let answer = self.generate(&build::relations_request(
-                    &question.text,
-                    &created,
-                    &candidates,
-                ))?;
+                let answer =
+                    self.generate(&build::relations_request(outline, &created, &candidates))?;
                 if answer.cancelled {
                     return Ok((answer, extraction));
                 }
@@ -807,13 +933,18 @@ impl Asking<'_> {
         record.temperature = self.ask.temperature;
         record.repeat = self.ask.repeat;
         record.setup = Some(self.loaded.setup.clone());
-        record.ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        record.ms = millis(started);
         record
     }
 
     fn keys(&self, ids: &[i64]) -> Vec<String> {
         self.ids.keys(ids)
     }
+}
+
+/// The milliseconds since `started`.
+fn millis(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The Node ids of the Lore Assistant's sources, in order.

@@ -82,6 +82,7 @@ Added 2026-12-25, to see whether a model does better over several messages than 
 - The model is shown the conversation so far with each message. Full mode retrieves on all of the DM's messages together.
 - **Scoring** is that of the single-message tasks, with the same 80% correct and 5% invented. A value only the DM's script holds counts as invented when the model uses it without having been told. The number of questions asked is reported too.
 - **Time:** each turn has the 45 seconds of a building turn.
+- **Settled while building it:** a question is an Ask among the reply's changes (the first one); a question in the reply's sentences does not count. In a "DM follows up" task a question gets no answer: the DM's next message is sent as written. A turn that fails or times out ends the task as a failed reply. Each kind has its own temperature choice, as questions and building tasks have.
 - Each World has 10 tasks of each kind, on the 300-Node World and on a held-out copy of the 700-Node one that nothing is tuned on. Both kinds are reported separately from each other and from the single-message tasks. A separate agent reviews them, as it does the questions.
 
 ## Pass bar

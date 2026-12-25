@@ -14,6 +14,7 @@ use world_engine::{
 };
 
 use crate::build::{Expect, ExpectedAction};
+use crate::conversation::{DmAnswer, MultiStep};
 use crate::BenchError;
 
 /// `facts.json`.
@@ -194,7 +195,8 @@ pub struct Question {
     pub id: String,
     /// The question type of ADR 0033, by one of these names: `direct`, `relationship`, `chain`, `time`, `list`
     /// (lists and counts), `rumor`, `secret` (secrets and Audiences), `unanswerable` (or a false premise) and
-    /// `membership` (mixed membership). A building task is `building`. `check` refuses any other.
+    /// `membership` (mixed membership). A building task is `building`, and a multi-step one
+    /// `building-asks` or `building-follow-ups`. `check` refuses any other.
     #[serde(rename = "type")]
     pub kind: String,
     /// Whether DM Secrets are given to the model.
@@ -221,6 +223,14 @@ pub struct Question {
     /// and Full alone, and scored and judged apart (`Report::building`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<Expect>,
+    /// Only in a `building-asks` task: what the DM answers when asked. `text` leaves it out, and `expect` is what is
+    /// wanted once it is known.
+    #[serde(default, rename = "dmKnows", skip_serializing_if = "Option::is_none")]
+    pub dm_knows: Option<Vec<DmAnswer>>,
+    /// Only in a `building-follow-ups` task: what the DM says after the first message (`text`), in order. `expect` is
+    /// what is wanted after the last.
+    #[serde(default, rename = "followUps", skip_serializing_if = "Option::is_none")]
+    pub follow_ups: Option<Vec<String>>,
 }
 
 fn yes() -> bool {
@@ -231,6 +241,16 @@ impl Question {
     /// The keys of the Nodes needed to answer: `needs`, or `cite` without it.
     pub fn needed(&self) -> &[String] {
         self.needs.as_deref().unwrap_or(self.cite.as_slice())
+    }
+
+    /// Which kind of multi-step building task this is. None for a question and a single-message task.
+    pub fn multi_step(&self) -> Option<MultiStep> {
+        self.expect.as_ref()?;
+        match (&self.dm_knows, &self.follow_ups) {
+            (Some(_), _) => Some(MultiStep::Asks),
+            (None, Some(_)) => Some(MultiStep::FollowUps),
+            (None, None) => None,
+        }
     }
 }
 
