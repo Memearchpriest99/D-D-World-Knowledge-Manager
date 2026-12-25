@@ -1247,5 +1247,904 @@
         }
       ]
     }
+  },
+  {
+    "id": "a001",
+    "type": "building-asks",
+    "question": "Somebody on the Pell Harbour Council is bribing Dorian Vex. Record it as a relationship from the briber to Dorian.",
+    "needs": [
+      "dorian",
+      "pell_council",
+      "ruel",
+      "ninian",
+      "dagny"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Ninian Pardo is the one bribing him.",
+        "about": [
+          "who",
+          "whom",
+          "whose",
+          "which one",
+          "which of",
+          "which person",
+          "briber",
+          "which member",
+          "which councillor",
+          "which council member",
+          "what member",
+          "Ruel",
+          "Dacey",
+          "Ninian",
+          "Pardo",
+          "Dagny",
+          "Lidia"
+        ],
+        "values": [
+          [
+            "Ninian Pardo",
+            "Ninian"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "ninian",
+          "target": "dorian"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a002",
+    "type": "building-asks",
+    "question": "Aubrin Vell has settled down in one of the vineyard league's towns. Add where Aubrin lives now.",
+    "needs": [
+      "aubrin",
+      "league",
+      "wexbury",
+      "brackford"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Aubrin lives in Brackford.",
+        "about": [
+          "where",
+          "which place",
+          "what place",
+          "located",
+          "location",
+          "inside",
+          "placed",
+          "place it",
+          "be in",
+          "settlement",
+          "city",
+          "town",
+          "towns",
+          "live",
+          "lives",
+          "living",
+          "home",
+          "settled in",
+          "settle",
+          "Brackford",
+          "Wexbury"
+        ],
+        "values": [
+          [
+            "Brackford"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "aubrin",
+          "target": "brackford"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a003",
+    "type": "building-asks",
+    "question": "A new Creature, the Tin Widow, lurks at one of the gates of Lysk. Create it and locate it inside that gate.",
+    "needs": [
+      "lysk",
+      "mill_gate",
+      "brass_gate",
+      "weir_gate"
+    ],
+    "dmKnows": [
+      {
+        "answer": "It lurks at the Mill Gate.",
+        "about": [
+          "where",
+          "which place",
+          "what place",
+          "located",
+          "location",
+          "inside",
+          "placed",
+          "place it",
+          "be in",
+          "settlement",
+          "city",
+          "gate",
+          "gates",
+          "lurk",
+          "lurks",
+          "Mill",
+          "Brass",
+          "Weir"
+        ],
+        "values": [
+          [
+            "Mill Gate"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "tin_widow",
+          "labels": [
+            "Creature"
+          ],
+          "inside": "mill_gate"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a004",
+    "type": "building-asks",
+    "question": "Strike one of the riders off the roll of the Orvane Light Horse: that person does not ride with them any more.",
+    "needs": [
+      "horse",
+      "hale",
+      "jessamy",
+      "sallow"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Jessamy Pike is the one who is out.",
+        "about": [
+          "who",
+          "whom",
+          "whose",
+          "which one",
+          "which of",
+          "which person",
+          "rider",
+          "riders",
+          "Hale",
+          "Varr",
+          "Jessamy",
+          "Pike",
+          "Sallow"
+        ],
+        "values": [
+          [
+            "Jessamy Pike",
+            "Jessamy"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "jessamy",
+          "target": "horse"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a005",
+    "type": "building-asks",
+    "question": "Of the two people said to captain the miners at Coppergap, one is only rumoured to do so. Mark that existing relationship as a rumour.",
+    "needs": [
+      "coppergap",
+      "hanne",
+      "gil"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Gil Ostrey is the one we only have a rumour about.",
+        "about": [
+          "who",
+          "whom",
+          "whose",
+          "which one",
+          "which of",
+          "which person",
+          "which",
+          "captain",
+          "captains",
+          "captaincy",
+          "what relationship",
+          "Hanne",
+          "Brask",
+          "Gil",
+          "Ostrey"
+        ],
+        "values": [
+          [
+            "Gil Ostrey",
+            "Gil"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editEdge",
+          "source": "gil",
+          "target": "coppergap"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a006",
+    "type": "building-asks",
+    "question": "I entered one of House Ambry's relationships backwards. Turn it around.",
+    "needs": [
+      "ambry",
+      "tarn_navy",
+      "pim",
+      "wexbury"
+    ],
+    "dmKnows": [
+      {
+        "answer": "The one with the Tarn Navy: the navy secretly funds the house.",
+        "about": [
+          "which",
+          "what link",
+          "link",
+          "links",
+          "relationship",
+          "relationships",
+          "connection",
+          "tie",
+          "edge",
+          "backwards",
+          "reversed",
+          "wrong way",
+          "who",
+          "whom",
+          "Navy",
+          "Pim",
+          "Harlow",
+          "Wexbury",
+          "vineyard",
+          "vineyards",
+          "funds",
+          "funding"
+        ],
+        "values": [
+          [
+            "Tarn Navy",
+            "navy"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "reverseEdge",
+          "source": "ambry",
+          "target": "tarn_navy"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a007",
+    "type": "building-asks",
+    "question": "Make a new entry called the Amber Thorn. I still have to tell you what it is and where it goes.",
+    "needs": [
+      "wexbury",
+      "corran",
+      "pell",
+      "brackford"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Its Label is Faction: the Amber Thorn is a ring of wine smugglers.",
+        "about": [
+          "kind",
+          "type",
+          "sort",
+          "label",
+          "labels",
+          "category",
+          "what is it",
+          "what it is",
+          "what exactly",
+          "what is the amber thorn?",
+          "what is the amber thorn and",
+          "what is the amber thorn exactly",
+          "what is the amber thorn,",
+          "what the amber thorn is",
+          "what should the amber thorn be",
+          "what is amber thorn?",
+          "what is amber thorn and",
+          "what is amber thorn exactly",
+          "what is amber thorn,",
+          "what amber thorn is",
+          "what should amber thorn be",
+          "faction",
+          "person",
+          "artifact",
+          "object",
+          "vessel",
+          "ship",
+          "creature",
+          "inn",
+          "tavern",
+          "dungeon"
+        ],
+        "values": [
+          [
+            "Faction"
+          ]
+        ]
+      },
+      {
+        "answer": "It is located in Wexbury.",
+        "about": [
+          "where",
+          "which place",
+          "what place",
+          "located",
+          "location",
+          "inside",
+          "placed",
+          "place it",
+          "be in",
+          "settlement",
+          "city",
+          "town",
+          "region",
+          "go",
+          "goes",
+          "based",
+          "Wexbury",
+          "Corran",
+          "Pell",
+          "Brackford"
+        ],
+        "values": [
+          [
+            "Wexbury"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "thorn",
+          "labels": [
+            "Faction"
+          ],
+          "inside": "wexbury"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a008",
+    "type": "building-asks",
+    "question": "One of the ships that the Tarn Navy operates gets a new name, the Grey Petrel. Rename it.",
+    "needs": [
+      "tarn_navy",
+      "ember_crane",
+      "morrow_gull"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Rename the Morrow Gull.",
+        "about": [
+          "which",
+          "ship",
+          "ships",
+          "vessel",
+          "vessels",
+          "cutter",
+          "galley",
+          "Morrow Gull",
+          "Ember Crane",
+          "old name",
+          "current name",
+          "currently called"
+        ],
+        "values": [
+          [
+            "Morrow Gull"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editNode",
+          "node": "morrow_gull"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a009",
+    "type": "building-asks",
+    "question": "Gerda Holm no longer sits on the Privy Council of Maren, and someone else sits there in her place. Record both changes.",
+    "needs": [
+      "gerda",
+      "maren_council",
+      "pim",
+      "tobin"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Pim Harlow sits there now.",
+        "about": [
+          "who",
+          "whom",
+          "whose",
+          "which one",
+          "which of",
+          "which person",
+          "replaces",
+          "replaced",
+          "replacement",
+          "replacing",
+          "successor",
+          "succeeds",
+          "succeeded",
+          "in her place",
+          "took her seat",
+          "takes her seat",
+          "taken her seat",
+          "new member",
+          "Pim",
+          "Tobin"
+        ],
+        "values": [
+          [
+            "Pim Harlow",
+            "Pim"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "gerda",
+          "target": "maren_council"
+        },
+        {
+          "do": "addEdge",
+          "source": "pim",
+          "target": "maren_council"
+        }
+      ]
+    }
+  },
+  {
+    "id": "a010",
+    "type": "building-asks",
+    "question": "Add a new Vessel, the Salt Lark. Locate it inside its home port, and record which existing person captains it.",
+    "needs": [
+      "pell",
+      "corran",
+      "lenna",
+      "aubrin"
+    ],
+    "dmKnows": [
+      {
+        "answer": "Its home port is Pell.",
+        "about": [
+          "where",
+          "which place",
+          "what place",
+          "located",
+          "location",
+          "inside",
+          "placed",
+          "place it",
+          "be in",
+          "settlement",
+          "city",
+          "port",
+          "ports",
+          "harbour",
+          "harbor",
+          "town",
+          "moored",
+          "docked",
+          "berthed",
+          "based",
+          "home",
+          "Pell",
+          "Corran"
+        ],
+        "values": [
+          [
+            "Pell"
+          ]
+        ]
+      },
+      {
+        "answer": "Lenna Quarry captains it.",
+        "about": [
+          "who",
+          "whom",
+          "captain",
+          "captains",
+          "captained",
+          "captaining",
+          "skipper",
+          "commands",
+          "which person",
+          "which existing person",
+          "Lenna",
+          "Aubrin"
+        ],
+        "values": [
+          [
+            "Lenna Quarry",
+            "Lenna"
+          ]
+        ]
+      }
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "salt_lark",
+          "labels": [
+            "Vessel"
+          ],
+          "inside": "pell"
+        },
+        {
+          "do": "addEdge",
+          "source": "lenna",
+          "target": "salt_lark"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f001",
+    "type": "building-follow-ups",
+    "question": "Hester Wand has given up her seat on the council of the Wexbury League.",
+    "needs": [
+      "hester",
+      "league",
+      "hanne",
+      "aubrin"
+    ],
+    "followUps": [
+      "Hanne Brask is no longer a delegate to the League either.",
+      "Hester has thought better of it and keeps her seat, so only Hanne is out.",
+      "Aubrin Vell is the new delegate to the League."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "hanne",
+          "target": "league"
+        },
+        {
+          "do": "addEdge",
+          "source": "aubrin",
+          "target": "league"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f002",
+    "type": "building-follow-ups",
+    "question": "New Person: Bettany Crake, located in Corran, a member of the Corran Tanners' Guild.",
+    "needs": [
+      "corran",
+      "tanners"
+    ],
+    "followUps": [
+      "There is a second new Person as well, Joss Crake, also located in Corran.",
+      "I gave the guild membership to the wrong one. Joss is the member of the Tanners' Guild, and Bettany is not."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "bettany",
+          "labels": [
+            "Person"
+          ],
+          "inside": "corran"
+        },
+        {
+          "do": "createNode",
+          "key": "joss",
+          "labels": [
+            "Person"
+          ],
+          "inside": "corran"
+        },
+        {
+          "do": "addEdge",
+          "source": "joss",
+          "target": "tanners"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f003",
+    "type": "building-follow-ups",
+    "question": "House Ambry has sold its vineyards above Wexbury, so that relationship is over.",
+    "needs": [
+      "ambry",
+      "wexbury",
+      "pim"
+    ],
+    "followUps": [
+      "Pim Harlow has stopped being a member of House Ambry too.",
+      "And rename House Ambry to House Ambermoor.",
+      "Pim never left the house after all. Forget that part."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "ambry",
+          "target": "wexbury"
+        },
+        {
+          "do": "editNode",
+          "node": "ambry"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f004",
+    "type": "building-follow-ups",
+    "question": "Add a new Dungeon/POI, the Candle Stair, located in Coppergap.",
+    "needs": [
+      "coppergap",
+      "sable",
+      "ostrel"
+    ],
+    "followUps": [
+      "Add a new Creature too, the Wick Hound, located in the Sable Wood. It guards the Candle Stair.",
+      "The Candle Stair is not in Coppergap. Put it directly in the Ostrel Peaks."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "stair",
+          "labels": [
+            "Dungeon/POI"
+          ],
+          "inside": "ostrel"
+        },
+        {
+          "do": "createNode",
+          "key": "hound",
+          "labels": [
+            "Creature"
+          ],
+          "inside": "sable"
+        },
+        {
+          "do": "addEdge",
+          "source": "hound",
+          "target": "stair"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f005",
+    "type": "building-follow-ups",
+    "question": "The tutoring link is the wrong way round: Prince Anselm tutors Master Sefton Gale. Reverse it.",
+    "needs": [
+      "sefton",
+      "anselm",
+      "maren_council"
+    ],
+    "followUps": [
+      "Sefton no longer sits on the Privy Council of Maren.",
+      "Prince Anselm sits on it now.",
+      "I have checked my notes, and Sefton does tutor the prince. Leave the tutoring link the way it was."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "sefton",
+          "target": "maren_council"
+        },
+        {
+          "do": "addEdge",
+          "source": "anselm",
+          "target": "maren_council"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f006",
+    "type": "building-follow-ups",
+    "question": "The hide trade is entered backwards: the Corran Tanners' Guild delivers hides to the Sparrowhawk. Reverse that link.",
+    "needs": [
+      "sparrowhawk",
+      "tanners",
+      "hesper",
+      "tallow_gull",
+      "gil"
+    ],
+    "followUps": [
+      "Hesper Lund captains the Tallow Gull now.",
+      "Not Hesper. Gil Ostrey is the one who captains the Tallow Gull."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "reverseEdge",
+          "source": "sparrowhawk",
+          "target": "tanners"
+        },
+        {
+          "do": "addEdge",
+          "source": "gil",
+          "target": "tallow_gull"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f007",
+    "type": "building-follow-ups",
+    "question": "The Bell of Saint Aude really does lie in the Glass Crypt. Change that relationship from a rumour to confirmed.",
+    "needs": [
+      "aude_bell",
+      "glass_crypt",
+      "chapel_sunk",
+      "coppergap",
+      "hanne"
+    ],
+    "followUps": [
+      "The rumour that the Sunken Chapel is located in Coppergap is true as well. Confirm that one too.",
+      "Leave the bell alone, it should stay a rumour. Only the chapel is confirmed.",
+      "Hanne Brask discovered the Sunken Chapel. Add that."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editEdge",
+          "source": "chapel_sunk",
+          "target": "coppergap"
+        },
+        {
+          "do": "addEdge",
+          "source": "hanne",
+          "target": "chapel_sunk"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f008",
+    "type": "building-follow-ups",
+    "question": "Edwin Ostrom is now apprenticed to Master Sefton Gale.",
+    "needs": [
+      "edwin",
+      "sefton",
+      "lucan",
+      "gerda"
+    ],
+    "followUps": [
+      "I had the wrong brother and the wrong teacher. Lucan Ostrom is the apprentice, and he is apprenticed to Gerda Holm."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "lucan",
+          "target": "gerda"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f009",
+    "type": "building-follow-ups",
+    "question": "Dagny Roe has lost her ship: she no longer captains the Morrow Gull. Lenna Quarry captains it now.",
+    "needs": [
+      "dagny",
+      "morrow_gull",
+      "lenna"
+    ],
+    "followUps": [
+      "Add the trait 'Never sails on a feast day' to Lenna.",
+      "That trait should go to Dagny, not Lenna. The change of captain is right."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "dagny",
+          "target": "morrow_gull"
+        },
+        {
+          "do": "addEdge",
+          "source": "lenna",
+          "target": "morrow_gull"
+        },
+        {
+          "do": "editNode",
+          "node": "dagny"
+        }
+      ]
+    }
+  },
+  {
+    "id": "f010",
+    "type": "building-follow-ups",
+    "question": "Create a new Faction, the Reed Sisters, located in the Glassmere.",
+    "needs": [
+      "glassmere",
+      "ottilie",
+      "hushing"
+    ],
+    "followUps": [
+      "Queen Ottilie Vask funds the Reed Sisters.",
+      "The Reed Sisters guard the Hushing Bell.",
+      "The queen has nothing to do with them, so leave her out. Everything else stands."
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "sisters",
+          "labels": [
+            "Faction"
+          ],
+          "inside": "glassmere"
+        },
+        {
+          "do": "addEdge",
+          "source": "sisters",
+          "target": "hushing"
+        }
+      ]
+    }
   }
 ]
