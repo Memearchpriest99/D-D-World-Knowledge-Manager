@@ -14,6 +14,7 @@
 //!
 //! `rescore` scores saved replies again with the harness rules, and calls no model.
 
+mod answering;
 mod build;
 mod check;
 mod cli;
@@ -40,6 +41,7 @@ use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailab
 use serde::{Deserialize, Serialize};
 use world_engine::{EngineError, PinnedContext};
 
+pub use answering::Answering;
 pub use build::{Expect, ExpectedAction};
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
@@ -143,6 +145,10 @@ pub struct Record {
     /// though their prompts do not have it.
     #[serde(default, skip_serializing_if = "Wording::is_current")]
     pub wording: Wording,
+    /// The answering rules of the run that made the record (`Answering`). None for a record without them, and for
+    /// Search only, which asks no model.
+    #[serde(default, skip_serializing_if = "Answering::is_current")]
+    pub answering: Answering,
     pub mode: Mode,
     /// The sampling temperature. None when it was not set: for Search only, the Lore Assistant and a
     /// reference model.
@@ -227,6 +233,7 @@ impl Record {
             generation: String::new(),
             reference: false,
             wording: Wording::Current,
+            answering: Answering::default(),
             mode: Mode::Full,
             temperature: None,
             repeat: 1,
@@ -373,6 +380,7 @@ fn run_plans(
 
     fs::create_dir_all(out).map_err(io_at(out))?;
     let wording = plans[0].wording;
+    let answering = plans[0].answering;
     let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds, wording)?;
     let retrieval = &plans[0].retrieval;
     if let Some(other) = records
@@ -425,6 +433,7 @@ retrieval: use another output folder.",
                     question: &world.questions[ask.question],
                     reply_limit: plans[0].reply_limit,
                     wording,
+                    answering,
                 };
                 let record = asking.record()?;
                 let failed = record.error.is_some();
@@ -515,6 +524,7 @@ struct Asking<'a> {
     question: &'a Question,
     reply_limit: Duration,
     wording: Wording,
+    answering: Answering,
 }
 
 /// What retrieval gave a Search only or Full question, as `Asking::note_retrieval` records it.
@@ -554,6 +564,11 @@ impl Asking<'_> {
             Wording::Current
         } else {
             self.wording
+        };
+        let answering = if mode == Mode::SearchOnly {
+            Answering::default()
+        } else {
+            self.answering
         };
         let mut started = Instant::now();
         let mut retrieved: Option<Retrieved> = None;
@@ -609,6 +624,7 @@ impl Asking<'_> {
                     question,
                     length,
                     wording,
+                    answering,
                 )?;
                 retrieved = Some(Retrieved {
                     scores,
@@ -626,6 +642,7 @@ impl Asking<'_> {
             &context,
             question,
             wording,
+            answering,
         )?;
         let tokens = prompt.tokens();
         if mode == Mode::SearchOnly {
@@ -660,7 +677,11 @@ impl Asking<'_> {
         if question.expect.is_some() {
             build::judge(&mut record, self.world, self.ids, reply.text);
         } else {
-            judge(&mut record, self.world, self.ids, &prompt, reply.text);
+            let mut text = answering.read(&reply.text);
+            if answering.check && text != NOT_IN_WORLD {
+                text = self.check(&prompt, &text, answering)?;
+            }
+            judge(&mut record, self.world, self.ids, &prompt, text);
         }
         record.context = context;
         Ok(record)
@@ -738,6 +759,25 @@ impl Asking<'_> {
         }
     }
 
+    /// The checking call of the `check` rule (`Answering::check_messages`): the model's trimmed `reply`, asked with the
+    /// question's entries and question at the asked temperature. Fails with BenchError::Ai when the AI does.
+    fn check(
+        &self,
+        prompt: &Prompt,
+        reply: &str,
+        answering: Answering,
+    ) -> Result<String, BenchError> {
+        let Some(checking) = prompt.request.messages.last() else {
+            return Ok(reply.to_string());
+        };
+        let request = GenerateRequest::chat(
+            BENCH_KIND,
+            answering.check_messages(&checking.content, reply),
+            prompt.request.max_tokens,
+        );
+        Ok(self.generate(&request)?.text)
+    }
+
     /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
     /// `reply_limit` (`Cancel::with_deadline`).
     fn generate(&self, request: &GenerateRequest) -> Result<Reply, BenchError> {
@@ -775,6 +815,7 @@ impl Asking<'_> {
         record.generation = self.loaded.tier.generation.clone();
         record.mode = self.ask.mode;
         record.wording = self.wording;
+        record.answering = self.answering;
         record.temperature = self.ask.temperature;
         record.repeat = self.ask.repeat;
         record.setup = Some(self.loaded.setup.clone());

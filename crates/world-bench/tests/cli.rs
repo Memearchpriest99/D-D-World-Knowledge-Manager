@@ -5,7 +5,7 @@ use std::process::{Command as Process, Output};
 use std::time::Duration;
 
 use tempfile::TempDir;
-use world_bench::{parse_args, Command, Mode, Retrieval, RunPlan, Wording, DEFAULT_OUT};
+use world_bench::{parse_args, Answering, Command, Mode, Retrieval, RunPlan, Wording, DEFAULT_OUT};
 
 fn parse(line: &str) -> Result<Command, String> {
     let args: Vec<String> = line.split_whitespace().map(str::to_string).collect();
@@ -45,6 +45,7 @@ fn run_takes_the_whole_plan() {
             repeats: 3,
             reply_limit: Duration::from_secs(60),
             wording: Wording::Current,
+            answering: Answering::default(),
             retrieval: Retrieval::current(),
             questions_only: false,
         },
@@ -76,6 +77,7 @@ fn what_run_is_not_told_has_a_default() {
             repeats: 1,
             reply_limit: Duration::from_secs(120),
             wording: Wording::Current,
+            answering: Answering::default(),
             retrieval: Retrieval::current(),
             questions_only: false,
         },

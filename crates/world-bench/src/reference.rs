@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use world_engine::pinned_context;
 
+use crate::answering::Answering;
 use crate::models::lock_run;
 use crate::prompt::{self, Prompt};
 use crate::records::RecordFile;
@@ -119,7 +120,15 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
             let pinned = pinned_context(&file, question.secrets, budget)?;
             let pinned_keys = ids.keys(&pinned.ids());
             let context = prompt::facts_supplied(world, question, &pinned_keys);
-            let prompt = prompt::build(&file, &ids, &pinned, &context, question, Wording::Current)?;
+            let prompt = prompt::build(
+                &file,
+                &ids,
+                &pinned,
+                &context,
+                question,
+                Wording::Current,
+                Answering::default(),
+            )?;
             asked.push(Asked {
                 id: format!("{}/{}", world.name, question.id),
                 world: at,

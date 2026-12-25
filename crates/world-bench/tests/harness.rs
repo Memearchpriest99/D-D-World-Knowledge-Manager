@@ -71,7 +71,7 @@ impl Rig {
     }
 
     fn rescore(&self) -> Result<Vec<HarnessRow>, BenchError> {
-        rescore(&[self.folder()], &self.out())
+        rescore(&[self.folder()], &self.out(), false)
     }
 }
 
@@ -212,6 +212,7 @@ fn rescore_takes_world_folders_and_an_output_folder() {
     let expected = Command::Rescore {
         folders: vec!["a".into(), "b".into()],
         out: DEFAULT_OUT.into(),
+        hedge: false,
     };
     assert_eq!(parse("rescore a b"), Ok(expected));
     assert!(parse("rescore a --models large").is_err());

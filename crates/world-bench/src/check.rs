@@ -6,6 +6,7 @@ use std::path::Path;
 
 use world_engine::{pinned_context, ModelTiers};
 
+use crate::answering::Answering;
 use crate::build::{self, Expect, ExpectedAction, ASK_OPTIONS, BUILDING};
 use crate::lore::lore_entries;
 use crate::prompt::{self, Prompt};
@@ -110,6 +111,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             &keys,
             &question,
             Wording::Current,
+            Answering::default(),
         )?
         .given
     };
@@ -161,6 +163,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
                     &context,
                     question,
                     Wording::Current,
+                    Answering::default(),
                 )?;
                 let citable: Vec<&str> = prompt
                     .citable

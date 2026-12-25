@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::answering::Answering;
 use crate::models::Models;
 use crate::records::RecordFile;
 use crate::report::chosen_temperature;
@@ -30,6 +31,8 @@ pub struct RunPlan {
     pub reply_limit: Duration,
     /// What is appended to the instructions in Facts supplied and Full.
     pub wording: Wording,
+    /// The answering rules of the questions in Full and Facts supplied (`Answering`). None by default.
+    pub answering: Answering,
     /// What retrieval does with its hits in Search only and Full (`Retrieval::current` is the app's).
     pub retrieval: Retrieval,
     /// Whether the building tasks are left out of every mode (the retrieval experiments ask questions only).
@@ -46,6 +49,7 @@ impl Default for RunPlan {
             repeats: 1,
             reply_limit: Duration::from_secs(120),
             wording: Wording::Current,
+            answering: Answering::default(),
             retrieval: Retrieval::current(),
             questions_only: false,
         }
@@ -66,6 +70,7 @@ impl RunPlan {
                 repeats,
                 reply_limit,
                 wording: Wording::Current,
+                answering: Answering::default(),
                 retrieval: Retrieval::current(),
                 questions_only: false,
             })
