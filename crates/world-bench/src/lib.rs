@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use embeddings::{AnswerKind, AskError, Conversation, MIN_SCORE, NOT_IN_WORLD};
-use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailable};
+use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Message, Reply, Unavailable};
 use serde::{Deserialize, Serialize};
 use world_engine::{EngineError, PinnedContext};
 
@@ -60,7 +60,7 @@ pub use report::{
 pub use search::{Cutoff, Retrieval};
 pub use wording::Wording;
 pub use world::Question;
-use world::{NodeIds, WorldFolder};
+use world::{FactNode, NodeIds, WorldFolder};
 
 /// The request kind of a benchmark question: logged, and the fake backend keys canned replies by it.
 pub const BENCH_KIND: &str = "world-bench.answer";
@@ -679,7 +679,11 @@ impl Asking<'_> {
         if mode == Mode::FactsSupplied {
             started = Instant::now();
         }
-        let reply = self.generate(&prompt.request)?;
+        let reply = if answering.intersect && question.expect.is_none() {
+            self.generate_at(&prompt.request, Some(0.0))?
+        } else {
+            self.generate(&prompt.request)?
+        };
         let mut record = self.blank(started);
         record.tokens = Some(tokens);
         if let Some(retrieved) = &retrieved {
@@ -707,6 +711,12 @@ impl Asking<'_> {
             }
             if answering.names {
                 text = self.drop_untied_names(&text, &context, &prompt.citable);
+            }
+            if answering.intersect {
+                text = self.shared_names(&text, &prompt.request, &context)?;
+            }
+            if answering.verify {
+                text = self.verify_names(&text, &prompt, &context)?;
             }
             judge(&mut record, self.world, self.ids, &prompt, text);
         }
@@ -786,6 +796,95 @@ impl Asking<'_> {
         }
     }
 
+    /// The intersect rule (`Answering::intersect`): two more replies at 0.3 to `request`, as three samples with the
+    /// reply at 0. Each Node of `context` whose title `text` names is taken out of it unless at least two of the
+    /// samples name it too.
+    fn shared_names(
+        &self,
+        text: &str,
+        request: &GenerateRequest,
+        context: &[String],
+    ) -> Result<String, BenchError> {
+        let mut samples = Vec::new();
+        for _ in 0..3 {
+            samples.push(score::searchable(
+                &self.generate_at(request, Some(0.3))?.text,
+            ));
+        }
+        let mut out = text.to_string();
+        let said = score::searchable(text);
+        for key in context {
+            let Some(node) = self.world.facts.nodes.iter().find(|n| n.key == *key) else {
+                continue;
+            };
+            let title = score::normal(&node.title);
+            if !score::has_word(&said, &title) {
+                continue;
+            }
+            let agreed = samples
+                .iter()
+                .filter(|s| score::has_word(s, &title))
+                .count();
+            if agreed < 2 {
+                out = remove_name(&out, &node.title);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The verify rule (`Answering::verify`): when `text` names two or more Nodes of `context`, one call per name
+    /// asks whether the entries state that name is part of the answer, at temperature 0. A name whose call begins
+    /// with "no" is taken out of `text`.
+    fn verify_names(
+        &self,
+        text: &str,
+        prompt: &Prompt,
+        context: &[String],
+    ) -> Result<String, BenchError> {
+        let said = score::searchable(text);
+        let named: Vec<&FactNode> = self
+            .world
+            .facts
+            .nodes
+            .iter()
+            .filter(|n| {
+                context.contains(&n.key) && score::has_word(&said, &score::normal(&n.title))
+            })
+            .collect();
+        if named.len() < 2 {
+            return Ok(text.to_string());
+        }
+        let Some(entries) = prompt.request.messages.last() else {
+            return Ok(text.to_string());
+        };
+        let mut out = text.to_string();
+        for node in named {
+            let question = format!(
+                "{}\n\nAnswer under review: {}\n\nDo the lore entries state that {} is part of this answer? Reply yes or no.",
+                entries.content,
+                text,
+                node.title
+            );
+            let request = GenerateRequest::chat(
+                BENCH_KIND,
+                vec![
+                    Message::system("Answer yes or no only."),
+                    Message::user(question),
+                ],
+                8,
+            );
+            let verdict = self.generate_at(&request, Some(0.0))?.text;
+            let first = verdict
+                .trim()
+                .trim_start_matches(|c: char| !c.is_alphabetic())
+                .to_lowercase();
+            if first.starts_with("no") {
+                out = remove_name(&out, &node.title);
+            }
+        }
+        Ok(out)
+    }
+
     /// The names rule (`Answering::names`): each Node of `context` whose title the reply names, is not cited, and has
     /// no Edge to a cited Node, has its name taken out of the reply. An Edge of the whole World counts as the
     /// context's, since an Edge of a cited entry is shown with it.
@@ -852,8 +951,17 @@ impl Asking<'_> {
     /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
     /// `reply_limit` (`Cancel::with_deadline`).
     fn generate(&self, request: &GenerateRequest) -> Result<Reply, BenchError> {
+        self.generate_at(request, self.ask.temperature)
+    }
+
+    /// As `generate`, at `temperature` instead of the asked one.
+    fn generate_at(
+        &self,
+        request: &GenerateRequest,
+        temperature: Option<f64>,
+    ) -> Result<Reply, BenchError> {
         let request = GenerateRequest {
-            temperature: self.ask.temperature,
+            temperature,
             ..request.clone()
         };
         let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);

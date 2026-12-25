@@ -39,6 +39,13 @@ pub struct Answering {
     /// Names in the answer that no Edge of a cited entry ties to it are dropped from the answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub names: bool,
+    /// The answer is the reply at temperature 0; names it holds that fewer than two of three replies at 0.3 also
+    /// name are omitted from it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub intersect: bool,
+    /// For an answer naming two or more entries, one yes-or-no call per name; a name the reply says no to is omitted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verify: bool,
 }
 
 /// The instructions of the checking call.
@@ -70,6 +77,8 @@ impl Answering {
                 "compact" => answering.compact = true,
                 "edges-first" => answering.edges_first = true,
                 "names" => answering.names = true,
+                "intersect" => answering.intersect = true,
+                "verify" => answering.verify = true,
                 other => {
                     return Err(format!(
                         "unknown answering rule {other}: say sentence, json or check, joined by +"
@@ -103,6 +112,12 @@ impl Answering {
         }
         if self.names {
             parts.push("names");
+        }
+        if self.intersect {
+            parts.push("intersect");
+        }
+        if self.verify {
+            parts.push("verify");
         }
         if parts.is_empty() {
             "current".to_string()
