@@ -7,6 +7,7 @@ use std::path::Path;
 use world_engine::{pinned_context, ModelTiers};
 
 use crate::build::{self, Expect, ExpectedAction, ASK_OPTIONS, BUILDING};
+use crate::conversation::{self, ASKS, FOLLOW_UPS, MESSAGES, TASKS_PER_KIND};
 use crate::lore::lore_entries;
 use crate::prompt::Variant;
 use crate::prompt::{self, Prompt};
@@ -103,6 +104,8 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             forbidden: Vec::new(),
             answerable: true,
             expect: None,
+            dm_knows: None,
+            follow_ups: None,
         };
         prompt::build(
             &world_file,
@@ -125,6 +128,12 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             });
         }
     }
+    for reason in task_counts(&world) {
+        problems.push(Problem {
+            question: None,
+            reason,
+        });
+    }
     let mut questions = Vec::new();
     let repeated = world.repeated_ids();
     for (place, question) in world.questions.iter().enumerate() {
@@ -137,12 +146,14 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
         reasons.extend(yes_or_no(question));
         reasons.extend(too_many_nodes(question, rules_size));
         reasons.extend(bad_task(&world, question));
+        reasons.extend(bad_script(question));
         let unknown = world.unknown_keys(question);
         for key in &unknown {
             reasons.push(format!("it names {key}, and no Node has that key"));
         }
         // Without all its Nodes there is no prompt to check.
         if unknown.is_empty() {
+            let asked = whole_script(question);
             for &(context_length, rules_budget) in &limits {
                 let pinned = pinned_context(&world_file, question.secrets, rules_budget)?;
                 let pinned_keys: Vec<String> = pinned
@@ -161,7 +172,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
                     &ids,
                     &pinned,
                     &context,
-                    question,
+                    &asked,
                     Wording::Current,
                     Variant::NONE,
                 )?;
@@ -228,10 +239,38 @@ fn type_counts(size: SizeClass, questions: &[Question]) -> Vec<String> {
         .collect()
 }
 
-/// The reason when the question's type is neither in TYPE_COUNTS nor BUILDING; it names the type. Checked on every World.
+/// One reason per kind of multi-step building task of which the World has some, but not TASKS_PER_KIND:
+/// `type building-asks: 3 tasks, not 10`. None for a World without a size class (a fixture).
+fn task_counts(world: &WorldFolder) -> Vec<String> {
+    if world.facts.size_class.is_none() {
+        return Vec::new();
+    }
+    [ASKS, FOLLOW_UPS]
+        .iter()
+        .filter_map(|kind| {
+            let have = world.questions.iter().filter(|q| q.kind == *kind).count();
+            (have != 0 && have != TASKS_PER_KIND)
+                .then(|| format!("type {kind}: {have} tasks, not {TASKS_PER_KIND}"))
+        })
+        .collect()
+}
+
+/// The question with everything the DM may say in it as its text, which is what must fit the context. The model's
+/// replies are not known before a run, so they are not in it.
+fn whole_script(question: &Question) -> Question {
+    let answers = question.dm_knows.iter().flatten().map(|k| &k.answer);
+    let messages = question.follow_ups.iter().flatten();
+    let mut whole = question.clone();
+    for message in answers.chain(messages) {
+        whole.text = format!("{}\n\n{message}", whole.text);
+    }
+    whole
+}
+
+/// The reason when the question's type is neither in TYPE_COUNTS nor a building task's; it names the type. Checked on every World.
 fn unknown_type(question: &Question) -> Option<String> {
     let known =
-        question.kind == BUILDING || TYPE_COUNTS.iter().any(|(kind, _)| *kind == question.kind);
+        is_task_type(&question.kind) || TYPE_COUNTS.iter().any(|(kind, _)| *kind == question.kind);
     (!known).then(|| format!("type {} is not an ADR 0033 question type", question.kind))
 }
 
@@ -372,18 +411,104 @@ fn uncitable(question: &Question, citable: &[&str]) -> Vec<String> {
 /// Whether the rules for building tasks hold in place of those about an answer: `yes_or_no` and `untold_facts` find
 /// nothing then. True with either of the two that go together, so that a task that lacks one has that one problem.
 fn is_task(question: &Question) -> bool {
-    question.kind == BUILDING || question.expect.is_some()
+    is_task_type(&question.kind) || question.expect.is_some()
+}
+
+/// Whether this is the type of a building task: BUILDING, or a multi-step one's.
+fn is_task_type(kind: &str) -> bool {
+    [BUILDING, ASKS, FOLLOW_UPS].contains(&kind)
+}
+
+/// What is wrong with the script of a multi-step building task, in this order. Nothing for a question without `dmKnows`
+/// and `followUps` that is of another type.
+///
+/// - `dmKnows` and the type `building-asks` do not go together, or `followUps` and `building-follow-ups` do not:
+///   `<type> needs <field>`, or `<field> is only for the type <type>`.
+/// - `Expect::Ask`: `a multi-step task expects the final changes, not an Ask`.
+/// - A number of the DM's messages outside `conversation::MESSAGES`: `the DM sends two to four messages, and this task
+///   has <n>`. A blank one: `the DM has a blank message`.
+/// - `dmKnows` without an entry: `the DM knows nothing`. Per entry: a blank answer, `the DM has a blank message`; no
+///   word in `about`, or a blank one, `the answer "<answer>" has no word to match a question by`; a value without a
+///   spelling, `the answer "<answer>" has a value with no spelling`; a value the answer does not state, so that it
+///   would never count as told, `the answer "<answer>" does not state <spelling>`; and one the request states, so that
+///   it is not missing, `the request already states <spelling>`.
+fn bad_script(question: &Question) -> Vec<String> {
+    let mut reasons = Vec::new();
+    for (kind, field, given) in [
+        (ASKS, "dmKnows", question.dm_knows.is_some()),
+        (FOLLOW_UPS, "followUps", question.follow_ups.is_some()),
+    ] {
+        match (question.kind == kind, given) {
+            (true, false) => reasons.push(format!("{kind} needs {field}")),
+            (false, true) => reasons.push(format!("{field} is only for the type {kind}")),
+            _ => {}
+        }
+    }
+    let scripted = question.dm_knows.is_some() || question.follow_ups.is_some();
+    if scripted && matches!(question.expect, Some(Expect::Ask(_))) {
+        reasons.push("a multi-step task expects the final changes, not an Ask".to_string());
+    }
+    let blank = "the DM has a blank message";
+    if let Some(messages) = &question.follow_ups {
+        let sent = messages.len() + 1;
+        if !MESSAGES.contains(&sent) {
+            reasons.push(format!(
+                "the DM sends two to four messages, and this task has {sent}"
+            ));
+        }
+        if messages.iter().any(|m| m.trim().is_empty()) {
+            reasons.push(blank.to_string());
+        }
+    }
+    let Some(known) = &question.dm_knows else {
+        return reasons;
+    };
+    if known.is_empty() {
+        reasons.push("the DM knows nothing".to_string());
+    }
+    let request = score::searchable(&question.text);
+    for conversation::DmAnswer {
+        answer,
+        about,
+        values,
+    } in known
+    {
+        if answer.trim().is_empty() {
+            reasons.push(blank.to_string());
+        }
+        if about.is_empty() || about.iter().any(|word| word.trim().is_empty()) {
+            reasons.push(format!(
+                "the answer \"{answer}\" has no word to match a question by"
+            ));
+        }
+        for value in values {
+            let Some(first) = value.first() else {
+                reasons.push(format!(
+                    "the answer \"{answer}\" has a value with no spelling"
+                ));
+                continue;
+            };
+            if !score::states(&score::searchable(answer), value) {
+                reasons.push(format!("the answer \"{answer}\" does not state {first}"));
+            }
+            if score::states(&request, value) {
+                reasons.push(format!("the request already states {first}"));
+            }
+        }
+    }
+    reasons
 }
 
 /// What is wrong with a building task whatever its prompt, in this order. Nothing for a question of another type without
 /// `expect`.
 ///
-/// - Type BUILDING without `expect`: `a building task needs expect`, and `expect` with another type:
+/// - A building task's type (`is_task_type`) without `expect`: `a building task needs expect`, and `expect` with another type:
 ///   `expect is only for the type building`. Either is the only reason.
 /// - `facts` or `forbidden` is not empty, or `answerable` is false:
 ///   `a building task has expect in place of facts, forbidden and answerable`.
 /// - The World has a size class other than 300, or is the control:
-///   `building tasks belong on the 300-Node World only` (ADR 0033).
+///   `building tasks belong on the 300-Node World only` (ADR 0033). A multi-step task may also be on the 700-Node World:
+///   `multi-step building tasks belong on the 300 and 700-Node Worlds only`.
 /// - `Expect::Actions` without an action: `expect has no action`. More than `build::MAX_ACTIONS`:
 ///   `expect has <n> actions, and a reply has at most 6`.
 /// - A createNode's `key` that is a Node's, or that an earlier createNode of the list has:
@@ -402,7 +527,7 @@ fn bad_task(world: &WorldFolder, question: &Question) -> Vec<String> {
     let Some(expect) = &question.expect else {
         return vec!["a building task needs expect".to_string()];
     };
-    if question.kind != BUILDING {
+    if !is_task_type(&question.kind) {
         return vec!["expect is only for the type building".to_string()];
     }
     let mut reasons = Vec::new();
@@ -412,9 +537,18 @@ fn bad_task(world: &WorldFolder, question: &Question) -> Vec<String> {
         );
     }
     // A World without a size class (a fixture) is not held to it.
-    let other_size = matches!(world.facts.size_class, Some(size) if size != SizeClass::Nodes300);
-    if other_size || world.facts.control {
-        reasons.push("building tasks belong on the 300-Node World only".to_string());
+    let multi_step = question.kind != BUILDING;
+    let right_size = match world.facts.size_class {
+        None | Some(SizeClass::Nodes300) => true,
+        Some(SizeClass::Nodes700) => multi_step,
+        Some(SizeClass::Nodes1500) => false,
+    };
+    if !right_size || world.facts.control {
+        reasons.push(if multi_step {
+            "multi-step building tasks belong on the 300 and 700-Node Worlds only".to_string()
+        } else {
+            "building tasks belong on the 300-Node World only".to_string()
+        });
     }
     let existing = |key: &str| world.facts.nodes.iter().any(|n| n.key == key);
     match expect {
@@ -517,7 +651,8 @@ fn does_not_fit(prompt: &Prompt, context_length: usize) -> Option<String> {
 /// line `Answer: none, the model must refuse` in place of the `Fact:` lines. `Cite:` and `Needs:` list keys joined
 /// by `, `, and each is left out when empty. A building task has `Request:` in place of `Question:`, and in place of the
 /// `Fact:` lines one `Expect: <expected action>` per action (its Display), or one `Expect an option: Vare / the city` per
-/// option of an Ask. The `NeededNode::entry` texts follow, one after another.
+/// option of an Ask. A multi-step one has, after the request, one `Then: <message>` per follow-up, or one
+/// `When asked about where / lives: In Vare. (value: Vare)` per answer. The `NeededNode::entry` texts follow, one after another.
 impl fmt::Display for Check {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.problems.len() {
@@ -539,6 +674,21 @@ impl fmt::Display for Check {
             match &q.expect {
                 Some(expect) => {
                     writeln!(f, "Request: {}", q.text)?;
+                    for message in q.follow_ups.iter().flatten() {
+                        writeln!(f, "Then: {message}")?;
+                    }
+                    for known in q.dm_knows.iter().flatten() {
+                        write!(
+                            f,
+                            "When asked about {}: {}",
+                            known.about.join(" / "),
+                            known.answer
+                        )?;
+                        for value in &known.values {
+                            write!(f, " (value: {})", value.join(" / "))?;
+                        }
+                        writeln!(f)?;
+                    }
                     match expect {
                         Expect::Actions(actions) => {
                             for action in actions {

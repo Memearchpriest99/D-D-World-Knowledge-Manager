@@ -10,7 +10,10 @@ use world_engine::pinned_context;
 
 use crate::records;
 use crate::world::{self, FactNode, NodeIds, WorldFolder};
-use crate::{build, io_at, model_tiers, score, BenchError, Mode, Record, Wording, RECORDS_FILE};
+use crate::{
+    build, conversation, io_at, model_tiers, score, BenchError, Mode, MultiStep, Record, Wording,
+    RECORDS_FILE,
+};
 
 /// The file `rescore` writes in the output folder.
 pub const HARNESS_FILE: &str = "report-harness.md";
@@ -30,10 +33,13 @@ impl Scored {
 }
 
 /// The replies of one model in one mode at one temperature, over all Worlds but the control, which has rows of its
-/// own. Questions and building tasks apart. Every run of a question counts.
+/// own. Questions and each kind of building task apart. Every run of a question counts. Of a multi-step task only the last
+/// reply is repaired: the conversation stays as it was.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HarnessRow {
     pub building: bool,
+    /// The kind of multi-step building task. None for a single-message one and for questions.
+    pub multi_step: Option<MultiStep>,
     pub control: bool,
     pub model: String,
     pub mode: Mode,
@@ -104,6 +110,12 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
         let (file, ids) = &generated[at];
         let (repaired, changed) = repair(record, &worlds[at], file, ids)?;
         let building = record.question.expect.is_some();
+        let multi_step = record.question.multi_step();
+        // The words of the DM, which the grounding rule reads.
+        let said = match multi_step {
+            Some(_) => conversation::said(&record.turns),
+            None => record.question.text.clone(),
+        };
         let (numeric, grounded) = if building && record.error.is_none() {
             (
                 variant_judged(
@@ -116,7 +128,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
                     &repaired,
                     &worlds[at],
                     ids,
-                    build::ground_reply(&repaired.reply, &record.question.text, &worlds[at], ids),
+                    build::ground_reply(&repaired.reply, &said, &worlds[at], ids),
                 ),
             )
         } else {
@@ -124,6 +136,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
         };
         let found = rows.iter().position(|row| {
             row.building == building
+                && row.multi_step == multi_step
                 && row.control == record.control
                 && row.model == record.model
                 && row.mode == record.mode
@@ -132,6 +145,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
         let place = found.unwrap_or_else(|| {
             rows.push(HarnessRow {
                 building,
+                multi_step,
                 control: record.control,
                 model: record.model.clone(),
                 mode: record.mode,
@@ -340,14 +354,21 @@ question included; the last columns count the replies each rule changed."
     if !wording.is_current() {
         blocks.push(format!("Prompt wording: {}.", wording.name()));
     }
-    for (building, heading, rules) in [
-        (false, "## Questions", &["Citations"][..]),
+    let of_tasks = &["Titles to numbers", "No duplicates"][..];
+    let kinds = [
+        (None, "Building tasks"),
         (
-            true,
-            "## Building tasks",
-            &["Titles to numbers", "No duplicates"][..],
+            Some(MultiStep::Asks),
+            "Multi-step building tasks: model asks",
         ),
-    ] {
+        (
+            Some(MultiStep::FollowUps),
+            "Multi-step building tasks: DM follows up",
+        ),
+    ];
+    let mut tables = vec![(false, None, "Questions", &["Citations"][..])];
+    tables.extend(kinds.map(|(kind, heading)| (true, kind, heading, of_tasks)));
+    for (building, multi_step, heading, rules) in tables {
         let mut lines = vec![
             format!(
                 "| Model | Mode | Replies | Correct without | Correct with | Invented without | Invented with | {} |",
@@ -355,7 +376,10 @@ question included; the last columns count the replies each rule changed."
             ),
             format!("|{}", " --- |".repeat(7 + rules.len())),
         ];
-        for row in rows.iter().filter(|r| r.building == building) {
+        for row in rows
+            .iter()
+            .filter(|r| r.building == building && r.multi_step == multi_step)
+        {
             let control = if row.control { " (control)" } else { "" };
             let at = row
                 .temperature
@@ -377,35 +401,40 @@ question included; the last columns count the replies each rule changed."
             ));
         }
         if lines.len() > 2 {
-            blocks.push(format!("{heading}\n\n{}", lines.join("\n")));
+            blocks.push(format!("## {heading}\n\n{}", lines.join("\n")));
         }
     }
-    let mut lines = vec![
+    for (kind, heading) in kinds {
+        let mut lines = vec![
         "| Model | Mode | Replies | Correct with rules | Correct + numeric ids | Correct + grounding | Invented with rules | Invented + numeric ids | Invented + grounding |".to_string(),
         format!("|{}", " --- |".repeat(9)),
     ];
-    for row in rows.iter().filter(|r| r.building && !r.control) {
-        let at = row
-            .temperature
-            .map_or_else(String::new, |t| format!(" at {t}"));
-        lines.push(format!(
-            "| {} | {}{at} | {} | {} | {} | {} | {} | {} | {} |",
-            row.model,
-            row.mode.name(),
-            row.replies,
-            row.correct.with,
-            row.numeric_correct.with,
-            row.grounded_correct.with,
-            row.invented.with,
-            row.numeric_invented.with,
-            row.grounded_invented.with,
-        ));
-    }
-    if lines.len() > 2 {
-        blocks.push(format!(
-            "## Building tasks: numeric ids and grounding (offline, on the saved replies)\n\n{}",
-            lines.join("\n")
-        ));
+        for row in rows
+            .iter()
+            .filter(|r| r.building && r.multi_step == kind && !r.control)
+        {
+            let at = row
+                .temperature
+                .map_or_else(String::new, |t| format!(" at {t}"));
+            lines.push(format!(
+                "| {} | {}{at} | {} | {} | {} | {} | {} | {} | {} |",
+                row.model,
+                row.mode.name(),
+                row.replies,
+                row.correct.with,
+                row.numeric_correct.with,
+                row.grounded_correct.with,
+                row.invented.with,
+                row.numeric_invented.with,
+                row.grounded_invented.with,
+            ));
+        }
+        if lines.len() > 2 {
+            blocks.push(format!(
+                "## {heading}: numeric ids and grounding (offline, on the saved replies)\n\n{}",
+                lines.join("\n")
+            ));
+        }
     }
     format!("{}\n", blocks.join("\n\n"))
 }

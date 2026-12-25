@@ -32,8 +32,10 @@ pub struct RunPlan {
     pub wording: Wording,
     /// The opt-in changes to the building tasks (`Aid`). Empty: the default prompt and replies.
     pub aids: Vec<Aid>,
-    /// Ask only the building tasks (the experiments of `--only building`).
+    /// Ask only the single-message building tasks (the experiments of `--only building`).
     pub building_only: bool,
+    /// Ask only the multi-step building tasks, of both kinds (`--only multi-step`).
+    pub multi_step_only: bool,
 }
 
 impl Default for RunPlan {
@@ -48,6 +50,7 @@ impl Default for RunPlan {
             wording: Wording::Current,
             aids: Vec::new(),
             building_only: false,
+            multi_step_only: false,
         }
     }
 }
@@ -68,6 +71,7 @@ impl RunPlan {
                 wording: Wording::Current,
                 aids: Vec::new(),
                 building_only: false,
+                multi_step_only: false,
             })
             .collect()
     }
@@ -166,7 +170,11 @@ impl RunPlan {
                             if asked.expect.is_some() && no_tasks {
                                 continue;
                             }
-                            if self.building_only && asked.expect.is_none() {
+                            let multi_step = asked.multi_step().is_some();
+                            if self.building_only && (asked.expect.is_none() || multi_step) {
+                                continue;
+                            }
+                            if self.multi_step_only && !multi_step {
                                 continue;
                             }
                             let ask = Pending {

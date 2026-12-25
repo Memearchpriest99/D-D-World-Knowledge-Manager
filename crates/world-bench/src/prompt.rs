@@ -12,6 +12,7 @@ use world_engine::{estimate_tokens, PinnedContext};
 
 use crate::aids::Aid;
 use crate::build;
+use crate::conversation;
 use crate::lore::lore_entries;
 use crate::wording::Wording;
 use crate::world::{NodeIds, Question, WorldFolder};
@@ -155,7 +156,8 @@ fn request(question: &Question, messages: Vec<Message>) -> GenerateRequest {
 /// The system message, exactly as the Lore Assistant's: the pinned World Rules, the timeline summary
 /// (`timeline`, already within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT (`build::SYSTEM_PROMPT` for a building task),
 /// with a blank line between each and an empty one left out. `timeline` and `pinned` were read with the
-/// question's secrets setting. A `wording` other than `Current` adds its paragraph after the instructions.
+/// question's secrets setting. A multi-step task adds `conversation::PROMPT` after the instructions, and then a `wording`
+/// other than `Current` its paragraph.
 fn system_message(
     pinned: &PinnedContext,
     timeline: &str,
@@ -169,7 +171,14 @@ fn system_message(
         (true, true) => build::EXAMPLE_PROMPT,
     };
     let appended = paragraph(question, wording);
-    join_parts(&[pinned.text.as_str(), timeline, instructions, appended])
+    let several = question.multi_step().map_or("", |_| conversation::PROMPT);
+    join_parts(&[
+        pinned.text.as_str(),
+        timeline,
+        instructions,
+        several,
+        appended,
+    ])
 }
 
 /// What `wording` appends to the instructions for `question`.

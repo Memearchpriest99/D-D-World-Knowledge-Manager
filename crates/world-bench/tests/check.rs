@@ -835,3 +835,167 @@ fn the_review_sheet_shows_what_a_building_task_expects() {
         assert!(sheet.contains(block), "no {block:?} in\n{sheet}");
     }
 }
+
+// Multi-step building tasks.
+
+/// A good task in which the model asks.
+fn asking_task() -> Value {
+    json!({ "id": "c1", "type": "building-asks", "question": "Add a smith who is in the Salt Guild.",
+            "needs": ["vare", "salt_guild"],
+            "dmKnows": [{ "answer": "He lives in Vare.", "about": ["where", "live"], "values": [["Vare"]] }],
+            "expect": { "actions": [
+                { "do": "createNode", "key": "smith", "labels": ["Person"], "inside": "vare" },
+                { "do": "addEdge", "source": "smith", "target": "salt_guild" }] } })
+}
+
+/// A good task in which the DM follows up.
+fn following_task() -> Value {
+    json!({ "id": "c1", "type": "building-follow-ups", "question": "Mirren now serves Harrow.",
+            "needs": ["mirren", "harrow", "vare"], "followUps": ["No, she serves Vare."],
+            "expect": { "actions": [{ "do": "addEdge", "source": "mirren", "target": "vare" }] } })
+}
+
+/// The task with one field changed.
+fn with(mut task: Value, field: &str, value: Value) -> Value {
+    task[field] = value;
+    task
+}
+
+#[test]
+fn a_good_multi_step_task_has_no_problems() {
+    assert_eq!(reasons(asking_task()), Vec::<String>::new());
+    assert_eq!(reasons(following_task()), Vec::<String>::new());
+}
+
+#[test]
+fn a_multi_step_type_and_its_script_go_together() {
+    let without = |mut task: Value, field: &str| {
+        task.as_object_mut().unwrap().remove(field);
+        task
+    };
+    for (task, expected) in [
+        (
+            without(asking_task(), "dmKnows"),
+            "building-asks needs dmKnows",
+        ),
+        (
+            without(following_task(), "followUps"),
+            "building-follow-ups needs followUps",
+        ),
+        (
+            with(asking_task(), "followUps", json!(["And a dog."])),
+            "followUps is only for the type building-follow-ups",
+        ),
+        (
+            with(asking_task(), "type", json!("building")),
+            "dmKnows is only for the type building-asks",
+        ),
+        (
+            without(asking_task(), "expect"),
+            "a building task needs expect",
+        ),
+    ] {
+        assert_eq!(reasons(task), [expected]);
+    }
+}
+
+#[test]
+fn a_multi_step_task_expects_changes() {
+    let ask = json!({ "ask": [["Vare"], ["Harrow"]] });
+    for task in [asking_task(), following_task()] {
+        assert_eq!(
+            reasons(with(task, "expect", ask.clone())),
+            ["a multi-step task expects the final changes, not an Ask"]
+        );
+    }
+}
+
+#[test]
+fn the_dm_sends_two_to_four_messages() {
+    for (follow_ups, sent) in [(0, 1), (1, 2), (3, 4), (4, 5)] {
+        let task = with(
+            following_task(),
+            "followUps",
+            json!(vec!["More."; follow_ups]),
+        );
+        let expected: Vec<String> = if (2..=4).contains(&sent) {
+            Vec::new()
+        } else {
+            vec![format!(
+                "the DM sends two to four messages, and this task has {sent}"
+            )]
+        };
+        assert_eq!(reasons(task), expected);
+    }
+    let blank = with(following_task(), "followUps", json!([" "]));
+    assert_eq!(reasons(blank), ["the DM has a blank message"]);
+}
+
+#[test]
+fn what_the_dm_knows_can_be_asked_for_and_is_missing_from_the_request() {
+    let knows = |known: Value| reasons(with(asking_task(), "dmKnows", known));
+    assert_eq!(knows(json!([])), ["the DM knows nothing"]);
+    assert_eq!(
+        knows(json!([{ "answer": "In Vare.", "about": [] }])),
+        ["the answer \"In Vare.\" has no word to match a question by"]
+    );
+    assert_eq!(
+        knows(json!([{ "answer": "In Vare.", "about": ["where"], "values": [[]] }])),
+        ["the answer \"In Vare.\" has a value with no spelling"]
+    );
+    assert_eq!(
+        knows(json!([{ "answer": "In the city.", "about": ["where"], "values": [["Vare"]] }])),
+        ["the answer \"In the city.\" does not state Vare"]
+    );
+    assert_eq!(
+        knows(
+            json!([{ "answer": "The Salt Guild.", "about": ["guild"], "values": [["Salt Guild"]] }])
+        ),
+        ["the request already states Salt Guild"]
+    );
+}
+
+#[test]
+fn multi_step_tasks_belong_on_the_300_and_700_node_worlds_ten_of_a_kind() {
+    let reason = "multi-step building tasks belong on the 300 and 700-Node Worlds only";
+    for (size, control, allowed) in [
+        (300, false, true),
+        (700, false, true),
+        (1500, false, false),
+        (300, true, false),
+    ] {
+        let mut facts = tiny_facts();
+        facts["sizeClass"] = json!(size);
+        facts["control"] = json!(control);
+        let found = check_of(&facts, &json!([asking_task()]));
+        let of_task: Vec<&str> = found
+            .problems
+            .iter()
+            .filter(|p| p.question.is_some())
+            .map(|p| p.reason.as_str())
+            .collect();
+        let expected: &[&str] = if allowed { &[] } else { &[reason] };
+        assert_eq!(of_task, expected, "{size}, control {control}");
+        let of_world = |reason: &str| {
+            let mut problems = found.problems.iter();
+            problems.any(|p| p.question.is_none() && p.reason == reason)
+        };
+        assert!(of_world("type building-asks: 1 tasks, not 10"));
+        // A World without any of a kind is not held to it.
+        assert!(!of_world("type building-follow-ups: 0 tasks, not 10"));
+    }
+}
+
+#[test]
+fn the_review_sheet_shows_the_script_of_the_dm() {
+    let mut second = following_task();
+    second["id"] = json!("c2");
+    let sheet = check_of(&tiny_facts(), &json!([asking_task(), second])).to_string();
+    for block in [
+        "\nRequest: Add a smith who is in the Salt Guild.\n\
+         When asked about where / live: He lives in Vare. (value: Vare)\nExpect: createNode smith",
+        "\nRequest: Mirren now serves Harrow.\nThen: No, she serves Vare.\nExpect: addEdge mirren -> vare\n",
+    ] {
+        assert!(sheet.contains(block), "no {block:?} in\n{sheet}");
+    }
+}
