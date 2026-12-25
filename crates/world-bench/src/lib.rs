@@ -147,6 +147,9 @@ pub struct Record {
     /// The opt-in aids of the run (`Aid`) that a building task was asked with. Empty for a question and for the default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aids: Vec<Aid>,
+    /// For a building task asked with `Aid::Resolve`: the model's reply to the extraction, as it gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<String>,
     pub mode: Mode,
     /// The sampling temperature. None when it was not set: for Search only, the Lore Assistant and a
     /// reference model.
@@ -209,6 +212,7 @@ impl Record {
             reference: false,
             wording: Wording::Current,
             aids: Vec::new(),
+            extraction: None,
             mode: Mode::Full,
             temperature: None,
             repeat: 1,
@@ -566,12 +570,13 @@ impl Asking<'_> {
         if mode == Mode::FactsSupplied {
             started = Instant::now();
         }
-        let reply = if question.expect.is_some() {
+        let (reply, extraction) = if question.expect.is_some() {
             self.building_reply(question, &prompt.request)?
         } else {
-            self.generate(&prompt.request)?
+            (self.generate(&prompt.request)?, None)
         };
         let mut record = self.blank(started);
+        record.extraction = extraction;
         if reply.cancelled {
             record.context = context;
             record.reply = reply.text;
@@ -660,19 +665,21 @@ impl Asking<'_> {
         &self,
         question: &Question,
         base: &GenerateRequest,
-    ) -> Result<Reply, BenchError> {
+    ) -> Result<(Reply, Option<String>), BenchError> {
+        let mut extraction = None;
         let mut reply = if self.aids.contains(&Aid::Resolve) {
             let extract = self.generate(&build::extract_request(&question.text))?;
             if extract.cancelled {
-                return Ok(extract);
+                return Ok((extract, None));
             }
             let text = build::resolve_reply(&extract.text, self.world, self.ids);
+            extraction = Some(extract.text.clone());
             Reply { text, ..extract }
         } else {
             self.building_steps(base)?
         };
         if reply.cancelled {
-            return Ok(reply);
+            return Ok((reply, extraction));
         }
         if self.aids.contains(&Aid::Numeric) {
             if let Some(text) = build::numeric_ids(&reply.text) {
@@ -686,7 +693,7 @@ impl Asking<'_> {
                 reply.text = text;
             }
         }
-        Ok(reply)
+        Ok((reply, extraction))
     }
 
     /// The steps of a building task as `base`, with the aids Steps and Retry (`building_reply` takes the rest).
