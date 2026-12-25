@@ -72,7 +72,8 @@ Any model may compete if it is Apache-2.0 or MIT (ADR 0013) and runs in our pinn
   2. Qwen3.5 9B, running locally, writes the DM's request for that change in many styles: short, rambling, with typos, spread over several messages.
   3. Gemma 4 E4B reads the request back into changes. The example is kept only when they match the original.
 - **Never used:** a user's World, a benchmark World, or anything Claude wrote.
-- **Claude's part waits for Anthropic.** Its consumer terms restrict using Claude to build competing products, "including to develop or train" AI models. Whether that covers writing the generator or training code for this app is unclear. Claude does no training work until Anthropic has answered.
+- **Method:** supervised fine-tuning (LoRA) on the checked examples first. Then reinforcement learning (GRPO) from that result, because code can score a building reply exactly: the reward is built from the same correct and invented checks as DM_Score, on generated tasks only, never on benchmark ones. Reinforcement learning is kept only if it beats the supervised model.
+- **Claude's part.** Anthropic's consumer terms restrict using Claude to build competing products, "including to develop or train" AI models. Whether that covers writing the generator and training code for this app is unclear, and Anthropic has not been asked yet. The DM decided on 2026-12-25 to start anyway. Claude writes code only; none of its text becomes training data. The question should be settled before a trained model is shipped.
 - **Two training rounds per tier.** If building still fails, that tier ships with answering only, and the building ADR decides what to do instead.
 
 ### 4. Pruning
@@ -88,7 +89,7 @@ What the pinned build (b12900) can load, from reading its source:
 | Narrow the layers | Yes, by the same amount in every layer | Can differ per layer |
 
 - **Loading comes first.** Each pruned shape must load and answer on both CUDA and Vulkan before any retraining is spent on it.
-- Layer removal and narrowing are tested at about 10% and 25%, on the 2B model first, and need retraining to recover. So they need step 3's setup, and its answer from Anthropic.
+- Layer removal and narrowing are tested at about 10% and 25%, on the 2B model first, and need retraining to recover. So they need step 3's setup.
 - **The control:** a pruned model must beat the same model simply compressed further to the same size. Otherwise pruning gained nothing.
 - Trimming the vocabulary could free about 437 MiB on the 4B model (calculated). It may hurt invented names, which the benchmark must show.
 
