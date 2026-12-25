@@ -38,7 +38,7 @@ def main():
     facts["nodes"] = facts["nodes"] + extra["nodes"]
     facts["edges"] = facts["edges"] + extra["edges"]
 
-    kept = [item for item in questions if item.get("type") != "building"]
+    kept = [item for item in questions if not item.get("type", "").startswith("building")]
     with open(os.path.join(HERE, "facts.json"), "w", encoding="utf-8") as f:
         json.dump(facts, f, ensure_ascii=False, indent=2)
         f.write("\n")
