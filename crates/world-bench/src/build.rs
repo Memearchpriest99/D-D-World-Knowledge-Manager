@@ -1418,3 +1418,243 @@ pub(crate) fn resolve_reply(extract: &str, world: &WorldFolder, ids: &NodeIds) -
     steps.truncate(MAX_ACTIONS);
     reply(steps, found)
 }
+
+/// The new entry a reply creates and the existing entries the request names that its steps do not link (`Aid::Complete`):
+/// the first createNode's title, and each (id, title) of a Node the request names as whole words, that no step names.
+/// None when the reply asks, creates nothing, or names nothing that is unlinked.
+pub(crate) fn unlinked(
+    reply: &str,
+    request: &str,
+    world: &WorldFolder,
+    ids: &NodeIds,
+) -> Option<(String, Vec<(i64, String)>)> {
+    let value: Value = serde_json::from_str(reply).ok()?;
+    let steps = value.get("steps")?.as_array()?;
+    if steps.iter().any(|s| s["do"] == "ask") {
+        return None;
+    }
+    let created = steps
+        .iter()
+        .find(|s| s["do"] == "createNode")
+        .and_then(|s| s["title"].as_str())?
+        .to_string();
+    let linked = named_ids(steps);
+    let text = score::searchable(request);
+    let candidates: Vec<(i64, String)> = world
+        .facts
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let id = ids.id(&node.key)?;
+            let bare = without_the(&score::normal(&node.title)).to_string();
+            if bare.len() < 3
+                || linked.contains(&id)
+                || score::normal(&node.title) == score::normal(&created)
+                || !score::has_word(&text, &bare)
+            {
+                return None;
+            }
+            Some((id, node.title.clone()))
+        })
+        .collect();
+    (!candidates.is_empty()).then_some((created, candidates))
+}
+
+/// The ids the steps name in `from`, `to`, `node` and `inside`, as numbers or numeric strings.
+fn named_ids(steps: &[Value]) -> Vec<i64> {
+    let mut out = Vec::new();
+    for step in steps {
+        for field in ["from", "to", "node", "inside"] {
+            let id = match step.get(field) {
+                Some(Value::Number(n)) => n.as_i64(),
+                Some(Value::String(t)) => t.trim().parse().ok(),
+                _ => None,
+            };
+            out.extend(id);
+        }
+    }
+    out
+}
+
+/// The question of `Aid::Complete`: which relationships the request states between the new entry and the existing ones.
+pub(crate) fn relations_request(
+    request: &str,
+    created: &str,
+    candidates: &[(i64, String)],
+) -> GenerateRequest {
+    let numbers: Vec<i64> = candidates.iter().map(|(id, _)| *id).collect();
+    let list: Vec<String> = candidates
+        .iter()
+        .map(|(id, title)| format!("[{id}] {title}"))
+        .collect();
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "relations": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "with": { "type": "integer", "enum": numbers },
+                        "predicate": { "type": "string" },
+                        "direction": { "type": "string", "enum": ["new_is_subject", "new_is_object"] }
+                    },
+                    "required": ["with", "predicate", "direction"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["relations"],
+        "additionalProperties": false
+    });
+    GenerateRequest {
+        json_schema: Some(schema),
+        ..GenerateRequest::chat(
+            crate::BUILD_KIND,
+            vec![
+                inference::Message::system(RELATIONS_PROMPT),
+                inference::Message::user(format!(
+                    "Request: {request}\nNew entry: \"{created}\". Existing entries: {}.",
+                    list.join("; ")
+                )),
+            ],
+            256,
+        )
+    }
+}
+
+/// The instructions of the relationships question (`Aid::Complete`).
+const RELATIONS_PROMPT: &str = "Answer in JSON with \"relations\": the relationships that the request states between \
+the new entry and the existing entries listed. \"with\" is the existing entry's number, \"predicate\" the relationship \
+in a few words, and \"direction\" new_is_subject when the new entry has it to the existing entry, new_is_object when the \
+existing entry has it to the new one. Give an empty list when the request states none.";
+
+/// The reply with the relationships of `relations` (the answer to `relations_request`) added as addEdge steps, after the
+/// steps it has (`Aid::Complete`). None when there is none to add.
+pub(crate) fn apply_relations(reply: &str, created: &str, relations: &str) -> Option<String> {
+    let mut value: Value = serde_json::from_str(reply).ok()?;
+    let answer: Value = serde_json::from_str(relations).ok()?;
+    let relations = answer.get("relations")?.as_array()?.clone();
+    let steps = value.get_mut("steps")?.as_array_mut()?;
+    let mut added = false;
+    for relation in &relations {
+        let (Some(with), Some(predicate)) =
+            (relation["with"].as_i64(), relation["predicate"].as_str())
+        else {
+            continue;
+        };
+        if steps.len() >= MAX_ACTIONS {
+            break;
+        }
+        let (from, to) = if relation["direction"] == "new_is_subject" {
+            (json!(created), json!(with))
+        } else {
+            (json!(with), json!(created))
+        };
+        steps.push(json!({
+            "do": "addEdge", "from": from, "predicate": predicate, "to": to,
+            "trueNow": true, "unconfirmed": false, "validFrom": null, "validTo": null
+        }));
+        added = true;
+    }
+    added.then(|| value.to_string())
+}
+
+/// What a step is, for `vote`: its kind and the Nodes it names (a title is the Node it is titled as, when there is one),
+/// without its wording.
+fn step_key(step: &Value, world: &WorldFolder, ids: &NodeIds) -> String {
+    let end = |value: Option<&Value>| -> String {
+        let as_id = match value {
+            Some(Value::Number(n)) => n.as_i64(),
+            Some(Value::String(t)) => t.trim().parse().ok(),
+            _ => None,
+        };
+        if let Some(id) = as_id {
+            return ids.key(id).map_or(format!("id{id}"), |k| format!("n:{k}"));
+        }
+        match value.and_then(Value::as_str) {
+            Some(title) => {
+                let wanted = without_the(&score::normal(title)).to_string();
+                world
+                    .facts
+                    .nodes
+                    .iter()
+                    .find(|n| without_the(&score::normal(&n.title)) == wanted)
+                    .map_or(format!("t:{}", score::normal(title)), |n| {
+                        format!("n:{}", n.key)
+                    })
+            }
+            None => String::new(),
+        }
+    };
+    match step.get("do").and_then(Value::as_str).unwrap_or("") {
+        "createNode" => format!(
+            "createNode|{}|{}",
+            score::normal(step.get("title").and_then(Value::as_str).unwrap_or("")),
+            end(step.get("inside"))
+        ),
+        "editNode" => format!("editNode|{}", end(step.get("node"))),
+        "ask" => "ask".to_string(),
+        kind => format!("{kind}|{}|{}", end(step.get("from")), end(step.get("to"))),
+    }
+}
+
+/// The steps that at least two of `replies` agree on, by `step_key`, in order of first appearance, in the first
+/// reply's JSON (`Aid::Vote`). An agreed ask is the only step. None when no step is agreed on or no reply is readable.
+pub(crate) fn vote(replies: &[String], world: &WorldFolder, ids: &NodeIds) -> Option<String> {
+    let parsed: Vec<Value> = replies
+        .iter()
+        .filter_map(|r| serde_json::from_str(r).ok())
+        .collect();
+    let keyed: Vec<Vec<(String, Value)>> = parsed
+        .iter()
+        .map(|value| {
+            value
+                .get("steps")
+                .and_then(Value::as_array)
+                .map(|steps| {
+                    steps
+                        .iter()
+                        .map(|s| (step_key(s, world, ids), s.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    let agreed = |key: &str| {
+        keyed
+            .iter()
+            .filter(|ks| ks.iter().any(|(k, _)| k == key))
+            .count()
+            >= 2
+    };
+    let mut chosen: Vec<(String, Value)> = Vec::new();
+    for steps in &keyed {
+        for (key, step) in steps {
+            if agreed(key) && !chosen.iter().any(|(k, _)| k == key) {
+                chosen.push((key.clone(), step.clone()));
+            }
+        }
+    }
+    if chosen.is_empty() {
+        return None;
+    }
+    let mut first = parsed.first()?.clone();
+    let steps: Vec<Value> = if chosen.iter().any(|(k, _)| k == "ask") {
+        chosen
+            .into_iter()
+            .filter(|(k, _)| k == "ask")
+            .map(|(_, s)| s)
+            .take(1)
+            .collect()
+    } else {
+        chosen
+            .into_iter()
+            .map(|(_, s)| s)
+            .take(MAX_ACTIONS)
+            .collect()
+    };
+    first["steps"] = json!(steps);
+    Some(first.to_string())
+}

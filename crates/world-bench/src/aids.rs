@@ -28,11 +28,17 @@ pub enum Aid {
     /// against the World, builds the steps, and asks in code when a name is ambiguous or unknown, or a relationship to
     /// change does not exist (`build::resolve_reply`).
     Resolve,
+    /// After a reply that creates an entry, a second question asks for the relationships the request states between
+    /// that entry and the existing entries it names that the reply does not link yet (`build::relations_request`).
+    Complete,
+    /// Three replies are given (each as the steps aid gives them), and only the steps at least two of them agree on are
+    /// kept (`build::vote`).
+    Vote,
 }
 
 impl Aid {
     /// Every aid, in the order the usage names them.
-    pub const ALL: [Aid; 8] = [
+    pub const ALL: [Aid; 10] = [
         Aid::Schema,
         Aid::Names,
         Aid::Retry,
@@ -41,6 +47,8 @@ impl Aid {
         Aid::Ground,
         Aid::Numeric,
         Aid::Resolve,
+        Aid::Complete,
+        Aid::Vote,
     ];
 
     /// The name the command line and the records use.
@@ -54,6 +62,8 @@ impl Aid {
             Aid::Ground => "ground",
             Aid::Numeric => "numeric",
             Aid::Resolve => "resolve",
+            Aid::Complete => "complete",
+            Aid::Vote => "vote",
         }
     }
 

@@ -675,6 +675,8 @@ impl Asking<'_> {
             let text = build::resolve_reply(&extract.text, self.world, self.ids);
             extraction = Some(extract.text.clone());
             Reply { text, ..extract }
+        } else if self.aids.contains(&Aid::Vote) {
+            self.building_vote(base)?
         } else {
             self.building_steps(base)?
         };
@@ -693,7 +695,45 @@ impl Asking<'_> {
                 reply.text = text;
             }
         }
+        if self.aids.contains(&Aid::Complete) && !reply.cancelled {
+            if let Some((created, candidates)) =
+                build::unlinked(&reply.text, &question.text, self.world, self.ids)
+            {
+                let answer = self.generate(&build::relations_request(
+                    &question.text,
+                    &created,
+                    &candidates,
+                ))?;
+                if answer.cancelled {
+                    return Ok((answer, extraction));
+                }
+                if let Some(text) = build::apply_relations(&reply.text, &created, &answer.text) {
+                    reply.text = text;
+                }
+            }
+        }
         Ok((reply, extraction))
+    }
+
+    /// Three replies from `building_steps`, of which only the steps at least two agree on are kept (`Aid::Vote`). When no
+    /// step is agreed on, the first reply is kept.
+    fn building_vote(&self, base: &GenerateRequest) -> Result<Reply, BenchError> {
+        let first = self.building_steps(base)?;
+        if first.cancelled {
+            return Ok(first);
+        }
+        let mut texts = vec![first.text.clone()];
+        for _ in 1..3 {
+            let more = self.building_steps(base)?;
+            if more.cancelled {
+                return Ok(more);
+            }
+            texts.push(more.text);
+        }
+        match build::vote(&texts, self.world, self.ids) {
+            Some(text) => Ok(Reply { text, ..first }),
+            None => Ok(first),
+        }
     }
 
     /// The steps of a building task as `base`, with the aids Steps and Retry (`building_reply` takes the rest).
