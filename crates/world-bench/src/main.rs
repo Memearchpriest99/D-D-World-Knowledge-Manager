@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use inference::{ModelFolder, MODEL_FOLDER_ENV};
 use world_bench::{
-    check, export, model_tiers, parse_args, real_models, rescore, run, run_lock_file,
-    score_answers, sweep, BenchError, Command, Models, RunPlan, HARNESS_FILE, PROMPTS_FILE,
-    REAL_ENV, REPORT_FILE, USAGE,
+    check, export, judge_lines, model_tiers, parse_args, read_contexts, real_models, rescore, run,
+    run_lock_file, score_answers, sweep, write_requests, BenchError, Command, Contexts, Models,
+    RunPlan, HARNESS_FILE, PROMPTS_FILE, REAL_ENV, REPORT_FILE, USAGE,
 };
 
 /// The app's folder in the user's application data (`identifier` in src-tauri/tauri.conf.json), where the app
@@ -45,6 +45,15 @@ fn main() -> ExitCode {
             out,
             hedge,
         } => rescore_folder(&folders, &out, hedge).map(|()| true),
+        Command::Requests {
+            folders,
+            out,
+            contexts,
+            aids,
+            answering,
+        } => write_requests_file(&folders, &out, contexts.as_deref(), &aids, answering)
+            .map(|()| true),
+        Command::Judge { folders, harness } => judge_stdin(&folders, harness).map(|()| true),
     };
     match done {
         Ok(true) => ExitCode::SUCCESS,
@@ -107,6 +116,31 @@ fn score_file(folders: &[PathBuf], answers: &Path, out: &Path) -> Result<(), Ben
 fn rescore_folder(folders: &[PathBuf], out: &Path, hedge: bool) -> Result<(), BenchError> {
     rescore(folders, out, hedge)?;
     println!("Report: {}", out.join(HARNESS_FILE).display());
+    Ok(())
+}
+
+/// `world_bench::write_requests`: the request of each question, one JSON line each, in `out`.
+fn write_requests_file(
+    folders: &[PathBuf],
+    out: &Path,
+    contexts: Option<&Path>,
+    aids: &[world_bench::Aid],
+    answering: world_bench::Answering,
+) -> Result<(), BenchError> {
+    let contexts = match contexts {
+        Some(path) => read_contexts(path)?,
+        None => Contexts::default(),
+    };
+    let count = write_requests(folders, out, &contexts, aids, answering)?;
+    println!("{count} requests: {}", out.display());
+    Ok(())
+}
+
+/// `world_bench::judge_lines` over standard input and output: one verdict per reply line.
+fn judge_stdin(folders: &[PathBuf], harness: bool) -> Result<(), BenchError> {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    judge_lines(folders, harness, stdin.lock(), stdout.lock())?;
     Ok(())
 }
 

@@ -78,6 +78,18 @@ pub fn export(folders: &[PathBuf], out: &Path) -> Result<Vec<ReferencePrompt>, B
         .collect())
 }
 
+/// The most pinned World Rules tokens of any Model Tier (the 4B tier's): the budget the prompts of the reference
+/// models, `export` and `requests` use, since no tier is chosen for them.
+pub(crate) fn largest_pinned_budget() -> Result<usize, BenchError> {
+    Ok(model_tiers()?
+        .backends
+        .iter()
+        .flat_map(|backend| &backend.tiers)
+        .map(|tier| tier.pinned_rules_tokens as usize)
+        .max()
+        .unwrap_or(0))
+}
+
 /// The prompts of the World `folders` and the Worlds they are of, made as `run` makes them in Facts supplied, with
 /// the largest pinned budget of `model_tiers`. Questions only: a building task has no prompt here. Each World file is generated in a temporary folder that is gone when
 /// this returns. Fails as `world::load_all` does, before anything is generated.
@@ -99,13 +111,7 @@ struct Asked {
 
 fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
     let worlds = world::load_all(folders)?;
-    let budget = model_tiers()?
-        .backends
-        .iter()
-        .flat_map(|backend| &backend.tiers)
-        .map(|tier| tier.pinned_rules_tokens as usize)
-        .max()
-        .unwrap_or(0);
+    let budget = largest_pinned_budget()?;
     let dir = tempfile::tempdir().map_err(|e| BenchError::Io(std::env::temp_dir(), e))?;
     let mut ids_of = Vec::new();
     let mut asked = Vec::new();

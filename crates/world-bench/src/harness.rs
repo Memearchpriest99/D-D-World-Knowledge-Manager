@@ -318,6 +318,23 @@ fn pinned_budget(record: &Record) -> Result<usize, BenchError> {
     Ok(tokens as usize)
 }
 
+/// The keys of `entries` whose title `reply` names: the citation rule of the harness (`repair`), for `judge`.
+pub(crate) fn named_keys(reply: &str, entries: &[String], world: &WorldFolder) -> Vec<String> {
+    named(reply, entries, world)
+}
+
+/// The reply of a building task with the text repairs of the harness made first: no duplicate createNode and
+/// titles to numbers (`repair_steps`), then numeric ids (`build::numeric_ids`). The reply as it is when none applies.
+pub(crate) fn repaired_building_reply(reply: &str, world: &WorldFolder, ids: &NodeIds) -> String {
+    let mut changed = Changed::default();
+    let mut text =
+        repair_steps(reply, world, ids, &mut changed).unwrap_or_else(|| reply.to_string());
+    if let Some(numeric) = build::numeric_ids(&text) {
+        text = numeric;
+    }
+    text
+}
+
 /// A title as it is matched: `score::normal`, without one leading "the".
 fn bare(title: &str) -> String {
     build::without_the(&score::normal(title)).to_string()

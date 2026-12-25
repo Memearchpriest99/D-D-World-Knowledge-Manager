@@ -21,6 +21,7 @@ mod check;
 mod cli;
 mod conversation;
 mod harness;
+mod judging;
 mod lore;
 mod models;
 mod plan;
@@ -28,6 +29,7 @@ mod prompt;
 mod records;
 mod reference;
 mod report;
+mod requests;
 mod score;
 mod search;
 mod wording;
@@ -50,6 +52,7 @@ pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
 pub use conversation::{DmAnswer, MultiStep, Turn};
 pub use harness::{rescore, HarnessRow, Scored, HARNESS_FILE};
+pub use judging::judge_lines;
 use models::LoadedModel;
 pub use models::{model_tiers, real_models, run_lock_file, Models, Setup, REAL_ENV};
 use plan::Pending;
@@ -61,6 +64,7 @@ pub use report::{
     report, Asked, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
     TypeScore, Verdict,
 };
+pub use requests::{read_contexts, write_requests, Contexts};
 pub use search::{Cutoff, Retrieval};
 pub use wording::Wording;
 pub use world::Question;
