@@ -67,6 +67,24 @@ About 30 tasks on the 300-Node World only, scored separately from the questions.
 
 Building tasks run like the questions: in the Facts supplied and Full modes, through the temperature sweep below. They are judged on their own, on the Full mode, against the same 80% correct and 5% invented.
 
+## Multi-step building tasks
+
+Added 2026-12-25, to see whether a model does better over several messages than in one shot. They are tasks of their own: the single-message tasks above do not change, so their scores stay comparable. There are two kinds.
+
+| Kind | How it goes | What it tests |
+|---|---|---|
+| Model asks | The request leaves something out. The model may ask up to 3 questions, one a turn, then proposes changes. | Whether it asks for what is missing instead of inventing it |
+| DM follows up | The DM sends 2 to 4 messages, the later ones adding to or correcting the earlier ones. | Whether it keeps track, and changes only what the DM asked |
+
+- **One proposal.** Nothing is approved between turns. Every reply gives the whole list of changes wanted so far, and only the last reply's list is scored, against the final set of changes. An earlier reply's mistake that the model then drops costs nothing.
+- **The DM is a script**, so runs repeat and no model plays the DM. A "Model asks" task lists what the DM knows, each answer with the words that show a question is about it. A question gets every answer it matches, or "No preference." when it matches none. A match is by words, so the unanswered questions of the first baseline are checked by hand.
+- A reply with no question ends a "Model asks" task, and its changes are scored. A fourth question ends it too, as a failure.
+- The model is shown the conversation so far with each message. Full mode retrieves on all of the DM's messages together.
+- **Scoring** is that of the single-message tasks, with the same 80% correct and 5% invented. A value only the DM's script holds counts as invented when the model uses it without having been told. The number of questions asked is reported too.
+- **Time:** each turn has the 45 seconds of a building turn.
+- **Settled while building it:** a question is an Ask among the reply's changes (the first one); a question in the reply's sentences does not count. In a "DM follows up" task a question gets no answer: the DM's next message is sent as written. A turn that fails or times out ends the task as a failed reply. Each kind has its own temperature choice, as questions and building tasks have.
+- Each World has 10 tasks of each kind, on the 300-Node World and on a held-out copy of the 700-Node one that nothing is tuned on. Both kinds are reported separately from each other and from the single-message tasks. A separate agent reviews them, as it does the questions.
+
 ## Pass bar
 
 Judged per model, on the Full mode, over all 283 questions of the three Worlds together (the control is reported beside them):
@@ -99,3 +117,5 @@ One tracked folder per World, holding `facts.json` and `questions.json`. The `.w
 ```
 
 `facts` lists the required facts, each as its accepted spellings. A building task has `expect` (the actions, or an Ask with its options) in place of `facts` and `forbidden`.
+
+A question may also carry `needs`: the keys of the Nodes needed to answer it, which default to `cite`. `facts.json` states `sizeClass` (300, 700 or 1500), `control` (whether the World is the control) and, for each DM Secret, its `telltales`: the spellings that give it away.
