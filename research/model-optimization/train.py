@@ -116,6 +116,7 @@ schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: min((s + 1) / 
 print(f"{sum(q.numel() for q in trained) / 1e6:.1f}M trained numbers, {steps} steps", flush=True)
 
 step, started, seen, total = 0, time.time(), 0, []
+mark = (started, 0)
 while step < steps:
     for pieces, reply_tokens, count in cut(rows):
         loss_sum = 0.0
@@ -140,8 +141,9 @@ while step < steps:
         total.append(loss_sum)
         if step % 10 == 0 or step == steps or step <= 3:
             spent = time.time() - started
-            print(f"step {step}/{steps} loss {sum(total[-10:]) / len(total[-10:]):.4f} {seen / spent:.0f} tok/s "
+            print(f"step {step}/{steps} loss {sum(total[-10:]) / len(total[-10:]):.4f} {seen / spent:.0f} tok/s (now {(seen - mark[1]) / max(1e-9, time.time() - mark[0]):.0f}) "
                   f"{torch.cuda.max_memory_allocated() / 2**30:.1f} GiB {spent / step * (steps - step) / 60:.1f} min left", flush=True)
+            mark = (time.time(), seen)
         if step >= steps:
             break
 model.save_pretrained(a.out)
