@@ -497,10 +497,43 @@ pub(crate) fn generate(world: &WorldFolder, path: &Path) -> Result<NodeIds, Benc
             .map_err(io_error)?;
         return Ok(ids.clone());
     }
+    let cached = cache_folder().map(|folder| {
+        let stem = &world.facts_hash;
+        (
+            folder.join(format!("{stem}.world")),
+            folder.join(format!("{stem}.json")),
+        )
+    });
+    if let Some((file, names)) = &cached {
+        if let (Ok(bytes), Ok(text)) = (fs::read(file), fs::read_to_string(names)) {
+            if let Ok(ids) = serde_json::from_str::<Vec<(String, i64)>>(&text) {
+                let ids = NodeIds(ids);
+                File::create_new(path)
+                    .and_then(|mut file| file.write_all(&bytes))
+                    .map_err(io_error)?;
+                *built = Some((Arc::new(bytes), ids.clone()));
+                return Ok(ids);
+            }
+        }
+    }
     let ids = build(&world.facts, path)?;
     let bytes = fs::read(path).map_err(io_error)?;
+    if let Some((file, names)) = &cached {
+        // The names go last: a World without them is not read, so a stop in between leaves nothing half made.
+        let text = serde_json::to_string(&ids.0).expect("ids are plain JSON");
+        fs::write(file, &bytes).map_err(|e| BenchError::Io(file.clone(), e))?;
+        fs::write(names, text).map_err(|e| BenchError::Io(names.clone(), e))?;
+    }
     *built = Some((Arc::new(bytes), ids.clone()));
     Ok(ids)
+}
+
+/// Where built Worlds are kept between processes: the existing folder that WORLD_BENCH_CACHE names, or nowhere. They are
+/// found by the hash of their facts only, so empty the folder after a change to the engine.
+fn cache_folder() -> Option<PathBuf> {
+    std::env::var_os("WORLD_BENCH_CACHE")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_dir())
 }
 
 /// Creates the World file at `path` from the facts, only through public engine commands. The Calendar comes first
