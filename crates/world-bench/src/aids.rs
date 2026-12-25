@@ -34,11 +34,15 @@ pub enum Aid {
     /// Three replies are given (each as the steps aid gives them), and only the steps at least two of them agree on are
     /// kept (`build::vote`).
     Vote,
+    /// From the second message of a multi-step task on, the model is shown the changes held so far, numbered, and
+    /// replies only with the changes to add and the numbers to remove. Code holds the list across turns and scores it
+    /// (`conversation::merge`). Identical re-adds are kept once; the other aids act on the added steps only.
+    RunningList,
 }
 
 impl Aid {
     /// Every aid, in the order the usage names them.
-    pub const ALL: [Aid; 10] = [
+    pub const ALL: [Aid; 11] = [
         Aid::Schema,
         Aid::Names,
         Aid::Retry,
@@ -49,6 +53,7 @@ impl Aid {
         Aid::Resolve,
         Aid::Complete,
         Aid::Vote,
+        Aid::RunningList,
     ];
 
     /// The name the command line and the records use.
@@ -64,6 +69,7 @@ impl Aid {
             Aid::Resolve => "resolve",
             Aid::Complete => "complete",
             Aid::Vote => "vote",
+            Aid::RunningList => "running-list",
         }
     }
 

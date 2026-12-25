@@ -394,6 +394,134 @@ fn the_aids_read_the_whole_conversation_each_turn() {
     assert_eq!(hinted, [false, true, true]);
 }
 
+/// The plan with `Aid::RunningList` alone.
+fn running_plan() -> RunPlan {
+    RunPlan {
+        aids: vec![Aid::RunningList],
+        ..plan(&[Mode::FactsSupplied])
+    }
+}
+
+/// A reply under `Aid::RunningList` from the second message on: the steps to add and the numbers to remove.
+fn edit(adds: Value, remove: &[u64]) -> String {
+    json!({ "found": [], "reply": "Done.", "steps": adds, "remove": remove }).to_string()
+}
+
+/// The steps of a reply as they are scored.
+fn steps_of(record_reply: &str) -> Vec<Value> {
+    let value: Value = serde_json::from_str(record_reply).unwrap();
+    value["steps"].as_array().unwrap().clone()
+}
+
+#[test]
+fn running_list_holds_the_changes_and_each_later_reply_adds_to_or_removes_from_them() {
+    let rig = rig();
+    let output = rig.run(
+        &json!([follow_ups()]),
+        &running_plan(),
+        &[
+            reply(json!([serves("mirren", "harrow")])),
+            edit(json!([leaves()]), &[]),
+            // Changing one change is removing it (by its number) and adding its replacement.
+            edit(json!([serves("mirren", "vare")]), &[1]),
+        ],
+    );
+    let record = &output.records[0];
+    assert_clean(record);
+    assert_eq!(
+        steps_of(&record.turns[2].reply),
+        [leaves(), serves("mirren", "vare")]
+    );
+    let sent = rig.sent();
+    assert!(!request_text(&sent[0]).contains("Changes so far"));
+    assert!(sent[0].json_schema.as_ref().unwrap()["properties"]
+        .get("remove")
+        .is_none());
+    let shown = format!(
+        "Changes so far, numbered:\n1. {}\n2. {}",
+        serves("mirren", "harrow"),
+        leaves()
+    );
+    assert!(request_text(&sent[2]).contains(&shown));
+    assert_eq!(
+        sent[2].json_schema.as_ref().unwrap()["properties"]["remove"]["items"]["enum"],
+        json!([1, 2])
+    );
+}
+
+#[test]
+fn without_the_aid_no_list_is_shown_and_no_remove_is_asked() {
+    let rig = rig();
+    rig.one(
+        follow_ups(),
+        &[
+            reply(json!([serves("mirren", "harrow")])),
+            reply(json!([leaves()])),
+            reply(json!([serves("mirren", "vare"), leaves()])),
+        ],
+    );
+    for request in rig.sent() {
+        assert!(!request_text(&request).contains("Changes so far"));
+        assert!(request.json_schema.as_ref().unwrap()["properties"]
+            .get("remove")
+            .is_none());
+    }
+}
+
+#[test]
+fn running_list_keeps_one_of_an_identical_readd_and_ground_drops_only_the_new_step() {
+    let rig = rig();
+    let plan = RunPlan {
+        aids: vec![Aid::RunningList, Aid::Ground],
+        ..plan(&[Mode::FactsSupplied])
+    };
+    let output = rig.run(
+        &json!([follow_ups()]),
+        &plan,
+        &[
+            // The Lantern is not named until the second message, so Ground drops this step from the first reply.
+            reply(json!([serves("mirren", "harrow"), leaves()])),
+            // The first change is restated, which keeps one copy; the Lantern step is now grounded.
+            edit(json!([serves("mirren", "harrow"), leaves()]), &[]),
+            edit(json!([]), &[]),
+        ],
+    );
+    let record = &output.records[0];
+    let counts: Vec<usize> = record
+        .turns
+        .iter()
+        .map(|turn| steps_of(&turn.reply).len())
+        .collect();
+    assert_eq!(counts, [1, 2, 2]);
+    assert_eq!(
+        steps_of(&record.turns[2].reply),
+        [serves("mirren", "harrow"), leaves()]
+    );
+}
+
+#[test]
+fn running_list_holds_no_ask_and_a_list_starts_empty_after_one() {
+    let rig = rig();
+    let smith_steps =
+        serde_json::from_str::<Value>(&smith(Some("vare"), "A smith.")).unwrap()["steps"].clone();
+    let output = rig.run(
+        &json!([asks()]),
+        &running_plan(),
+        &[ask("Where should he live?"), reply(smith_steps.clone())],
+    );
+    let record = &output.records[0];
+    assert!(record.turns[0].question.is_some());
+    assert_eq!(
+        steps_of(&record.turns[1].reply),
+        smith_steps.as_array().unwrap().clone()
+    );
+    let sent = rig.sent();
+    assert!(request_text(&sent[1]).contains("Changes so far: none."));
+    assert!(sent[1].json_schema.as_ref().unwrap()["properties"]
+        .get("remove")
+        .is_none());
+}
+
 #[test]
 fn the_resolve_aid_extracts_from_the_conversation_and_its_ask_is_answered() {
     let rig = rig();

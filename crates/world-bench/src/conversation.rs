@@ -1,8 +1,9 @@
 //! Multi-step building tasks (ADR 0033): the scripted DM, the turns of a conversation and what is scored of them beyond
 //! `build::judge`. Everything but the turns is as for a single-message building task.
 
+use inference::GenerateRequest;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::build;
 use crate::score;
@@ -26,6 +27,10 @@ pub(crate) const NO_PREFERENCE: &str = "No preference.";
 pub(crate) const PROMPT: &str =
     "The request is a conversation: in every reply, \"steps\" is the whole list of changes \
 the DM wants so far, not only the latest ones.";
+/// `PROMPT` under `Aid::RunningList`, from the second message on (`list_request`).
+pub(crate) const LIST_PROMPT: &str =
+    "The request is a conversation: from the second message on, \"steps\" holds only \
+the changes to add to the list shown, and \"remove\" the numbers of the changes to take out.";
 /// As `PROMPT`, for the extraction call of `Aid::Resolve`.
 pub(crate) const EXTRACT_PROMPT: &str =
     "The request is a conversation: \"changes\" is the whole list of changes the DM \
@@ -84,6 +89,82 @@ impl Turn {
             ms: 0,
         }
     }
+}
+
+/// The second message's request under `Aid::RunningList`: the changes held so far, numbered, with what to reply. A
+/// "remove" field, with the numbers as its only choices, is added to the schema when there is a change to remove.
+pub(crate) fn list_request(request: &mut GenerateRequest, held: &[Value]) {
+    if !held.is_empty() {
+        let numbers: Vec<u64> = (1..=held.len() as u64).collect();
+        if let Some(schema) = request.json_schema.as_mut() {
+            schema["properties"]["remove"] =
+                json!({ "type": "array", "items": { "type": "integer", "enum": numbers } });
+            if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+                required.push(json!("remove"));
+            }
+        }
+    }
+    let shown = if held.is_empty() {
+        "Changes so far: none.".to_string()
+    } else {
+        let lines: Vec<String> = held
+            .iter()
+            .enumerate()
+            .map(|(at, step)| format!("{}. {step}", at + 1))
+            .collect();
+        format!("Changes so far, numbered:\n{}", lines.join("\n"))
+    };
+    if let Some(last) = request.messages.last_mut() {
+        last.content = format!(
+            "{}\n\n{shown}\n\nIn \"steps\", give only the changes to add to this list, not those already in it. In \
+\"remove\", give the numbers of the changes to take out; to change one, remove it and add its replacement.",
+            last.content
+        );
+    }
+}
+
+/// Applies one reply of `Aid::RunningList` to `held`, the changes so far, and returns the reply as it is scored: its
+/// `steps` are the whole list afterwards. The reply's "remove" numbers (as shown to the model) are taken out first,
+/// then each added step not already held is appended. A reply with an Ask keeps `held` as it was and is returned with
+/// its Ask alone, as the question of the turn. A reply that is not an object is returned as it is.
+pub(crate) fn merge(held: &mut Vec<Value>, reply: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(reply) else {
+        return reply.to_string();
+    };
+    if !value.is_object() {
+        return reply.to_string();
+    }
+    let added: Vec<Value> = value["steps"].as_array().cloned().unwrap_or_default();
+    let mut removed: Vec<usize> = value["remove"]
+        .as_array()
+        .map(|numbers| {
+            numbers
+                .iter()
+                .filter_map(Value::as_u64)
+                .filter(|n| (1..=held.len() as u64).contains(n))
+                .map(|n| n as usize - 1)
+                .collect()
+        })
+        .unwrap_or_default();
+    removed.sort_unstable();
+    removed.dedup();
+    if let Some(object) = value.as_object_mut() {
+        object.remove("remove");
+    }
+    if added.iter().any(|step| step["do"] == "ask") {
+        value["steps"] = json!(added);
+        return value.to_string();
+    }
+    for at in removed.into_iter().rev() {
+        held.remove(at);
+    }
+    for step in added {
+        if !held.contains(&step) {
+            held.push(step);
+        }
+    }
+    value["steps"] = json!(held);
+    value.to_string()
 }
 
 /// The question of the first Ask among the reply's steps. None without an Ask, or when the reply is not JSON.

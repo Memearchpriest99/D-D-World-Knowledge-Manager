@@ -629,9 +629,11 @@ impl Asking<'_> {
         let began = Instant::now();
         let mut turns = vec![Turn::new(self.question.text.clone())];
         let mut context = Vec::new();
+        // The changes held so far under `Aid::RunningList`: the steps of each reply are added to them (`merge`).
+        let mut held: Vec<serde_json::Value> = Vec::new();
         let error = loop {
             let started = Instant::now();
-            let replied = self.turn(&turns, pinned, pinned_keys);
+            let replied = self.turn(&turns, &held, pinned, pinned_keys);
             let at = turns.len() - 1;
             turns[at].ms = millis(started);
             let (given, reply, extraction) = match replied {
@@ -647,6 +649,9 @@ impl Asking<'_> {
                     "timed out after {} s",
                     self.reply_limit.as_secs_f64()
                 ));
+            }
+            if self.aids.contains(&Aid::RunningList) {
+                turns[at].reply = conversation::merge(&mut held, &turns[at].reply);
             }
             turns[at].question = conversation::question_in(&turns[at].reply);
             match conversation::next_message(self.question, &turns) {
@@ -671,10 +676,12 @@ impl Asking<'_> {
 
     /// The reply to the last of `turns`, with the keys of the entries in its prompt and the extraction as in
     /// `building_reply`. The request shows the whole conversation. Full searches for all of the DM's messages together,
-    /// and the aids read the request from the same.
+    /// and the aids read the request from the same. Under `Aid::RunningList`, from the second message on, the request
+    /// shows `held` (`conversation::list_request`).
     fn turn(
         &self,
         turns: &[Turn],
+        held: &[serde_json::Value],
         pinned: &PinnedContext,
         pinned_keys: &[String],
     ) -> Result<(Vec<String>, Reply, Option<String>), BenchError> {
@@ -714,8 +721,12 @@ impl Asking<'_> {
             self.wording,
             variant,
         )?;
+        let mut request = prompt.request;
+        if self.aids.contains(&Aid::RunningList) && turns.len() > 1 {
+            conversation::list_request(&mut request, held);
+        }
         let (reply, extraction) =
-            self.building_reply(&said.text, &conversation::outline(turns), &prompt.request)?;
+            self.building_reply(&said.text, &conversation::outline(turns), &request)?;
         Ok((context, reply, extraction))
     }
 
