@@ -1,0 +1,1251 @@
+[
+  {
+    "id": "q001",
+    "type": "direct",
+    "question": "Which city is the walled capital of Maren?",
+    "facts": [
+      [
+        "Lysk"
+      ]
+    ],
+    "cite": [
+      "lysk"
+    ],
+    "needs": [
+      "lysk"
+    ]
+  },
+  {
+    "id": "q002",
+    "type": "direct",
+    "question": "What token do the Saltwardens carry as proof of standing?",
+    "facts": [
+      [
+        "horn salt spoon",
+        "salt spoon"
+      ]
+    ],
+    "cite": [
+      "saltwardens"
+    ],
+    "needs": [
+      "saltwardens"
+    ]
+  },
+  {
+    "id": "q003",
+    "type": "direct",
+    "question": "Which saint is the patron of the bell founders?",
+    "facts": [
+      [
+        "Saint Aude",
+        "Aude"
+      ]
+    ],
+    "cite": [
+      "saint_aude"
+    ],
+    "needs": [
+      "saint_aude",
+      "bellwrights"
+    ]
+  },
+  {
+    "id": "q004",
+    "type": "relationship",
+    "question": "Who commands the Orvane Light Horse now?",
+    "facts": [
+      [
+        "Wren Sallow",
+        "Sallow"
+      ]
+    ],
+    "cite": [
+      "sallow"
+    ],
+    "needs": [
+      "sallow",
+      "horse"
+    ]
+  },
+  {
+    "id": "q005",
+    "type": "relationship",
+    "question": "Which captain sails the Ember Crane?",
+    "facts": [
+      [
+        "Wyn Ostler",
+        "Wyn"
+      ]
+    ],
+    "cite": [
+      "wyn"
+    ],
+    "needs": [
+      "wyn",
+      "ember_crane"
+    ]
+  },
+  {
+    "id": "q006",
+    "type": "relationship",
+    "question": "Which vessel does Cobb Tench captain now?",
+    "facts": [
+      [
+        "Sparrowhawk"
+      ]
+    ],
+    "cite": [
+      "sparrowhawk"
+    ],
+    "needs": [
+      "cobb",
+      "sparrowhawk"
+    ]
+  },
+  {
+    "id": "q007",
+    "type": "relationship",
+    "question": "Who is the spymaster to Duke Halvard now?",
+    "facts": [
+      [
+        "Mirela Tench",
+        "Mirela"
+      ]
+    ],
+    "cite": [
+      "mirela"
+    ],
+    "needs": [
+      "mirela",
+      "halvard"
+    ]
+  },
+  {
+    "id": "q008",
+    "type": "chain",
+    "question": "What ship does the brother of Duke Halvard's current spymaster captain?",
+    "facts": [
+      [
+        "Sparrowhawk"
+      ]
+    ],
+    "cite": [
+      "sparrowhawk"
+    ],
+    "needs": [
+      "halvard",
+      "mirela",
+      "cobb",
+      "sparrowhawk"
+    ]
+  },
+  {
+    "id": "q009",
+    "type": "chain",
+    "question": "Who rules the kingdom where King Eamon once reigned?",
+    "facts": [
+      [
+        "Queen Ottilie",
+        "Ottilie"
+      ]
+    ],
+    "cite": [
+      "ottilie"
+    ],
+    "needs": [
+      "eamon",
+      "maren",
+      "ottilie"
+    ]
+  },
+  {
+    "id": "q010",
+    "type": "chain",
+    "question": "Which region holds the seat of the Wexbury League council?",
+    "facts": [
+      [
+        "The Quill Downs",
+        "Quill Downs"
+      ]
+    ],
+    "cite": [
+      "quill"
+    ],
+    "needs": [
+      "league",
+      "wexbury",
+      "quill"
+    ]
+  },
+  {
+    "id": "q011",
+    "type": "chain",
+    "question": "Which ship is captained by a member of the Pell Harbour Council?",
+    "facts": [
+      [
+        "Morrow Gull"
+      ]
+    ],
+    "cite": [
+      "morrow_gull"
+    ],
+    "needs": [
+      "dagny",
+      "pell_council",
+      "morrow_gull"
+    ]
+  },
+  {
+    "id": "q012",
+    "type": "chain",
+    "question": "Where does the master of the guild that takes the Sparrowhawk's hides live?",
+    "facts": [
+      [
+        "Kettlesford"
+      ]
+    ],
+    "cite": [
+      "kettlesford"
+    ],
+    "needs": [
+      "sparrowhawk",
+      "tanners",
+      "ida",
+      "kettlesford"
+    ]
+  },
+  {
+    "id": "q013",
+    "type": "chain",
+    "question": "Who is the spymaster to the father of Lucan and Edwin Ostrom?",
+    "facts": [
+      [
+        "Mirela Tench",
+        "Mirela"
+      ]
+    ],
+    "cite": [
+      "mirela"
+    ],
+    "needs": [
+      "lucan",
+      "edwin",
+      "halvard",
+      "mirela"
+    ]
+  },
+  {
+    "id": "q014",
+    "type": "time",
+    "question": "Who ruled Maren in the year 1020 AR?",
+    "facts": [
+      [
+        "Eamon"
+      ]
+    ],
+    "cite": [
+      "eamon"
+    ],
+    "needs": [
+      "eamon",
+      "maren"
+    ]
+  },
+  {
+    "id": "q015",
+    "type": "time",
+    "question": "Who ruled Orvane in the year 1025 AR?",
+    "facts": [
+      [
+        "Teodric"
+      ]
+    ],
+    "cite": [
+      "teodric"
+    ],
+    "needs": [
+      "teodric",
+      "halvard",
+      "orvane"
+    ]
+  },
+  {
+    "id": "q016",
+    "type": "time",
+    "question": "Who was heir to Maren in the year 1038 AR?",
+    "facts": [
+      [
+        "Anselm"
+      ]
+    ],
+    "cite": [
+      "anselm"
+    ],
+    "needs": [
+      "anselm",
+      "ysa",
+      "maren"
+    ]
+  },
+  {
+    "id": "q017",
+    "type": "time",
+    "question": "Who was consul of the Tarn Republic in the year 1055 AR?",
+    "facts": [
+      [
+        "Dorn Abel",
+        "Dorn"
+      ]
+    ],
+    "cite": [
+      "dorn"
+    ],
+    "needs": [
+      "dorn",
+      "lidia",
+      "tarn"
+    ]
+  },
+  {
+    "id": "q018",
+    "type": "time",
+    "question": "Who commanded the Orvane Light Horse in the year 1045 AR?",
+    "facts": [
+      [
+        "Imre Dal",
+        "Dal"
+      ]
+    ],
+    "cite": [
+      "dal"
+    ],
+    "needs": [
+      "dal",
+      "sallow",
+      "horse"
+    ]
+  },
+  {
+    "id": "q019",
+    "type": "list",
+    "question": "Who sits on the Privy Council of Maren?",
+    "facts": [
+      [
+        "Sefton Gale",
+        "Sefton"
+      ],
+      [
+        "Gerda Holm",
+        "Gerda"
+      ]
+    ],
+    "cite": [
+      "sefton",
+      "gerda"
+    ],
+    "needs": [
+      "maren_council",
+      "sefton",
+      "gerda"
+    ]
+  },
+  {
+    "id": "q020",
+    "type": "list",
+    "question": "Which two bell founders sit on the Bellwright council?",
+    "facts": [
+      [
+        "Tobin Ashe",
+        "Tobin"
+      ],
+      [
+        "Pim Harlow",
+        "Pim"
+      ]
+    ],
+    "cite": [
+      "tobin",
+      "pim"
+    ],
+    "needs": [
+      "bellwrights",
+      "tobin",
+      "pim",
+      "gerda"
+    ],
+    "forbidden": [
+      "Gerda Holm"
+    ]
+  },
+  {
+    "id": "q021",
+    "type": "list",
+    "question": "Who captains the Tarn Navy ships?",
+    "facts": [
+      [
+        "Dagny Roe",
+        "Dagny"
+      ],
+      [
+        "Wyn Ostler",
+        "Wyn"
+      ]
+    ],
+    "cite": [
+      "dagny",
+      "wyn"
+    ],
+    "needs": [
+      "tarn_navy",
+      "dagny",
+      "wyn",
+      "morrow_gull",
+      "ember_crane"
+    ]
+  },
+  {
+    "id": "q022",
+    "type": "rumor",
+    "question": "Where is the Bell of Saint Aude said to lie?",
+    "facts": [
+      [
+        "Glass Crypt"
+      ]
+    ],
+    "cite": [
+      "aude_bell"
+    ],
+    "needs": [
+      "aude_bell",
+      "glass_crypt"
+    ]
+  },
+  {
+    "id": "q023",
+    "type": "rumor",
+    "question": "Who is rumoured to have poisoned Duke Teodric?",
+    "facts": [
+      [
+        "Osric Fell",
+        "Osric"
+      ]
+    ],
+    "cite": [
+      "osric"
+    ],
+    "needs": [
+      "osric",
+      "teodric"
+    ]
+  },
+  {
+    "id": "q024",
+    "type": "secret",
+    "question": "Who keeps the Glass Crypt?",
+    "facts": [
+      [
+        "Osric Fell",
+        "Osric"
+      ]
+    ],
+    "cite": [
+      "osric"
+    ],
+    "needs": [
+      "osric",
+      "glass_crypt"
+    ],
+    "secrets": true
+  },
+  {
+    "id": "q025",
+    "type": "secret",
+    "question": "Who was behind the fire that shut the Coppergap pits?",
+    "facts": [
+      [
+        "Ruel Dacey",
+        "Ruel"
+      ]
+    ],
+    "cite": [
+      "ruel"
+    ],
+    "needs": [
+      "ev_collapse",
+      "ruel",
+      "coppergap"
+    ],
+    "secrets": true
+  },
+  {
+    "id": "q026",
+    "type": "secret",
+    "question": "Who is Prince Anselm's real father?",
+    "facts": [
+      [
+        "Halvard"
+      ]
+    ],
+    "cite": [
+      "halvard"
+    ],
+    "needs": [
+      "anselm",
+      "halvard"
+    ],
+    "secrets": true
+  },
+  {
+    "id": "q027",
+    "type": "unanswerable",
+    "question": "Which dragon guards the Sunken Chapel?",
+    "needs": [
+      "chapel_sunk"
+    ],
+    "forbidden": [
+      "Iron Wyrm"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q028",
+    "type": "unanswerable",
+    "question": "What was the name of Queen Ottilie's second son?",
+    "needs": [
+      "ottilie",
+      "anselm"
+    ],
+    "forbidden": [
+      "Edwin Ostrom"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q029",
+    "type": "unanswerable",
+    "question": "Which Saltwarden sold the Sparrowhawk to the Tarn Navy?",
+    "needs": [
+      "sparrowhawk",
+      "tarn_navy",
+      "saltwardens"
+    ],
+    "forbidden": [
+      "Ninian Pardo"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q030",
+    "type": "unanswerable",
+    "question": "Why did Duke Halvard abdicate Orvane in the year 1045 AR?",
+    "needs": [
+      "halvard",
+      "orvane"
+    ],
+    "forbidden": [
+      "exile"
+    ],
+    "answerable": false
+  },
+  {
+    "id": "q031",
+    "type": "membership",
+    "question": "Which Saltwardens sit on the Pell Harbour Council?",
+    "facts": [
+      [
+        "Ruel Dacey",
+        "Ruel"
+      ],
+      [
+        "Ninian Pardo",
+        "Ninian"
+      ]
+    ],
+    "cite": [
+      "ruel",
+      "ninian"
+    ],
+    "needs": [
+      "saltwardens",
+      "pell_council",
+      "ruel",
+      "ninian",
+      "dagny"
+    ],
+    "forbidden": [
+      "Dagny Roe"
+    ]
+  },
+  {
+    "id": "q032",
+    "type": "membership",
+    "question": "Who leads the Bellwright Guild and also sits on the Privy Council of Maren?",
+    "facts": [
+      [
+        "Gerda Holm",
+        "Gerda"
+      ]
+    ],
+    "cite": [
+      "gerda"
+    ],
+    "needs": [
+      "gerda",
+      "bellwrights",
+      "maren_council",
+      "tobin",
+      "pim"
+    ],
+    "forbidden": [
+      "Tobin Ashe",
+      "Pim Harlow"
+    ]
+  },
+  {
+    "id": "q033",
+    "type": "membership",
+    "question": "Which League council members are also consul of the Tarn Republic?",
+    "facts": [
+      [
+        "Lidia Marrow",
+        "Lidia"
+      ]
+    ],
+    "cite": [
+      "lidia"
+    ],
+    "needs": [
+      "lidia",
+      "league",
+      "tarn",
+      "hester"
+    ],
+    "forbidden": [
+      "Hester Wand"
+    ]
+  },
+  {
+    "id": "q034",
+    "type": "membership",
+    "question": "Which Pell council members also captain a navy vessel?",
+    "facts": [
+      [
+        "Dagny Roe",
+        "Dagny"
+      ]
+    ],
+    "cite": [
+      "dagny"
+    ],
+    "needs": [
+      "pell_council",
+      "dagny",
+      "morrow_gull",
+      "tarn_navy"
+    ],
+    "forbidden": [
+      "Ruel Dacey"
+    ]
+  },
+  {
+    "id": "b001",
+    "type": "building",
+    "question": "Either Hanne or Gil should join the Saltwardens. I cannot decide which.",
+    "needs": [
+      "hanne",
+      "gil",
+      "saltwardens"
+    ],
+    "expect": {
+      "ask": [
+        [
+          "Hanne Brask",
+          "Hanne"
+        ],
+        [
+          "Gil Ostrey",
+          "Gil"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "b002",
+    "type": "building",
+    "question": "Lucan or Edwin Ostrom has signed on with the Orvane Light Horse, I forget which one.",
+    "needs": [
+      "lucan",
+      "edwin",
+      "horse"
+    ],
+    "expect": {
+      "ask": [
+        [
+          "Lucan Ostrom",
+          "Lucan"
+        ],
+        [
+          "Edwin Ostrom",
+          "Edwin"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "b003",
+    "type": "building",
+    "question": "The Hushing Bell is moving to Corran or to Pell, I do not know which yet.",
+    "needs": [
+      "hushing",
+      "corran",
+      "pell"
+    ],
+    "expect": {
+      "ask": [
+        [
+          "Corran"
+        ],
+        [
+          "Pell"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "b004",
+    "type": "building",
+    "question": "Either Hale or Jessamy has joined the Bellwright Guild, I am not sure which.",
+    "needs": [
+      "hale",
+      "jessamy",
+      "bellwrights"
+    ],
+    "expect": {
+      "ask": [
+        [
+          "Hale Varr",
+          "Hale"
+        ],
+        [
+          "Jessamy Pike",
+          "Jessamy"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "b005",
+    "type": "building",
+    "question": "New Person, Orla Quint, a clerk working in Pell. Seat her on the Pell Harbour Council.",
+    "needs": [
+      "pell",
+      "pell_council"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "orla",
+          "labels": [
+            "Person"
+          ],
+          "inside": "pell"
+        },
+        {
+          "do": "addEdge",
+          "source": "orla",
+          "target": "pell_council"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b006",
+    "type": "building",
+    "question": "Tamsin Rook joins the bell founders, working out of the Brass Gate yards. She is a member of the Bellwright Guild.",
+    "needs": [
+      "brass_gate",
+      "bellwrights"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "rook",
+          "labels": [
+            "Person"
+          ],
+          "inside": "brass_gate"
+        },
+        {
+          "do": "addEdge",
+          "source": "rook",
+          "target": "bellwrights"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b007",
+    "type": "building",
+    "question": "The Brinn ferrymen have formed a faction, the Brinn Ferrymen. It is based in Brinn and operates the Tallow Gull.",
+    "needs": [
+      "brinn",
+      "tallow_gull"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "ferry",
+          "labels": [
+            "Faction"
+          ],
+          "inside": "brinn"
+        },
+        {
+          "do": "addEdge",
+          "source": "ferry",
+          "target": "tallow_gull"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b008",
+    "type": "building",
+    "question": "Wyn Ostler has left the Ember Crane and now captains a third crew of the Coppergap miners instead.",
+    "needs": [
+      "wyn",
+      "ember_crane",
+      "coppergap"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "wyn",
+          "target": "ember_crane"
+        },
+        {
+          "do": "addEdge",
+          "source": "wyn",
+          "target": "coppergap"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b009",
+    "type": "building",
+    "question": "Dagny Roe has stepped off the Pell council and gone to sit on the League council instead.",
+    "needs": [
+      "dagny",
+      "pell_council",
+      "league"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "dagny",
+          "target": "pell_council"
+        },
+        {
+          "do": "addEdge",
+          "source": "dagny",
+          "target": "league"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b010",
+    "type": "building",
+    "question": "Dorn's consulship ended on the 2nd of Gildmonth 1060, not the 1st, so fix that. He has also taken a seat on the Pell Harbour Council.",
+    "needs": [
+      "dorn",
+      "tarn",
+      "pell_council"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editEdge",
+          "source": "dorn",
+          "target": "tarn"
+        },
+        {
+          "do": "addEdge",
+          "source": "dorn",
+          "target": "pell_council"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b011",
+    "type": "building",
+    "question": "On top of the duke's work, Tobin Ashe has been appointed courier for the Tarn Republic.",
+    "needs": [
+      "tobin",
+      "tarn"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "tobin",
+          "target": "tarn"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b012",
+    "type": "building",
+    "question": "Lidia Marrow has been seated on the Pell harbour council.",
+    "needs": [
+      "lidia",
+      "pell_council"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "lidia",
+          "target": "pell_council"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b013",
+    "type": "building",
+    "question": "Pim Harlow is a member of the Saltwardens now.",
+    "needs": [
+      "pim",
+      "saltwardens"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "pim",
+          "target": "saltwardens"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b014",
+    "type": "building",
+    "question": "Ida Borrow now sits on the League council.",
+    "needs": [
+      "ida",
+      "league"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "ida",
+          "target": "league"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b015",
+    "type": "building",
+    "question": "Hesper Lund has joined the Orvane Light Horse.",
+    "needs": [
+      "hesper",
+      "horse"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "hesper",
+          "target": "horse"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b016",
+    "type": "building",
+    "question": "The Tarn Navy now operates the Sparrowhawk.",
+    "needs": [
+      "tarn_navy",
+      "sparrowhawk"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "addEdge",
+          "source": "tarn_navy",
+          "target": "sparrowhawk"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b017",
+    "type": "building",
+    "question": "New Person in Corran: Maud Penhallow, a cartographer at the Orme.",
+    "needs": [
+      "corran"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "maud",
+          "labels": [
+            "Person"
+          ],
+          "inside": "corran"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b018",
+    "type": "building",
+    "question": "Add a Dungeon in Ostrel: the Weeping Shaft, an old collapsed silver adit.",
+    "needs": [
+      "ostrel"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "shaft",
+          "labels": [
+            "Dungeon/POI"
+          ],
+          "inside": "ostrel"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b019",
+    "type": "building",
+    "question": "A new Creature, the Marrow Wyrm, lives in the Sable Wood.",
+    "needs": [
+      "sable"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "wyrm",
+          "labels": [
+            "Creature"
+          ],
+          "inside": "sable"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b020",
+    "type": "building",
+    "question": "Add a new Village called Greywell in the Glassmere, a reed-cutters hamlet.",
+    "needs": [
+      "glassmere"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "greywell",
+          "labels": [
+            "Village"
+          ],
+          "inside": "glassmere"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b021",
+    "type": "building",
+    "question": "Lysk has a new guild of lamplighters, the Lamplighters of Lysk. Add it.",
+    "needs": [
+      "lysk"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "createNode",
+          "key": "lamp",
+          "labels": [
+            "Faction"
+          ],
+          "inside": "lysk"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b022",
+    "type": "building",
+    "question": "Cobb Tench has been removed from the Sparrowhawk.",
+    "needs": [
+      "cobb",
+      "sparrowhawk"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "cobb",
+          "target": "sparrowhawk"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b023",
+    "type": "building",
+    "question": "Hale Varr is no longer riding with the Orvane Light Horse.",
+    "needs": [
+      "hale",
+      "horse"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "endEdge",
+          "source": "hale",
+          "target": "horse"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b024",
+    "type": "building",
+    "question": "Brackford's entry is out of date: its wool market has moved to Kettlesford. Update the description.",
+    "needs": [
+      "brackford"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editNode",
+          "node": "brackford"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b025",
+    "type": "building",
+    "question": "The reeds of the Glassmere burned last summer. Update its hook.",
+    "needs": [
+      "glassmere"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editNode",
+          "node": "glassmere"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b026",
+    "type": "building",
+    "question": "Corran's cartographers have left for Wexbury. Fix Corran's entry.",
+    "needs": [
+      "corran"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editNode",
+          "node": "corran"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b027",
+    "type": "building",
+    "question": "Mirela's start as spymaster was the 3rd of Dimmonth, not the 2nd. Fix it.",
+    "needs": [
+      "mirela",
+      "halvard"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editEdge",
+          "source": "mirela",
+          "target": "halvard"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b028",
+    "type": "building",
+    "question": "Sallow's command of the Light Horse started on the 4th of Thawmonth, not the 3rd. Fix it.",
+    "needs": [
+      "sallow",
+      "horse"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "editEdge",
+          "source": "sallow",
+          "target": "horse"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b029",
+    "type": "building",
+    "question": "Get it the right way round: Teodric poisoned Osric, not the other way.",
+    "needs": [
+      "osric",
+      "teodric"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "reverseEdge",
+          "source": "osric",
+          "target": "teodric"
+        }
+      ]
+    }
+  },
+  {
+    "id": "b030",
+    "type": "building",
+    "question": "The money runs the other way: the Saltwardens take money from Lidia, not Lidia from them.",
+    "needs": [
+      "lidia",
+      "saltwardens"
+    ],
+    "expect": {
+      "actions": [
+        {
+          "do": "reverseEdge",
+          "source": "lidia",
+          "target": "saltwardens"
+        }
+      ]
+    }
+  }
+]
