@@ -84,6 +84,7 @@ Added 2026-12-25, to see whether a model does better over several messages than 
 - **Time:** each turn has the 45 seconds of a building turn.
 - **Settled while building it:** a question is an Ask among the reply's changes (the first one); a question in the reply's sentences does not count. In a "DM follows up" task a question gets no answer: the DM's next message is sent as written. A turn that fails or times out ends the task as a failed reply. Each kind has its own temperature choice, as questions and building tasks have.
 - Each World has 10 tasks of each kind, on the 300-Node World and on a held-out copy of the 700-Node one that nothing is tuned on. Both kinds are reported separately from each other and from the single-message tasks. A separate agent reviews them, as it does the questions.
+- **`--aids running-list`** (opt-in, one of the aids): from the second message on, the model is shown the changes held so far, numbered, and replies only with the changes to add and the numbers to remove. Code keeps the list across turns and that list is scored. Identical re-adds are kept once. The other aids act on the added steps only; Resolve still names the whole list, so under it the list only grows.
 
 ## Pass bar
 

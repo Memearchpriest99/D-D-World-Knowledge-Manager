@@ -156,8 +156,8 @@ fn request(question: &Question, messages: Vec<Message>) -> GenerateRequest {
 /// The system message, exactly as the Lore Assistant's: the pinned World Rules, the timeline summary
 /// (`timeline`, already within TIMELINE_BUDGET_TOKENS) and SYSTEM_PROMPT (`build::SYSTEM_PROMPT` for a building task),
 /// with a blank line between each and an empty one left out. `timeline` and `pinned` were read with the
-/// question's secrets setting. A multi-step task adds `conversation::PROMPT` after the instructions, and then a `wording`
-/// other than `Current` its paragraph.
+/// question's secrets setting. A multi-step task adds `conversation::PROMPT` after the instructions (its list sentence
+/// under `Aid::RunningList`), and then a `wording` other than `Current` its paragraph.
 fn system_message(
     pinned: &PinnedContext,
     timeline: &str,
@@ -171,7 +171,11 @@ fn system_message(
         (true, true) => build::EXAMPLE_PROMPT,
     };
     let appended = paragraph(question, wording);
-    let several = question.multi_step().map_or("", |_| conversation::PROMPT);
+    let several = match question.multi_step() {
+        None => "",
+        Some(_) if variant.has(Aid::RunningList) => conversation::LIST_PROMPT,
+        Some(_) => conversation::PROMPT,
+    };
     join_parts(&[
         pinned.text.as_str(),
         timeline,
