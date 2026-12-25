@@ -1,7 +1,8 @@
 //! A whole run over several models, temperatures and repeats: what it loads, how it continues after an interruption,
 //! and what it does when a model fails. Over the fake backend; no test here may start a real model.
+use crate::common::{backend, tiers, tiny, MIB};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,23 +13,7 @@ use world_bench::{
     read_records, real_models, report, run, sweep, BenchError, Mode, Models, Record, RunOutput,
     RunPlan, BENCH_KIND, RECORDS_FILE, REPORT_FILE,
 };
-use world_engine::{list_nodes, parse_model_tiers, ModelTiers};
-
-const MIB: u64 = 1024 * 1024;
-
-fn tiny() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny")
-}
-
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
-
-/// A backend with a GPU that both Model Tiers fit.
-fn backend() -> Arc<FakeBackend> {
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    Arc::new(FakeBackend::new(vec![gpu]))
-}
+use world_engine::list_nodes;
 
 struct Rig {
     dir: TempDir,

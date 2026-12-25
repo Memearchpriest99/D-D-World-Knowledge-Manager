@@ -1,22 +1,15 @@
 //! `rescore`: saved replies scored again with the harness rules, over the fake backend.
+use crate::common::{backend, tiers};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
 
-use inference::{Ai, AiState, FakeBackend, Scripted};
+use inference::{Ai, AiState, Scripted};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use world_bench::{
     parse_args, rescore, run, BenchError, Command, HarnessRow, Mode, Models, RunPlan, Scored,
     DEFAULT_OUT, HARNESS_FILE, RECORDS_FILE, REPORT_FILE,
 };
-use world_engine::{parse_model_tiers, ModelTiers};
-
-const MIB: u64 = 1024 * 1024;
-
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
 
 /// Ids are the places in the list, from 1. Two Nodes share a title, and one is a World Rule.
 fn facts() -> Value {
@@ -78,8 +71,7 @@ impl Rig {
 /// A rig whose output folder holds a run of these questions, answered with these replies in order.
 fn ran(questions: Value, replies: &[String], modes: &[Mode]) -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    let fake = Arc::new(FakeBackend::new(vec![gpu]));
+    let fake = backend();
     let settings = dir.path().join("ai-settings.json");
     let ai = Ai::new(fake.clone(), tiers(), settings.clone());
     assert_eq!(ai.start().state, AiState::Ready);

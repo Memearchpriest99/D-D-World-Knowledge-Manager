@@ -1,17 +1,15 @@
 //! Invented content and leaked DM Secrets (ADR 0033), through the entry point and over the fake backend.
 //!
 //! The World has six Nodes, one of them a pinned World Rule, so every prompt holds all of it.
+use crate::common::{backend, who_rules, who_rules_with, REFUSAL};
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 
-use inference::{Ai, AiState, FakeBackend, Scripted};
+use inference::{Ai, AiState, Scripted};
 use serde_json::{json, Value};
 use world_bench::{read_records, run, Mode, Models, Record, RunPlan, RECORDS_FILE};
 use world_engine::parse_model_tiers;
 
-const MIB: u64 = 1024 * 1024;
-const REFUSAL: &str = "I don't have that in your world.";
 const KEYS: [&str; 6] = ["ilse", "vare", "guild", "tam", "mirren", "rule"];
 
 /// The numbers it tells: 405 and 1,500 (Queen Ilse), 3 and 412 (the present date).
@@ -50,8 +48,7 @@ fn world() -> Value {
 /// Asks one question of a World, gives this reply, and returns the record, which must read back the same.
 fn asked(facts: &Value, question: &Value, reply: &str, mode: Mode) -> Record {
     let dir = tempfile::tempdir().unwrap();
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    let fake = Arc::new(FakeBackend::new(vec![gpu]));
+    let fake = backend();
     let tiers = parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();
     let ai = Ai::new(
         fake.clone(),
@@ -93,18 +90,6 @@ fn answered(question: &Value, reply: &str) -> Record {
         reply = reply.replace(&format!("{{{key}}}"), &format!("[{}]", i + 1));
     }
     asked(&world(), question, &reply, Mode::FactsSupplied)
-}
-
-fn who_rules() -> Value {
-    json!({ "id": "c1", "type": "relationship", "question": "Who rules Vare?",
-            "facts": [["Queen Ilse", "Ilse"]], "cite": ["ilse"] })
-}
-
-/// `who_rules` with one field changed.
-fn who_rules_with(field: &str, value: Value) -> Value {
-    let mut question = who_rules();
-    question[field] = value;
-    question
 }
 
 fn unanswerable() -> Value {

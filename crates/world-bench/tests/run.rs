@@ -1,4 +1,5 @@
 //! The lore benchmark through its entry point, over the fake backend and the tiny fixture World (ADR 0033).
+use crate::common::{backend, tiers, tiny, who_rules, REFUSAL};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,19 +17,12 @@ use world_bench::{
 };
 use world_engine::{
     edge_audiences_of_node, edge_dates_of_node, edges_of_node, list_eras, list_nodes, node_dates,
-    parse_model_tiers, read_calendar, stale_embeddings, store_embedding, CalendarDate, Certainty,
-    DatedView, ModelTiers, TimeState,
+    read_calendar, stale_embeddings, store_embedding, CalendarDate, Certainty, DatedView,
+    TimeState,
 };
-
-const MIB: u64 = 1024 * 1024;
-const REFUSAL: &str = "I don't have that in your world.";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn tiny() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny")
 }
 
 fn read_json(path: &Path) -> Value {
@@ -56,10 +50,6 @@ fn cite(text: &str) -> String {
     out + rest
 }
 
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
-
 struct Rig {
     dir: TempDir,
     fake: Arc<FakeBackend>,
@@ -68,8 +58,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    let fake = Arc::new(FakeBackend::new(vec![gpu]));
+    let fake = backend();
     let ai = Ai::new(fake.clone(), tiers(), dir.path().join("ai-settings.json"));
     assert_eq!(ai.start().state, AiState::Ready);
     Rig { dir, fake, ai }
@@ -179,11 +168,6 @@ fn answered(question: Value, reply: &str) -> Record {
     let mut records = rig.run(&folder).records;
     assert_eq!(records.len(), 1);
     records.remove(0)
-}
-
-fn who_rules() -> Value {
-    json!({ "id": "c1", "type": "relationship", "question": "Who rules Vare?",
-            "facts": [["Queen Ilse", "Ilse"]], "cite": ["ilse"] })
 }
 
 fn guild_members() -> Value {

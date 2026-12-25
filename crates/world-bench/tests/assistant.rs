@@ -2,6 +2,7 @@
 //! entry point over the fake backend.
 //!
 //! As in `search.rs`, "Salt?" finds the Nodes with `salt` in their hook, the one with the most of it first.
+use crate::common::{backend, tiers, REFUSAL};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,14 +17,6 @@ use tempfile::TempDir;
 use world_bench::{
     read_records, report, run, Mode, Models, Record, RunOutput, RunPlan, BENCH_KIND, RECORDS_FILE,
 };
-use world_engine::{parse_model_tiers, ModelTiers};
-
-const MIB: u64 = 1024 * 1024;
-const REFUSAL: &str = "I don't have that in your world.";
-
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
 
 struct Rig {
     dir: TempDir,
@@ -33,8 +26,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    let fake = Arc::new(FakeBackend::new(vec![gpu]));
+    let fake = backend();
     // The first load of a tier asks the model a self-test, which would take a scripted reply. The settings file
     // remembers that it was done.
     let ai = Ai::new(fake.clone(), tiers(), dir.path().join("ai-settings.json"));

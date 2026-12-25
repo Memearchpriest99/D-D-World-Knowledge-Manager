@@ -3,6 +3,7 @@
 //! The fake embeds a text as the sum of a vector per word, so a Node's score is known from its words: for the
 //! question "Salt?", a Node whose text has "salt" s times and N other words scores about s / sqrt(s² + N). The
 //! Lore Assistant's threshold (`embeddings::MIN_SCORE`, 0.5) applies unchanged.
+use crate::common::{backend, salt_question, tiers, REFUSAL, REPLY_TOKENS};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,16 +18,7 @@ use world_bench::{
     read_records, run, FactReached, Mode, Models, Record, RunOutput, RunPlan, BENCH_KIND,
     RECORDS_FILE,
 };
-use world_engine::{estimate_tokens, parse_model_tiers, ModelTiers};
-
-const MIB: u64 = 1024 * 1024;
-const REFUSAL: &str = "I don't have that in your world.";
-/// The most tokens of a reply, which a prompt leaves room for.
-const REPLY_TOKENS: usize = 512;
-
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
+use world_engine::{estimate_tokens, ModelTiers};
 
 struct Rig {
     dir: TempDir,
@@ -50,8 +42,7 @@ fn rig_of_context(context_length: usize) -> Rig {
 
 fn rig_with(tiers: ModelTiers) -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    let fake = Arc::new(FakeBackend::new(vec![gpu]));
+    let fake = backend();
     let ai = Ai::new(
         fake.clone(),
         tiers.clone(),
@@ -146,10 +137,6 @@ fn salt_world() -> Value {
 }
 
 const BEST_FIRST: [&str; 9] = ["r9", "r8", "r7", "r6", "r5", "r4", "r3", "r2", "r1"];
-
-fn salt_question() -> Value {
-    json!({ "id": "c1", "type": "direct", "question": "Salt?", "facts": [["salt"]], "cite": ["r9"] })
-}
 
 /// `salt_world` with the World Rule `rule`, which "Salt?" finds before any other Node.
 fn salt_world_with_rule() -> Value {

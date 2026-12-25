@@ -1,6 +1,7 @@
 //! The command line: the arguments as a value, and the program itself where no GPU is needed.
+use crate::common::tiny;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command as Process, Output};
 use std::time::Duration;
 
@@ -10,10 +11,6 @@ use world_bench::{parse_args, Command, Mode, RunPlan, Wording, DEFAULT_OUT};
 fn parse(line: &str) -> Result<Command, String> {
     let args: Vec<String> = line.split_whitespace().map(str::to_string).collect();
     parse_args(&args)
-}
-
-fn tiny() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny")
 }
 
 /// Runs the program without the opt-in, and with a model folder that holds nothing.
