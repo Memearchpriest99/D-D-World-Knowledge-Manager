@@ -40,6 +40,8 @@ pub struct Retrieval {
     /// The most tokens the request may take (`Prompt::tokens`), in place of the context length, and the most hits
     /// asked from the index is `BUDGET_HITS` instead of the Node limit. None: the Node limit as the app has it.
     pub budget: Option<usize>,
+    /// How many Edges out from the hits the follow goes: 2 (`edges`), or 1 (`edges1`).
+    pub edge_steps: usize,
 }
 
 impl Retrieval {
@@ -51,6 +53,7 @@ impl Retrieval {
             titles: false,
             edges: false,
             budget: None,
+            edge_steps: 2,
         }
     }
 
@@ -68,6 +71,10 @@ impl Retrieval {
                 "cutoff-none" => retrieval.cutoff = Cutoff::Off,
                 "titles" => retrieval.titles = true,
                 "edges" => retrieval.edges = true,
+                "edges1" => {
+                    retrieval.edges = true;
+                    retrieval.edge_steps = 1;
+                }
                 _ => {
                     if let Some(text) = part.strip_prefix("cutoff-") {
                         retrieval.cutoff = Cutoff::Fixed(unit(part, text)?);
@@ -140,9 +147,9 @@ pub(crate) struct Found {
 
 /// The hits for the question, best match first, and which of them pass the cutoff of `retrieval`.
 ///
-/// `embeddings::retrieve` over the index of the question's secrets setting. The most hits asked for is
-/// `embeddings::CONTEXT_NODES` when the World's `size_class` is `SizeClass::Nodes300`, else the World's number of Nodes
-/// (so no limit), or `BUDGET_HITS` with a token budget. With the app's `Retrieval::current` the passing hits are those
+/// `embeddings::retrieve` over the index of the question's secrets setting. The most hits asked for is `BUDGET_HITS`
+/// with a token budget; otherwise `embeddings::CONTEXT_NODES` for any retrieval but `current`, and for `current` that
+/// limit when the World's `size_class` is `SizeClass::Nodes300`, else the World's number of Nodes (so no limit). With the app's `Retrieval::current` the passing hits are those
 /// of `LoreSearch::relevant` with `embeddings::MIN_SCORE`. `Facts::control` changes nothing here: the control has 1,500
 /// Nodes.
 ///
@@ -158,6 +165,7 @@ pub(crate) fn relevant(
 ) -> Result<Found, BenchError> {
     let limit = match world.facts.size_class {
         _ if retrieval.budget.is_some() => BUDGET_HITS,
+        _ if retrieval.name != "current" => CONTEXT_NODES,
         Some(SizeClass::Nodes300) => CONTEXT_NODES,
         _ => world.facts.nodes.len(),
     };
@@ -221,11 +229,11 @@ fn named(text: &str, title: &str) -> bool {
 /// The keys of the Nodes two Edges out from `from`: first those one Edge out, in the order of the World's Edges, then
 /// those two out, from the first step's Nodes in the same order. An Edge is followed both ways. `from` and repeats are
 /// left out.
-pub(crate) fn two_steps(world: &WorldFolder, from: &[String]) -> Vec<String> {
+pub(crate) fn two_steps(world: &WorldFolder, from: &[String], steps: usize) -> Vec<String> {
     let mut seen: HashSet<String> = from.iter().cloned().collect();
     let mut out = Vec::new();
     let mut frontier: Vec<String> = from.to_vec();
-    for _ in 0..2 {
+    for _ in 0..steps {
         let mut next = Vec::new();
         for key in &frontier {
             for edge in &world.facts.edges {
