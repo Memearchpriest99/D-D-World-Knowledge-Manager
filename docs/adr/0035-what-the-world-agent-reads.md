@@ -17,7 +17,7 @@ Nodes are taken in this order until the lore share of the context is full:
 3. **One step:** Nodes one Edge away from those.
 4. **Two steps:** Nodes two Edges away.
 
-Pinned World Rules (ADR 0027) and the timeline summary (ADR 0031) are always sent, and a rule is not sent twice. Secrets and knowers are filtered as ADR 0034 says, before any of this reaches the model.
+Pinned World Rules (ADR 0027) and the timeline summary (ADR 0031) are always sent, and a rule is not sent twice. Secrets and knowers are filtered as ADR 0034 says, before any of this reaches the model. With secrets off, a secret Edge is not followed in steps 3 and 4.
 
 ## How an entry is written
 

@@ -20,9 +20,9 @@ An answer about an Audience opens with "As known to Duke Perrin:", written by co
 
 We rejected fixed phrases ("what does X know") as the way to recognise such a question: they miss "Would Perrin have heard about the cult?". We also rejected a picker, because the DM should only need to type.
 
-## When the reading step is unsure
+## When the question is unclear
 
-If two Nodes fit, the agent sends an **Ask**: a chat message with two to four numbered options, for example "Do you mean 1. Duke Perrin or 2. the Duke of Orvane?". The DM types a number or answers in their own words. It needs no other control. There is at most one Ask per message; after that the agent answers with what it has. If no Audience is found, it answers as for the DM.
+The reading step also says what is missing from the question, if anything. The agent then sends an **Ask**: a chat message with two to four numbered options, for example "Do you mean 1. Duke Perrin or 2. the Duke of Orvane?". The DM types a number or answers in their own words. It needs no other control. The reading step runs again with the reply, and the agent may ask again, up to **four Asks** for one question. It asks only for what it needs to understand the question, and usually that is nothing. After the fourth it answers with what it has. If no Audience is found, it answers as for the DM.
 
 ## Citations
 
@@ -68,6 +68,7 @@ The question is: **would a DM asking the same questions get better answers from 
 
 ## Known gaps
 
+- How often the models ask when they need not is not measured. The benchmark needs unclear questions, and must count needless Asks on clear ones.
 - Nothing has tested whether the bundled models can do the reading step, or summarise a chat without inventing.
 - Figures here come from single benchmark Worlds and one GPU, and the DM has not reviewed those Worlds yet.
 - One run cannot tell a small win from chance. A close result should be run again.

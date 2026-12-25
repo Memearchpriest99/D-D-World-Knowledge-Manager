@@ -43,12 +43,18 @@ The app writes that line, not the model, which never sees the hidden text. Click
 
 ## Mentions
 
-An `@` mention in a secret creates no Edge. Today it does (`mentions.rs` reads secrets like any other text), and that Edge is known to everyone, so it reveals that the two Nodes are connected. A mention Edge that came only from a secret goes away the next time its Node is saved, unless the DM renamed it.
+An `@` mention in a secret creates an Edge, as any mention does, but the Edge is **secret** too. Today that Edge is known to everyone, so it gives away the link the secret is hiding.
+
+- A secret Edge is known to whoever knows the secret it came from, and follows that list when it changes. If nobody knows the secret, nobody knows the Edge.
+- With secrets off, the agent is not given the Edge, and search does not follow it. With secrets on, the DM can ask about it like any other. An answer about what X knows uses it only if X knows the secret.
+- If the same Node is also mentioned in the public text, the Edge is an ordinary public one. If several secrets mention it, whoever knows any of them knows the Edge.
+- The DM's canvas shows it, marked as secret. View as hides it from an Audience that does not know it.
 
 ## Upgrade
 
 - A schema step turns each Node's secrets text into one secret with no knowers. Nothing is split or guessed.
 - A World that already has a custom Label named `Secret` keeps it on its Nodes, and it becomes the built-in one, as with `World Rules` (ADR 0027). Those Nodes become secret, so the DM is told how many.
+- A mention Edge that came only from a secret becomes a secret Edge, unless the DM renamed it. A renamed one stays as it is, because the DM may have meant it to be public.
 
 ## Consequences
 
@@ -57,7 +63,7 @@ An `@` mention in a secret creates no Edge. Today it does (`mentions.rs` reads s
 
 ## Known gaps
 
-- An Edge still cannot be known to nobody. Put such a fact in a secret, or make one of its Nodes `Secret`.
+- Only an Edge that came from a mention in a secret can be a secret Edge. The DM cannot mark any other Edge as known to nobody. Until that is decided, put such a fact in a secret, or make one of its Nodes `Secret`.
 - An Era's secret (ADR 0026) has no knowers. It is left out of every "what does X know" answer.
 - When an Audience learned something is not recorded, as in ADR 0028.
 - With secrets off, a question that names a `Secret` Node gets the ordinary "I don't have that in your world". Whether it should say that something was left out is not decided.

@@ -37,7 +37,7 @@ Whether an Edge is established lore (`canon`) or unconfirmed (`rumor`). Independ
 _Avoid_: Status, confidence
 
 **DM Secret**:
-Hidden truth or plot hook on a Node, kept apart from the Node's public traits. Planned (ADR 0034): a Node may hold several, each with the Audiences that know it; with none named, nobody in the World knows it, only the DM.
+Hidden truth or plot hook on a Node, kept apart from the Node's public traits. Planned (ADR 0034): a Node may hold several, each with the Audiences that know it; with none named, nobody in the World knows it, only the DM. An Edge made by a mention in a DM Secret is secret too, and known to the same Audiences.
 _Avoid_: Spoiler, private note
 
 **Secret Node** (planned, ADR 0034):
