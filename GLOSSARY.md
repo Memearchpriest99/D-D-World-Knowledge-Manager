@@ -37,8 +37,12 @@ Whether an Edge is established lore (`canon`) or unconfirmed (`rumor`). Independ
 _Avoid_: Status, confidence
 
 **DM Secret**:
-Hidden truth or plot hook on a Node, kept apart from the Node's public traits.
+Hidden truth or plot hook on a Node, kept apart from the Node's public traits. Planned (ADR 0034): a Node may hold several, each with the Audiences that know it; with none named, nobody in the World knows it, only the DM.
 _Avoid_: Spoiler, private note
+
+**Secret Node** (planned, ADR 0034):
+A Node that is secret as a whole, such as a cult nobody knows exists, marked by the built-in Label `Secret`. It has its own Audiences, read as a DM Secret's are. Not the same as a public Node that holds a DM Secret.
+_Avoid_: Hidden node, private node
 
 **Session Log**:
 A Node recording what happened in one play session, whose bullets can propose changes to canon.
@@ -56,7 +60,7 @@ _Avoid_: Skill (a character's skill in play), mode, onboarding mode, playbook, w
 A short note of what an onboarding (a Guide, once ADR 0032 lands, whose chat is then saved too) established and which Nodes it created, kept in the World file; today the onboarding chat itself is never saved. The model drafts it from the accepted Nodes, or the DM writes it without AI; it is saved only when the DM saves it, and can be read or deleted for good later (ADR 0023).
 _Avoid_: Transcript, onboarding log
 
-**World Agent** (planned, ADR 0032; today the read-only **Lore Assistant**):
+**World Agent** (planned, ADRs 0032, 0035 and 0036; today the read-only **Lore Assistant**):
 The panel beside the canvas where the DM talks to the AI about their World in plain language, both to ask and to build, and where Guides run. It replaces both the Lore Assistant and the onboarding panel. Answers come only from the Nodes retrieved for the message and cite them; when nothing relevant is found it says "I don't have that in your world". Changes it wants to make arrive as Proposals. Its conversations are saved in the World file as the Chat history, which the DM can reopen or delete; deleting is final (ADR 0023).
 _Avoid_: Lore Assistant (the old, read-only name), chatbot, AI chat, copilot
 
@@ -68,8 +72,8 @@ _Avoid_: Suggestion, draft
 A switch the DM turns on for one World Agent chat or one MCP connection, so its Proposals are accepted as soon as they are made. Off by default; turning it on warns the DM.
 _Avoid_: Trusted mode, direct edits
 
-**Ask** (planned, ADR 0032):
-A World Agent action that asks the DM one question with two to four options, one of which may be marked recommended. The DM may type their own answer instead. It changes nothing.
+**Ask** (planned, ADRs 0032 and 0036):
+A World Agent action that asks the DM one question with two to four options, one of which may be marked recommended. The options are numbered in the chat; the DM types a number or answers in their own words (ADR 0036). It changes nothing.
 _Avoid_: Prompt, clarification
 
 **Stub**:

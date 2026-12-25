@@ -1,6 +1,6 @@
 # The World Agent builds the World in conversation, driven by a harness on the local model, with Guides in place of onboarding and an optional MCP bridge
 
-status: pending, under review. A recommendation, not a settled decision: it was written before ADRs 0026, 0028 and 0031 were designed in detail and built, and it will be split into smaller ADRs that can each be built and tested alone.
+status: pending, under review. A recommendation, not a settled decision: it was written before ADRs 0026, 0028 and 0031 were designed in detail and built, and it is being split into smaller ADRs that can each be built and tested alone. Replaced so far: retrieval and the context by ADR 0035, answering by ADR 0036, the benchmark by ADR 0033. DM Secrets are redefined in ADR 0034, and onboarding is removed ahead of Guides by ADR 0037. Where they disagree with this ADR, they win.
 
 Not built yet. Its prerequisites are built: in-world dates (ADR 0026), Audiences (ADR 0028), and the timeline summary and "as of a date" filter (ADR 0031). Supersedes ADR 0014 in part (amended 2026-12-18: onboarding merged in as Guides).
 
