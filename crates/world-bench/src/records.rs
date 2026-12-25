@@ -5,10 +5,11 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use crate::aids::Aid;
+use crate::answering::Answering;
 use crate::plan::Pending;
 use crate::wording::Wording;
 use crate::world::WorldFolder;
-use crate::{BenchError, Record};
+use crate::{BenchError, Mode, Record};
 
 /// The records file, open for adding, and every record in it.
 pub(crate) struct RecordFile {
@@ -32,13 +33,15 @@ impl RecordFile {
     /// World, the question id when that is what changed, and says to use another output folder. A record of a World
     /// or a question that is not in `worlds` is kept and is no problem.
     ///
-    /// Fails with BenchError::Plan, leaving the file as it is, when any record has another wording than `wording`:
-    /// one output folder holds one wording.
+    /// Fails with BenchError::Plan, leaving the file as it is, when any record has another wording than `wording`,
+    /// another answering rules than `answering` (a Facts supplied or Full record) or, for a building task, other aids
+    /// than `aids`: one output folder holds one of each.
     pub fn open(
         path: &Path,
         worlds: &[WorldFolder],
         wording: Wording,
         aids: &[Aid],
+        answering: Answering,
     ) -> Result<RecordFile, BenchError> {
         let Contents {
             records,
@@ -53,6 +56,17 @@ holds one set of aids: use another output folder.",
                     path.display(),
                     record.aids,
                     aids
+                )));
+            }
+            if matches!(record.mode, Mode::FactsSupplied | Mode::Full)
+                && record.answering != answering
+            {
+                return Err(BenchError::Plan(format!(
+                    "{}: its records have the answering rules {}, and this would add {}. One output folder holds one \
+set of answering rules: use another output folder.",
+                    path.display(),
+                    record.answering.name(),
+                    answering.name()
                 )));
             }
             if record.wording != wording {

@@ -15,6 +15,7 @@
 //! `rescore` scores saved replies again with the harness rules, and calls no model.
 
 mod aids;
+mod answering;
 mod build;
 mod check;
 mod cli;
@@ -38,11 +39,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use embeddings::{AnswerKind, AskError, Conversation, MIN_SCORE, NOT_IN_WORLD};
-use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Reply, Unavailable};
+use inference::{pinned_rules, AiError, Cancel, GenerateRequest, Message, Reply, Unavailable};
 use serde::{Deserialize, Serialize};
 use world_engine::{EngineError, PinnedContext};
 
 pub use aids::Aid;
+pub use answering::Answering;
 pub use build::{Expect, ExpectedAction};
 pub use check::{check, Check, NeededNode, Problem, Review};
 pub use cli::{parse_args, Command, USAGE};
@@ -59,9 +61,10 @@ pub use report::{
     report, Asked, Building, Choice, Difference, Item, ModeTotal, Report, Score, TemperatureScore,
     TypeScore, Verdict,
 };
+pub use search::{Cutoff, Retrieval};
 pub use wording::Wording;
 pub use world::Question;
-use world::{NodeIds, WorldFolder};
+use world::{FactNode, NodeIds, WorldFolder};
 
 /// The request kind of a benchmark question: logged, and the fake backend keys canned replies by it.
 pub const BENCH_KIND: &str = "world-bench.answer";
@@ -156,6 +159,10 @@ pub struct Record {
     /// Then `context`, `reply` and `extraction` are the last turn's, and `ms` is the time of them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<Turn>,
+    /// The answering rules of the run that made the record (`Answering`). None for a record without them, and for
+    /// Search only, which asks no model.
+    #[serde(default, skip_serializing_if = "Answering::is_current")]
+    pub answering: Answering,
     pub mode: Mode,
     /// The sampling temperature. None when it was not set: for Search only, the Lore Assistant and a
     /// reference model.
@@ -195,12 +202,35 @@ pub struct Record {
     /// count in a `list` question is worked out, not stated, so it is left out. Empty in the other modes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts_reached: Vec<FactReached>,
+    /// Search only and Full: the name of the `Retrieval` the record was made with. None for the other modes, and for
+    /// records from before the retrieval experiments, which were made with `Retrieval::current`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieval: Option<String>,
+    /// The estimated tokens of the prompt, the longest reply included (`Prompt::tokens`). For Search only, the prompt
+    /// the same context would give. None when no prompt was built (a weak match, a reference model).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<usize>,
+    /// Search only and Full: how many of the retrieved Nodes were left out of the context for lack of room, from the
+    /// first that did not fit on. Zero when they all fit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dropped: usize,
+    /// Search only and Full: whether the context was full, so that a Node was left out for lack of room.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_full: bool,
+    /// Search only and Full: the score of every hit the index gave, best first, before the cutoff. Empty for a keyword
+    /// search and for the other modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scores: Vec<f32>,
     /// Milliseconds to the complete reply, the search included. 0 for a reference model, whose time is not known.
     pub ms: u64,
 }
 
 fn first() -> u32 {
     1
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl Record {
@@ -220,6 +250,7 @@ impl Record {
             aids: Vec::new(),
             extraction: None,
             turns: Vec::new(),
+            answering: Answering::default(),
             mode: Mode::Full,
             temperature: None,
             repeat: 1,
@@ -232,6 +263,11 @@ impl Record {
             invented: Vec::new(),
             leaks: Vec::new(),
             facts_reached: Vec::new(),
+            retrieval: None,
+            tokens: None,
+            dropped: 0,
+            context_full: false,
+            scores: Vec::new(),
             ms: 0,
         }
     }
@@ -362,7 +398,23 @@ fn run_plans(
     fs::create_dir_all(out).map_err(io_at(out))?;
     let wording = plans[0].wording;
     let aids = plans[0].aids.clone();
-    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds, wording, &aids)?;
+    let answering = plans[0].answering;
+    let mut records = RecordFile::open(&out.join(RECORDS_FILE), worlds, wording, &aids, answering)?;
+    let retrieval = &plans[0].retrieval;
+    if let Some(other) = records
+        .records
+        .iter()
+        .filter(|r| matches!(r.mode, Mode::SearchOnly | Mode::Full))
+        .map(|r| r.retrieval.as_deref().unwrap_or("current"))
+        .find(|name| *name != retrieval.name)
+    {
+        return Err(BenchError::Plan(format!(
+            "{}: its records have the retrieval {other}, and this would add {}. One output folder holds one \
+retrieval: use another output folder.",
+            out.join(RECORDS_FILE).display(),
+            retrieval.name
+        )));
+    }
     let mut generated: Vec<Option<(PathBuf, NodeIds)>> = worlds.iter().map(|_| None).collect();
     for model in &plans[0].models {
         let left: Vec<Pending> = plans
@@ -392,6 +444,7 @@ fn run_plans(
             for ask in asks {
                 let asking = Asking {
                     loaded: &loaded,
+                    retrieval: &plans[0].retrieval,
                     world,
                     world_file,
                     ids,
@@ -400,6 +453,7 @@ fn run_plans(
                     reply_limit: plans[0].reply_limit,
                     wording,
                     aids: &aids,
+                    answering,
                 };
                 let record = asking.record()?;
                 let failed = record.error.is_some();
@@ -481,6 +535,8 @@ fn free_world_file(out: &Path, name: &str) -> PathBuf {
 /// One question being asked: the model, the generated World, and what is asked.
 struct Asking<'a> {
     loaded: &'a LoadedModel,
+    /// What retrieval does with its hits, for Search only and Full (`search::Retrieval`).
+    retrieval: &'a Retrieval,
     world: &'a WorldFolder,
     world_file: &'a Path,
     ids: &'a NodeIds,
@@ -489,6 +545,28 @@ struct Asking<'a> {
     reply_limit: Duration,
     wording: Wording,
     aids: &'a [Aid],
+    answering: Answering,
+}
+
+/// What retrieval gave a Search only or Full question, as `Asking::note_retrieval` records it.
+struct Retrieved {
+    /// The score of every hit the index gave, best first.
+    scores: Vec<f32>,
+    /// How many of the candidates did not fit the context (`prompt::Fit::dropped`).
+    dropped: usize,
+    /// Whether the context was full (`prompt::Fit::full`).
+    full: bool,
+}
+
+/// What `Asking::fitted` gave: the context, and what retrieval did with its hits.
+struct Fitted {
+    /// The keys of the context, in prompt order.
+    kept: Vec<String>,
+    /// The candidates after the hits, which the `compact` rule shows short.
+    followed: Vec<String>,
+    /// Whether retrieval gave no candidate at all.
+    empty: bool,
+    retrieved: Retrieved,
 }
 
 impl Asking<'_> {
@@ -510,17 +588,22 @@ impl Asking<'_> {
     /// Asks the question and scores the reply. Fails with BenchError::Ai when the AI does.
     fn reply(&self) -> Result<Record, BenchError> {
         let (mode, question) = (self.ask.mode, self.question);
-        let (ai, tier) = (&self.loaded.ai, &self.loaded.tier);
+        let ai = &self.loaded.ai;
         let pinned = pinned_rules(ai, self.world_file, question.secrets)?;
         let pinned_keys = self.keys(&pinned.ids());
         if question.multi_step().is_some() {
             return self.conversation(&pinned, &pinned_keys);
         }
-        // Search only asks no model, so no wording takes room from its entries.
+        // Search only asks no model, so no wording and no answering rule takes room from its entries.
         let wording = if mode == Mode::SearchOnly {
             Wording::Current
         } else {
             self.wording
+        };
+        let answering = if mode == Mode::SearchOnly {
+            Answering::default()
+        } else {
+            self.answering
         };
         // The opt-in aids reach building tasks only.
         let hints = if question.expect.is_some() && self.aids.contains(&Aid::Names) {
@@ -537,18 +620,33 @@ impl Asking<'_> {
             hints: &hints,
         };
         let mut started = Instant::now();
+        let mut retrieved: Option<Retrieved> = None;
+        // The Nodes that follow the hits (not named, not hits): the compact ones of the `compact` rule.
+        let mut followed: Vec<String> = Vec::new();
         let context = match mode {
             Mode::FactsSupplied => prompt::facts_supplied(self.world, question, &pinned_keys),
             Mode::SearchOnly | Mode::Full => {
-                let found =
-                    search::relevant(ai, &tier.embedding, self.world, self.world_file, question)?;
-                if found.is_empty() && question.expect.is_none() {
-                    return Ok(self.weak_match(started));
+                let fitted = self.fitted(
+                    question,
+                    question,
+                    &pinned,
+                    &pinned_keys,
+                    wording,
+                    variant,
+                    answering,
+                )?;
+                if fitted.empty && question.expect.is_none() {
+                    let mut record = self.weak_match(started);
+                    self.note_retrieval(&mut record, &fitted.retrieved);
+                    return Ok(record);
                 }
-                self.fitting(&found, &pinned, &pinned_keys, question, wording, variant)?
+                followed = fitted.followed;
+                retrieved = Some(fitted.retrieved);
+                fitted.kept
             }
             Mode::LoreAssistant => return self.assistant(&pinned),
         };
+        let compact: &[String] = if answering.compact { &followed } else { &[] };
         let prompt = prompt::build(
             self.world_file,
             self.ids,
@@ -557,12 +655,19 @@ impl Asking<'_> {
             question,
             wording,
             variant,
+            answering,
+            compact,
         )?;
+        let tokens = prompt.tokens();
         if mode == Mode::SearchOnly {
             let mut record = self.blank(started);
             record.failures = score::search_failures(question, &pinned_keys, &context);
             record.facts_reached = score::facts_reached(question, &prompt.given);
             record.context = context;
+            record.tokens = Some(tokens);
+            if let Some(retrieved) = &retrieved {
+                self.note_retrieval(&mut record, retrieved);
+            }
             return Ok(record);
         }
         if mode == Mode::FactsSupplied {
@@ -570,11 +675,17 @@ impl Asking<'_> {
         }
         let (reply, extraction) = if question.expect.is_some() {
             self.building_reply(&question.text, &question.text, &prompt.request)?
+        } else if answering.intersect {
+            (self.generate_at(&prompt.request, Some(0.0))?, None)
         } else {
             (self.generate(&prompt.request)?, None)
         };
         let mut record = self.blank(started);
         record.extraction = extraction;
+        record.tokens = Some(tokens);
+        if let Some(retrieved) = &retrieved {
+            self.note_retrieval(&mut record, retrieved);
+        }
         if reply.cancelled {
             record.context = context;
             record.reply = reply.text;
@@ -587,35 +698,122 @@ impl Asking<'_> {
         if question.expect.is_some() {
             build::judge(&mut record, self.world, self.ids, reply.text);
         } else {
-            judge(&mut record, self.world, self.ids, &prompt, reply.text);
+            let mut answer = reply.text;
+            if answering.vote {
+                answer = self.vote(&prompt.request, answer)?;
+            }
+            let mut text = answering.read(&answer);
+            if answering.check && text != NOT_IN_WORLD {
+                text = self.check(&prompt, &text, answering)?;
+            }
+            if answering.names {
+                text = self.drop_untied_names(&text, &context, &prompt.citable);
+            }
+            if answering.intersect {
+                text = self.shared_names(&text, &prompt.request, &context)?;
+            }
+            if answering.verify {
+                text = self.verify_names(&text, &prompt, &context)?;
+            }
+            judge(&mut record, self.world, self.ids, &prompt, text);
         }
         record.context = context;
         Ok(record)
     }
 
-    /// The keys of the `found` Nodes that fit the prompt of `question` (`prompt::fitting`).
-    fn fitting(
+    /// What retrieval gives for `searched` (the text the search reads), fitted as the context of `asked`
+    /// (`prompt::fitting`). The candidates, best first: the Nodes the title names (`Retrieval::titles`), then the hits
+    /// that pass the cutoff, then the Nodes two Edges out from those hits (`Retrieval::edges`). Each Node once, and
+    /// without a pinned rule, as the Lore Assistant does not send one twice. A token budget replaces the context
+    /// length, but never raises it past what the model holds. `empty` when retrieval gives no candidate.
+    #[allow(clippy::too_many_arguments)]
+    fn fitted(
         &self,
-        found: &[i64],
+        searched: &Question,
+        asked: &Question,
         pinned: &PinnedContext,
         pinned_keys: &[String],
-        question: &Question,
         wording: Wording,
         variant: prompt::Variant,
-    ) -> Result<Vec<String>, BenchError> {
+        answering: Answering,
+    ) -> Result<Fitted, BenchError> {
+        let found = search::relevant(
+            &self.loaded.ai,
+            &self.loaded.tier.embedding,
+            self.world,
+            self.world_file,
+            searched,
+            self.retrieval,
+        )?;
+        let scores: Vec<f32> = found.hits.iter().map(|hit| hit.1).collect();
+        let mut ranked: Vec<String> = Vec::new();
+        if self.retrieval.titles {
+            ranked.extend(search::titled_keys(self.world, searched));
+        }
+        let hits = self.keys(&found.passed);
+        ranked.extend(hits.iter().cloned());
+        if self.retrieval.edges {
+            ranked.extend(search::two_steps(
+                self.world,
+                &hits,
+                self.retrieval.edge_steps,
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        ranked.retain(|key| seen.insert(key.clone()));
+        if ranked.is_empty() {
+            return Ok(Fitted {
+                kept: Vec::new(),
+                followed: Vec::new(),
+                empty: true,
+                retrieved: Retrieved {
+                    scores,
+                    dropped: 0,
+                    full: false,
+                },
+            });
+        }
         // As in the Lore Assistant, a rule in the system message is not sent again.
-        let mut ranked = self.keys(found);
         ranked.retain(|key| !pinned_keys.contains(key));
-        prompt::fitting(
+        let named = if self.retrieval.titles {
+            search::titled_keys(self.world, searched)
+        } else {
+            Vec::new()
+        };
+        let followed: Vec<String> = ranked
+            .iter()
+            .filter(|key| !hits.contains(key) && !named.contains(key))
+            .cloned()
+            .collect();
+        let length = self
+            .retrieval
+            .budget
+            .map_or(self.loaded.tier.context_length as usize, |budget| {
+                budget.min(self.loaded.tier.context_length as usize)
+            });
+        let compact: &[String] = if answering.compact { &followed } else { &[] };
+        let fit = prompt::fitting(
             self.world_file,
             self.ids,
             pinned,
             &ranked,
-            question,
-            self.loaded.tier.context_length as usize,
+            asked,
+            length,
             wording,
             variant,
-        )
+            answering,
+            compact,
+        )?;
+        Ok(Fitted {
+            kept: fit.kept,
+            followed,
+            empty: false,
+            retrieved: Retrieved {
+                scores,
+                dropped: fit.dropped,
+                full: fit.full,
+            },
+        })
     }
 
     /// Holds the conversation of a multi-step building task to its end (`conversation::next_message`) and scores the last
@@ -700,17 +898,27 @@ impl Asking<'_> {
             aids: self.aids,
             hints: &hints,
         };
-        let context = if self.ask.mode == Mode::FactsSupplied {
-            prompt::facts_supplied(self.world, &asked, pinned_keys)
+        let (context, followed) = if self.ask.mode == Mode::FactsSupplied {
+            (
+                prompt::facts_supplied(self.world, &asked, pinned_keys),
+                Vec::new(),
+            )
         } else {
-            let found = search::relevant(
-                &self.loaded.ai,
-                &self.loaded.tier.embedding,
-                self.world,
-                self.world_file,
+            let fitted = self.fitted(
                 &said,
+                &asked,
+                pinned,
+                pinned_keys,
+                self.wording,
+                variant,
+                self.answering,
             )?;
-            self.fitting(&found, pinned, pinned_keys, &asked, self.wording, variant)?
+            (fitted.kept, fitted.followed)
+        };
+        let compact: &[String] = if self.answering.compact {
+            &followed
+        } else {
+            &[]
         };
         let prompt = prompt::build(
             self.world_file,
@@ -720,6 +928,8 @@ impl Asking<'_> {
             &asked,
             self.wording,
             variant,
+            self.answering,
+            compact,
         )?;
         let mut request = prompt.request;
         if self.aids.contains(&Aid::RunningList) && turns.len() > 1 {
@@ -728,6 +938,15 @@ impl Asking<'_> {
         let (reply, extraction) =
             self.building_reply(&said.text, &conversation::outline(turns), &request)?;
         Ok((context, reply, extraction))
+    }
+
+    /// Records what retrieval did for a Search only or Full question: its name, the hit scores, and what was left out
+    /// for lack of room.
+    fn note_retrieval(&self, record: &mut Record, retrieved: &Retrieved) {
+        record.retrieval = Some(self.retrieval.name.clone());
+        record.scores = retrieved.scores.clone();
+        record.dropped = retrieved.dropped;
+        record.context_full = retrieved.full;
     }
 
     /// Asks the Lore Assistant and scores what it shows. Fails with BenchError::Ai when the AI does.
@@ -901,11 +1120,172 @@ impl Asking<'_> {
         self.generate(&again)
     }
 
+    /// The intersect rule (`Answering::intersect`): two more replies at 0.3 to `request`, as three samples with the
+    /// reply at 0. Each Node of `context` whose title `text` names is taken out of it unless at least two of the
+    /// samples name it too.
+    fn shared_names(
+        &self,
+        text: &str,
+        request: &GenerateRequest,
+        context: &[String],
+    ) -> Result<String, BenchError> {
+        let mut samples = Vec::new();
+        for _ in 0..3 {
+            samples.push(score::searchable(
+                &self.generate_at(request, Some(0.3))?.text,
+            ));
+        }
+        let mut out = text.to_string();
+        let said = score::searchable(text);
+        for key in context {
+            let Some(node) = self.world.facts.nodes.iter().find(|n| n.key == *key) else {
+                continue;
+            };
+            let title = score::normal(&node.title);
+            if !score::has_word(&said, &title) {
+                continue;
+            }
+            let agreed = samples
+                .iter()
+                .filter(|s| score::has_word(s, &title))
+                .count();
+            if agreed < 2 {
+                out = remove_name(&out, &node.title);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The verify rule (`Answering::verify`): when `text` names two or more Nodes of `context`, one call per name
+    /// asks whether the entries state that name is part of the answer, at temperature 0. A name whose call begins
+    /// with "no" is taken out of `text`.
+    fn verify_names(
+        &self,
+        text: &str,
+        prompt: &Prompt,
+        context: &[String],
+    ) -> Result<String, BenchError> {
+        let said = score::searchable(text);
+        let named: Vec<&FactNode> = self
+            .world
+            .facts
+            .nodes
+            .iter()
+            .filter(|n| {
+                context.contains(&n.key) && score::has_word(&said, &score::normal(&n.title))
+            })
+            .collect();
+        if named.len() < 2 {
+            return Ok(text.to_string());
+        }
+        let Some(entries) = prompt.request.messages.last() else {
+            return Ok(text.to_string());
+        };
+        let mut out = text.to_string();
+        for node in named {
+            let question = format!(
+                "{}\n\nAnswer under review: {}\n\nDo the lore entries state that {} is part of this answer? Reply yes or no.",
+                entries.content,
+                text,
+                node.title
+            );
+            let request = GenerateRequest::chat(
+                BENCH_KIND,
+                vec![
+                    Message::system("Answer yes or no only."),
+                    Message::user(question),
+                ],
+                8,
+            );
+            let verdict = self.generate_at(&request, Some(0.0))?.text;
+            let first = verdict
+                .trim()
+                .trim_start_matches(|c: char| !c.is_alphabetic())
+                .to_lowercase();
+            if first.starts_with("no") {
+                out = remove_name(&out, &node.title);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The names rule (`Answering::names`): each Node of `context` whose title the reply names, is not cited, and has
+    /// no Edge to a cited Node, has its name taken out of the reply. An Edge of the whole World counts as the
+    /// context's, since an Edge of a cited entry is shown with it.
+    fn drop_untied_names(&self, text: &str, context: &[String], citable: &[i64]) -> String {
+        let cited = self.keys(&score::cited(text, citable));
+        let said = score::searchable(text);
+        let mut out = text.to_string();
+        for key in context {
+            if cited.contains(key) {
+                continue;
+            }
+            let Some(node) = self.world.facts.nodes.iter().find(|n| n.key == *key) else {
+                continue;
+            };
+            if !score::has_word(&said, &score::normal(&node.title)) {
+                continue;
+            }
+            let tied = self.world.facts.edges.iter().any(|e| {
+                (e.source == *key && cited.contains(&e.target))
+                    || (e.target == *key && cited.contains(&e.source))
+            });
+            if !tied {
+                out = remove_name(&out, &node.title);
+            }
+        }
+        out
+    }
+
+    /// The agreement rule (`Answering::vote`): two more replies to `request` at the asked temperature. When the three
+    /// agree once their citation markers and case are set aside, the first is kept; otherwise the refusal.
+    fn vote(&self, request: &GenerateRequest, first: String) -> Result<String, BenchError> {
+        let key = |text: &str| score::normal(&score::strip_markers(text));
+        let mut replies = vec![first.clone()];
+        for _ in 0..2 {
+            replies.push(self.generate(request)?.text);
+        }
+        let agree = replies.iter().all(|r| key(r) == key(&first));
+        Ok(if agree {
+            first
+        } else {
+            NOT_IN_WORLD.to_string()
+        })
+    }
+
+    /// The checking call of the `check` rule (`Answering::check_messages`): the model's trimmed `reply`, asked with the
+    /// question's entries and question at the asked temperature. Fails with BenchError::Ai when the AI does.
+    fn check(
+        &self,
+        prompt: &Prompt,
+        reply: &str,
+        answering: Answering,
+    ) -> Result<String, BenchError> {
+        let Some(checking) = prompt.request.messages.last() else {
+            return Ok(reply.to_string());
+        };
+        let request = GenerateRequest::chat(
+            BENCH_KIND,
+            answering.check_messages(&checking.content, reply),
+            prompt.request.max_tokens,
+        );
+        Ok(self.generate(&request)?.text)
+    }
+
     /// The model's reply to `request` at the asked temperature, `cancelled` when it is not complete within
     /// `reply_limit` (`Cancel::with_deadline`).
     fn generate(&self, request: &GenerateRequest) -> Result<Reply, BenchError> {
+        self.generate_at(request, self.ask.temperature)
+    }
+
+    /// As `generate`, at `temperature` instead of the asked one.
+    fn generate_at(
+        &self,
+        request: &GenerateRequest,
+        temperature: Option<f64>,
+    ) -> Result<Reply, BenchError> {
         let request = GenerateRequest {
-            temperature: self.ask.temperature,
+            temperature,
             ..request.clone()
         };
         let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);
@@ -941,6 +1321,10 @@ impl Asking<'_> {
         if self.question.expect.is_some() {
             record.aids = self.aids.to_vec();
         }
+        // The answering rules reach Facts supplied and Full only: Search only and the Lore Assistant ask no answer.
+        if matches!(self.ask.mode, Mode::FactsSupplied | Mode::Full) {
+            record.answering = self.answering;
+        }
         record.temperature = self.ask.temperature;
         record.repeat = self.ask.repeat;
         record.setup = Some(self.loaded.setup.clone());
@@ -956,6 +1340,15 @@ impl Asking<'_> {
 /// The milliseconds since `started`.
 fn millis(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `text` without `name`: the name with the comma or "and" that joins it to its neighbour, else on its own.
+fn remove_name(text: &str, name: &str) -> String {
+    text.replace(&format!(", {name}"), "")
+        .replace(&format!(" and {name}"), "")
+        .replace(&format!("{name}, "), "")
+        .replace(&format!("{name} and "), "")
+        .replace(name, "")
 }
 
 /// The Node ids of the Lore Assistant's sources, in order.

@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 use crate::aids::Aid;
+use crate::answering::Answering;
 use crate::models::Models;
 use crate::records::RecordFile;
 use crate::report::chosen_temperature;
+use crate::search::Retrieval;
 use crate::wording::Wording;
 use crate::world::WorldFolder;
 use crate::{BenchError, Mode};
@@ -36,6 +38,12 @@ pub struct RunPlan {
     pub building_only: bool,
     /// Ask only the multi-step building tasks, of both kinds (`--only multi-step`).
     pub multi_step_only: bool,
+    /// The answering rules of the questions in Full and Facts supplied (`Answering`). None by default.
+    pub answering: Answering,
+    /// What retrieval does with its hits in Search only and Full (`Retrieval::current` is the app's).
+    pub retrieval: Retrieval,
+    /// Whether the building tasks are left out of every mode (the retrieval experiments ask questions only).
+    pub questions_only: bool,
 }
 
 impl Default for RunPlan {
@@ -51,6 +59,9 @@ impl Default for RunPlan {
             aids: Vec::new(),
             building_only: false,
             multi_step_only: false,
+            answering: Answering::default(),
+            retrieval: Retrieval::current(),
+            questions_only: false,
         }
     }
 }
@@ -72,6 +83,9 @@ impl RunPlan {
                 aids: Vec::new(),
                 building_only: false,
                 multi_step_only: false,
+                answering: Answering::default(),
+                retrieval: Retrieval::current(),
+                questions_only: false,
             })
             .collect()
     }
@@ -165,9 +179,10 @@ impl RunPlan {
                 for temperature in temperatures {
                     for repeat in 1..=repeats {
                         for (question, asked) in folder.questions.iter().enumerate() {
-                            // A building task is asked in Facts supplied and Full only.
+                            // A building task is asked in Facts supplied and Full only, and not at all when the
+                            // plan asks questions only.
                             let no_tasks = matches!(mode, Mode::SearchOnly | Mode::LoreAssistant);
-                            if asked.expect.is_some() && no_tasks {
+                            if asked.expect.is_some() && (no_tasks || self.questions_only) {
                                 continue;
                             }
                             let multi_step = asked.multi_step().is_some();

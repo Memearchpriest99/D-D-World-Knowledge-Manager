@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use world_engine::pinned_context;
 
+use crate::answering::Answering;
 use crate::models::lock_run;
 use crate::prompt::{self, Prompt};
 use crate::records::RecordFile;
@@ -127,6 +128,8 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
                 question,
                 Wording::Current,
                 prompt::Variant::NONE,
+                Answering::default(),
+                &[],
             )?;
             asked.push(Asked {
                 id: format!("{}/{}", world.name, question.id),
@@ -270,6 +273,7 @@ pub fn score_answers(
         &generated.worlds,
         Wording::Current,
         &[],
+        Answering::default(),
     )?;
     let mut to_add = Vec::new();
     for asked in &generated.asked {

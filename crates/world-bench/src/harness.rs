@@ -50,6 +50,7 @@ pub struct HarnessRow {
     pub invented: Scored,
     /// The replies each rule changed.
     pub citations: usize,
+    pub hedges: usize,
     pub titles: usize,
     pub duplicates: usize,
     /// Building tasks: the replies judged again with the numeric-id rule (`build::numeric_ids`) and with the grounding
@@ -64,6 +65,7 @@ pub struct HarnessRow {
 #[derive(Default)]
 struct Changed {
     citations: bool,
+    hedges: bool,
     titles: bool,
     duplicates: bool,
 }
@@ -79,13 +81,19 @@ struct Changed {
 ///   title name the existing Node.
 /// - Titles to numbers (building): a `from`, `to`, `node` or `inside` that is the title of one existing Node becomes
 ///   its number.
+/// - Hedges (questions, only when `hedge`): a reply that cites no entry and whose every sentence is a hedged non-answer
+///   (`HEDGES`, such as "not named in the entries") becomes the refusal, as the refusal is what it says.
 ///
 /// A reply that no rule changes keeps its stored verdict.
 ///
 /// Fails, before anything is written, as `score_answers` does on a mistake in a World folder or records of other facts
 /// or questions; with BenchError::Io when there is no records file; and with BenchError::World when a record is of a
 /// World that is not in `folders`.
-pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, BenchError> {
+pub fn rescore(
+    folders: &[PathBuf],
+    out: &Path,
+    hedge: bool,
+) -> Result<Vec<HarnessRow>, BenchError> {
     let worlds = world::load_all(folders)?;
     let path = out.join(RECORDS_FILE);
     fs::metadata(&path).map_err(io_at(&path))?;
@@ -108,7 +116,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
             )));
         };
         let (file, ids) = &generated[at];
-        let (repaired, changed) = repair(record, &worlds[at], file, ids)?;
+        let (repaired, changed) = repair(record, &worlds[at], file, ids, hedge)?;
         let building = record.question.expect.is_some();
         let multi_step = record.question.multi_step();
         // The words of the DM, which the grounding rule reads.
@@ -154,6 +162,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
                 correct: Scored::default(),
                 invented: Scored::default(),
                 citations: 0,
+                hedges: 0,
                 titles: 0,
                 duplicates: 0,
                 numeric_correct: Scored::default(),
@@ -169,6 +178,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
         row.invented
             .add(!record.invented.is_empty(), !repaired.invented.is_empty());
         row.citations += usize::from(changed.citations);
+        row.hedges += usize::from(changed.hedges);
         row.titles += usize::from(changed.titles);
         row.duplicates += usize::from(changed.duplicates);
         if building {
@@ -189,7 +199,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
         .find(|w| !w.is_current())
         .unwrap_or_default();
     let report = out.join(HARNESS_FILE);
-    fs::write(&report, text(&rows, wording)).map_err(io_at(&report))?;
+    fs::write(&report, text(&rows, wording, hedge)).map_err(io_at(&report))?;
     Ok(rows)
 }
 
@@ -199,6 +209,7 @@ fn repair(
     world: &WorldFolder,
     world_file: &Path,
     ids: &NodeIds,
+    hedge: bool,
 ) -> Result<(Record, Changed), BenchError> {
     let mut repaired = record.clone();
     let mut changed = Changed::default();
@@ -236,7 +247,54 @@ fn repair(
     if changed.citations {
         repaired.failures = score::failures(&record.question, &record.reply, &repaired.cited);
     }
+    if hedge && repaired.cited.is_empty() && hedged_non_answer(&record.reply) {
+        repaired.reply = NOT_IN_WORLD.to_string();
+        repaired.failures = score::failures(&record.question, NOT_IN_WORLD, &[]);
+        repaired.invented.clear();
+        changed.hedges = true;
+    }
     Ok((repaired, changed))
+}
+
+/// The phrases of a hedged non-answer, in normal text (`score::normal`): the reply says what the entries lack instead
+/// of answering.
+const HEDGES: [&str; 22] = [
+    "not named",
+    "not listed",
+    "not stated",
+    "not mentioned",
+    "not described",
+    "not given",
+    "not recorded",
+    "not found",
+    "not specified",
+    "not included",
+    "not in the entries",
+    "not in the lore",
+    "entries do not",
+    "entries don't",
+    "entries did not",
+    "does not say",
+    "do not say",
+    "doesn't say",
+    "does not state",
+    "does not mention",
+    "does not list",
+    "no entr",
+];
+
+/// True when every sentence of `reply` (without its citation markers) holds one of `HEDGES`, and there is one.
+fn hedged_non_answer(reply: &str) -> bool {
+    let text = score::normal(&score::strip_markers(reply));
+    let sentences: Vec<&str> = text
+        .split(['.', '!', '?'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    !sentences.is_empty()
+        && sentences
+            .iter()
+            .all(|sentence| HEDGES.iter().any(|hedge| sentence.contains(hedge)))
 }
 
 /// The most tokens of pinned World Rules in the prompt of `record`: its tier's, on its backend when that is known. For
@@ -344,7 +402,7 @@ fn repair_steps(
 }
 
 /// HARNESS_FILE.
-fn text(rows: &[HarnessRow], wording: Wording) -> String {
+fn text(rows: &[HarnessRow], wording: Wording, hedge: bool) -> String {
     let mut blocks = vec![
         "# Lore benchmark: harness rules".to_string(),
         "Saved replies scored again after repairs by code. No model was called. Counts are of replies, every run of a \
@@ -355,6 +413,11 @@ question included; the last columns count the replies each rule changed."
         blocks.push(format!("Prompt wording: {}.", wording.name()));
     }
     let of_tasks = &["Titles to numbers", "No duplicates"][..];
+    let questions = if hedge {
+        &["Citations", "Hedges"][..]
+    } else {
+        &["Citations"][..]
+    };
     let kinds = [
         (None, "Building tasks"),
         (
@@ -366,7 +429,7 @@ question included; the last columns count the replies each rule changed."
             "Multi-step building tasks: DM follows up",
         ),
     ];
-    let mut tables = vec![(false, None, "Questions", &["Citations"][..])];
+    let mut tables = vec![(false, None, "Questions", questions)];
     tables.extend(kinds.map(|(kind, heading)| (true, kind, heading, of_tasks)));
     for (building, multi_step, heading, rules) in tables {
         let mut lines = vec![
@@ -386,6 +449,8 @@ question included; the last columns count the replies each rule changed."
                 .map_or_else(String::new, |t| format!(" at {t}"));
             let changed = if building {
                 format!("{} | {}", row.titles, row.duplicates)
+            } else if hedge {
+                format!("{} | {}", row.citations, row.hedges)
             } else {
                 row.citations.to_string()
             };

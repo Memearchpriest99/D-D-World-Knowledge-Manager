@@ -40,7 +40,11 @@ fn main() -> ExitCode {
             answers,
             out,
         } => score_file(&folders, &answers, &out).map(|()| true),
-        Command::Rescore { folders, out } => rescore_folder(&folders, &out).map(|()| true),
+        Command::Rescore {
+            folders,
+            out,
+            hedge,
+        } => rescore_folder(&folders, &out, hedge).map(|()| true),
     };
     match done {
         Ok(true) => ExitCode::SUCCESS,
@@ -100,8 +104,8 @@ fn score_file(folders: &[PathBuf], answers: &Path, out: &Path) -> Result<(), Ben
     Ok(())
 }
 
-fn rescore_folder(folders: &[PathBuf], out: &Path) -> Result<(), BenchError> {
-    rescore(folders, out)?;
+fn rescore_folder(folders: &[PathBuf], out: &Path, hedge: bool) -> Result<(), BenchError> {
+    rescore(folders, out, hedge)?;
     println!("Report: {}", out.join(HARNESS_FILE).display());
     Ok(())
 }

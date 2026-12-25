@@ -6,6 +6,7 @@ use std::path::Path;
 
 use world_engine::{pinned_context, ModelTiers};
 
+use crate::answering::Answering;
 use crate::build::{self, Expect, ExpectedAction, ASK_OPTIONS, BUILDING};
 use crate::conversation::{self, ASKS, FOLLOW_UPS, MESSAGES, TASKS_PER_KIND};
 use crate::lore::lore_entries;
@@ -115,6 +116,8 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             &question,
             Wording::Current,
             Variant::NONE,
+            Answering::default(),
+            &[],
         )?
         .given
     };
@@ -175,6 +178,8 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
                     &asked,
                     Wording::Current,
                     Variant::NONE,
+                    Answering::default(),
+                    &[],
                 )?;
                 let citable: Vec<&str> = prompt
                     .citable
@@ -202,7 +207,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             if let Some(id) = ids.id(key) {
                 needed.push(NeededNode {
                     key: key.to_string(),
-                    entry: lore_entries(&world_file, &[id], question.secrets)?.text,
+                    entry: lore_entries(&world_file, &[id], question.secrets, &[], false)?.text,
                 });
             }
         }
