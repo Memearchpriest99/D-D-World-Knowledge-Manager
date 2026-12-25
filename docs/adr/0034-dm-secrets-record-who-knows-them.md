@@ -1,0 +1,69 @@
+# DM Secrets record who knows them, and a whole Node can be secret
+
+status: accepted (DM decision, 2026-12-25). Not built yet. Built first of ADRs 0034 to 0036, which rely on it. Changes the DM Secret of ADR 0012 and adds knowers to it in the way ADR 0028 does for Edges.
+
+A DM Secret is today one block of hidden text on a Node, with nothing about who in the World knows it. So the World Agent could not answer "what does Silas know?" without either leaving secrets out or claiming that Silas knows them all.
+
+## A Node holds several secrets, each with its knowers
+
+- A secret stays on the Node it is about. "The Duke is a changeling" is a fact about Duke Perrin and belongs on his card.
+- A Node may hold any number of secrets. Each has its own text and its own **Known by** list of Audiences (ADR 0028), set with the same Node picker as on an Edge.
+- **An empty list means nobody in the World knows, only the DM,** and the card says so. This is the opposite of an Edge, where an empty list means everyone knows. The card must therefore never show an empty list as blank.
+- Knowledge is not inherited, as in ADR 0028: a Faction that knows a secret does not pass it to its members.
+- Deleting a Node that is a secret's only knower is allowed. The secret then falls back to "nobody", which narrows who knows it. (On an Edge the same delete is refused, because there it would widen to everyone.)
+
+We rejected turning each secret into a Node of its own. Every small secret would need a title and a place on the canvas, and existing secrets have no titles to convert.
+
+## A whole Node can be secret
+
+Some things are secret in themselves, such as a cult nobody knows exists.
+
+- A built-in Label, **`Secret`**, recognised by name (ADR 0003), marks the whole Node as secret. The Node then has its own Known by list, with the same meaning of empty.
+- With secrets off, the agent is given neither the Node nor any Edge that touches it, because an Edge would give away its title.
+- In an answer about what X knows, a secret Node that X does not know is left out in the same way, with its Edges, even if X is an Audience of one of them.
+- The DM's own canvas still shows everything. **View as** (ADR 0028) hides secret Nodes and secrets that the chosen Audience does not know.
+
+Separately, a Node that holds at least one secret shows a **has secrets** badge and can be filtered by it. The app sets the badge; it is not a Label.
+
+## Include secrets
+
+The choice stays with the DM: per chat, off by default, never changed by the agent (ADR 0012).
+
+| Question | Secrets on | Secrets off |
+|---|---|---|
+| As the DM | Every secret, each with who knows it | None |
+| "What does Silas know?" | Only the secrets Silas knows | None, and the line "2 secrets Silas knows were left out" |
+
+The app writes that line, not the model, which never sees the hidden text. Clicking it turns secrets on for that chat and lists those secrets. The app lists them itself, with no second model call.
+
+## Search
+
+- The two embeddings of ADR 0012 stay. The full text holds all of a Node's secrets. A `Secret` Node is found only through the full index.
+- Knowers are not embedded. The filter by knower runs after search and before anything reaches the model.
+
+## Mentions
+
+An `@` mention in a secret creates an Edge, as any mention does, but the Edge is **secret** too. Today that Edge is known to everyone, so it gives away the link the secret is hiding.
+
+- A secret Edge is known to whoever knows the secret it came from, and follows that list when it changes. If nobody knows the secret, nobody knows the Edge.
+- With secrets off, the agent is not given the Edge, and search does not follow it. With secrets on, the DM can ask about it like any other. An answer about what X knows uses it only if X knows the secret.
+- If the same Node is also mentioned in the public text, the Edge is an ordinary public one. If several secrets mention it, whoever knows any of them knows the Edge.
+- The DM's canvas shows it, marked as secret. View as hides it from an Audience that does not know it.
+
+## Upgrade
+
+- A schema step turns each Node's secrets text into one secret with no knowers. Nothing is split or guessed.
+- A World that already has a custom Label named `Secret` keeps it on its Nodes, and it becomes the built-in one, as with `World Rules` (ADR 0027). Those Nodes become secret, so the DM is told how many.
+- A mention Edge that came only from a secret becomes a secret Edge, unless the DM renamed it. A renamed one stays as it is, because the DM may have meant it to be public.
+
+## Consequences
+
+- Changes to the World file, the card editor, search, the Undo step for a Node, View as, and the pinned World Rules (a rule that is a `Secret` Node is pinned only with secrets on).
+- The benchmark Worlds (ADR 0033) need knowers on their secrets, and questions of the form "what does X know".
+
+## Known gaps
+
+- Only an Edge that came from a mention in a secret can be a secret Edge. The DM cannot mark any other Edge as known to nobody. Until that is decided, put such a fact in a secret, or make one of its Nodes `Secret`.
+- An Era's secret (ADR 0026) has no knowers. It is left out of every "what does X know" answer.
+- When an Audience learned something is not recorded, as in ADR 0028.
+- With secrets off, a question that names a `Secret` Node gets the ordinary "I don't have that in your world". Whether it should say that something was left out is not decided.
