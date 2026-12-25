@@ -567,7 +567,7 @@ impl Asking<'_> {
             started = Instant::now();
         }
         let reply = if question.expect.is_some() {
-            self.building_reply(&prompt.request)?
+            self.building_reply(question, &prompt.request)?
         } else {
             self.generate(&prompt.request)?
         };
@@ -656,7 +656,41 @@ impl Asking<'_> {
     /// The reply to a building task whose request is `base`, with the aids of the run that change it. With none, it is
     /// `generate(base)`. `Aid::Steps` asks first for the kinds of change and then fills in only those kinds. `Aid::Retry`
     /// asks once more, with the reason, when `build::retry_reason` finds one in the reply.
-    fn building_reply(&self, base: &GenerateRequest) -> Result<Reply, BenchError> {
+    fn building_reply(
+        &self,
+        question: &Question,
+        base: &GenerateRequest,
+    ) -> Result<Reply, BenchError> {
+        let mut reply = if self.aids.contains(&Aid::Resolve) {
+            let extract = self.generate(&build::extract_request(&question.text))?;
+            if extract.cancelled {
+                return Ok(extract);
+            }
+            let text = build::resolve_reply(&extract.text, self.world, self.ids);
+            Reply { text, ..extract }
+        } else {
+            self.building_steps(base)?
+        };
+        if reply.cancelled {
+            return Ok(reply);
+        }
+        if self.aids.contains(&Aid::Numeric) {
+            if let Some(text) = build::numeric_ids(&reply.text) {
+                reply.text = text;
+            }
+        }
+        if self.aids.contains(&Aid::Ground) {
+            if let Some(text) =
+                build::ground_reply(&reply.text, &question.text, self.world, self.ids)
+            {
+                reply.text = text;
+            }
+        }
+        Ok(reply)
+    }
+
+    /// The steps of a building task as `base`, with the aids Steps and Retry (`building_reply` takes the rest).
+    fn building_steps(&self, base: &GenerateRequest) -> Result<Reply, BenchError> {
         let mut request = base.clone();
         if self.aids.contains(&Aid::Steps) {
             let choice = self.generate(&build::choose_request(base))?;

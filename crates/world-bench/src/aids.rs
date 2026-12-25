@@ -19,16 +19,28 @@ pub enum Aid {
     Steps,
     /// The instructions give one short example per kind of change, from a world unlike this one.
     Examples,
+    /// A step whose ends or subject the request does not refer to (by title or a distinctive part of it) is dropped,
+    /// and so is a createNode whose title the request does not contain (`build::ground_reply`).
+    Ground,
+    /// A numeric string in `from`, `to`, `node`, `inside` or `found` is the number it spells (`build::numeric_ids`).
+    Numeric,
+    /// The model only lists the changes the request asks for, with the names as written; code resolves the names
+    /// against the World, builds the steps, and asks in code when a name is ambiguous or unknown, or a relationship to
+    /// change does not exist (`build::resolve_reply`).
+    Resolve,
 }
 
 impl Aid {
     /// Every aid, in the order the usage names them.
-    pub const ALL: [Aid; 5] = [
+    pub const ALL: [Aid; 8] = [
         Aid::Schema,
         Aid::Names,
         Aid::Retry,
         Aid::Steps,
         Aid::Examples,
+        Aid::Ground,
+        Aid::Numeric,
+        Aid::Resolve,
     ];
 
     /// The name the command line and the records use.
@@ -39,6 +51,9 @@ impl Aid {
             Aid::Retry => "retry",
             Aid::Steps => "steps",
             Aid::Examples => "examples",
+            Aid::Ground => "ground",
+            Aid::Numeric => "numeric",
+            Aid::Resolve => "resolve",
         }
     }
 

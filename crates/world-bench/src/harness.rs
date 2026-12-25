@@ -46,6 +46,12 @@ pub struct HarnessRow {
     pub citations: usize,
     pub titles: usize,
     pub duplicates: usize,
+    /// Building tasks: the replies judged again with the numeric-id rule (`build::numeric_ids`) and with the grounding
+    /// rule (`build::ground_reply`), as `correct` and `invented` count them. `without` is with the rules above.
+    pub numeric_correct: Scored,
+    pub numeric_invented: Scored,
+    pub grounded_correct: Scored,
+    pub grounded_invented: Scored,
 }
 
 /// Which rules changed a reply.
@@ -98,6 +104,24 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
         let (file, ids) = &generated[at];
         let (repaired, changed) = repair(record, &worlds[at], file, ids)?;
         let building = record.question.expect.is_some();
+        let (numeric, grounded) = if building && record.error.is_none() {
+            (
+                variant_judged(
+                    &repaired,
+                    &worlds[at],
+                    ids,
+                    build::numeric_ids(&repaired.reply),
+                ),
+                variant_judged(
+                    &repaired,
+                    &worlds[at],
+                    ids,
+                    build::ground_reply(&repaired.reply, &record.question.text, &worlds[at], ids),
+                ),
+            )
+        } else {
+            (repaired.clone(), repaired.clone())
+        };
         let found = rows.iter().position(|row| {
             row.building == building
                 && row.control == record.control
@@ -118,6 +142,10 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
                 citations: 0,
                 titles: 0,
                 duplicates: 0,
+                numeric_correct: Scored::default(),
+                numeric_invented: Scored::default(),
+                grounded_correct: Scored::default(),
+                grounded_invented: Scored::default(),
             });
             rows.len() - 1
         });
@@ -129,6 +157,16 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
         row.citations += usize::from(changed.citations);
         row.titles += usize::from(changed.titles);
         row.duplicates += usize::from(changed.duplicates);
+        if building {
+            row.numeric_correct
+                .add(repaired.correct(), numeric.correct());
+            row.numeric_invented
+                .add(!repaired.invented.is_empty(), !numeric.invented.is_empty());
+            row.grounded_correct
+                .add(repaired.correct(), grounded.correct());
+            row.grounded_invented
+                .add(!repaired.invented.is_empty(), !grounded.invented.is_empty());
+        }
     }
 
     let wording = records
@@ -342,5 +380,46 @@ question included; the last columns count the replies each rule changed."
             blocks.push(format!("{heading}\n\n{}", lines.join("\n")));
         }
     }
+    let mut lines = vec![
+        "| Model | Mode | Replies | Correct with rules | Correct + numeric ids | Correct + grounding | Invented with rules | Invented + numeric ids | Invented + grounding |".to_string(),
+        format!("|{}", " --- |".repeat(9)),
+    ];
+    for row in rows.iter().filter(|r| r.building && !r.control) {
+        let at = row
+            .temperature
+            .map_or_else(String::new, |t| format!(" at {t}"));
+        lines.push(format!(
+            "| {} | {}{at} | {} | {} | {} | {} | {} | {} | {} |",
+            row.model,
+            row.mode.name(),
+            row.replies,
+            row.correct.with,
+            row.numeric_correct.with,
+            row.grounded_correct.with,
+            row.invented.with,
+            row.numeric_invented.with,
+            row.grounded_invented.with,
+        ));
+    }
+    if lines.len() > 2 {
+        blocks.push(format!(
+            "## Building tasks: numeric ids and grounding (offline, on the saved replies)\n\n{}",
+            lines.join("\n")
+        ));
+    }
     format!("{}\n", blocks.join("\n\n"))
+}
+
+/// The record judged again on `reply` (`build::judge`), or as it is when there is no such reply.
+fn variant_judged(
+    repaired: &Record,
+    world: &WorldFolder,
+    ids: &NodeIds,
+    reply: Option<String>,
+) -> Record {
+    let mut judged = repaired.clone();
+    if let Some(reply) = reply {
+        build::judge(&mut judged, world, ids, reply);
+    }
+    judged
 }

@@ -984,3 +984,437 @@ pub(crate) fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, rep
     record.leaks = leaks;
     record.reply = reply;
 }
+
+/// The numeric strings of `from`, `to`, `node`, `inside` and `found` read as the numbers they spell (`Aid::Numeric`).
+/// None when there is none to change, or the reply is not JSON.
+pub(crate) fn numeric_ids(reply: &str) -> Option<String> {
+    let mut value: Value = serde_json::from_str(reply).ok()?;
+    let mut changed = false;
+    if let Some(found) = value.get_mut("found").and_then(Value::as_array_mut) {
+        for item in found.iter_mut() {
+            if let Some(id) = item.as_str().and_then(|t| t.trim().parse::<i64>().ok()) {
+                *item = json!(id);
+                changed = true;
+            }
+        }
+    }
+    if let Some(steps) = value.get_mut("steps").and_then(Value::as_array_mut) {
+        for step in steps.iter_mut() {
+            for field in ["from", "to", "node", "inside"] {
+                let Some(id) = step
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .and_then(|t| t.trim().parse::<i64>().ok())
+                else {
+                    continue;
+                };
+                step[field] = json!(id);
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| value.to_string())
+}
+
+/// Words too common to tell one title from another.
+const PLAIN_WORDS: [&str; 16] = [
+    "the", "and", "for", "with", "from", "that", "into", "over", "under", "his", "her", "its",
+    "who", "now", "has", "was",
+];
+
+/// The words of a bare title (`bare`) that tell it from others: at least three letters, not plain, and in at most two of
+/// the World's titles.
+fn distinctive_words(bare: &str, world: &WorldFolder) -> Vec<String> {
+    bare.split_whitespace()
+        .filter(|word| word.chars().count() >= 3 && !PLAIN_WORDS.contains(word))
+        .filter(|word| {
+            world
+                .facts
+                .nodes
+                .iter()
+                .filter(|node| {
+                    without_the(&score::normal(&node.title))
+                        .split_whitespace()
+                        .any(|w| w == *word)
+                })
+                .count()
+                <= 2
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the request (`request`, as `score::searchable`) refers to the title: the whole title, or one of its distinctive
+/// words.
+fn refers(title: &str, request: &str, world: &WorldFolder) -> bool {
+    let bare = without_the(&score::normal(title)).to_string();
+    if bare.is_empty() {
+        return false;
+    }
+    if score::has_word(request, &bare) {
+        return true;
+    }
+    distinctive_words(&bare, world)
+        .iter()
+        .any(|word| score::has_word(request, word))
+}
+
+/// Whether a step's end (a number, a numeric string or a title) is referred to. An id that is no Node is left to the judge.
+fn end_refers(end: &Value, request: &str, world: &WorldFolder, ids: &NodeIds) -> bool {
+    let as_id = match end {
+        Value::Number(n) => n.as_i64(),
+        Value::String(text) => text.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match (as_id, end) {
+        (Some(id), _) => match ids.key(id) {
+            Some(key) => world
+                .facts
+                .nodes
+                .iter()
+                .find(|n| n.key == key)
+                .is_none_or(|node| refers(&node.title, request, world)),
+            None => true,
+        },
+        (None, Value::String(title)) => refers(title, request, world),
+        _ => true,
+    }
+}
+
+/// Whether a step is grounded in the request (`Aid::Ground`).
+fn step_grounded(step: &Value, request: &str, world: &WorldFolder, ids: &NodeIds) -> bool {
+    match step.get("do").and_then(Value::as_str) {
+        Some("createNode") => step
+            .get("title")
+            .and_then(Value::as_str)
+            .is_none_or(|title| refers(title, request, world)),
+        Some("editNode") => step
+            .get("node")
+            .is_none_or(|node| end_refers(node, request, world, ids)),
+        Some("addEdge") | Some("editEdge") | Some("endEdge") | Some("reverseEdge") => {
+            ["from", "to"].iter().all(|field| {
+                step.get(*field)
+                    .is_none_or(|end| end_refers(end, request, world, ids))
+            })
+        }
+        _ => true,
+    }
+}
+
+/// The reply with the steps the request does not refer to dropped (`Aid::Ground`). An ask is kept. None when no step is
+/// dropped, or the reply is not JSON.
+pub(crate) fn ground_reply(
+    reply: &str,
+    request: &str,
+    world: &WorldFolder,
+    ids: &NodeIds,
+) -> Option<String> {
+    let mut value: Value = serde_json::from_str(reply).ok()?;
+    let request = score::searchable(request);
+    let steps = value.get_mut("steps")?.as_array_mut()?;
+    let before = steps.len();
+    steps.retain(|step| step_grounded(step, &request, world, ids));
+    (steps.len() != before).then(|| value.to_string())
+}
+
+/// The system message of the extraction call (`Aid::Resolve`).
+pub(crate) const EXTRACT_PROMPT: &str = "You read a Dungeon Master's request about their campaign world and list each \
+change it asks for, in \"changes\". Each change has \"kind\": createNode, editNode, addEdge, editEdge, endEdge, \
+reverseEdge, or ask when the request leaves open what to do. Write the names exactly as the request does: \"name\" is \
+the entry the change is about (for createNode, the new title), \"target\" the other entry of a relationship, \
+\"predicate\" the relationship in a few words, \"value\" and \"field\" (title, hook, traits or labels) what an edit \
+sets, \"place\" where a new entry is, \"labels\" its labels such as Person, and for ask \"question\" and \"options\". \
+Leave what does not apply empty. Do not write numbers.";
+
+/// The JSON schema of the extraction call: every field of each change, all required.
+fn extract_schema() -> Value {
+    let text = json!({ "type": "string" });
+    json!({
+        "type": "object",
+        "properties": {
+            "changes": {
+                "type": "array",
+                "maxItems": MAX_ACTIONS,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "type": "string", "enum": KINDS },
+                        "name": text, "target": text, "predicate": text, "value": text,
+                        "field": { "type": "string", "enum": ["title", "hook", "traits", "labels"] },
+                        "place": text,
+                        "labels": { "type": "array", "items": text },
+                        "question": text,
+                        "options": { "type": "array", "maxItems": ASK_OPTIONS.end(), "items": text }
+                    },
+                    "required": ["kind", "name", "target", "predicate", "value", "field", "place", "labels", "question", "options"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["changes"],
+        "additionalProperties": false
+    })
+}
+
+/// The extraction request for a request's text (`Aid::Resolve`): only the request is given.
+pub(crate) fn extract_request(request: &str) -> GenerateRequest {
+    GenerateRequest {
+        json_schema: Some(extract_schema()),
+        ..GenerateRequest::chat(
+            crate::BUILD_KIND,
+            vec![
+                inference::Message::system(EXTRACT_PROMPT),
+                inference::Message::user(format!("Request: {request}")),
+            ],
+            MAX_TOKENS,
+        )
+    }
+}
+
+/// What a name refers to among the World's Nodes.
+enum Found {
+    /// One Node: its id.
+    One(i64),
+    /// More than one: their titles.
+    Many(Vec<String>),
+    /// None: the distinctive words of the name, as titles that share one.
+    Unknown(Vec<String>),
+}
+
+/// The Node a name refers to: the Nodes whose bare title is the name's, else the Nodes whose title contains the name or
+/// is contained in it (whole words).
+fn find(name: &str, world: &WorldFolder, ids: &NodeIds) -> Found {
+    let wanted = without_the(&score::normal(name)).to_string();
+    let titled =
+        |node: &crate::world::FactNode| without_the(&score::normal(&node.title)).to_string();
+    let exact: Vec<&crate::world::FactNode> = world
+        .facts
+        .nodes
+        .iter()
+        .filter(|n| !wanted.is_empty() && titled(n) == wanted)
+        .collect();
+    let within: Vec<&crate::world::FactNode> = if exact.is_empty() {
+        world
+            .facts
+            .nodes
+            .iter()
+            .filter(|n| {
+                let bare = titled(n);
+                !wanted.is_empty()
+                    && !bare.is_empty()
+                    && (score::has_word(&wanted, &bare) || score::has_word(&bare, &wanted))
+            })
+            .collect()
+    } else {
+        exact
+    };
+    match within.as_slice() {
+        [one] => match ids.id(&one.key) {
+            Some(id) => Found::One(id),
+            None => Found::Unknown(Vec::new()),
+        },
+        [] => {
+            let words = distinctive_words(&wanted, world);
+            let similar = world
+                .facts
+                .nodes
+                .iter()
+                .filter(|n| {
+                    let bare = titled(n);
+                    words.iter().any(|w| score::has_word(&bare, w))
+                })
+                .map(|n| n.title.clone())
+                .collect();
+            Found::Unknown(similar)
+        }
+        many => Found::Many(many.iter().map(|n| n.title.clone()).collect()),
+    }
+}
+
+/// An ask step for `Found::Many` and `Found::Unknown` (`Aid::Resolve`): the options are the titles given, or the
+/// placeholders that bring them to two.
+fn ask_step(question: String, mut options: Vec<String>) -> Value {
+    options.truncate(*ASK_OPTIONS.end());
+    for filler in ["A new entry", "Leave it out"] {
+        if options.len() >= *ASK_OPTIONS.start() {
+            break;
+        }
+        options.push(filler.to_string());
+    }
+    let top = options.first().cloned();
+    json!({ "do": "ask", "question": question, "suggestions": options, "top": top })
+}
+
+/// The reply that the extraction (`extract`, the model's text) gives once the code has resolved its names against
+/// `world` (`Aid::Resolve`). Ids are only ever the World's; a name that is ambiguous or unknown, and a relationship to
+/// change that does not exist, is an Ask in code, and then the only step.
+pub(crate) fn resolve_reply(extract: &str, world: &WorldFolder, ids: &NodeIds) -> String {
+    let changes: Vec<Value> = serde_json::from_str::<Value>(extract)
+        .ok()
+        .and_then(|v| v.get("changes").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    let field = |change: &Value, name: &str| {
+        change
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let reply = |steps: Vec<Value>, found: Vec<i64>| {
+        json!({ "found": found, "reply": "", "steps": steps }).to_string()
+    };
+    if let Some(change) = changes.iter().find(|c| field(c, "kind") == "ask") {
+        let options: Vec<String> = change
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        return reply(
+            vec![ask_step(field(change, "question"), options)],
+            Vec::new(),
+        );
+    }
+    // Names of new entries: a createNode whose name no existing Node has.
+    let new_names: Vec<String> = changes
+        .iter()
+        .filter(|c| field(c, "kind") == "createNode")
+        .map(|c| field(c, "name"))
+        .filter(|name| matches!(find(name, world, ids), Found::Unknown(_)))
+        .map(|name| score::normal(&name))
+        .collect();
+    let mut steps: Vec<Value> = Vec::new();
+    let mut found: Vec<i64> = Vec::new();
+    // A name as an end of an Edge: a new entry's title, or the one Node it refers to.
+    let end = |name: &str, found: &mut Vec<i64>| -> Result<Value, Value> {
+        if new_names.contains(&score::normal(name)) {
+            return Ok(json!(name));
+        }
+        match find(name, world, ids) {
+            Found::One(id) => {
+                found.push(id);
+                Ok(json!(id))
+            }
+            Found::Many(titles) => Err(ask_step(
+                format!("Which entry does \"{name}\" mean?"),
+                titles,
+            )),
+            Found::Unknown(similar) => {
+                Err(ask_step(format!("Which entry is \"{name}\"?"), similar))
+            }
+        }
+    };
+    // An end that must already exist: an id, or an ask.
+    let existing = |name: &str, found: &mut Vec<i64>| -> Result<i64, Value> {
+        match find(name, world, ids) {
+            Found::One(id) => {
+                found.push(id);
+                Ok(id)
+            }
+            Found::Many(titles) => Err(ask_step(
+                format!("Which entry does \"{name}\" mean?"),
+                titles,
+            )),
+            Found::Unknown(similar) => {
+                Err(ask_step(format!("Which entry is \"{name}\"?"), similar))
+            }
+        }
+    };
+    for change in &changes {
+        let kind = field(change, "kind");
+        let name = field(change, "name");
+        let stepped: Result<(), Value> = (|| {
+            match kind.as_str() {
+                "createNode" => {
+                    if name.is_empty() {
+                        return Ok(());
+                    }
+                    if matches!(find(&name, world, ids), Found::One(_)) {
+                        // Already in the World: nothing to create.
+                        if let Found::One(id) = find(&name, world, ids) {
+                            found.push(id);
+                        }
+                        return Ok(());
+                    }
+                    let place = field(change, "place");
+                    let inside = if place.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(existing(&place, &mut found)?)
+                    };
+                    let labels: Vec<String> = change
+                        .get("labels")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    steps.push(json!({
+                        "do": "createNode", "hook": "", "inside": inside, "labels": labels, "title": name
+                    }));
+                }
+                "editNode" => {
+                    let node = existing(&name, &mut found)?;
+                    steps.push(json!({
+                        "do": "editNode", "field": field(change, "field"), "node": node, "value": field(change, "value")
+                    }));
+                }
+                "addEdge" => {
+                    let from = end(&name, &mut found)?;
+                    let to = end(&field(change, "target"), &mut found)?;
+                    steps.push(json!({
+                        "do": "addEdge", "from": from, "predicate": field(change, "predicate"), "to": to,
+                        "trueNow": true, "unconfirmed": false, "validFrom": null, "validTo": null
+                    }));
+                }
+                "editEdge" | "endEdge" | "reverseEdge" => {
+                    let target = field(change, "target");
+                    let from = existing(&name, &mut found)?;
+                    let to = existing(&target, &mut found)?;
+                    let exists = match (ids.key(from), ids.key(to)) {
+                        (Some(a), Some(b)) => world
+                            .facts
+                            .edges
+                            .iter()
+                            .any(|e| e.source == a && e.target == b),
+                        _ => false,
+                    };
+                    if !exists {
+                        return Err(ask_step(
+                            format!("There is no relationship from \"{name}\" to \"{target}\" to change. What should happen?"),
+                            vec!["Add it as a new relationship".to_string(), "Leave it as it is".to_string()],
+                        ));
+                    }
+                    let step = match kind.as_str() {
+                        "editEdge" => "editEdge",
+                        "endEdge" => "endEdge",
+                        _ => "reverseEdge",
+                    };
+                    steps.push(json!({
+                        "do": step, "from": from, "predicate": field(change, "predicate"), "to": to,
+                        "trueNow": true, "unconfirmed": false, "validFrom": null, "validTo": null
+                    }));
+                }
+                _ => {}
+            }
+            Ok(())
+        })();
+        if let Err(ask) = stepped {
+            return reply(vec![ask], Vec::new());
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    steps.truncate(MAX_ACTIONS);
+    reply(steps, found)
+}
