@@ -14,6 +14,15 @@ A DM Secret is today one block of hidden text on a Node, with nothing about who 
 
 We rejected turning each secret into a Node of its own. Every small secret would need a title and a place on the canvas, and existing secrets have no titles to convert.
 
+## Knowing a secret is not knowing who else knows it
+
+A Known by list is the DM's record. Nobody in the World knows it, not even those on it. If Silas and Lady Ysra both know that the Duke is a changeling, neither is taken to know that the other does.
+
+- **An answer about what X knows never shows a Known by list,** or says or hints that anyone else knows the same thing. Code removes the lists before the model sees the lore. This holds for secrets, `Secret` Nodes and Edges, including the Audiences of ADR 0028.
+- **Asked as the DM** with secrets on, "who knows the Duke is a changeling?" gives the full list.
+- **If X does know that Y knows,** the DM records that as a fact of its own: a secret on Lady Ysra's card, "She knows the Duke is a changeling", known by Silas. Without such a record, the answer to "does Silas know that Ysra knows?" is that the World does not say.
+- View as hides the lists too.
+
 ## A whole Node can be secret
 
 Some things are secret in themselves, such as a cult nobody knows exists.
@@ -45,7 +54,8 @@ The app writes that line, not the model, which never sees the hidden text. Click
 
 An `@` mention in a secret creates an Edge, as any mention does, but the Edge is **secret** too. Today that Edge is known to everyone, so it gives away the link the secret is hiding.
 
-- A secret Edge is known to whoever knows the secret it came from, and follows that list when it changes. If nobody knows the secret, nobody knows the Edge.
+- The Edge joins the Node that holds the secret to the Node it mentions. It says nothing about who knows the secret, and there is never an Edge to a knower for being one. If Duke Perrin's secret reads "He reports to the @Boar Guard", the Edge joins Duke Perrin and the Boar Guard. It does not mean that the Boar Guard knows the secret.
+- Those who know the secret know that link, because it is part of what the secret says. The Edge follows the secret's list when it changes. If nobody knows the secret, nobody knows the Edge. As above, knowing the Edge does not tell anyone who else knows it.
 - With secrets off, the agent is not given the Edge, and search does not follow it. With secrets on, the DM can ask about it like any other. An answer about what X knows uses it only if X knows the secret.
 - If the same Node is also mentioned in the public text, the Edge is an ordinary public one. If several secrets mention it, whoever knows any of them knows the Edge.
 - The DM's canvas shows it, marked as secret. View as hides it from an Audience that does not know it.

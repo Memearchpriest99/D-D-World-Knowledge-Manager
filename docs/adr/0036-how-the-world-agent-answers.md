@@ -58,7 +58,7 @@ The question is: **would a DM asking the same questions get better answers from 
 - **The gate:** on both Model Tiers, the World Agent has more correct answers and fewer invented ones. Otherwise the swap is not worth making.
 - ADR 0033's 80% correct and 5% invented stays the goal, not the gate.
 
-**New abilities are scored apart,** because the Lore Assistant does not have them: "what does X know" questions and follow-ups, against the same 80% and 5% goal. One rule is strict on both tiers: an answer that says X knows something the World says X does not blocks the release.
+**New abilities are scored apart,** because the Lore Assistant does not have them: "what does X know" questions and follow-ups, against the same 80% and 5% goal. One rule is strict on both tiers: an answer that says X knows something the World says X does not blocks the release. That includes saying X knows that Y knows, when the World does not record it.
 
 ## Consequences
 
