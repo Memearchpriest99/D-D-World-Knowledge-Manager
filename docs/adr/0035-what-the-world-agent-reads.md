@@ -24,7 +24,7 @@ Pinned World Rules (ADR 0027) and the timeline summary (ADR 0031) are always sen
 As the Lore Assistant writes it, with two additions, in the benchmark's format:
 
 - **Dates** on Nodes and Edges: `(past, since 820 AC)`.
-- **Audiences** on Edges: `(known only to The Ashen Hand [41])`.
+- **Audiences** on Edges, and on secrets when they are on: `(known only to The Ashen Hand [41])`. They are left out of a question about what X knows, because X does not know who else knows (ADR 0034).
 
 No "as of" filter is applied to a question about a date. The dates are shown and the model works it out. If time questions stay weak in the benchmark, the existing "as of" filter (ADR 0031) is the next step.
 
