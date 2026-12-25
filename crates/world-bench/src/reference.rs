@@ -128,6 +128,7 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
                 question,
                 Wording::Current,
                 Answering::default(),
+                &[],
             )?;
             asked.push(Asked {
                 id: format!("{}/{}", world.name, question.id),

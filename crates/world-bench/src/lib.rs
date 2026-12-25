@@ -572,6 +572,8 @@ impl Asking<'_> {
         };
         let mut started = Instant::now();
         let mut retrieved: Option<Retrieved> = None;
+        // The Nodes that follow the hits (not named, not hits): the compact ones of the `compact` rule.
+        let mut followed: Vec<String> = Vec::new();
         let context = match mode {
             Mode::FactsSupplied => prompt::facts_supplied(self.world, question, &pinned_keys),
             Mode::SearchOnly | Mode::Full => {
@@ -613,6 +615,16 @@ impl Asking<'_> {
                 }
                 // As in the Lore Assistant, a rule in the system message is not sent again.
                 ranked.retain(|key| !pinned_keys.contains(key));
+                let named = if self.retrieval.titles {
+                    search::titled_keys(self.world, question)
+                } else {
+                    Vec::new()
+                };
+                followed = ranked
+                    .iter()
+                    .filter(|key| !hits.contains(key) && !named.contains(key))
+                    .cloned()
+                    .collect();
                 // A token budget replaces the context length, never raises it past what the model holds.
                 let length = self
                     .retrieval
@@ -620,6 +632,7 @@ impl Asking<'_> {
                     .map_or(tier.context_length as usize, |budget| {
                         budget.min(tier.context_length as usize)
                     });
+                let compact: &[String] = if answering.compact { &followed } else { &[] };
                 let fit = prompt::fitting(
                     self.world_file,
                     self.ids,
@@ -629,6 +642,7 @@ impl Asking<'_> {
                     length,
                     wording,
                     answering,
+                    compact,
                 )?;
                 retrieved = Some(Retrieved {
                     scores,
@@ -639,6 +653,7 @@ impl Asking<'_> {
             }
             Mode::LoreAssistant => return self.assistant(&pinned),
         };
+        let compact: &[String] = if answering.compact { &followed } else { &[] };
         let prompt = prompt::build(
             self.world_file,
             self.ids,
@@ -647,6 +662,7 @@ impl Asking<'_> {
             question,
             wording,
             answering,
+            compact,
         )?;
         let tokens = prompt.tokens();
         if mode == Mode::SearchOnly {
@@ -688,6 +704,9 @@ impl Asking<'_> {
             let mut text = answering.read(&answer);
             if answering.check && text != NOT_IN_WORLD {
                 text = self.check(&prompt, &text, answering)?;
+            }
+            if answering.names {
+                text = self.drop_untied_names(&text, &context, &prompt.citable);
             }
             judge(&mut record, self.world, self.ids, &prompt, text);
         }
@@ -765,6 +784,34 @@ impl Asking<'_> {
                 Ok(record)
             }
         }
+    }
+
+    /// The names rule (`Answering::names`): each Node of `context` whose title the reply names, is not cited, and has
+    /// no Edge to a cited Node, has its name taken out of the reply. An Edge of the whole World counts as the
+    /// context's, since an Edge of a cited entry is shown with it.
+    fn drop_untied_names(&self, text: &str, context: &[String], citable: &[i64]) -> String {
+        let cited = self.keys(&score::cited(text, citable));
+        let said = score::searchable(text);
+        let mut out = text.to_string();
+        for key in context {
+            if cited.contains(key) {
+                continue;
+            }
+            let Some(node) = self.world.facts.nodes.iter().find(|n| n.key == *key) else {
+                continue;
+            };
+            if !score::has_word(&said, &score::normal(&node.title)) {
+                continue;
+            }
+            let tied = self.world.facts.edges.iter().any(|e| {
+                (e.source == *key && cited.contains(&e.target))
+                    || (e.target == *key && cited.contains(&e.source))
+            });
+            if !tied {
+                out = remove_name(&out, &node.title);
+            }
+        }
+        out
     }
 
     /// The agreement rule (`Answering::vote`): two more replies to `request` at the asked temperature. When the three
@@ -850,6 +897,15 @@ impl Asking<'_> {
     fn keys(&self, ids: &[i64]) -> Vec<String> {
         self.ids.keys(ids)
     }
+}
+
+/// `text` without `name`: the name with the comma or "and" that joins it to its neighbour, else on its own.
+fn remove_name(text: &str, name: &str) -> String {
+    text.replace(&format!(", {name}"), "")
+        .replace(&format!(" and {name}"), "")
+        .replace(&format!("{name}, "), "")
+        .replace(&format!("{name} and "), "")
+        .replace(name, "")
 }
 
 /// The Node ids of the Lore Assistant's sources, in order.

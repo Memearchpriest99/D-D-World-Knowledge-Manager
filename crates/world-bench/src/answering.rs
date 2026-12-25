@@ -30,6 +30,15 @@ pub struct Answering {
     /// Three replies; the refusal unless they agree.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vote: bool,
+    /// The Nodes that follow the hits (not named, not hits) show only their title, labels and Edges.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+    /// A full entry lists its Edges before its date, hook, traits and secrets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edges_first: bool,
+    /// Names in the answer that no Edge of a cited entry ties to it are dropped from the answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub names: bool,
 }
 
 /// The instructions of the checking call.
@@ -58,6 +67,9 @@ impl Answering {
                 "json" => answering.json = true,
                 "check" => answering.check = true,
                 "vote" => answering.vote = true,
+                "compact" => answering.compact = true,
+                "edges-first" => answering.edges_first = true,
+                "names" => answering.names = true,
                 other => {
                     return Err(format!(
                         "unknown answering rule {other}: say sentence, json or check, joined by +"
@@ -82,6 +94,15 @@ impl Answering {
         }
         if self.vote {
             parts.push("vote");
+        }
+        if self.compact {
+            parts.push("compact");
+        }
+        if self.edges_first {
+            parts.push("edges-first");
+        }
+        if self.names {
+            parts.push("names");
         }
         if parts.is_empty() {
             "current".to_string()

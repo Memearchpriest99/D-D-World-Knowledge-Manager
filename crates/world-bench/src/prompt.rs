@@ -222,15 +222,24 @@ pub(crate) fn fitting(
     context_length: usize,
     wording: Wording,
     answering: Answering,
+    compact: &[String],
 ) -> Result<Fit, BenchError> {
     let timeline = timeline(world_file, question)?;
+    let compact_ids: Vec<i64> = compact.iter().filter_map(|key| ids.id(key)).collect();
     let mut kept = Vec::new();
     let mut entries = String::new();
     for (at, key) in ranked.iter().enumerate() {
         let id = ids
             .id(key)
             .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))?;
-        let entry = lore_entries(world_file, &[id], question.secrets)?.text;
+        let entry = lore_entries(
+            world_file,
+            &[id],
+            question.secrets,
+            &compact_ids,
+            answering.edges_first,
+        )?
+        .text;
         let candidate = if entries.is_empty() {
             entry
         } else {
@@ -309,6 +318,7 @@ pub(crate) fn assistant(
 /// The request for `question` with these context Nodes (`request`): `system_message`, then one user message
 /// `Lore entries:\n<entries>\n\nQuestion: <question>` (`messages`). The entries are `lore_entries`, with DM Secrets only when
 /// the question has `secrets`. `wording` is as for `system_message`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build(
     world_file: &Path,
     ids: &NodeIds,
@@ -317,7 +327,9 @@ pub(crate) fn build(
     question: &Question,
     wording: Wording,
     answering: Answering,
+    compact: &[String],
 ) -> Result<Prompt, BenchError> {
+    let compact_ids: Vec<i64> = compact.iter().filter_map(|key| ids.id(key)).collect();
     let context_ids = context
         .iter()
         .map(|key| {
@@ -325,7 +337,13 @@ pub(crate) fn build(
                 .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))
         })
         .collect::<Result<Vec<i64>, BenchError>>()?;
-    let lore = lore_entries(world_file, &context_ids, question.secrets)?;
+    let lore = lore_entries(
+        world_file,
+        &context_ids,
+        question.secrets,
+        &compact_ids,
+        answering.edges_first,
+    )?;
     let mut citable = lore.citable;
     citable.extend(pinned.ids());
     let timeline = timeline(world_file, question)?;

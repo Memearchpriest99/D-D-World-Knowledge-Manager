@@ -112,6 +112,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             &question,
             Wording::Current,
             Answering::default(),
+            &[],
         )?
         .given
     };
@@ -164,6 +165,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
                     question,
                     Wording::Current,
                     Answering::default(),
+                    &[],
                 )?;
                 let citable: Vec<&str> = prompt
                     .citable
@@ -191,7 +193,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             if let Some(id) = ids.id(key) {
                 needed.push(NeededNode {
                     key: key.to_string(),
-                    entry: lore_entries(&world_file, &[id], question.secrets)?.text,
+                    entry: lore_entries(&world_file, &[id], question.secrets, &[], false)?.text,
                 });
             }
         }
