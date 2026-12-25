@@ -46,12 +46,34 @@ const BIND_FAILURE: &str = "couldn't bind HTTP server socket";
 /// the budget to hold; a test pins them to the data file. `device` is the backend's server device argument.
 pub fn generation_args(model: &str, context: u32, device: &str) -> Vec<String> {
     let mut args = common_args(model, context, device);
-    args.extend(
-        ["-b", "512", "-ub", "256", "--reasoning", "off"]
+    args.extend(["-b", "512", "-ub", "256"].iter().map(|s| s.to_string()));
+    match think_budget() {
+        None => args.extend(["--reasoning", "off"].iter().map(|s| s.to_string())),
+        Some(budget) => args.extend(
+            [
+                "--reasoning",
+                "on",
+                "--reasoning-format",
+                "deepseek",
+                "--reasoning-budget",
+                &budget.to_string(),
+            ]
             .iter()
             .map(|s| s.to_string()),
-    );
+        ),
+    }
     args
+}
+
+/// The reasoning budget of an experiment, in tokens: the environment variable `DM_AI_THINK_BUDGET`. Unset in the app,
+/// where reasoning stays off, so nothing changes; an experiment (the benchmark's `DM_AI_THINK_BUDGET=256`) turns it
+/// on with that budget. Read at launch (`generation_args`) and per request (`generate`).
+pub fn think_budget() -> Option<u32> {
+    std::env::var("DM_AI_THINK_BUDGET")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// See `generation_args`.
@@ -477,13 +499,15 @@ impl Backend for SidecarBackend {
         cancel: &Cancel,
     ) -> Result<Reply, BackendError> {
         let port = self.port("generation")?;
+        let think = think_budget();
         let mut body = json!({
+            // The thinking budget is spent before the reply, so the reply keeps its own tokens.
             "messages": request.messages,
-            "max_tokens": request.max_tokens,
+            "max_tokens": request.max_tokens + think.unwrap_or(0),
             "stream": true,
             // Constrained output is deterministic; conversation gets a little variety.
             "temperature": request.temperature.unwrap_or(if request.json_schema.is_some() { 0.0 } else { 0.6 }),
-            "chat_template_kwargs": { "enable_thinking": false },
+            "chat_template_kwargs": { "enable_thinking": think.is_some() },
         });
         if let Some(schema) = &request.json_schema {
             body["response_format"] = json!({
