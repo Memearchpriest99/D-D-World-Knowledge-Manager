@@ -1,13 +1,14 @@
 //! Checking a World folder against the writing rules of ADR 0033, with no AI backend: `check` takes none.
+use crate::common::{tiers, tiny, tiny_facts, who_rules, who_rules_with};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use inference::FakeBackend;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use world_bench::{check, run, BenchError, Check, Mode, Models, RunPlan};
-use world_engine::{estimate_tokens, parse_model_tiers, ModelTiers};
+use world_engine::{estimate_tokens, ModelTiers};
 
 /// ADR 0033's table: the counts of a World of 300, 700 and 1,500 Nodes.
 const ADR_COUNTS: [(&str, usize, usize, usize); 9] = [
@@ -21,18 +22,6 @@ const ADR_COUNTS: [(&str, usize, usize, usize); 9] = [
     ("unanswerable", 4, 9, 20),
     ("membership", 4, 9, 20),
 ];
-
-fn tiny() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny")
-}
-
-fn tiny_facts() -> Value {
-    serde_json::from_str(&fs::read_to_string(tiny().join("facts.json")).unwrap()).unwrap()
-}
-
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
 
 /// The real tiers with another context length on each.
 fn tiers_of(context_length: usize) -> ModelTiers {
@@ -82,18 +71,6 @@ fn assert_one(reasons: &[String], parts: &[&str]) {
     for part in parts {
         assert!(reasons[0].contains(part), "no {part:?} in {reasons:?}");
     }
-}
-
-fn who_rules() -> Value {
-    json!({ "id": "c1", "type": "relationship", "question": "Who rules Vare?",
-            "facts": [["Queen Ilse", "Ilse"]], "cite": ["ilse"] })
-}
-
-/// `who_rules` with one field changed.
-fn who_rules_with(field: &str, value: Value) -> Value {
-    let mut question = who_rules();
-    question[field] = value;
-    question
 }
 
 // A good World.

@@ -1,7 +1,8 @@
 //! Multi-step building tasks (ADR 0033) through the crate's public operations, over the fake backend and the tiny
 //! fixture World. How `check` treats them is in `check.rs`.
+use crate::common::{backend, tiers, tiny_facts};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use inference::{Ai, AiState, FakeBackend, GenerateRequest, Scripted};
@@ -11,16 +12,9 @@ use world_bench::{
     read_records, report, rescore, run, Aid, Mode, Models, MultiStep, Record, RunOutput, RunPlan,
     BUILD_KIND, HARNESS_FILE, RECORDS_FILE,
 };
-use world_engine::{parse_model_tiers, ModelTiers};
 
-const MIB: u64 = 1024 * 1024;
 /// The sentence that only these tasks have in their instructions.
 const SENTENCE: &str = "\"steps\" is the whole list of changes the DM wants so far";
-
-fn tiny_facts() -> Value {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny");
-    serde_json::from_str(&fs::read_to_string(folder.join("facts.json")).unwrap()).unwrap()
-}
 
 /// The id a fixture Node gets: Nodes are created in the facts file's order in a new World.
 fn id(key: &str) -> i64 {
@@ -30,10 +24,6 @@ fn id(key: &str) -> i64 {
     at.unwrap_or_else(|| panic!("no fixture Node {key}")) as i64 + 1
 }
 
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
-
 struct Rig {
     dir: TempDir,
     fake: Arc<FakeBackend>,
@@ -41,8 +31,7 @@ struct Rig {
 
 fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    let fake = Arc::new(FakeBackend::new(vec![gpu]));
+    let fake = backend();
     // The first load of a tier asks the model a self-test, which would take a scripted reply. The settings file
     // remembers that it was done.
     let ai = Ai::new(fake.clone(), tiers(), dir.path().join("ai-settings.json"));

@@ -1,6 +1,7 @@
 //! `--wording`: the same questions asked with another prompt wording, over the fake backend.
+use crate::common::{backend, salt_question, tiers, tiny_facts, who_rules, REPLY_TOKENS};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use inference::{Ai, AiState, FakeBackend, GenerateRequest, Scripted};
@@ -10,28 +11,10 @@ use world_bench::{
     parse_args, read_records, run, BenchError, Command, Mode, Models, RunOutput, RunPlan, Wording,
     BENCH_KIND, BUILD_KIND, RECORDS_FILE, REPORT_FILE,
 };
-use world_engine::{estimate_tokens, parse_model_tiers, ModelTiers};
-
-const MIB: u64 = 1024 * 1024;
-/// The most tokens of a reply to a question, which a prompt leaves room for.
-const REPLY_TOKENS: usize = 512;
+use world_engine::{estimate_tokens, ModelTiers};
 
 const EXAMPLE_QUESTION: &str = "Example, from another world. Entries: [3] Mira (Person), Edges: Mira lives in Oakford. [4] Oakford (Village). Question: Where does Mira live? Answer: Mira lives in Oakford [3][4].";
 const EXAMPLE_BUILDING: &str = r#"Example, from another world. Entries: [3] Mira (Person). [4] Oakford (Village). Request: Mira now lives in Oakford. Reply: {"found": [3, 4], "reply": "Mira now lives in Oakford.", "steps": [{"do": "addEdge", "from": 3, "predicate": "lives in", "to": 4, "trueNow": true, "unconfirmed": false, "validFrom": null, "validTo": null}]}"#;
-
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
-
-fn tiny_facts() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny/facts.json");
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-}
-
-fn who_rules() -> Value {
-    json!({ "id": "c1", "type": "relationship", "question": "Who rules Vare?",
-            "facts": [["Queen Ilse", "Ilse"]], "cite": ["ilse"] })
-}
 
 fn task() -> Value {
     json!({ "id": "b1", "type": "building", "question": "Change the coast.", "needs": ["vare"],
@@ -49,10 +32,6 @@ fn salt_world() -> Value {
     json!({ "name": "Case", "nodes": nodes })
 }
 
-fn salt_question() -> Value {
-    json!({ "id": "c1", "type": "direct", "question": "Salt?", "facts": [["salt"]], "cite": ["r9"] })
-}
-
 struct Rig {
     dir: TempDir,
     tiers: ModelTiers,
@@ -61,8 +40,7 @@ struct Rig {
 
 fn rig_with(tiers: ModelTiers) -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    let fake = Arc::new(FakeBackend::new(vec![gpu]));
+    let fake = backend();
     let ai = Ai::new(
         fake.clone(),
         tiers.clone(),

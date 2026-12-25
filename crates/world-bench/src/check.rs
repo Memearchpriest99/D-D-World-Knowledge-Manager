@@ -77,7 +77,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
     let temp_error = |e| BenchError::Io(std::env::temp_dir(), e);
     let dir = tempfile::tempdir().map_err(temp_error)?;
     let world_file = dir.path().join("check.world");
-    let ids = world::generate(&world.facts, &world_file)?;
+    let ids = world::generate(&world, &world_file)?;
     // What the prompt depends on in a tier: the context length and the World Rules budget.
     let limits: BTreeSet<(usize, usize)> = tiers
         .backends

@@ -1,4 +1,5 @@
 //! Reference models: the exported prompts, and answers from a file scored beside the local models' (ADR 0033).
+use crate::common::{backend, tiers, tiny, tiny_facts, REFUSAL};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -11,10 +12,8 @@ use world_bench::{
     export, read_records, run, score_answers, BenchError, Mode, Models, Record, ReferencePrompt,
     RunOutput, RunPlan, BENCH_KIND, PROMPTS_FILE, RECORDS_FILE, REPORT_FILE,
 };
-use world_engine::{create_node, create_world, parse_model_tiers, ModelTiers};
+use world_engine::{create_node, create_world};
 
-const MIB: u64 = 1024 * 1024;
-const REFUSAL: &str = "I don't have that in your world.";
 const SONNET: &str = "claude-sonnet";
 const HAIKU: &str = "claude-haiku";
 
@@ -39,14 +38,6 @@ const MIXED: [&str; 6] = [
     "Tam Oake {tam} serves it; Queen Ilse {ilse} and King Aldric {aldric} have ruled Gorlan.",
 ];
 
-fn tiny() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiny")
-}
-
-fn tiny_facts() -> Value {
-    serde_json::from_str(&fs::read_to_string(tiny().join("facts.json")).unwrap()).unwrap()
-}
-
 /// The text with each `{key}` replaced by that Node's citation marker. Nodes are created in file order, from 1.
 fn cite(text: &str) -> String {
     let mut text = text.to_string();
@@ -55,15 +46,6 @@ fn cite(text: &str) -> String {
         text = text.replace(&format!("{{{key}}}"), &format!("[{}]", i + 1));
     }
     text
-}
-
-fn tiers() -> ModelTiers {
-    parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap()
-}
-
-fn backend() -> Arc<FakeBackend> {
-    let gpu = FakeBackend::gpu(1, "Test GPU", 7899 * MIB, 7131 * MIB, false);
-    Arc::new(FakeBackend::new(vec![gpu]))
 }
 
 struct Rig {

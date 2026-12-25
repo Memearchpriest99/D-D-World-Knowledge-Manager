@@ -1,8 +1,10 @@
 //! A World folder: `facts.json`, `questions.json`, and the World file generated from them through the engine.
 
-use std::collections::HashSet;
-use std::fs;
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -443,6 +445,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, BenchError> {
 }
 
 /// Node keys and database ids, in file order.
+#[derive(Clone)]
 pub(crate) struct NodeIds(pub Vec<(String, i64)>);
 
 impl NodeIds {
@@ -469,13 +472,44 @@ impl NodeIds {
     }
 }
 
+/// A World file already built by this process: its bytes and its Nodes' ids.
+type Built = Option<(Arc<Vec<u8>>, NodeIds)>;
+
+/// What this process has built, by the hash of the facts. Building one waits for the disk after every engine command,
+/// and the same World is asked for again and again (by a sweep, and by most tests).
+static BUILT: Mutex<BTreeMap<String, Arc<Mutex<Built>>>> = Mutex::new(BTreeMap::new());
+
+/// Writes the World file of this folder's facts at `path`, which must not exist yet. It is built once per process and
+/// copied after that. A build that fails is not kept.
+pub(crate) fn generate(world: &WorldFolder, path: &Path) -> Result<NodeIds, BenchError> {
+    let slot = BUILT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(world.facts_hash.clone())
+        .or_default()
+        .clone();
+    // One lock for each World, so that two askers do not both build it.
+    let mut built = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    let io_error = |e| BenchError::Io(path.to_path_buf(), e);
+    if let Some((bytes, ids)) = built.as_ref() {
+        File::create_new(path)
+            .and_then(|mut file| file.write_all(bytes))
+            .map_err(io_error)?;
+        return Ok(ids.clone());
+    }
+    let ids = build(&world.facts, path)?;
+    let bytes = fs::read(path).map_err(io_error)?;
+    *built = Some((Arc::new(bytes), ids.clone()));
+    Ok(ids)
+}
+
 /// Creates the World file at `path` from the facts, only through public engine commands. The Calendar comes first
 /// and then the Eras, as every date needs them. Nodes are created in file order, then Edges in file order, so ids
 /// (and so prompts) are the same on every run.
 ///
 /// A date the engine refuses fails with BenchError::World, which names the Node's key, or the Edge's Predicate and
 /// both its keys, and gives the engine's reason.
-pub(crate) fn generate(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
+fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     create_world(path, &facts.name)?;
     if let Some(calendar) = &facts.calendar {
         save_calendar(path, calendar.clone())?;

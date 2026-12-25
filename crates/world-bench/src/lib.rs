@@ -380,7 +380,7 @@ fn run_plans(
             }
             if generated[at].is_none() {
                 let file = free_world_file(out, &world.name);
-                let ids = world::generate(&world.facts, &file)?;
+                let ids = world::generate(world, &file)?;
                 generated[at] = Some((file, ids));
             }
             let Some((world_file, ids)) = &generated[at] else {

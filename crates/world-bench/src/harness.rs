@@ -95,7 +95,7 @@ pub fn rescore(folders: &[PathBuf], out: &Path) -> Result<Vec<HarnessRow>, Bench
     let mut generated = Vec::new();
     for (at, world) in worlds.iter().enumerate() {
         let file = dir.path().join(format!("{at}.world"));
-        let ids = world::generate(&world.facts, &file)?;
+        let ids = world::generate(world, &file)?;
         generated.push((file, ids));
     }
 

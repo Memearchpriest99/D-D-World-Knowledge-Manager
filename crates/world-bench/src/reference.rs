@@ -110,7 +110,7 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
     let mut asked = Vec::new();
     for (at, world) in worlds.iter().enumerate() {
         let file = dir.path().join(format!("{at}.world"));
-        let ids = world::generate(&world.facts, &file)?;
+        let ids = world::generate(world, &file)?;
         for (place, question) in world.questions.iter().enumerate() {
             // No building task: it has no reference prompt. `place` still counts every question.
             if question.expect.is_some() {
