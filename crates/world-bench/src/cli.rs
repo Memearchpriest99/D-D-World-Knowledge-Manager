@@ -63,7 +63,8 @@ Options of run:
                           with a second call. One output folder holds one.
   --retrieval <parts>     Search only and Full: what retrieval does with its hits (default: current,
                           the app's). Parts joined by +: cutoff-none, cutoff-<score>,
-                          relative-<margin>, titles, edges, budget-<tokens>. One output folder
+                          relative-<margin>, titles, edges, edges1, edges-named (follows from named
+                          Nodes too), near (their neighbours before the hits), budget-<tokens>. One output folder
                           holds one retrieval (the records say which).
   --questions-only        leave out the building tasks in every mode
   --out <folder>          the output folder (default: target/world-bench)

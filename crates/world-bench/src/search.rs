@@ -42,6 +42,10 @@ pub struct Retrieval {
     pub budget: Option<usize>,
     /// How many Edges out from the hits the follow goes: 2 (`edges`), or 1 (`edges1`).
     pub edge_steps: usize,
+    /// Whether the follow starts from the Nodes the question names as well as from the hits, named first (ADR 0035).
+    pub from_named: bool,
+    /// Whether the Nodes one Edge from those the question names come before the hits instead of after them.
+    pub near: bool,
 }
 
 impl Retrieval {
@@ -54,11 +58,13 @@ impl Retrieval {
             edges: false,
             budget: None,
             edge_steps: 2,
+            from_named: false,
+            near: false,
         }
     }
 
     /// Reads a name made of parts joined by `+`, each one of: `current` (nothing), `cutoff-none`, `cutoff-<score>`,
-    /// `relative-<margin>`, `titles`, `edges`, `budget-<tokens>`. Fails with a line that names the part that is not one
+    /// `relative-<margin>`, `titles`, `edges`, `edges1`, `edges-named`, `near`, `budget-<tokens>`. Fails with a line that names the part that is not one
     /// of these, or a number out of range (a score or margin from 0 to 1, a budget of more than zero).
     pub fn parse(name: &str) -> Result<Retrieval, String> {
         let mut retrieval = Retrieval {
@@ -75,6 +81,11 @@ impl Retrieval {
                     retrieval.edges = true;
                     retrieval.edge_steps = 1;
                 }
+                "edges-named" => {
+                    retrieval.edges = true;
+                    retrieval.from_named = true;
+                }
+                "near" => retrieval.near = true,
                 _ => {
                     if let Some(text) = part.strip_prefix("cutoff-") {
                         retrieval.cutoff = Cutoff::Fixed(unit(part, text)?);
@@ -93,7 +104,7 @@ impl Retrieval {
                     } else {
                         return Err(format!(
                             "unknown retrieval part {part}: say current, cutoff-none, cutoff-<score>, \
-relative-<margin>, titles, edges or budget-<tokens>, joined by +"
+relative-<margin>, titles, edges, edges1, edges-named, near or budget-<tokens>, joined by +"
                         ));
                     }
                 }
@@ -216,6 +227,37 @@ pub(crate) fn titled_keys(world: &WorldFolder, question: &Question) -> Vec<Strin
         .collect()
 }
 
+/// The keys of the candidates for the context, best first, each once: the Nodes `named` in the question
+/// (`Retrieval::titles`), with those one Edge from them next (`Retrieval::near`), then the `hits` that pass the cutoff,
+/// then those the Edges lead to (`Retrieval::edges`) from the hits, or from the named Nodes and the hits
+/// (`Retrieval::from_named`).
+pub(crate) fn candidates(
+    world: &WorldFolder,
+    retrieval: &Retrieval,
+    named: &[String],
+    hits: &[String],
+) -> Vec<String> {
+    let mut ranked: Vec<String> = Vec::new();
+    if retrieval.titles {
+        ranked.extend(named.iter().cloned());
+    }
+    if retrieval.near {
+        ranked.extend(two_steps(world, named, 1));
+    }
+    ranked.extend(hits.iter().cloned());
+    if retrieval.edges {
+        let from: Vec<String> = if retrieval.from_named {
+            named.iter().chain(hits).cloned().collect()
+        } else {
+            hits.to_vec()
+        };
+        ranked.extend(two_steps(world, &from, retrieval.edge_steps));
+    }
+    let mut seen = HashSet::new();
+    ranked.retain(|key| seen.insert(key.clone()));
+    ranked
+}
+
 /// Whether `title` (lower case, not empty) appears in `text` (lower case) as whole words.
 fn named(text: &str, title: &str) -> bool {
     !title.is_empty()
@@ -253,4 +295,57 @@ pub(crate) fn two_steps(world: &WorldFolder, from: &[String], steps: usize) -> V
         frontier = next;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A named Node `inn`, its keeper, the keeper's sister, and a hit `road` that leads to `mill`.
+    fn world() -> WorldFolder {
+        let nodes: Vec<_> = ["inn", "keeper", "sister", "road", "mill"]
+            .iter()
+            .map(|key| json!({ "key": key, "title": key, "labels": ["Person"], "hook": key }))
+            .collect();
+        let edge =
+            |from: &str, to: &str| json!({ "source": from, "target": to, "predicate": "knows" });
+        WorldFolder {
+            facts: serde_json::from_value(json!({
+                "name": "Case",
+                "nodes": nodes,
+                "edges": [edge("keeper", "inn"), edge("sister", "keeper"), edge("road", "mill")],
+            }))
+            .unwrap(),
+            questions: Vec::new(),
+            name: "case".into(),
+            facts_hash: String::new(),
+        }
+    }
+
+    fn ranked(parts: &str) -> Vec<String> {
+        let retrieval = Retrieval::parse(parts).unwrap();
+        candidates(&world(), &retrieval, &["inn".into()], &["road".into()])
+    }
+
+    #[test]
+    fn edges_alone_are_followed_from_the_hits_only() {
+        assert_eq!(ranked("titles+edges"), ["inn", "road", "mill"]);
+    }
+
+    #[test]
+    fn edges_named_follows_from_named_nodes_too_one_step_before_two() {
+        assert_eq!(
+            ranked("titles+edges-named"),
+            ["inn", "road", "keeper", "mill", "sister"]
+        );
+    }
+
+    #[test]
+    fn near_puts_the_neighbours_of_named_nodes_before_the_hits() {
+        assert_eq!(
+            ranked("titles+near+edges-named"),
+            ["inn", "keeper", "road", "mill", "sister"]
+        );
+    }
 }

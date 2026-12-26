@@ -727,7 +727,7 @@ impl Asking<'_> {
 
     /// What retrieval gives for `searched` (the text the search reads), fitted as the context of `asked`
     /// (`prompt::fitting`). The candidates, best first: the Nodes the title names (`Retrieval::titles`), then the hits
-    /// that pass the cutoff, then the Nodes two Edges out from those hits (`Retrieval::edges`). Each Node once, and
+    /// that pass the cutoff, then the Nodes the Edges lead to (`search::candidates`). Each Node once, and
     /// without a pinned rule, as the Lore Assistant does not send one twice. A token budget replaces the context
     /// length, but never raises it past what the model holds. `empty` when retrieval gives no candidate.
     #[allow(clippy::too_many_arguments)]
@@ -750,21 +750,9 @@ impl Asking<'_> {
             self.retrieval,
         )?;
         let scores: Vec<f32> = found.hits.iter().map(|hit| hit.1).collect();
-        let mut ranked: Vec<String> = Vec::new();
-        if self.retrieval.titles {
-            ranked.extend(search::titled_keys(self.world, searched));
-        }
+        let titled = search::titled_keys(self.world, searched);
         let hits = self.keys(&found.passed);
-        ranked.extend(hits.iter().cloned());
-        if self.retrieval.edges {
-            ranked.extend(search::two_steps(
-                self.world,
-                &hits,
-                self.retrieval.edge_steps,
-            ));
-        }
-        let mut seen = std::collections::HashSet::new();
-        ranked.retain(|key| seen.insert(key.clone()));
+        let mut ranked = search::candidates(self.world, self.retrieval, &titled, &hits);
         if ranked.is_empty() {
             return Ok(Fitted {
                 kept: Vec::new(),
@@ -780,7 +768,7 @@ impl Asking<'_> {
         // As in the Lore Assistant, a rule in the system message is not sent again.
         ranked.retain(|key| !pinned_keys.contains(key));
         let named = if self.retrieval.titles {
-            search::titled_keys(self.world, searched)
+            titled
         } else {
             Vec::new()
         };
