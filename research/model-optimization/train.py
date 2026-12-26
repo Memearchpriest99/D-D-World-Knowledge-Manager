@@ -25,6 +25,7 @@ p.add_argument("--rank", type=int, default=32)
 p.add_argument("--tokens", type=int, default=9000, help="tokens in one step on the card, padding included")
 p.add_argument("--batch", type=int, default=16, help="examples in one optimizer step")
 p.add_argument("--longest", type=int, default=4096)
+p.add_argument("--kl", type=float, default=0.05, help="pull towards the policy that sampled")
 p.add_argument("--clip", type=float, default=0.2)
 p.add_argument("--steps", type=int, default=0, help="stop after this many optimizer steps")
 p.add_argument("--four-bit", action="store_true", help="QLoRA: the base is held in 4 bits, for a model that does not fit in 16")
@@ -138,7 +139,7 @@ while step < steps:
                 ratio = (lp - was).exp()
                 kept = torch.minimum(ratio * gain, ratio.clamp(1 - a.clip, 1 + a.clip) * gain)
                 kl = (ratio - 1) - (lp - was)
-                loss = ((-kept + 0.05 * kl) / lengths).sum() / count
+                loss = ((-kept + a.kl * kl) / lengths).sum() / count
             else:
                 loss = -lp.sum() / reply_tokens
             loss.backward()
@@ -148,6 +149,8 @@ while step < steps:
         optimizer.step(), schedule.step(), optimizer.zero_grad(set_to_none=True)
         step += 1
         total.append(loss_sum)
+        if step % 25 == 0 and step < steps:  # so that a stop does not lose everything
+            model.save_pretrained(a.out)
         if step % 10 == 0 or step == steps or step <= 3:
             spent = time.time() - started
             print(f"step {step}/{steps} loss {sum(total[-10:]) / len(total[-10:]):.4f} {seen / spent:.0f} tok/s (now {(seen - mark[1]) / max(1e-9, time.time() - mark[0]):.0f}) "
