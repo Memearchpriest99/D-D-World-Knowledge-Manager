@@ -68,6 +68,8 @@ def draw(rng, relations):
 
 
 class World:
+    v2 = False  # the second round adds places passed on, shared members and kinds left unsaid
+
     def __init__(self, id_, parts, pairs, rng):
         self.id, self.rng, self.pairs = id_, rng, pairs
         self.nodes, self.edges, self.by, self.linked = [], [], defaultdict(list), set()
@@ -143,6 +145,9 @@ class World:
             relation = draw(rng, self.pairs["person-faction"])
             for p in rng.sample(by["people"], min(len(by["people"]), rng.randint(2, 5))):
                 self.related(p, f, relation)
+        self.passed = []
+        if self.v2:
+            self.more_groups()
         for _ in range(len(self.nodes)):
             kind = rng.choice(list(self.pairs))
             one, other = kind.split("-")
@@ -150,6 +155,38 @@ class World:
             b = rng.choice([n for n in self.nodes if KIND.get(n["_group"]) == other] or [None])
             if a and b:
                 self.related(a, b, draw(rng, self.pairs[kind]))
+
+    def more_groups(self):
+        """Places held by one person after another, and groups that share members."""
+        rng, by = self.rng, self.by
+        if self.calendar:
+            for target in rng.sample(by["factions"] + by["settlements"], min(3, len(by["factions"]))):
+                kind = "person-" + KIND[target["_group"]]
+                relation = draw(rng, self.pairs[kind])
+                people = [p for p in by["people"] if frozenset((p["key"], target["key"])) not in self.linked]
+                if len(people) < 3 or any(e["target"] == target["key"] and r is relation for e, r in self.edges):
+                    continue
+                year, holders = max(1, self.year - rng.randint(40, 120)), []
+                chosen = rng.sample(people, rng.choice([2, 3]))
+                for n, p in enumerate(chosen):
+                    until = None if n == len(chosen) - 1 else min(self.year - 2, year + rng.randint(5, 35))
+                    self.edge(p, target, relation["phrase"] if until is None else relation["ended"], relation, since={"year": year},
+                              **({"time": "past", "until": {"year": until}} if until else {}))
+                    holders.append((p["key"], year, until))
+                    year = until or year
+                self.passed.append((target["key"], relation, holders))
+        targets = by["factions"] + by["settlements"]
+        for _ in range(3):
+            one, two = rng.sample(targets, 2)
+            free = [p for p in by["people"] if not {frozenset((p["key"], t["key"])) for t in (one, two)} & self.linked]
+            if len(free) < 4:
+                continue
+            some = rng.sample(free, min(len(free), rng.randint(3, 5)))
+            r1, r2 = (draw(rng, self.pairs["person-" + KIND[t["_group"]]]) for t in (one, two))
+            for n, p in enumerate(some):
+                self.edge(p, one, r1["phrase"], r1)
+                if n < rng.randint(1, 2):
+                    self.edge(p, two, r2["phrase"], r2)
 
     def related(self, a, b, relation):
         rng = self.rng
@@ -281,6 +318,12 @@ class Tasks:
                 "truth": f"Add two relationships: {f1}; {f2}.",
                 "others": [f"Add one relationship only: {f1}.", f"End two relationships: {f1}; {f2}.", f"Add two relationships: {f1}; {c['title']} {b['title']}."]}
 
+    def kind_of(self, label):
+        """The DM often does not name the Label: an inn is a Dungeon/POI, a smith is a Person."""
+        if self.w.v2 and self.rng.random() < 0.55:
+            return f". (It belongs under {label}, but the message does not use that word and says in passing, in one or two other words, what sort of thing or person it is)"
+        return f", of the kind {label}"
+
     def create(self):
         new = self.newcomer()
         if not new:
@@ -291,7 +334,7 @@ class Tasks:
         expect = {"do": "createNode", "labels": [label]}
         if inside:
             expect["inside"] = inside["key"]
-        return {"say": f"A new entry is to be made: {title}, of the kind {label}{where}. What it is: {hook}", "names": [title] + ([inside["title"]] if inside else []),
+        return {"say": f"A new entry is to be made: {title}{self.kind_of(label)}{where}. What it is: {hook}", "names": [title] + ([inside["title"]] if inside else []),
                 "expect": [expect], "new": [title],
                 "steps": [step("createNode", title=title, labels=[label], hook=hook, inside="@" + inside["key"] if inside else None)],
                 "truth": f"Create a new {label} called {title}{where}.",
@@ -331,7 +374,7 @@ class Tasks:
         ends = ("new", other["key"]) if forward else (other["key"], "new")
         fact = f"{title} {r['phrase']} {other['title']}" if forward else f"{other['title']} {r['phrase']} {title}"
         edge = add_step(title, r["phrase"], "@" + other["key"]) if forward else add_step("@" + other["key"], r["phrase"], title)
-        return {"say": f"A new entry is to be made: {title}, of the kind {label}{where}. What it is: {hook} It also has a relationship: \"{fact}\".",
+        return {"say": f"A new entry is to be made: {title}{self.kind_of(label)}{where}. What it is: {hook} It also has a relationship: \"{fact}\".",
                 "names": [title, other["title"]] + ([inside["title"]] if inside else []), "new": [title],
                 "expect": [expect, {"do": "addEdge", "source": ends[0], "target": ends[1]}],
                 "steps": [step("createNode", title=title, labels=[label], hook=hook, inside="@" + inside["key"] if inside else None), edge],
@@ -504,41 +547,44 @@ def lore(world, keys, secrets):
     return "\n".join(lines)
 
 
-def main(each, seed):
+def main(each, seed, mark="", building=22, asking=8):
+    """`mark` names a second set of Worlds beside the first; its tasks go to tasks<mark>.jsonl."""
     settings, pairs = load()
-    shutil.rmtree(DATA / "worlds", ignore_errors=True)
+    World.v2 = bool(mark)
+    if not mark:
+        shutil.rmtree(DATA / "worlds", ignore_errors=True)
     count, tasks = 0, []
     for name in sorted(settings):
         parts = settings[name]
         if not {"people", "settlements", "factions", "sites", "regions"} <= set(parts):
             continue
         for n in range(each):
-            rng = random.Random(f"{seed}/{name}/{n}")
-            world = World(f"{name}-{n}", parts, pairs, rng)
+            rng = random.Random(f"{seed}/{name}/{mark}{n}")
+            world = World(f"{name}-{mark}{n}", parts, pairs, rng)
             if len(world.by["people"]) < 6 or len(world.by["settlements"]) < 2 or not world.by["regions"]:
                 continue
             made = Tasks(world)
-            for t in range(22):
+            for t in range(building):
                 kind = rng.choices(list(MIX), MIX.values())[0]
                 task = made.make(kind)
                 if not task or len(set(map(bare, task["names"]))) != len(task["names"]):
                     continue
                 task.update(kind=kind, id=f"{world.id}/b{t:02}", world=world.id, context=context(world, task, rng))
                 tasks.append(task)
-            for t, task in enumerate(Questions(world, clean).make(8)):
+            for t, task in enumerate(Questions(world, clean).make(asking)):
                 task["names_needed"] = task["names"] + [made.title(k) for k in task["cite"] + task.pop("also", [])]
                 keys = context(world, {"names": task["names_needed"]}, rng)
                 task.update(id=f"{world.id}/q{t:02}", world=world.id, context=keys, lore=lore(world, keys, task.get("secrets")))
                 tasks.append(task)
             folder = DATA / "worlds" / world.id
-            folder.mkdir(parents=True)
+            folder.mkdir(parents=True, exist_ok=True)
             (folder / "facts.json").write_text(json.dumps(world.facts(), ensure_ascii=False), encoding="utf-8")
             count += 1
-    with (DATA / "tasks.jsonl").open("w", encoding="utf-8") as f:
+    with (DATA / f"tasks{mark}.jsonl").open("w", encoding="utf-8") as f:
         for t in tasks:
             f.write(json.dumps(t, ensure_ascii=False) + "\n")
     print(count, "Worlds,", len(tasks), "tasks")
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), int(sys.argv[2]))
+    main(int(sys.argv[1]), int(sys.argv[2]), *sys.argv[3:4], *map(int, sys.argv[4:]))

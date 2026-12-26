@@ -9,7 +9,6 @@ R=/mnt/c/Users/guych/dm-world-ai/research; L="$HOME/dmopt/llama.cpp"
 T="$HOME/dmopt/merged/$2"; mkdir -p "$T"
 python - "$1" "$T" <<'P'
 import sys, shutil, glob, os, torch
-from huggingface_hub import snapshot_download
 from peft import PeftModel, PeftConfig
 from transformers import AutoModelForImageTextToText
 base = PeftConfig.from_pretrained(sys.argv[1]).base_model_name_or_path
@@ -28,7 +27,8 @@ for key in [k for k in w if k.endswith("lora_A.weight")]:
 assert done * 2 == len(w), (done, len(w))
 print("joined", done, "layers")
 model.save_pretrained(sys.argv[2])
-source = snapshot_download(base, local_files_only=True)
+from huggingface_hub import hf_hub_download
+source = os.path.dirname(hf_hub_download(base, "config.json", local_files_only=True))
 for f in glob.glob(source + "/*"):
     if not f.endswith((".safetensors", "index.json", "config.json")) or f.endswith(("tokenizer_config.json", "preprocessor_config.json")):
         shutil.copy(f, sys.argv[2])

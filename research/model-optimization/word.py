@@ -8,6 +8,7 @@ from collections import Counter
 from llm import RESEARCH, Server, ask_all, read_jsonl
 
 DATA = RESEARCH / "data"
+MARK = sys.argv[2] if len(sys.argv) > 2 else ""  # which set: "" or the mark given to compose.py
 STYLES = ["one plain sentence", "one plain sentence", "a short instruction starting with a verb", "a hurried note with few words", "friendly and chatty",
           "a statement of the new fact, without asking for anything", "a polite question that asks for the change", "with a little of the story behind it first",
           "two short sentences", "precise and formal", "as someone thinking aloud", "as if telling a friend what happened at last night's session",
@@ -26,18 +27,18 @@ def whole(**properties):
 
 
 def tasks():
-    return read_jsonl(DATA / "tasks.jsonl")
+    return read_jsonl(DATA / f"tasks{MARK}.jsonl")
 
 
 def writing(task):
     rng = random.Random(task["id"])
     names = "; ".join(task["names"])
     if "ask" in task and "type" in task:
-        hidden = f" Do not write the name {task['hidden']}: describe it by the relationship." if task.get("hidden") else ""
+        hidden = f" Do not write the name {' or '.join([task["hidden"], *task.get("hidden_too", [])])}: describe it by the relationship." if task.get("hidden") else ""
         ask = (f"A game master asks an assistant a question about their own world.\nWhat they want to know: {task['ask']}\n"
                f"The answer: {task['truth']}\n\nThe notes above are bare: use natural English. Write in JSON:\n\"message\": the question as they would type it: {rng.choice(ASKING)}. "
                f"Write these names exactly as they are: {names}.{hidden} The question gives away nothing of the answer.\n"
-               "\"reply\": the assistant's answer in one or two plain sentences, with only what the answer above says"
+               "\"reply\": the assistant's answer in one or two plain sentences, sure of itself, with only what the question asks for and no names but those it needs"
                + (", and with every name in it." if task["answerable"] else ".") + " Say so when it is a rumour or over now.")
     else:
         quoted = "".join(f" Include this word for word: {q}" for q in task.get("quotes", []))
@@ -55,7 +56,7 @@ def writing(task):
 
 def written():
     out = {}
-    for row in read_jsonl(DATA / "written.jsonl"):
+    for row in read_jsonl(DATA / f"written{MARK}.jsonl"):
         try:
             out[row["id"]] = {k: re.sub(r"\s+", " ", v).strip() for k, v in json.loads(row["text"]).items()}
         except (json.JSONDecodeError, AttributeError):
@@ -77,13 +78,15 @@ def by_rule(task, words):
         return "a quoted text is missing"
     if "it holds" in message or "that one \"" in message or "Whom or what" in message:
         return "it copies the note"
-    if task.get("hidden") and has(message, task["hidden"]):
+    if any(has(message, h) for h in [task.get("hidden"), *task.get("hidden_too", [])] if h):
         return "it names what it should describe"
     if "type" in task:
         if any(has(message, group[0]) for group in task["facts"] if not any(has(n, group[0]) for n in task["names"])):
             return "it gives the answer away"
         if task["answerable"] and any(not any(has(reply, s) for s in group) for group in task["facts"]):
             return "the reply misses a fact"
+    if "type" in task and re.search(r"rumou?r", reply, re.I) and "rumour" not in task["truth"]:
+        return "the reply makes up a rumour"
     if "expect_ask" in task and "?" not in reply:
         return "the reply asks nothing"
     return None
@@ -125,14 +128,14 @@ def main(what):
     every, words = tasks(), written() if what != "write" else {}
     if what == "write":
         with Server("qwen9b", slots=8, context=2048) as server:
-            ask_all(server, [writing(t) for t in every], DATA / "written.jsonl")
+            ask_all(server, [writing(t) for t in every], DATA / f"written{MARK}.jsonl")
     elif what == "check":
         good = [t for t in every if t["id"] in words and not by_rule(t, words[t["id"]])]
         print(len(good), "of", len(every), "pass the rules")
         with Server("gemma-e4b", slots=8, context=3072) as server:
-            ask_all(server, [checking(t, words[t["id"]]) for t in good], DATA / "checked.jsonl")
+            ask_all(server, [checking(t, words[t["id"]]) for t in good], DATA / f"checked{MARK}.jsonl")
     else:
-        answers, why, kept = {r["id"]: r["text"] for r in read_jsonl(DATA / "checked.jsonl")}, Counter(), []
+        answers, why, kept = {r["id"]: r["text"] for r in read_jsonl(DATA / f"checked{MARK}.jsonl")}, Counter(), []
         for t in every:
             kind = t.get("type") or t["kind"]
             if t["id"] not in words:
@@ -148,7 +151,7 @@ def main(what):
             why[(kind, reason or "KEPT")] += 1
             if not reason:
                 kept.append({**t, **words[t["id"]]})
-        with (DATA / "kept.jsonl").open("w", encoding="utf-8") as f:
+        with (DATA / f"kept{MARK}.jsonl").open("w", encoding="utf-8") as f:
             for t in kept:
                 f.write(json.dumps(t, ensure_ascii=False) + "\n")
         for key in sorted(why):

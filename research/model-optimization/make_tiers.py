@@ -48,7 +48,7 @@ def main(extra):
     link = FOLDER / "models" / models[0]["file"]
     if not link.exists():
         os.link(APP / "models" / models[0]["file"], link)
-    source.update(budgetPercent=100, hardCapBytes=64 * GIB, models=models, backends=[{**cuda, "measured": measured, "tiers": tiers}], note="Research only.")
+    source.update(budgetPercent=100, hardCapBytes=64 * GIB, models=models, backends=[{**b, "measured": measured, "tiers": tiers} for b in source["backends"]], note="Research only.")
     (FOLDER / "tiers.json").write_text(json.dumps(source, indent=1), encoding="utf-8")
     print([t["id"] for t in tiers])
 

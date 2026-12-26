@@ -61,7 +61,7 @@ def judge(folders, lines):
 
 def main(held=6, aids="examples,names"):
     kept, contexts = defaultdict(list), {}
-    for t in read_jsonl(DATA / "kept.jsonl"):
+    for t in [t for file in sorted(DATA.glob("kept*.jsonl")) for t in read_jsonl(file)]:
         kept[t["world"]].append(t)
     folders = {}
     for world, tasks in kept.items():
@@ -94,6 +94,14 @@ def main(held=6, aids="examples,names"):
     settings = sorted({w.split("-")[0] for w in kept})
     back = set(settings[-held:])
     random.Random(1).shuffle(good)
+    second = [l for l in good if "-v" in l["task"] and l["task"].split("-")[0] not in back]
+    if second:  # round 2: every new example, and some of the first set so that nothing is forgotten
+        first = [l for l in good if "-v" not in l["task"] and l["task"].split("-")[0] not in back]
+        mixed = second + first[:700]
+        random.Random(2).shuffle(mixed)
+        with (DATA / "sft2.jsonl").open("w", encoding="utf-8") as f:
+            f.writelines(json.dumps(l, ensure_ascii=False) + "\n" for l in mixed)
+        print("sft2", len(mixed), dict(Counter(l["kind"] for l in mixed)))
     for name, part in (("sft", [l for l in good if l["task"].split("-")[0] not in back]), ("dev", [l for l in good if l["task"].split("-")[0] in back])):
         with (DATA / f"{name}.jsonl").open("w", encoding="utf-8") as f:
             for l in part:

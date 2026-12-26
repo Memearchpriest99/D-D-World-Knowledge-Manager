@@ -99,7 +99,92 @@ class Questions:
         task["answerable"] = False
         return task
 
-    MIX = {"relationship": 30, "direct": 12, "chain": 14, "time": 10, "list": 12, "secret": 5, "unanswerable": 17}
+    def live(self, e):
+        return e.get("time") != "past" and "certainty" not in e
+
+    def path(self):
+        """Three relationships in a row, each read in the direction that has one answer."""
+        def steps(key):
+            out = []
+            for e in self.edges:
+                if self.live(e) and e["source"] == key and self.alone(e)[1]:
+                    out.append((e["target"], f"the one that it \"{e['predicate']}\""))
+                if self.live(e) and e["target"] == key and self.alone(e)[0]:
+                    out.append((e["source"], f"the one that \"{e['predicate']}\" it"))
+            return out
+        for _ in range(40):
+            keys, words = [self.rng.choice(self.w.nodes)["key"]], []
+            for _ in range(self.rng.choice([2, 2, 3])):
+                onward = [s for s in steps(keys[-1]) if s[0] not in keys]
+                if not onward:
+                    break
+                key, how = self.rng.choice(onward)
+                keys.append(key), words.append(how)
+            else:
+                lines = [f"{self.title(e['source'])} {e['predicate']} {self.title(e['target'])}" for a, b in zip(keys, keys[1:])
+                         for e in self.edges if {e["source"], e["target"]} == {a, b}]
+                hidden = [self.title(k) for k in keys[1:-1]]
+                return self.base("chain", f"Start at {self.title(keys[0])}. From there go to {', and from that one to '.join(words)}. Which one is that? "
+                                 f"The question names only {self.title(keys[0])} and describes the ones between.",
+                                 "; ".join(lines) + f". So it is {self.title(keys[-1])}.", [keys[0]], [keys[-1]], hidden=hidden[0], hidden_too=hidden[1:], also=keys[1:-1])
+
+    def held(self):
+        """Who held a place that passed from one to the next: in a year, before the present holder, or now."""
+        if not self.w.passed:
+            return None
+        target, relation, holders = self.rng.choice(self.w.passed)
+        at = self.rng.randrange(len(holders))
+        key, since, until = holders[at]
+        others = "; ".join(f"{self.title(k)} from {a} until {b or 'now'}" for k, a, b in holders)
+        what = f"\"{relation['phrase']} {self.title(target)}\""
+        said = f"{what}: {others}. So the answer is {self.title(key)}."
+        kind = self.rng.choice(["year", "year", "before", "now"] if at + 1 < len(holders) else ["year", "now"])
+        if kind == "before":
+            later = holders[at + 1][0]
+            return self.base("time", f"Of whom {what} was true just before {self.title(later)}.", said, [target, later], [key])
+        if kind == "now":
+            return self.base("time", f"Of whom {what} is true today.", f"{what}: {others}. So the answer is {self.title(holders[-1][0])}.", [target], [holders[-1][0]])
+        last = until or self.w.year
+        year = self.rng.randint(since + 1, last - 1) if last - since > 2 else since
+        return self.base("time", f"Of whom {what} was true in the year {year}.", said, [target], [key], also=[k for k, _, _ in holders])
+
+    def group(self):
+        groups = [(k, [e["source"] for e in v]) for k, v in self.out.items() if 2 <= len(v) <= 6 and k[1] != "located in" and all(self.live(e) and "audiences" not in e for e in v)]
+        self.rng.shuffle(groups)
+        return groups
+
+    def count(self):
+        for (target, predicate), keys in self.group():
+            if len(keys) <= 5:
+                number = {2: "two", 3: "three", 4: "four", 5: "five"}[len(keys)]
+                return self.base("list", f"How many there are of whom it holds \"{predicate} {self.title(target)}\", and their names.",
+                                 f"There are {number}: {', '.join(self.title(k) for k in keys)}.", [target], keys, facts=[[number, str(len(keys))]] + [spellings(self.title(k)) for k in keys])
+
+    def membership(self):
+        """Those of a group who also have, or do not have, a second relationship."""
+        for (target, predicate), keys in self.group():
+            for (other, second), more in self.group():
+                both = [k for k in keys if k in more]
+                rest = [k for k in keys if k not in more]
+                if other == target or not both or not rest:
+                    continue
+                without = self.rng.random() < 0.45
+                chosen = rest if without else both
+                return self.base("membership", f"Which of those of whom it holds \"{predicate} {self.title(target)}\" "
+                                 f"{'do not also' if without else 'also'} have \"{second} {self.title(other)}\".",
+                                 f"\"{predicate} {self.title(target)}\": {', '.join(self.title(k) for k in keys)}. Of these, \"{second} {self.title(other)}\": "
+                                 f"{', '.join(self.title(k) for k in both)}. So the answer is {', '.join(self.title(k) for k in chosen)}.", [target, other], chosen, also=keys)
+
+    def but(self):
+        """A list that leaves one of them out."""
+        for (target, predicate), keys in self.group():
+            if len(keys) >= 3:
+                out = self.rng.choice(keys)
+                left = [k for k in keys if k != out]
+                return self.base("list", f"All of whom it holds \"{predicate} {self.title(target)}\", leaving out {self.title(out)}.",
+                                 f"Without {self.title(out)}: {', '.join(self.title(k) for k in left)}.", [target, out], left)
+
+    MIX = {"relationship": 12, "direct": 6, "path": 24, "time": 5, "held": 20, "list": 6, "count": 8, "but": 7, "membership": 18, "secret": 3, "unanswerable": 14}
 
     def make(self, count):
         out = []
