@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use inference::{
     file_sha256, Ai, AiState, Backend, BackendError, Cancel, CudaDevice, FakeBackend,
-    FakeCudaDriver, Gpu, LoadPlan, ModelFolder, Notice, SidecarBackend, Unavailable, Unusable,
+    FakeCudaDriver, GenerateRequest, Gpu, LoadPlan, Message, ModelFolder, Notice, SidecarBackend,
+    Unavailable, Unusable,
 };
 use support::engine;
 use support::MIB;
@@ -492,4 +493,93 @@ fn preparing_a_plan_checks_its_model_files_before_a_load_needs_them() {
     let cache = fs::read_to_string(machine.cache()).expect("the checksums are cached");
     assert!(cache.contains(&plan.generation.file), "{cache}");
     assert!(cache.contains(&plan.embedding.file), "{cache}");
+}
+
+/// The chat body the engine receives when the real sidecar is given this request.
+fn sent_body(request: &GenerateRequest) -> serde_json::Value {
+    let machine = Machine::new();
+    let dir = machine.engine_dir("vulkan");
+    engine::install(&dir, "");
+    let vulkan = machine.vulkan();
+    vulkan
+        .load(&machine.plan("vulkan", "small"), &Cancel::new())
+        .unwrap();
+    vulkan
+        .generate(request, &mut |_| {}, &Cancel::new())
+        .unwrap();
+    vulkan.unload();
+    let mut bodies = engine::chat_bodies(&dir);
+    assert_eq!(bodies.len(), 1, "one request, one body: {bodies:?}");
+    bodies.remove(0)
+}
+
+fn plain_request(temperature: Option<f64>) -> GenerateRequest {
+    GenerateRequest {
+        temperature,
+        ..GenerateRequest::chat("chat", vec![Message::user("Who rules Khazan?")], 64)
+    }
+}
+
+fn constrained_request(temperature: Option<f64>) -> GenerateRequest {
+    GenerateRequest {
+        kind: "proposal.predicate".into(),
+        json_schema: Some(serde_json::json!({ "type": "object" })),
+        ..plain_request(temperature)
+    }
+}
+
+#[test]
+fn a_temperature_on_a_plain_request_reaches_the_engine() {
+    assert_eq!(sent_body(&plain_request(Some(0.3)))["temperature"], 0.3);
+}
+
+#[test]
+fn a_temperature_of_zero_on_a_plain_request_reaches_the_engine() {
+    // Zero is a value of its own, not "unset": the benchmark's sweep starts at 0.
+    assert_eq!(sent_body(&plain_request(Some(0.0)))["temperature"], 0.0);
+}
+
+#[test]
+fn a_temperature_on_a_constrained_request_reaches_the_engine() {
+    let body = sent_body(&constrained_request(Some(0.3)));
+    assert_eq!(body["temperature"], 0.3);
+    assert_eq!(
+        body["response_format"]["type"], "json_schema",
+        "the reply is still constrained: {body}"
+    );
+}
+
+#[test]
+fn a_plain_request_without_a_temperature_sends_the_body_it_always_did() {
+    assert_eq!(
+        sent_body(&plain_request(None)),
+        serde_json::json!({
+            "messages": [{ "role": "user", "content": "Who rules Khazan?" }],
+            "max_tokens": 64,
+            "stream": true,
+            "temperature": 0.6,
+            "chat_template_kwargs": { "enable_thinking": false },
+        })
+    );
+}
+
+#[test]
+fn a_constrained_request_without_a_temperature_sends_the_body_it_always_did() {
+    assert_eq!(
+        sent_body(&constrained_request(None)),
+        serde_json::json!({
+            "messages": [{ "role": "user", "content": "Who rules Khazan?" }],
+            "max_tokens": 64,
+            "stream": true,
+            "temperature": 0.0,
+            "chat_template_kwargs": { "enable_thinking": false },
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "proposal.predicate",
+                    "schema": { "type": "object" },
+                },
+            },
+        })
+    );
 }

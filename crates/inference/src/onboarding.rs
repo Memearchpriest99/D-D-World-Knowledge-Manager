@@ -288,6 +288,7 @@ impl Onboarding {
                 },
                 "required": ["reply", "proposals"]
             })),
+            temperature: None,
         };
         let known: HashSet<String> = turn.known_titles.iter().map(|t| lower(t)).collect();
         ai.propose(&request, |reply: &TurnReply| {
@@ -320,6 +321,7 @@ impl Onboarding {
             ],
             max_tokens: REDO_MAX_TOKENS,
             json_schema: Some(NodeProposal::json_schema()),
+            temperature: None,
         };
         let titles: HashSet<String> = redo.known_titles.iter().map(|t| lower(t)).collect();
         ai.propose(&request, |p: &NodeProposal| check_proposal(p, &titles))

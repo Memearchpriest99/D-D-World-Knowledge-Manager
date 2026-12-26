@@ -1,0 +1,25 @@
+[package]
+name = "world-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# One test binary, tests/main.rs: cargo runs separate ones one after another.
+autotests = false
+
+# The lore benchmark (ADR 0033): a developer tool. The app must never depend on this crate.
+
+[lib]
+path = "src/lib.rs"
+
+[[test]]
+name = "bench"
+path = "tests/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3.27.0"
+diagnostics = { path = "../diagnostics" }
+embeddings = { path = "../embeddings" }
+inference = { path = "../inference" }
+world-engine = { path = "../world-engine" }

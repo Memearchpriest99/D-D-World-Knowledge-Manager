@@ -264,6 +264,12 @@ impl Ai {
         self.slots[self.active_slot()].backend.clone()
     }
 
+    /// The tier file's entry for the loaded tier: its models, context length and budgets. None when none is loaded.
+    pub fn loaded_tier(&self) -> Option<ModelTier> {
+        let loaded = self.status().tier?.id;
+        self.spec().tiers.into_iter().find(|t| t.id == loaded)
+    }
+
     /// The World Rules budget in tokens for the tier in use (ADR 0027): the tier file's figure for the loaded
     /// tier, or the smallest tier's when none is loaded, so a prompt is never sent without a budget.
     pub fn pinned_rules_budget(&self) -> usize {

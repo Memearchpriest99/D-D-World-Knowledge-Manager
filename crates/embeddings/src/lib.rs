@@ -16,9 +16,10 @@ mod refresh;
 mod search;
 
 pub use assistant::{
-    ask, lore_context, Answer, AnswerKind, AskError, ChatTurn, Citation, ContextEdge, ContextNode,
-    Conversation, LoreContext, ASSISTANT_KIND, CONTEXT_EDGES_PER_NODE, CONTEXT_NODES, MIN_SCORE,
-    NOT_IN_WORLD,
+    ask, citation_ids, lore_context, provisional_note, Answer, AnswerKind, AskError, ChatTurn,
+    Citation, ContextEdge, ContextNode, Conversation, LoreContext, ASSISTANT_KIND,
+    CONTEXT_EDGES_PER_NODE, CONTEXT_NODES, MAX_TOKENS, MIN_SCORE, NOT_IN_WORLD, SYSTEM_PROMPT,
+    TIMELINE_BUDGET_TOKENS,
 };
 pub use history::{
     delete_saved_conversation, list_saved_conversations, open_saved_conversation, save_chat,
@@ -26,7 +27,7 @@ pub use history::{
 };
 pub use refresh::{Progress, Refresher, REFRESH_DELAY};
 pub use search::{
-    search, FallbackReason, LoreHit, LoreSearch, SearchMode, QUERY_PREFIX, SEARCH_LIMIT,
+    retrieve, search, FallbackReason, LoreHit, LoreSearch, SearchMode, QUERY_PREFIX, SEARCH_LIMIT,
 };
 
 use world_engine::ModelTiers;

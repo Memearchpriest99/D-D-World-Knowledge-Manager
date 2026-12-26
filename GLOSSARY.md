@@ -84,6 +84,10 @@ _Avoid_: Placeholder, draft node
 A built-in Label marking a Node as provisional, such as a decision the DM has not made yet. Unlike a Stub, the Node may already have full content. The Nodes carrying it are listed beside the Stubs, and removing the Label closes the item. A World Rule marked this way is shown as provisional to the model, and a lore answer that rests on such a Node says so.
 _Avoid_: TODO, draft
 
+**Lore benchmark** (ADR 0033):
+The developer's measurement of how well the local models answer from, and build in, invented test Worlds. It is not part of the app.
+_Avoid_: Benchmark on its own (the app's GPU speed measurement), eval
+
 **Tier**:
 A named height band (e.g. Planet, Continent, City) that groups Labels and orders Nodes from highest to lowest in tree mode.
 _Avoid_: Level, layer, rank
