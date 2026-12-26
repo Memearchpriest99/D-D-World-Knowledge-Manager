@@ -59,9 +59,10 @@ def judge(folders, lines):
     return marks
 
 
-def main(held=6, aids="examples,names"):
+def main(held=6, aids="examples,names", only=None):
+    """`only` names one set by its mark: just that one is assembled, into sft<mark>.jsonl and dev<mark>.jsonl."""
     kept, contexts = defaultdict(list), {}
-    for t in [t for file in sorted(DATA.glob("kept*.jsonl")) for t in read_jsonl(file)]:
+    for t in [t for file in sorted(DATA.glob(f"kept{only}.jsonl" if only else "kept*.jsonl")) for t in read_jsonl(file)]:
         kept[t["world"]].append(t)
     folders = {}
     for world, tasks in kept.items():
@@ -91,17 +92,24 @@ def main(held=6, aids="examples,names"):
             why[(line["kind"], str((mark["failures"] + [f"invented {i}" for i in mark["invented"]])[:1])[:90])] += 1
     for key, n in why.most_common(25):
         print(n, *key, sep=" | ")
-    settings = sorted({w.split("-")[0] for w in kept})
+    settings = sorted(p.name.split("-")[0] for p in (DATA / "worlds").iterdir())
+    settings = sorted(set(settings))
     back = set(settings[-held:])
     random.Random(1).shuffle(good)
     second = [l for l in good if "-v" in l["task"] and l["task"].split("-")[0] not in back]
-    if second and not (DATA / "keptw.jsonl").exists():  # round 2: every new example, and some of the first set so that nothing is forgotten
+    if second and not only and not (DATA / "keptw.jsonl").exists():  # round 2: every new example, and some of the first set so that nothing is forgotten
         first = [l for l in good if "-v" not in l["task"] and l["task"].split("-")[0] not in back]
         mixed = second + first[:700]
         random.Random(2).shuffle(mixed)
         with (DATA / "sft2.jsonl").open("w", encoding="utf-8") as f:
             f.writelines(json.dumps(l, ensure_ascii=False) + "\n" for l in mixed)
         print("sft2", len(mixed), dict(Counter(l["kind"] for l in mixed)))
+    if only:
+        for name, part in ((f"sft{only}", [l for l in good if l["task"].split("-")[0] not in back]), (f"dev{only}", [l for l in good if l["task"].split("-")[0] in back])):
+            with (DATA / f"{name}.jsonl").open("w", encoding="utf-8") as f:
+                f.writelines(json.dumps(l, ensure_ascii=False) + "\n" for l in part)
+            print(name, len(part), dict(Counter(l["kind"] for l in part)))
+        return
     third = [l for l in good if l["world"].split("-")[-1].startswith("w")]
     if third:  # for reinforcement learning: the third set, and a few of the second
         good = [l for l in good if not l["world"].split("-")[-1].startswith("w")]

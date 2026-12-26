@@ -234,6 +234,10 @@ def add_step(a, predicate, b, unconfirmed=False, since=None):
                               "validFrom": since, "validTo": None})
 
 
+NOUN = {"people": "person", "factions": "group", "settlements": "town", "regions": "region", "sites": "place", "objects": "object", "vessels": "ship",
+        "events": "event", "creatures": "creature"}
+
+
 class Tasks:
     """Draws tasks from a World. An end of a step is a Node's key as `@key`, turned into its number when the prompt is made,
     or a new entry's title. `say` is what the DM means, for the model that words it; `others` are changes it must not be
@@ -523,6 +527,53 @@ class Tasks:
                 "others": [f"It is settled: it is {titles[0]}.", f"It is settled: it is {titles[1]}.", f"All of them are meant: {' and '.join(titles)}."]}
 
 
+    def described(self, missing):
+        """A change in which one entry is not named but described by another relationship it has. When `missing`, search did not
+        bring that entry: the right reply asks which one is meant, with entries of its kind that are shown as the options."""
+        kind = self.rng.choice(["add_edge", "add_edge", "end_edge", "end_edge", "edit_edge", "replace_edge", "reverse_edge", "edit_node", "create_linked", "create_linked"])
+        task = self.make(kind)
+        if not task:
+            return None
+        known = [n for n in self.w.nodes if n["title"] in task["names"]]
+        self.rng.shuffle(known)
+        for x in known:
+            about = [e for e, _ in self.current if x["key"] in (e["source"], e["target"]) and not e.get("audiences") and not e.get("certainty")]
+            self.rng.shuffle(about)
+            about.sort(key=lambda e: (e["source"] != x["key"], not e["predicate"].startswith("is ")))  # "the keeper of X" reads best
+            for e in about:
+                y = self.t[e["target"] if e["source"] == x["key"] else e["source"]]
+                end = "target" if e["source"] == x["key"] else "source"
+                if sum(o["predicate"] == e["predicate"] and o[end] == y["key"] for o, _ in self.w.edges) != 1 or y["title"] in task["names"]:
+                    continue
+                noun = NOUN.get(x["_group"], "one")
+                if end == "source":
+                    clue = f"the {noun} that {y['title']} {e['predicate']}"
+                elif e["predicate"].startswith("is "):
+                    clue = "the " + re.sub(r"^is (the |an? )?", "", e["predicate"]) + " " + y["title"]
+                else:
+                    clue = f"the {noun} that {e['predicate']} {y['title']}"
+                names = [n for n in task["names"] if n != x["title"]] + [y["title"]]
+                hide = lambda text: text.replace(x["title"], clue)
+                task.update(names=names, hidden=x["title"], clue=clue, say=hide(task["say"]), truth=hide(task["truth"]),
+                            others=[hide(o) for o in task["others"]], needs=[n["key"] for n in known] + [y["key"]])
+                if not missing:
+                    return {**task, "kind": "described"}
+                near = {k for o, _ in self.w.edges for k in (o["source"], o["target"]) if x["key"] in (o["source"], o["target"])}
+                shown = [n for n in self.w.nodes if n["key"] not in near and n is not x]
+                self.rng.shuffle(shown)
+                same = [n for n in shown if n["_group"] == x["_group"]][:self.rng.choice([2, 3, 3])]
+                if len(same) < 2:
+                    continue
+                keys = [n["key"] for n in same] + [n["key"] for n in shown if n not in same][:self.rng.randint(4, 14)]
+                self.rng.shuffle(keys)
+                titles = [n["title"] for n in same]
+                task.pop("expect")
+                return {**task, "kind": "described_missing", "context": keys, "expect_ask": [[t] for t in titles], "ask": [],
+                        "steps": [step("ask", question=None, suggestions=titles, top=None)],
+                        "subject": f"who or what {clue} is, because the assistant does not find that in the lore it was given"}
+        return None
+
+
 MIX = {"add_edge": 20, "move_in": 4, "two_edges": 5, "create": 13, "create_linked": 18, "edit_node": 10, "edit_edge": 12, "end_edge": 10,
        "replace_edge": 6, "reverse_edge": 7, "ask": 11}
 
@@ -571,8 +622,8 @@ def lore(world, keys, secrets):
 def main(each, seed, mark="", building=22, asking=8):
     """`mark` names a second set of Worlds beside the first; its tasks go to tasks<mark>.jsonl."""
     settings, pairs = load()
-    World.v2, World.v3 = bool(mark), mark == "w"
-    Questions.MIX = Questions.MIX_W if mark == "w" else Questions.MIX
+    World.v2, World.v3 = bool(mark), mark in ("w", "m")
+    Questions.MIX = Questions.MIX_W if World.v3 else Questions.MIX
     if not mark:
         shutil.rmtree(DATA / "worlds", ignore_errors=True)
     count, tasks = 0, []
@@ -588,10 +639,12 @@ def main(each, seed, mark="", building=22, asking=8):
             made = Tasks(world)
             for t in range(building):
                 kind = rng.choices(list(MIX), MIX.values())[0]
-                task = made.make(kind)
+                task = made.described(t % 2 == 1) if mark == "m" else made.make(kind)
+                kind = task["kind"] if task and mark == "m" else kind
                 if not task or len(set(map(bare, task["names"]))) != len(task["names"]):
                     continue
-                task.update(kind=kind, id=f"{world.id}/b{t:02}", world=world.id, context=context(world, task, rng))
+                task.update(kind=kind, id=f"{world.id}/b{t:02}", world=world.id,
+                            context=task.get("context") or context(world, {"names": task["names"] + [task["hidden"]]} if "hidden" in task else task, rng))
                 tasks.append(task)
             for t, task in enumerate(Questions(world, clean).make(asking)):
                 task["names_needed"] = task["names"] + [made.title(k) for k in task["cite"] + task.pop("also", [])]

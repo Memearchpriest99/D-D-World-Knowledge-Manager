@@ -46,6 +46,7 @@ def writing(task):
                 "\"reply\": one plain sentence in which the assistant says what it proposes to change, using the names.")
         ask = (f"A game master keeps a book of lore about their own world and types a message to the assistant that edits it.\nWhat they mean: {task['say']}\n\n"
                f"Write in JSON:\n\"message\": what they type, in this manner: {rng.choice(STYLES)}. Write these names exactly as they are: {names}.{quoted} "
+               + (f"They have forgotten the name behind \"{task['clue']}\", so say it in that way, in natural words. " if task.get("clue") else "") +
                "What they mean is given in bare notes: put it in the natural English of a person at a keyboard, with other words and small words added "
                "where that reads better. Say everything that is meant and add nothing else that could be a change. Keep who does what to whom clear. "
                "Do not use quotation marks around relationships, and do not say \"relationship\", \"entry\" or \"record\" in every message.\n" + last)
@@ -87,6 +88,8 @@ def by_rule(task, words):
             return "the reply misses a fact"
     if "type" in task and re.search(r"rumou?r", reply, re.I) and "rumour" not in task["truth"]:
         return "the reply makes up a rumour"
+    if task.get("clue") and "expect_ask" in task and has(reply, task["hidden"]):
+        return "the reply names what it cannot find"
     if "expect_ask" in task and "?" not in reply:
         return "the reply asks nothing"
     return None
