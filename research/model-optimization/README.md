@@ -13,4 +13,7 @@ Research tools, not part of the app. Models, data and results are in `C:/Users/g
 | Benchmark prompts and checked targets | `python assemble.py 6` |
 | Train | `train.py` in WSL; `--grpo` for reinforcement learning |
 | Sample and score | `python rollout.py <gguf>`; `python screen.py <World folder> <model>...` |
+| Reinforcement round | `python temper.py <rollouts> <out>`, then `bash grpo_round.sh <from> <to> <rollouts>` |
+| 4B on an 8 GB card | `train.py --base Qwen/Qwen3.5-4B --four-bit --tokens 4200` |
+| Official runs as a table | `python table.py --scores` |
 | Tier file for the official benchmark | `python make_tiers.py [name=file.gguf]` |
