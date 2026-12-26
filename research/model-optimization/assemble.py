@@ -95,13 +95,22 @@ def main(held=6, aids="examples,names"):
     back = set(settings[-held:])
     random.Random(1).shuffle(good)
     second = [l for l in good if "-v" in l["task"] and l["task"].split("-")[0] not in back]
-    if second:  # round 2: every new example, and some of the first set so that nothing is forgotten
+    if second and not (DATA / "keptw.jsonl").exists():  # round 2: every new example, and some of the first set so that nothing is forgotten
         first = [l for l in good if "-v" not in l["task"] and l["task"].split("-")[0] not in back]
         mixed = second + first[:700]
         random.Random(2).shuffle(mixed)
         with (DATA / "sft2.jsonl").open("w", encoding="utf-8") as f:
             f.writelines(json.dumps(l, ensure_ascii=False) + "\n" for l in mixed)
         print("sft2", len(mixed), dict(Counter(l["kind"] for l in mixed)))
+    third = [l for l in good if l["world"].split("-")[-1].startswith("w")]
+    if third:  # for reinforcement learning: the third set, and a few of the second
+        good = [l for l in good if not l["world"].split("-")[-1].startswith("w")]
+        rl = [l for l in third if l["task"].split("-")[0] not in back] + second[:250]
+        random.Random(3).shuffle(rl)
+        for name, part in (("rl", rl), ("devw", [l for l in third if l["task"].split("-")[0] in back])):
+            with (DATA / f"{name}.jsonl").open("w", encoding="utf-8") as f:
+                f.writelines(json.dumps(l, ensure_ascii=False) + "\n" for l in part)
+            print(name, len(part), dict(Counter(l["kind"] for l in part)))
     for name, part in (("sft", [l for l in good if l["task"].split("-")[0] not in back]), ("dev", [l for l in good if l["task"].split("-")[0] in back])):
         with (DATA / f"{name}.jsonl").open("w", encoding="utf-8") as f:
             for l in part:

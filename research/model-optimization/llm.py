@@ -71,7 +71,8 @@ class Server:
                                          json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=600) as r:
             answer = json.load(r)
-        return answer["choices"][0]["message"]["content"], answer["usage"]["completion_tokens"]
+        texts = [c["message"]["content"] for c in answer["choices"]]
+        return texts if more.get("n") else texts[0], answer["usage"]["completion_tokens"]
 
 
 def read_jsonl(path):
@@ -106,7 +107,7 @@ def ask_all(server, jobs, out):
                 server.revive()
         return job["id"], None, str(last)
 
-    with out.open("a", encoding="utf-8") as file, ThreadPoolExecutor(server.slots) as pool:
+    with out.open("a", encoding="utf-8") as file, ThreadPoolExecutor(max(1, server.slots // (left[0].get("n", 1) if left else 1))) as pool:
         for n, future in enumerate(as_completed([pool.submit(one, j) for j in left]), 1):
             id_, text, used = future.result()
             with lock:

@@ -184,6 +184,24 @@ class Questions:
                 return self.base("list", f"All of whom it holds \"{predicate} {self.title(target)}\", leaving out {self.title(out)}.",
                                  f"Without {self.title(out)}: {', '.join(self.title(k) for k in left)}.", [target, out], left)
 
+    def knows(self):
+        held = [e for e, r in self.w.edges if r and "audiences" in e]
+        if not held:
+            return None
+        e = self.rng.choice(held)
+        fact = f"{self.title(e['source'])} {e['predicate']} {self.title(e['target'])}"
+        return self.base("secret", f"Who knows about this, which is known only to some: {fact}. Ask who is in on it.",
+                         f"Known only to {' and '.join(self.title(k) for k in e['audiences'])}: {fact}.", [e["source"], e["target"]], e["audiences"])
+
+    def event(self):
+        dated = [n for n in self.w.nodes if "start" in n]
+        if not dated:
+            return None
+        n = self.rng.choice(dated)
+        return self.base("time", f"In which year this happened: {n['title']}. ({n['hook']})", f"{n['title']} was in the year {n['start']['year']}.",
+                         [n["key"]], [n["key"]], facts=[[str(n["start"]["year"])]])
+
+    MIX_W = {"relationship": 8, "direct": 3, "path": 24, "time": 4, "held": 18, "list": 6, "count": 9, "but": 8, "membership": 20, "secret": 2, "knows": 9, "event": 7, "unanswerable": 9}
     MIX = {"relationship": 12, "direct": 6, "path": 24, "time": 5, "held": 20, "list": 6, "count": 8, "but": 7, "membership": 18, "secret": 3, "unanswerable": 14}
 
     def make(self, count):

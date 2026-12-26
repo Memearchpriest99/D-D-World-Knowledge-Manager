@@ -25,7 +25,9 @@ p.add_argument("--rank", type=int, default=32)
 p.add_argument("--tokens", type=int, default=9000, help="tokens in one step on the card, padding included")
 p.add_argument("--batch", type=int, default=16, help="examples in one optimizer step")
 p.add_argument("--longest", type=int, default=4096)
+p.add_argument("--clip", type=float, default=0.2)
 p.add_argument("--steps", type=int, default=0, help="stop after this many optimizer steps")
+p.add_argument("--four-bit", action="store_true", help="QLoRA: the base is held in 4 bits, for a model that does not fit in 16")
 p.add_argument("--no-checkpointing", action="store_true")
 p.add_argument("--seed", type=int, default=1)
 a = p.parse_args()
@@ -33,7 +35,14 @@ random.seed(a.seed), torch.manual_seed(a.seed)
 torch.backends.cuda.matmul.allow_tf32 = True
 
 tok = AutoTokenizer.from_pretrained(a.base)
-model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.bfloat16, attn_implementation="sdpa").to("cuda")
+if a.four_bit:
+    from transformers import BitsAndBytesConfig
+    model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.bfloat16, attn_implementation="sdpa", device_map={"": 0}, quantization_config=
+        BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.bfloat16))
+    for q in model.parameters():
+        q.requires_grad_(False)
+else:
+    model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.bfloat16, attn_implementation="sdpa").to("cuda")
 model.config.use_cache = False
 if a.adapter:
     model = PeftModel.from_pretrained(model, a.adapter, is_trainable=True)
@@ -127,7 +136,7 @@ while step < steps:
                 gain = torch.tensor([r[2] for r in piece], device="cuda")[which]
                 lengths = torch.bincount(which, minlength=len(piece))[which]
                 ratio = (lp - was).exp()
-                kept = torch.minimum(ratio * gain, ratio.clamp(0.8, 1.2) * gain)
+                kept = torch.minimum(ratio * gain, ratio.clamp(1 - a.clip, 1 + a.clip) * gain)
                 kl = (ratio - 1) - (lp - was)
                 loss = ((-kept + 0.05 * kl) / lengths).sum() / count
             else:

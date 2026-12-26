@@ -68,6 +68,7 @@ def draw(rng, relations):
 
 
 class World:
+    v3 = False  # the set for reinforcement learning adds entries with many relationships, and more that only some know
     v2 = False  # the second round adds places passed on, shared members and kinds left unsaid
 
     def __init__(self, id_, parts, pairs, rng):
@@ -148,6 +149,15 @@ class World:
         self.passed = []
         if self.v2:
             self.more_groups()
+        if self.v3:
+            for hub in rng.sample(by["factions"], 2) + rng.sample(by["settlements"], 2) + rng.sample(by["people"], 2):
+                others = [n for n in self.nodes if n is not hub and KIND.get(n["_group"])]
+                for other in rng.sample(others, min(len(others), rng.randint(8, 18))):
+                    for a, b in ((other, hub), (hub, other)):
+                        kind = f"{KIND[a['_group']]}-{KIND[b['_group']]}"
+                        if kind in self.pairs:
+                            self.related(a, b, draw(rng, self.pairs[kind]))
+                            break
         for _ in range(len(self.nodes)):
             kind = rng.choice(list(self.pairs))
             one, other = kind.split("-")
@@ -200,7 +210,7 @@ class World:
             more["since"] = {"year": since}
             if past and rng.random() < 0.8:
                 more["until"] = {"year": rng.randint(since + 1, self.year)} if since + 1 <= self.year else {"year": self.year}
-        if rng.random() < 0.05:
+        if rng.random() < (0.12 if self.v3 else 0.05):
             more["audiences"] = [p["key"] for p in rng.sample(self.by["people"], 2)]
         return self.edge(a, b, relation["ended"] if past else relation["phrase"], relation, **more)
 
@@ -320,7 +330,7 @@ class Tasks:
 
     def kind_of(self, label):
         """The DM often does not name the Label: an inn is a Dungeon/POI, a smith is a Person."""
-        if self.w.v2 and self.rng.random() < 0.55:
+        if self.w.v2 and self.rng.random() < (0.8 if self.w.v3 else 0.55):
             return f". (It belongs under {label}, but the message does not use that word and says in passing, in one or two other words, what sort of thing or person it is)"
         return f", of the kind {label}"
 
@@ -522,6 +532,16 @@ def context(world, task, rng):
     ones, then their neighbours, then others."""
     needed = [n["key"] for n in world.nodes if n["title"] in task["names"]]
     near = [k for e, _ in world.edges for k in (e["source"], e["target"]) if {e["source"], e["target"]} & set(needed) and k not in needed]
+    if world.v3:  # as search does: whole entries, the needed ones first, until about 2,500 tokens are used
+        near, rest, room, keys = list(dict.fromkeys(near)), [n["key"] for n in world.nodes], rng.randint(4500, 8000), []
+        rng.shuffle(near), rng.shuffle(rest), rng.shuffle(needed)
+        for key in dict.fromkeys(needed + near + rest):
+            size = 90 + 62 * sum(key in (e["source"], e["target"]) for e, _ in world.edges)
+            if key not in needed and size > room:
+                break
+            room -= size
+            keys.append(key)
+        return keys
     near, rest = list(dict.fromkeys(near)), [n["key"] for n in world.nodes]
     rng.shuffle(near), rng.shuffle(rest)
     if rng.random() < 0.35:
@@ -543,6 +563,7 @@ def lore(world, keys, secrets):
             notes = ["over now"] if e.get("time") == "past" else []
             notes += ["only a rumour"] if e.get("certainty") else []
             notes += [f"{k} {e[k]['year']}" for k in ("since", "until") if k in e]
+            notes += ["known only to " + " and ".join(title[k] for k in e["audiences"])] if e.get("audiences") else []
             lines.append(f"{title[e['source']]} {e['predicate']} {title[e['target']]}" + (f" ({', '.join(notes)})" if notes else ""))
     return "\n".join(lines)
 
@@ -550,7 +571,8 @@ def lore(world, keys, secrets):
 def main(each, seed, mark="", building=22, asking=8):
     """`mark` names a second set of Worlds beside the first; its tasks go to tasks<mark>.jsonl."""
     settings, pairs = load()
-    World.v2 = bool(mark)
+    World.v2, World.v3 = bool(mark), mark == "w"
+    Questions.MIX = Questions.MIX_W if mark == "w" else Questions.MIX
     if not mark:
         shutil.rmtree(DATA / "worlds", ignore_errors=True)
     count, tasks = 0, []

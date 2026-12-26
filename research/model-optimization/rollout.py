@@ -28,11 +28,11 @@ random.Random(a.seed).shuffle(rows)
 rows = rows[:a.tasks or None]
 raw = DATA / "rollout-raw.jsonl"
 raw.unlink(missing_ok=True)
-jobs = [{"id": f"{n}/{k}", "messages": r["messages"], "schema": r["schema"], "max_tokens": min(r["maxTokens"], 700), "temperature": a.temperature,
-         "seed": a.seed * 1000 + k} for n, r in enumerate(rows) for k in range(a.samples)]
+jobs = [{"id": str(n), "messages": r["messages"], "schema": r["schema"], "max_tokens": min(r["maxTokens"], 700), "temperature": a.temperature,
+         "seed": a.seed * 1000, **({"n": a.samples} if a.samples > 1 else {})} for n, r in enumerate(rows)]  # one prompt, read once for all its samples
 started = time.time()
 with Server(a.model, slots=a.slots, context=4096, port=a.port) as server:
-    replies = ask_all(server, jobs, raw)
+    replies = {f"{n}/{k}": text for n, got in ask_all(server, jobs, raw).items() for k, text in enumerate(got if isinstance(got, list) else [got])}
 sampled = time.time() - started
 lines, order = [], []
 for n, r in enumerate(rows):
