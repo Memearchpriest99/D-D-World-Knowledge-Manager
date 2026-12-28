@@ -635,6 +635,17 @@ body.pane-dragging .pane {
   color: var(--content);
 }
 
+/* A secret Node's chip in the card heading, and its Known by section (ADR 0034). */
+.chip-secret-node {
+  border-style: dashed;
+  color: var(--content);
+}
+
+.secret-node {
+  border-top: 1px dashed var(--content);
+  padding-top: 0.5rem;
+}
+
 .card-secrets summary {
   cursor: pointer;
 }

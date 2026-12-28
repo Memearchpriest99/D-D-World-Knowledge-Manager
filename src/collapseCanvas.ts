@@ -40,7 +40,7 @@ export function attachCollapse(
         n.toggleClass("folded", plan.folded.has(id));
         n.toggleClass("hub", count !== undefined);
         if (count === undefined) n.removeData("foldLabel");
-        else n.data("foldLabel", foldLabel(n.data("title"), count));
+        else n.data("foldLabel", foldLabel(n.data("label"), count));
       });
       cy.edges().forEach((e) => {
         e.toggleClass("folded", e.source().hasClass("folded") || e.target().hasClass("folded"));

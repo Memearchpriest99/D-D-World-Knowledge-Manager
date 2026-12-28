@@ -152,6 +152,6 @@ export function secretKnownBySummary(knowers: AudienceNode[]): string {
 /** The delete confirmation's line for the Known by entries that go with a Node. Nothing at zero. */
 export function knownByLossText(count: number): string {
   if (count === 0) return "";
-  if (count === 1) return "1 Known by entry on a secret will be removed with it.";
-  return `${count} Known by entries on secrets will be removed with it.`;
+  if (count === 1) return "1 Known by entry on a secret or a secret Node will be removed with it.";
+  return `${count} Known by entries on secrets or secret Nodes will be removed with it.`;
 }

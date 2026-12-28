@@ -45,3 +45,15 @@ export function viewKey(date: AsOfDate | null, view: ViewAs, preference: AsOfPre
   const dateText = date ? `${date.year}-${date.month}-${date.day}` : "none";
   return `${preference}:${dateText}:${view ?? "dm"}`;
 }
+
+// An answer to a query, with the View it was asked for. The canvas, the Tree and the hidden count draw an answer only
+// while it belongs to the View on screen, so an old View never stays drawn while the new one loads.
+export interface ViewAnswer<T> {
+  view: string;
+  data: T;
+}
+
+// The answer to draw for the View now, or null while the answer for it is still loading.
+export function answerForView<T>(answer: ViewAnswer<T> | null, view: string): T | null {
+  return answer !== null && answer.view === view ? answer.data : null;
+}

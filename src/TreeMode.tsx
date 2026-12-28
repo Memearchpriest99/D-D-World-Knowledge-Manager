@@ -34,6 +34,7 @@ import { edgeClasses, edgeLabel } from "./edgeState";
 import type { SelectedEdge } from "./EdgeActionBar";
 import { FirstStepPrompt } from "./FirstStepPrompt";
 import { CanvasControls } from "./CanvasControls";
+import { answerForView } from "./viewAs";
 
 cytoscape.use(dagre);
 
@@ -235,7 +236,8 @@ export function TreeMode({
   // The live tree canvas, so the blocked-by-label marks can follow the highlight without a rebuild.
   const cyRef = useRef<Core | null>(null);
   const [includeOther, setIncludeOther] = useState(false);
-  const [loaded, setLoaded] = useState<{ key: string; data: TreeView } | null>(null);
+  // The last answer, with the View it was asked for: only an answer for the View on screen is drawn (ADR 0028).
+  const [loaded, setLoaded] = useState<{ key: string; view: string; data: TreeView } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [themeVersion, setThemeVersion] = useState(0);
@@ -253,7 +255,7 @@ export function TreeMode({
   callbacks.current = { onSelect, onSelectEdge };
   const viewText = JSON.stringify({ asOf, audience });
   const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}|${filter.includePast}|${filter.includeRumors}|${viewText}`;
-  const data = loaded?.data ?? null;
+  const data = answerForView(loaded ? { view: loaded.view, data: loaded.data } : null, viewText);
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const model = useMemo(() => (data ? buildBands(data.nodes) : null), [data]);
   const layout = useMemo(() => {
@@ -276,7 +278,7 @@ export function TreeMode({
     invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther, ...filterParams(filter), asOf, audience })
       .then((result) => {
         if (current !== generation.current) return;
-        setLoaded({ key, data: result });
+        setLoaded({ key, view: viewText, data: result });
         setError("");
       })
       .catch((e) => {
@@ -308,7 +310,7 @@ export function TreeMode({
             { nodes: prev.data.nodes, edges: prev.data.edges },
             { nodes: batch.nodes, edges: batch.edges },
           );
-          return { key, data: { ...batch, nodes: merged.nodes, edges: merged.edges, returned: merged.nodes.length } };
+          return { key, view: prev.view, data: { ...batch, nodes: merged.nodes, edges: merged.edges, returned: merged.nodes.length } };
         });
       })
       .catch((e) => {
@@ -318,6 +320,11 @@ export function TreeMode({
         if (current === generation.current) setLoadingMore(false);
       });
   }
+
+  // A new View leaves no unplaced list of the old one on screen.
+  useEffect(() => {
+    setUnplaced(null);
+  }, [viewText]);
 
   // The unplaced list loads when opened and again after each write.
   useEffect(() => {

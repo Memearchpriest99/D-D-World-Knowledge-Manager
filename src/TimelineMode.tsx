@@ -8,6 +8,9 @@ import { useWorldRevision } from "./WorldRevision";
 import { meanYearDays, type Calendar, type DatedRename } from "./calendar";
 import { readCalendar } from "./useCalendar";
 import type { Era } from "./eras";
+import type { AudienceNode } from "./audiences";
+import { canvasTitle, nodesInView } from "./secretNodes";
+import type { ViewAs } from "./viewAs";
 import {
   DEFAULT_MIN_ERA_PX,
   ZOOM_LEVELS,
@@ -54,6 +57,8 @@ interface ListedNode {
   id: number;
   title: string;
   labels: { name: string }[];
+  secret: boolean;
+  knowers: AudienceNode[];
 }
 
 interface Loaded {
@@ -61,8 +66,11 @@ interface Loaded {
   eras: Era[];
   dated: DatedNodeLike[];
   renames: DatedRename[];
-  nodes: TimelineNode[];
+  nodes: ListedTimelineNode[];
 }
+
+// A Node on the Timeline, with what View as needs to leave out a secret Node (ADR 0034).
+type ListedTimelineNode = TimelineNode & Pick<ListedNode, "secret" | "knowers">;
 
 const EPOCH_TOP_PX = 0;
 const RENAME_TOP_PX = 16;
@@ -75,11 +83,15 @@ const EVENT_HALF_PX = 4;
 export function TimelineMode({
   worldPath,
   focusId,
+  viewAs,
   onOpenCard,
   onRecentre,
 }: {
   worldPath: string;
   focusId: number | null;
+  // The "View as" Audience, raw: the Timeline cannot fade a Node, so it leaves out what the Audience does not know
+  // whatever the canvas does with ghosting.
+  viewAs: ViewAs;
   // A click or Enter opens a Node's card; a double-click or Shift+Enter makes it the Graph focus.
   onOpenCard: (id: number) => void;
   onRecentre: (id: number) => void;
@@ -111,7 +123,13 @@ export function TimelineMode({
     ])
       .then(([calendar, eras, dated, renames, nodes]) => {
         if (stale) return;
-        const listed = nodes.map((n) => ({ id: n.id, title: n.title, labels: n.labels.map((l) => l.name) }));
+        const listed = nodes.map((n) => ({
+          id: n.id,
+          title: n.title,
+          labels: n.labels.map((l) => l.name),
+          secret: n.secret,
+          knowers: n.knowers,
+        }));
         setLoaded(calendar ? { calendar, eras, dated, renames, nodes: listed } : null);
         setError("");
       })
@@ -130,7 +148,8 @@ export function TimelineMode({
       return;
     }
     let stale = false;
-    invoke<Neighbours>("neighbourhood", { worldPath, focusId, hops: 1 })
+    setHood(new Set());
+    invoke<Neighbours>("neighbourhood", { worldPath, focusId, hops: 1, audience: viewAs })
       .then((found) => {
         if (!stale) setHood(new Set(found.nodes.map((n) => n.node.id)));
       })
@@ -140,7 +159,7 @@ export function TimelineMode({
     return () => {
       stale = true;
     };
-  }, [neighboursOn, focusId, worldPath, revision]);
+  }, [neighboursOn, focusId, worldPath, revision, viewAs]);
 
   const model = useMemo(() => {
     if (!loaded) return null;
@@ -223,15 +242,17 @@ export function TimelineMode({
   }
 
   const { layout, fitShown, fitting, axisWidth, pxPerDay: scale } = scene;
-  const nodeById = new Map(loaded.nodes.map((node) => [node.id, node]));
+  // What the Audience may see: a secret Node it does not know is out of the Timeline, its Events and its tray alike.
+  const visibleNodes = nodesInView(loaded.nodes, viewAs);
+  const nodeById = new Map(visibleNodes.map((node) => [node.id, node]));
   const datedIds = new Set(model.items.map((item) => item.id));
   const filter: TimelineFilter = { chips, neighboursOnly: neighboursOn, hood };
   const shownItems = model.items.filter((item) => {
     const node = nodeById.get(item.id);
     return node !== undefined && passesTimelineFilter(node, filter);
   });
-  const tray = unplacedNodes(loaded.nodes, datedIds, filter);
-  const chipNames = labelChipNames(loaded.nodes);
+  const tray = unplacedNodes(visibleNodes, datedIds, filter);
+  const chipNames = labelChipNames(visibleNodes);
 
   const periods = shownItems.filter((item) => item.kind === "period");
   const events = shownItems.filter((item) => item.kind === "event");
@@ -254,7 +275,11 @@ export function TimelineMode({
   }));
   const periodLanes = assignLanes(periodBars);
   const axisHeight = periodTop + Math.max(1, periodLanes.count) * PERIOD_ROW_PX + 24;
-  const titleOf = (id: number) => nodeById.get(id)?.title ?? "";
+  // A secret Node's title carries its marker on the Timeline too (ADR 0034).
+  const titleOf = (id: number) => {
+    const node = nodeById.get(id);
+    return node ? canvasTitle(node) : "";
+  };
 
   return (
     <section aria-label="Timeline" className="timeline">
@@ -313,8 +338,8 @@ export function TimelineMode({
             {tray.map((node) => (
               <li key={node.id}>
                 <ItemButton
-                  title={node.title}
-                  label={node.title}
+                  title={canvasTitle(node)}
+                  label={canvasTitle(node)}
                   onOpen={() => onOpenCard(node.id)}
                   onRecentre={() => onRecentre(node.id)}
                 />
@@ -434,8 +459,8 @@ export function TimelineMode({
                 key={`period-${item.id}`}
                 className="timeline-period"
                 style={{ position: "absolute", left: x0, width: Math.max(2, x1 - x0), top: periodTop + lane * PERIOD_ROW_PX }}
-                title={item.title}
-                label={item.title}
+                title={titleOf(item.id)}
+                label={titleOf(item.id)}
                 onOpen={() => onOpenCard(item.id)}
                 onRecentre={() => onRecentre(item.id)}
               />
