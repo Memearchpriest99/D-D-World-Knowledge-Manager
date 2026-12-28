@@ -15,7 +15,6 @@ import { CrashPrompt } from "./DiagnosticsPanel";
 import { logUi } from "./diagnostics";
 import { AiBanner } from "./AiPanel";
 import { LoreAssistant } from "./LoreAssistant";
-import { Onboarding } from "./OnboardingPanel";
 import { WorldPanes } from "./WorldPanes";
 
 interface WorldInfo {
@@ -69,8 +68,6 @@ export function App() {
   const [restores, setRestores] = useState(0);
   // A short non-blocking status after a restore.
   const [notice, setNotice] = useState("");
-  // True from creating a World until onboarding is finished: onboarding is offered only at creation.
-  const [onboarding, setOnboarding] = useState(false);
   // The settings dialog opens on each new request (the gear, the Shortcuts entry or Ctrl+/).
   const [settings, setSettings] = useState<SettingsRequest | null>(null);
   // A request that moves the Node list's Label filter (a refused or deleted Label in settings).
@@ -101,26 +98,22 @@ export function App() {
     refreshRecent().catch((e) => setError(String(e)));
   }, []);
 
-  async function run(action: () => Promise<WorldInfo>): Promise<boolean> {
+  async function run(action: () => Promise<WorldInfo>) {
     try {
       const info = await action();
       setWorld(info);
       setError("");
       setNotice("");
-      setOnboarding(false);
       await refreshRecent();
-      return true;
     } catch (e) {
       setError(String(e));
-      return false;
     }
   }
 
   async function createWorld() {
     logUi("world.create");
-    const created = await run(() => invoke<WorldInfo>("create_world", { name: newName }));
+    await run(() => invoke<WorldInfo>("create_world", { name: newName }));
     setNewName("");
-    setOnboarding(created);
   }
 
   async function openPath(path: string) {
@@ -144,7 +137,6 @@ export function App() {
     if (world) await invoke("close_world", { worldPath: world.path }).catch(() => undefined);
     setWorld(null);
     setNotice("");
-    setOnboarding(false);
   }
 
   // After a restore the engine has replaced the file: remount the World from its new state.
@@ -153,7 +145,6 @@ export function App() {
     setRestores((count) => count + 1);
     setJump(null);
     setError("");
-    setOnboarding(false);
     setNotice(restoredNotice(when));
   }
 
@@ -176,12 +167,6 @@ export function App() {
         </header>
         <UpgradeNotes key={reloadKey(world.path, restores)} notes={world.upgrade_notes} />
         <AiBanner />
-        {onboarding && (
-          <Onboarding
-            worldPath={world.path}
-            onDone={() => setOnboarding(false)}
-          />
-        )}
         <LoreAssistant worldPath={world.path} onJump={(nodeId) => setJump({ nodeId })} />
         <SettingsDialog worldPath={world.path} request={settings} onFilterLabel={setLabelFilter} />
         {notice && <p role="status">{notice}</p>}

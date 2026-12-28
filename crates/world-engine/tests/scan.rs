@@ -88,7 +88,7 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 36] = [
+const TAURI_ONLY: [(&str, &str); 30] = [
     (
         "world_rules_status",
         "returns the pinned World Rules text and its budget for the Label catalogue (world_rules.rs); reads the World only, through the AI supervisor's budget",
@@ -152,30 +152,6 @@ const TAURI_ONLY: [(&str, &str); 36] = [
     (
         "cancel_model_download",
         "stops a model download (delivery.rs)",
-    ),
-    (
-        "onboarding_modes",
-        "lists the onboarding modes from the data file (onboarding.rs)",
-    ),
-    (
-        "onboarding_turn",
-        "reads the World summary and returns the model's proposals; writes nothing (onboarding.rs)",
-    ),
-    (
-        "onboarding_redo",
-        "returns the model's replacement for one proposal; writes nothing (onboarding.rs)",
-    ),
-    (
-        "onboarding_created_nodes",
-        "lists the Nodes onboarding created that are still in the World through list_nodes (Reads)",
-    ),
-    (
-        "onboarding_summary",
-        "returns the model's draft summary of a finished onboarding from graph_summary (Reads); writes nothing",
-    ),
-    (
-        "save_onboarding_summary",
-        "saves an approved onboarding summary through save_conversation (NoWorldData, outside undo, ADR 0023)",
     ),
     (
         "list_onboarding_summaries",
@@ -677,6 +653,87 @@ fn every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list() 
             "{name} is listed as a Tauri-only write but is not a Tauri command"
         );
     }
+}
+
+/// The onboarding commands that stay (ADR 0037): saved summaries can be listed, opened and deleted.
+const KEPT_ONBOARDING_COMMANDS: [&str; 3] = [
+    "list_onboarding_summaries",
+    "load_onboarding_summary",
+    "delete_onboarding_summary",
+];
+
+/// The command names in the shell's `generate_handler![...]` list, without their module paths.
+fn handler_names(text: &str) -> BTreeSet<String> {
+    let (_, rest) = text
+        .split_once("generate_handler![")
+        .expect("main.rs should hold the Tauri handler list");
+    let (list, _) = rest
+        .split_once(']')
+        .expect("the Tauri handler list should be closed");
+    lines_of(list)
+        .into_iter()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .flat_map(|line| line.split(','))
+        .map(|entry| entry.rsplit("::").next().unwrap_or("").trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The handler names that belong to the removed onboarding.
+fn removed_onboarding_commands(names: &BTreeSet<String>) -> Vec<&str> {
+    names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| {
+            *n == "accept_node_proposal"
+                || (n.contains("onboarding") && !KEPT_ONBOARDING_COMMANDS.contains(n))
+        })
+        .collect()
+}
+
+#[test]
+fn the_app_offers_no_onboarding_command_except_the_three_for_saved_summaries() {
+    let main = fs::read_to_string(tauri_src().join("main.rs")).unwrap();
+    let names = handler_names(&main);
+    assert!(
+        names.len() > 40,
+        "the handler scan should find the Tauri commands"
+    );
+    for kept in KEPT_ONBOARDING_COMMANDS {
+        assert!(
+            names.contains(kept),
+            "{kept} is missing from the handler list"
+        );
+    }
+    let removed = removed_onboarding_commands(&names);
+    assert!(
+        removed.is_empty(),
+        "onboarding was removed (ADR 0037), but the Tauri handler list still has: {removed:?}"
+    );
+}
+
+#[test]
+fn the_onboarding_command_scan_flags_a_planted_command_and_accepts_the_kept_ones() {
+    let names = handler_names(
+        "x.invoke_handler(diag::logged(tauri::generate_handler![
+            onboarding::onboarding_turn,
+            onboarding::save_onboarding_summary, // a comment
+            accept_node_proposal,
+            onboarding::list_onboarding_summaries,
+            onboarding::load_onboarding_summary,
+            onboarding::delete_onboarding_summary,
+            create_world
+        ]))",
+    );
+    assert_eq!(names.len(), 7);
+    assert_eq!(
+        removed_onboarding_commands(&names),
+        vec![
+            "accept_node_proposal",
+            "onboarding_turn",
+            "save_onboarding_summary"
+        ]
+    );
 }
 
 /// Wire types in the Tauri layer that mirror an engine type, each with why it stays. The layer passes
