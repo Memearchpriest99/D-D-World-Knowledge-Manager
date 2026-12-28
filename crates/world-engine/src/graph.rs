@@ -569,10 +569,12 @@ impl Graph {
                 let dated = self
                     .as_of_for(filter)
                     .is_some_and(|(t, at)| !t.node_visible(id, at));
-                let public_and_unreached = !self.is_secret(id)
+                // A secret Node its Audience knows stays, even when all its Edges are hidden. The DM's own view has no such rule.
+                let kept_for_audience = filter.audience.is_some() && self.is_secret(id);
+                let unreached = !kept_for_audience
                     && self.nodes_with_edges.contains(&id)
                     && !reached.contains(&id);
-                dated || self.secret_hidden(id, filter.audience) || public_and_unreached
+                dated || self.secret_hidden(id, filter.audience) || unreached
             })
             .collect();
         dates::AsOfHidden { node_ids, edge_ids }
