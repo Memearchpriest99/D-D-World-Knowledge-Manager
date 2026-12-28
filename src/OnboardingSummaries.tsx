@@ -3,16 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { logUi } from "./diagnostics";
 import { useWorldRevision } from "./WorldRevision";
 import { withoutSaved, type ConversationSummary } from "./assistant";
-import { createdNodesLine, type OnboardingSummaryRecord } from "./onboarding";
+import { createdNodesLine, type OnboardingSummaryRecord } from "./savedSummaries";
 
 interface SavedOnboardingSummary {
   summary: ConversationSummary;
   record: OnboardingSummaryRecord;
 }
 
-// The World's onboarding summaries (ADR 0023), the Onboarding summaries section of the settings dialog: kept in place of
-// the onboarding chat, listed to read or delete. Deleting is final (not undoable) and also removes the summary from the
-// automatic copies. The dialog mounts this only while it is open, so a just-saved summary is listed.
+// The World's saved onboarding summaries (ADR 0023, ADR 0037), the Onboarding summaries section of the settings dialog:
+// listed to read or delete. No new summaries are made. Deleting is final (not undoable) and also removes the summary from
+// the automatic copies. The dialog mounts this only while it is open, so the list is current.
 export function OnboardingSummaries({ worldPath }: { worldPath: string }) {
   const { revision } = useWorldRevision();
   const [saved, setSaved] = useState<ConversationSummary[]>([]);

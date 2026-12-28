@@ -5,7 +5,7 @@ import { closeSettings, openSettings } from "./helpers";
 
 const SOURCE = { type: "source", description: "src/emptyStates.ts" };
 
-// Opens the start screen and creates a blank World, as the onboarding spec does.
+// Opens the start screen and creates a blank World.
 async function createBlankWorld(app: AppSession, name: string) {
   const { page } = app;
   await page.waitForSelector("main.start", { timeout: 30_000 });
