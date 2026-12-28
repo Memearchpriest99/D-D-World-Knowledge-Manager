@@ -32,6 +32,30 @@ import { InWorldDateSection } from "./InWorldDateSection";
 import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
 import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
+import { CardSecrets } from "./CardSecrets";
+import { SecretNode } from "./SecretNode";
+import {
+  hiddenFocusText,
+  hiddenFromView,
+  proposalsShown,
+  publicMentionWarning,
+  secretsInView,
+  showsKnownBy,
+} from "./secretNodes";
+import { DM_EVERYTHING, type ViewAs } from "./viewAs";
+import type { AudienceNode } from "./audiences";
+import {
+  addSecretRow,
+  editSecretText,
+  forgetMissingSecrets,
+  mergeSavedSecrets,
+  removeSecretRow,
+  secretContent,
+  secretRows,
+  setSecretKnowers,
+  type SecretData,
+  type SecretRow,
+} from "./secrets";
 
 export interface LabelData {
   id: number;
@@ -45,11 +69,15 @@ export interface NodeData {
   hook: string;
   labels: LabelData[];
   traits: string[];
-  secrets: string;
+  // Every DM Secret of the Node, in order, with the Nodes that know it (ADR 0034).
+  secrets: SecretData[];
   stub: boolean;
   over_trait_nudge: boolean;
   // True when the World Engine sees the Session Log Label (ignoring case).
   is_session_log: boolean;
+  // True when the Node carries the Secret Label, and the Nodes that know it (ADR 0034). Empty means nobody.
+  secret: boolean;
+  knowers: AudienceNode[];
 }
 
 // Edits save on their own this long after the DM stops typing.
@@ -199,12 +227,23 @@ export function Nodes({
   }
 
   const selected = allNodes.find((n) => n.id === selectedId) ?? null;
-  const selectedVisible = selected !== null;
+  // "View as" (ADR 0028) is held here, so the card and the canvas read the same Audience. A World starts on everything.
+  const [viewAs, setViewAs] = useState<ViewAs>(DM_EVERYTHING);
+  useEffect(() => {
+    setViewAs(DM_EVERYTHING);
+  }, [worldPath]);
+  // The focus, when the Audience does not know it, is named instead of drawn (ADR 0034). Null when it is shown.
+  const hiddenFocus =
+    selected !== null && viewAs !== null && hiddenFromView(selected, viewAs)
+      ? hiddenFocusText(allNodes.find((n) => n.id === viewAs)?.title ?? "This Audience")
+      : null;
+  // A focus the Audience does not know is not drawn, so no child form can be opened on it (ADR 0034).
+  const selectedVisible = selected !== null && hiddenFocus === null;
 
-  // Any selection change closes an open child creator.
+  // Any selection change, or the focus going out of sight, closes an open child creator. It stays closed until chosen again.
   useEffect(() => {
     setChildOpen(false);
-  }, [selectedId]);
+  }, [selectedId, selectedVisible]);
 
   // A jump to a Node's card: clears the Label filter so the Node is listed, then scrolls to the card.
   function openCard(id: number) {
@@ -348,10 +387,13 @@ export function Nodes({
           onCreateFirst={focusNewNode}
           onRecentre={(id) => setSelectedId(id)}
           onOpenCard={openCard}
+          viewAs={viewAs}
+          onViewAs={setViewAs}
+          hiddenFocus={hiddenFocus}
         />
       </main>
       <section className="pane pane-card" aria-label="Index card">
-        {selected && childOpen && (
+        {selectedVisible && childOpen && (
           <ChildCreator
             parent={selected}
             worldPath={worldPath}
@@ -359,7 +401,9 @@ export function Nodes({
             onCancel={() => setChildOpen(false)}
           />
         )}
-        {selected ? (
+        {selected && hiddenFocus !== null ? (
+          <p className="empty">{hiddenFocus}</p>
+        ) : selected ? (
           <NodeCard
             key={selected.id}
             node={selected}
@@ -369,6 +413,7 @@ export function Nodes({
             onOpenNode={openCard}
             sectionsOpen={sectionsOpen}
             onToggleSection={(section) => setSectionsOpen((o) => toggleOpen(o, section))}
+            viewAs={viewAs}
             onDeleted={async () => {
               setSelectedId(null);
             }}
@@ -392,6 +437,7 @@ function NodeCard({
   onOpenNode,
   sectionsOpen,
   onToggleSection,
+  viewAs,
   onDeleted,
 }: {
   node: NodeData;
@@ -400,6 +446,8 @@ function NodeCard({
   worldPath: string;
   onOpenNode: (id: number) => void;
   sectionsOpen: OpenState;
+  // "View as" (ADR 0028): what the card shows of the secrets and the Known by lists for this Audience.
+  viewAs: ViewAs;
   onToggleSection: (section: keyof OpenState) => void;
   onDeleted: () => Promise<void>;
 }) {
@@ -407,19 +455,21 @@ function NodeCard({
   const [title, setTitle] = useState(node.title);
   const [hook, setHook] = useState(node.hook);
   const [traits, setTraits] = useState(node.traits.join("\n"));
-  const [secrets, setSecrets] = useState(node.secrets);
+  const [secrets, setSecrets] = useState<SecretRow[]>(() => secretRows(node.secrets));
+  // Numbers the keys of new secret rows, so no two rows on screen share one.
+  const newSecrets = useRef(0);
   const [nudge, setNudge] = useState(node.over_trait_nudge);
   const [hookLength, setHookLength] = useState<HookLength | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
   const text: CardText = { title, hook, traits, secrets };
-  const key = JSON.stringify(text);
+  const key = textKey(text);
   // The newest text, read by the save paths that run outside a render (the timer and unmount).
   const latest = useRef({ text, key });
   latest.current = { text, key };
   // The text the engine last accepted. It starts as the text the card was opened with.
-  const accepted = useRef({ text: cardText(node), key: JSON.stringify(cardText(node)) });
+  const accepted = useRef({ text: cardText(node), key: textKey(cardText(node)) });
   const gone = useRef(false);
 
   // Saves run one after another. A flush that starts during an autosave waits for it, then saves what is still unsaved.
@@ -437,8 +487,17 @@ function NodeCard({
     try {
       // Typing in one field then pausing is one undo step: the group key names the field that changed.
       const group = autosaveGroup(node.id, accepted.current.text, current.text) ?? null;
+      const sent = current.text.secrets;
       const saved = await mutate<NodeData>("update_node", { id: node.id, content: toContent(current.text), group });
-      accepted.current = current;
+      // The engine now holds the sent secrets with their ids. Record that here, before the next queued save starts,
+      // so it updates those secrets rather than making them again. Rows typed while the save ran get their ids too.
+      const acceptedText = { ...current.text, secrets: mergeSavedSecrets(sent, sent, saved.secrets) };
+      accepted.current = { text: acceptedText, key: textKey(acceptedText) };
+      const liveRows = mergeSavedSecrets(latest.current.text.secrets, sent, saved.secrets);
+      const liveText = { ...latest.current.text, secrets: liveRows };
+      latest.current = { text: liveText, key: textKey(liveText) };
+      // The functional form keeps an edit made since the last render, which the state still lacks.
+      setSecrets((rows) => mergeSavedSecrets(rows, sent, saved.secrets));
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
@@ -457,11 +516,20 @@ function NodeCard({
 
   // An undo or redo (or any write that changes this Node) shows on the card. Unsaved edits here win:
   // the autosave saves them over the new text.
+  // The whole text is compared, knowers' titles included, so a renamed Node shows on the card.
   useEffect(() => {
-    const fromNode = cardText(node);
-    const fromNodeKey = JSON.stringify(fromNode);
-    if (fromNodeKey === accepted.current.key || key !== accepted.current.key) return;
-    accepted.current = { text: fromNode, key: fromNodeKey };
+    const fromNode = cardText(node, accepted.current.text.secrets);
+    if (key !== accepted.current.key) {
+      // Unsaved edits keep the card, but a row whose secret the Node lost must save as a new secret. Only the typed
+      // rows change: the accepted rows keep their ids, so the next save sees a change and sends them.
+      const liveText = { ...latest.current.text, secrets: forgetMissingSecrets(latest.current.text.secrets, node.secrets) };
+      if (textKey(liveText) === latest.current.key) return;
+      latest.current = { text: liveText, key: textKey(liveText) };
+      setSecrets((rows) => forgetMissingSecrets(rows, node.secrets));
+      return;
+    }
+    if (JSON.stringify(fromNode) === JSON.stringify(accepted.current.text)) return;
+    accepted.current = { text: fromNode, key: textKey(fromNode) };
     setTitle(fromNode.title);
     setHook(fromNode.hook);
     setTraits(fromNode.traits);
@@ -494,6 +562,11 @@ function NodeCard({
     };
   }, [hook]);
 
+  // Public text that names a secret Node is warned about, and saved as written (ADR 0034). Read from the live text.
+  const allNodes = [node, ...others];
+  const hookWarning = publicMentionWarning(hook, node, allNodes, viewAs);
+  const traitsWarning = publicMentionWarning(traits, node, allNodes, viewAs);
+
   return (
     <article
       id="index-card"
@@ -505,6 +578,7 @@ function NodeCard({
     >
       {/* The card is headed by the Node's own title, live as the DM types. */}
       <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
+      {node.secret && <span className="chip chip-secret-node">Secret</span>}
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <label>
@@ -517,6 +591,11 @@ function NodeCard({
           {hookLength.length}/{hookLength.limit} characters
         </p>
       )}
+      {hookWarning && (
+        <p role="note" aria-label="Secret Nodes named in the hook">
+          {hookWarning}
+        </p>
+      )}
       <MentionEditor
         label="Traits (one per line)"
         multiline
@@ -525,32 +604,46 @@ function NodeCard({
         worldPath={worldPath}
         excludeId={node.id}
       />
+      {traitsWarning && (
+        <p role="note" aria-label="Secret Nodes named in the traits">
+          {traitsWarning}
+        </p>
+      )}
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
-      {node.is_session_log && (
+      {proposalsShown(node.is_session_log, viewAs) && (
         <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
       )}
       <Edges
         node={node}
         worldPath={worldPath}
         others={others}
+        viewAs={viewAs}
         open={sectionsOpen.edges}
         onToggle={() => onToggleSection("edges")}
       />
       <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
       <InWorldDateSection node={node} worldPath={worldPath} />
-      <details className="card-secrets">
-        <summary>
-          DM Secrets <span className="chip chip-secret">Hidden at the table</span>
-        </summary>
-        <MentionEditor
-          label="Secrets"
-          multiline
-          value={secrets}
-          onChange={setSecrets}
-          worldPath={worldPath}
-          excludeId={node.id}
-        />
-      </details>
+      {node.secret && showsKnownBy(viewAs) && (
+        <SecretNode nodeId={node.id} knowers={node.knowers} candidates={[node, ...others]} />
+      )}
+      <CardSecrets
+        worldPath={worldPath}
+        nodeId={node.id}
+        // During View as the card draws only the secrets this Audience knows. The state keeps every row, so a save
+        // sends the whole list and the engine deletes nothing the DM has not removed.
+        rows={secretsInView(secrets, viewAs)}
+        knownBy={showsKnownBy(viewAs)}
+        // The Node itself is offered too: a Node may know its own secret.
+        candidates={[node, ...others]}
+        onText={(rowKey, value) => setSecrets((rows) => editSecretText(rows, rowKey, value))}
+        onKnowers={(rowKey, ids) => setSecrets((rows) => setSecretKnowers(rows, rowKey, ids, [node, ...others]))}
+        onAdd={() => {
+          const n = ++newSecrets.current;
+          setSecrets((rows) => addSecretRow(rows, n));
+        }}
+        // Pending edits are saved first, so the removal is an Undo step of its own and undoing it brings back all of it.
+        onRemove={(rowKey) => void persist().then(() => setSecrets((rows) => removeSecretRow(rows, rowKey)))}
+      />
       <DeleteNode
         node={node}
         worldPath={worldPath}
@@ -571,13 +664,28 @@ function noticeClass(kind: Notice["kind"]): string {
   return "muted";
 }
 
-// The card's text as the engine stores it, with traits one per line.
-function cardText(node: NodeData): CardText {
-  return { title: node.title, hook: node.hook, traits: node.traits.join("\n"), secrets: node.secrets };
+// The card's text as the engine stores it, with traits one per line. `shown` keeps the rows already on screen.
+function cardText(node: NodeData, shown: SecretRow[] = []): CardText {
+  return {
+    title: node.title,
+    hook: node.hook,
+    traits: node.traits.join("\n"),
+    secrets: secretRows(node.secrets, shown),
+  };
 }
 
-// The content update_node takes: traits as a list.
+// The text that counts as unsaved: a blank secret is not a secret, so it does not count.
+function textKey(text: CardText): string {
+  return JSON.stringify({ title: text.title, hook: text.hook, traits: text.traits, secrets: secretContent(text.secrets) });
+}
+
+// The content update_node takes: traits as a list, and the whole list of secrets.
 function toContent(text: CardText) {
-  return { title: text.title, hook: text.hook, traits: text.traits.split("\n"), secrets: text.secrets };
+  return {
+    title: text.title,
+    hook: text.hook,
+    traits: text.traits.split("\n"),
+    secrets: secretContent(text.secrets),
+  };
 }
 

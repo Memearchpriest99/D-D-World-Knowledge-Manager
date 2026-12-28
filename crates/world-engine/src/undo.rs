@@ -35,11 +35,26 @@ struct TableSpec {
 
 /// The tables that hold World content. Hop buttons (view preferences), the meta table (which holds
 /// the revision) and the full-text index (kept by its own triggers) are not journaled.
-const JOURNALED: [TableSpec; 14] = [
+const JOURNALED: [TableSpec; 17] = [
     TableSpec {
         name: "nodes",
-        columns: &["id", "title", "hook", "traits", "secrets"],
+        columns: &["id", "title", "hook", "traits"],
         key: &["id"],
+    },
+    TableSpec {
+        name: "secrets",
+        columns: &["id", "node_id", "position", "text"],
+        key: &["id"],
+    },
+    TableSpec {
+        name: "secret_knowers",
+        columns: &["secret_id", "node_id"],
+        key: &["secret_id", "node_id"],
+    },
+    TableSpec {
+        name: "node_knowers",
+        columns: &["node_id", "knower_id"],
+        key: &["node_id", "knower_id"],
     },
     TableSpec {
         name: "labels",
@@ -530,6 +545,8 @@ fn replay_and_bump(path: &Path, changes: &[Change], forward: bool) -> Result<(),
     let mut conn = connect(path)?;
     let tx = conn.transaction().map_err(|e| classify(path, e))?;
     replay(&tx, path, changes, forward)?;
+    // Replay does not go through set_node_labels, so a Label put back or taken away is handled here as well.
+    super::embeddings::drop_secret_public_vectors(&tx, path, None)?;
     bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))
 }

@@ -8,6 +8,7 @@ use tempfile::tempdir;
 use world_engine::{
     create_label, create_node, create_world, get_node, list_labels, list_nodes,
     list_nodes_with_label, open_world, set_node_labels, update_node, EngineError, NodeContent,
+    SecretContent,
 };
 
 const CORE_LABELS: [&str; 15] = [
@@ -61,8 +62,9 @@ fn a_new_world_has_the_fifteen_built_in_core_labels_and_the_built_in_world_label
             .unwrap_or_else(|| panic!("missing {name}"));
         assert!(found.builtin, "{name} should be built in");
     }
-    // Fifteen core Labels, World and Unsorted, World Rules (ADR 0027), Needs detail (ADR 0030) and Event and Period (ADR 0026).
-    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 21);
+    // Fifteen core Labels, World and Unsorted, World Rules (ADR 0027), Needs detail (ADR 0030), Event and Period (ADR 0026)
+    // and Secret (ADR 0034).
+    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 22);
 }
 
 #[test]
@@ -81,7 +83,7 @@ fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_
             .iter()
             .filter(|l| l.builtin)
             .count(),
-        CORE_LABELS.len() + 6
+        CORE_LABELS.len() + 7
     );
     assert_eq!(get_node(&path, node_id).unwrap().title, "The Old Inn");
 }
@@ -140,7 +142,10 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
         title: "Brackwater".into(),
         hook: "A fishing town on a tidal river.".into(),
         traits: vec!["smells of brine".into()],
-        secrets: "The mayor is a lich.".into(),
+        secrets: vec![SecretContent {
+            text: "The mayor is a lich.".into(),
+            ..Default::default()
+        }],
     };
     update_node(&path, id, content.clone(), None).unwrap();
     let town = label_id(&path, "Town/Village");
@@ -162,7 +167,8 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
     assert_eq!(names_of(&unchanged), vec!["City", "Person"]);
     assert_eq!(unchanged.hook, content.hook);
     assert_eq!(unchanged.traits, content.traits);
-    assert_eq!(unchanged.secrets, content.secrets);
+    assert_eq!(unchanged.secrets.len(), 1);
+    assert_eq!(unchanged.secrets[0].text, content.secrets[0].text);
 }
 
 #[test]

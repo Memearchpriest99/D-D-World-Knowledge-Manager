@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::calendar::CalendarDate;
 use crate::dates::{self, Timeline};
+use crate::secrets::for_audience;
 use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
     classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
-    EngineError, Node, TimeState,
+    EngineError, Node, TimeState, SECRET_LABEL,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
@@ -158,7 +159,13 @@ fn neighbourhood_batch(
     require_node(&conn, path, focus_id)?;
     let graph = cached_graph(path, &mut conn)?;
     let view = graph.view(filter);
-    let (distance, walked) = graph.walk(&view, focus_id, limit);
+    // A focus the Audience may not see shows nothing, as the hidden focus of a tree does (ADR 0034).
+    let (distance, walked): (HashMap<i64, u32>, Vec<usize>) =
+        if graph.secret_hidden(focus_id, filter.audience) {
+            (HashMap::new(), Vec::new())
+        } else {
+            graph.walk(&view, focus_id, limit)
+        };
 
     let total = distance.len();
     let mut ordered: Vec<(u32, i64)> = distance.iter().map(|(&id, &d)| (d, id)).collect();
@@ -181,7 +188,8 @@ fn neighbourhood_batch(
     let nodes = batch
         .into_iter()
         .map(|(d, id)| {
-            let node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
+            let mut node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
+            for_audience(&mut node, filter.audience);
             Ok(NeighbourNode { node, hops: d })
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
@@ -373,6 +381,9 @@ struct Graph {
     /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
     /// known to everyone.
     audiences: HashMap<i64, Vec<i64>>,
+    /// Every secret Node (one that carries the Secret Label) and the Nodes on its Known by list, lowest id first. A Node
+    /// absent here is public. An empty list is nobody (ADR 0034).
+    secret_knowers: HashMap<i64, Vec<i64>>,
     /// Every Node that touches at least one Edge, whatever the Edge's state. A Node outside this set has no Edges.
     nodes_with_edges: HashSet<i64>,
     /// The traversal index of each plain filter (no "as of" date, no audience), built once.
@@ -432,6 +443,35 @@ impl Graph {
                 audiences.entry(edge_id).or_default().push(node_id);
             }
         }
+        let mut secret_knowers: HashMap<i64, Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT nl.node_id FROM node_labels nl
+                     JOIN labels l ON l.id = nl.label_id WHERE l.name = ?1",
+                )
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map([SECRET_LABEL], |row| row.get::<_, i64>(0))
+                .map_err(|e| classify(path, e))?;
+            for row in rows {
+                secret_knowers
+                    .entry(row.map_err(|e| classify(path, e))?)
+                    .or_default();
+            }
+            let mut stmt = conn
+                .prepare("SELECT node_id, knower_id FROM node_knowers ORDER BY node_id, knower_id")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+                .map_err(|e| classify(path, e))?;
+            for row in rows {
+                let (node_id, knower) = row.map_err(|e| classify(path, e))?;
+                if let Some(list) = secret_knowers.get_mut(&node_id) {
+                    list.push(knower);
+                }
+            }
+        }
         let nodes_with_edges: HashSet<i64> =
             edges.iter().flat_map(|e| [e.source, e.target]).collect();
         Ok(Graph {
@@ -439,6 +479,7 @@ impl Graph {
             node_ids,
             timeline,
             audiences,
+            secret_knowers,
             nodes_with_edges,
             views: std::array::from_fn(|_| OnceLock::new()),
             filtered: Mutex::new(Vec::new()),
@@ -459,6 +500,7 @@ impl Graph {
     /// (Time State, Certainty) are not part of this, so the hidden set is about the view alone.
     fn shown_by_view(&self, edge: &Edge, filter: EdgeFilter) -> bool {
         self.known_to(edge.id, filter.audience)
+            && self.ends_shown(edge, filter.audience)
             && self.as_of_for(filter).is_none_or(|(t, at)| {
                 t.edge_visible(edge.id, at)
                     && t.node_visible(edge.source, at)
@@ -466,9 +508,38 @@ impl Graph {
             })
     }
 
-    /// What the view leaves out, by id (ADR 0028, ADR 0031): an Edge the view does not show, and a Node the date hides
-    /// or that has Edges and none of them shown. The last rule matches a filtered query, which reaches a Node only
-    /// through a shown Edge, so ghosting the hidden set fades exactly what the query drops.
+    /// Whether the Audience is left out of a secret Node (ADR 0034): the Node carries the Secret Label, the view has an
+    /// Audience, and that Audience is not on its Known by list. An empty list leaves everybody out, and so does an
+    /// Audience id that is no Node. A public Node, and every Node with no Audience, is never hidden this way.
+    ///
+    /// This is the one rule for "this Audience does not know this secret Node". Every filtered query asks it.
+    fn secret_hidden(&self, node_id: i64, audience: Option<i64>) -> bool {
+        audience.is_some() && self.is_secret(node_id) && !self.secret_known(node_id, audience)
+    }
+
+    /// Whether the Node carries the Secret Label.
+    fn is_secret(&self, node_id: i64) -> bool {
+        self.secret_knowers.contains_key(&node_id)
+    }
+
+    /// Whether the Audience is on the Known by list of a secret Node. Such a Node is shown whatever its Edges.
+    fn secret_known(&self, node_id: i64, audience: Option<i64>) -> bool {
+        audience.is_some_and(|who| {
+            self.secret_knowers
+                .get(&node_id)
+                .is_some_and(|knowers| knowers.contains(&who))
+        })
+    }
+
+    /// Whether both ends of an Edge are open to the Audience. An Edge with a hidden end is hidden too (ADR 0034).
+    fn ends_shown(&self, edge: &Edge, audience: Option<i64>) -> bool {
+        !self.secret_hidden(edge.source, audience) && !self.secret_hidden(edge.target, audience)
+    }
+
+    /// What the view leaves out, by id (ADR 0028, ADR 0031, ADR 0034): an Edge the view does not show, and a Node the
+    /// date hides, a secret Node the Audience does not know, or a public Node that has Edges and none of them shown. The
+    /// last rule matches a filtered query, which reaches a Node only through a shown Edge, so ghosting the hidden set
+    /// fades exactly what the query drops. A secret Node the Audience knows is shown whatever its Edges.
     fn hidden_under(&self, filter: EdgeFilter) -> dates::AsOfHidden {
         // Each Edge is judged once: the shown flags give both the Edges left out and the Nodes the shown Edges reach.
         let shown: Vec<bool> = self
@@ -498,7 +569,12 @@ impl Graph {
                 let dated = self
                     .as_of_for(filter)
                     .is_some_and(|(t, at)| !t.node_visible(id, at));
-                dated || (self.nodes_with_edges.contains(&id) && !reached.contains(&id))
+                // A secret Node its Audience knows stays, even when all its Edges are hidden. The DM's own view has no such rule.
+                let kept_for_audience = filter.audience.is_some() && self.is_secret(id);
+                let unreached = !kept_for_audience
+                    && self.nodes_with_edges.contains(&id)
+                    && !reached.contains(&id);
+                dated || self.secret_hidden(id, filter.audience) || unreached
             })
             .collect();
         dates::AsOfHidden { node_ids, edge_ids }
@@ -599,10 +675,11 @@ impl View {
                 containers.entry(edge.source).or_default().push(edge.target);
             }
         }
-        // The Nodes an audience knows: the ends of every Edge it knows, in any state.
-        let known_nodes: Option<HashSet<i64>> = filter
-            .audience
-            .map(|_| graph.ends_of(|e| graph.known_to(e.id, filter.audience)));
+        // The Nodes an audience knows: the ends of every Edge it knows, in any state, whose ends it may see.
+        let audience = filter.audience;
+        let known_nodes: Option<HashSet<i64>> = audience.map(|_| {
+            graph.ends_of(|e| graph.known_to(e.id, audience) && graph.ends_shown(e, audience))
+        });
         let unplaced = graph
             .node_ids
             .iter()
@@ -613,10 +690,13 @@ impl View {
                     .as_of_for(filter)
                     .is_none_or(|(t, at)| t.node_visible(id, at))
             })
+            .filter(|&id| !graph.secret_hidden(id, audience))
             .filter(|id| {
-                known_nodes
-                    .as_ref()
-                    .is_none_or(|known| !graph.nodes_with_edges.contains(id) || known.contains(id))
+                known_nodes.as_ref().is_none_or(|known| {
+                    !graph.nodes_with_edges.contains(id)
+                        || known.contains(id)
+                        || graph.secret_known(*id, audience)
+                })
             })
             .collect();
         View {
@@ -733,6 +813,7 @@ fn tree_view_batch(
     // With a focus: the focus at depth 0 and N levels below it. With no focus: the roots at depth
     // 0, and N levels means depths below N.
     let (roots, max_depth) = match focus_id {
+        Some(focus) if graph.secret_hidden(focus, filter.audience) => (Vec::new(), limit),
         Some(focus) => (vec![focus], limit),
         None => (view.ranked_roots(), limit.map(|n| n - 1)),
     };
@@ -761,7 +842,10 @@ fn tree_view_batch(
         NODE_ROWS_LOADED.with(|c| c.set(c.get() + batch_ids.len() as u64));
         load_nodes(&conn, path, &batch_ids)?
             .into_iter()
-            .map(|n| (n.id, n))
+            .map(|mut n| {
+                for_audience(&mut n, filter.audience);
+                (n.id, n)
+            })
             .collect()
     };
     let tiers: Vec<NodeTier> = place_nodes(&conn, path, &view.containers, &batch_ids)?;
@@ -835,6 +919,9 @@ pub fn list_unplaced(
         NODE_ROWS_LOADED.with(|c| c.set(c.get() + ids.len() as u64));
         load_nodes(&conn, path, &ids)?
     };
+    for node in &mut nodes {
+        for_audience(node, filter.audience);
+    }
     nodes.sort_by_key(|n| n.id);
     let returned = nodes.len();
     Ok(NodePage {
@@ -923,8 +1010,11 @@ pub(crate) fn containment_for_tiers(
 ) -> Result<(Containers, Vec<i64>), EngineError> {
     let mut conn = connect(path)?;
     let graph = cached_graph(path, &mut conn)?;
-    Ok((
-        graph.view(filter).containers.clone(),
-        graph.node_ids.clone(),
-    ))
+    let node_ids = graph
+        .node_ids
+        .iter()
+        .copied()
+        .filter(|&id| !graph.secret_hidden(id, filter.audience))
+        .collect();
+    Ok((graph.view(filter).containers.clone(), node_ids))
 }

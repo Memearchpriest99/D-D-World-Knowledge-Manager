@@ -3,10 +3,9 @@
 
 use std::path::Path;
 
-use embeddings::{lore_context, CONTEXT_EDGES_PER_NODE};
+use embeddings::lore_context;
 use world_engine::{
-    edge_audiences_of_node, edge_dates_of_node, edges_of_node, node_dates, EngineError,
-    PERIOD_LABEL,
+    edge_audiences_of_node, edge_dates_of_node, node_dates, EngineError, PERIOD_LABEL,
 };
 
 /// The lore entries of a prompt.
@@ -64,18 +63,15 @@ pub(crate) fn lore_entries(
         if !node.traits.is_empty() {
             text.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
         }
-        if let Some(secrets) = &node.secrets {
-            text.push_str(&format!("DM Secrets: {secrets}\n"));
+        for secret in node.secrets.iter().flatten() {
+            text.push_str(&format!("DM Secrets: {secret}\n"));
         }
         if !node.edges.is_empty() {
             text.push_str("Edges:\n");
-            let edges: Vec<_> = edges_of_node(world_file, node.id)?
-                .into_iter()
-                .take(CONTEXT_EDGES_PER_NODE)
-                .collect();
             let edge_dates = edge_dates_of_node(world_file, node.id)?;
             let audiences = edge_audiences_of_node(world_file, node.id)?;
-            for (edge, listed) in node.edges.iter().zip(&edges) {
+            // Paired by Edge id: the context may leave an Edge out (a secret Node at its other end), so position would shift.
+            for edge in &node.edges {
                 let other = format!("{} [{}]", edge.other_title, edge.other_id);
                 let (from, to) = if edge.outgoing {
                     (node.title.clone(), other)
@@ -89,7 +85,7 @@ pub(crate) fn lore_entries(
                 if edge.rumor {
                     notes.push("rumor".to_string());
                 }
-                if let Some(dated) = edge_dates.iter().find(|d| d.edge_id == listed.edge.id) {
+                if let Some(dated) = edge_dates.iter().find(|d| d.edge_id == edge.edge_id) {
                     if let Some(since) = &dated.since {
                         notes.push(format!("since {}", since.display));
                     }
@@ -103,7 +99,7 @@ pub(crate) fn lore_entries(
                     format!(" ({})", notes.join(", "))
                 };
                 let mut known = Vec::new();
-                for of_edge in audiences.iter().filter(|a| a.edge_id == listed.edge.id) {
+                for of_edge in audiences.iter().filter(|a| a.edge_id == edge.edge_id) {
                     for audience in &of_edge.audiences {
                         known.push(format!("{} [{}]", audience.title, audience.id));
                         if !citable.contains(&audience.id) {

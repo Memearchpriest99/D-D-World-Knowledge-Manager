@@ -7,7 +7,7 @@ use support::{frozen_world, meta, open, use_temp_checkpoints};
 use tempfile::tempdir;
 use world_engine::{
     create_label, create_node, create_world, delete_label, estimate_tokens, list_labels,
-    open_world, pinned_context, rename_label, update_node, EngineError, NodeContent,
+    open_world, pinned_context, rename_label, update_node, EngineError, NodeContent, SecretContent,
     CURRENT_SCHEMA_VERSION, WORLD_RULES_LABEL,
 };
 
@@ -41,7 +41,15 @@ fn world_with_rules(stem: &str) -> (tempfile::TempDir, std::path::PathBuf, i64, 
                 title: list_title(&path, id),
                 hook: hook.into(),
                 traits: traits.into_iter().map(String::from).collect(),
-                secrets: secrets.into(),
+                // The Node is new when the rule is made, so it has no secrets to keep: blank text means none.
+                secrets: if secrets.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![SecretContent {
+                        text: secrets.into(),
+                        ..Default::default()
+                    }]
+                },
             },
             None,
         )

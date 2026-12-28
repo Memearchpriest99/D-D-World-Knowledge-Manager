@@ -23,6 +23,7 @@
     "hook": "",
     "id": 8,
     "is_session_log": false,
+    "knowers": [],
     "labels": [
       {
         "builtin": true,
@@ -31,7 +32,8 @@
       }
     ],
     "over_trait_nudge": false,
-    "secrets": "",
+    "secret": false,
+    "secrets": [],
     "stub": true,
     "title": "The Salt Accord",
     "traits": []

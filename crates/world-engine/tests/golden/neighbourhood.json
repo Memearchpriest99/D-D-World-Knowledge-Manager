@@ -64,6 +64,7 @@
         "hook": "A river kingdom of salt and grain.",
         "id": 1,
         "is_session_log": false,
+        "knowers": [],
         "labels": [
           {
             "builtin": true,
@@ -72,12 +73,21 @@
           },
           {
             "builtin": false,
-            "id": 22,
+            "id": 23,
             "name": "Ruin"
           }
         ],
         "over_trait_nudge": false,
-        "secrets": "The king is ill.",
+        "secret": false,
+        "secrets": [
+          {
+            "id": 1,
+            "knowers": [],
+            "nodeId": 1,
+            "position": 0,
+            "text": "The king is ill."
+          }
+        ],
         "stub": false,
         "title": "Kessel",
         "traits": [
@@ -92,6 +102,7 @@
         "hook": "A port city. Its king sits in @[Kessel](node:1).",
         "id": 2,
         "is_session_log": false,
+        "knowers": [],
         "labels": [
           {
             "builtin": true,
@@ -100,7 +111,8 @@
           }
         ],
         "over_trait_nudge": false,
-        "secrets": "",
+        "secret": false,
+        "secrets": [],
         "stub": false,
         "title": "Vell",
         "traits": []
@@ -112,6 +124,7 @@
         "hook": "A courier between the two courts.",
         "id": 5,
         "is_session_log": false,
+        "knowers": [],
         "labels": [
           {
             "builtin": true,
@@ -120,7 +133,8 @@
           }
         ],
         "over_trait_nudge": false,
-        "secrets": "",
+        "secret": false,
+        "secrets": [],
         "stub": false,
         "title": "Ilse Varr",
         "traits": []
@@ -132,6 +146,7 @@
         "hook": "A ruined keep above the harbour.",
         "id": 3,
         "is_session_log": false,
+        "knowers": [],
         "labels": [
           {
             "builtin": true,
@@ -140,7 +155,8 @@
           }
         ],
         "over_trait_nudge": false,
-        "secrets": "",
+        "secret": false,
+        "secrets": [],
         "stub": false,
         "title": "Hollow Keep",
         "traits": []

@@ -18,6 +18,11 @@ The harness runs these steps; the model never chooses the next one.
 
 An answer about an Audience opens with "As known to Duke Perrin:", written by code, so the DM can see a misreading and correct it in words.
 
+**Who knows a secret** depends on this reading (DM decision, 2026-12-28):
+
+- **Asked as the DM,** with secrets on, each secret is sent with its Known by list, so "who knows the Duke is a changeling?" gets the full list (ADR 0034). The Lore Assistant never gets these lists, because it cannot tell the two kinds of question apart.
+- **About what X knows,** no Known by list is sent, and World Rules that are `Secret` Nodes are left out.
+
 We rejected fixed phrases ("what does X know") as the way to recognise such a question: they miss "Would Perrin have heard about the cult?". We also rejected a picker, because the DM should only need to type.
 
 ## When the question is unclear

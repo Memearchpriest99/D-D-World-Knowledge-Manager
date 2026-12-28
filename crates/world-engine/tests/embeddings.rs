@@ -11,7 +11,8 @@ use world_engine::{
     checkpoint_on_open, create_label, create_node, create_world, delete_node, embedding_progress,
     history_labels, keyword_search, list_checkpoints, restore_checkpoint, semantic_search,
     set_node_labels, stale_embeddings, store_embedding, undo, update_node, world_revision,
-    EmbeddingJob, EngineError, NodeContent, RestoreChats, VectorIndex, EMBEDDING_DIMENSIONS,
+    EmbeddingJob, EngineError, NodeContent, RestoreChats, SecretContent, VectorIndex,
+    EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "qwen3-embedding-0.6b-q5_k_m";
@@ -54,7 +55,15 @@ fn node(path: &Path, title: &str, hook: &str, traits: &[&str], secrets: &str) ->
             title: title.into(),
             hook: hook.into(),
             traits: traits.iter().map(|t| t.to_string()).collect(),
-            secrets: secrets.into(),
+            // A Node is new when the helper runs, so it has no secrets to keep: blank text means none.
+            secrets: if secrets.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![SecretContent {
+                    text: secrets.into(),
+                    ..Default::default()
+                }]
+            },
         },
         None,
     )
@@ -217,7 +226,10 @@ fn a_secrets_edit_only_makes_the_full_vector_stale() {
         NodeContent {
             title: "Duke Arvel".into(),
             hook: "Ruler".into(),
-            secrets: "A lich".into(),
+            secrets: vec![SecretContent {
+                text: "A lich".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         },
         None,
@@ -519,7 +531,10 @@ fn a_sentence_moved_into_secrets_leaves_search_before_the_refresh_runs() {
             title: "Duke Arvel".into(),
             hook: "Ruler of the river city".into(),
             traits: vec![],
-            secrets: "He drinks souls".into(),
+            secrets: vec![SecretContent {
+                text: "He drinks souls".into(),
+                ..Default::default()
+            }],
         },
         None,
     )

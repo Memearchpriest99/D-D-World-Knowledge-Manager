@@ -3,12 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   autosaveGroup,
+  secretGroupKey,
   undoButtonText,
   undoShortcut,
   selectionAfterReload,
   textGroupKey,
   type ShortcutEvent,
 } from "../../src/undo.ts";
+import type { SecretRow } from "../../src/secrets.ts";
 
 const plain: ShortcutEvent = {
   key: "z",
@@ -71,7 +73,7 @@ test("the group key names the Node and the text field", () => {
   assert.equal(textGroupKey(12, "title"), "node:12:title");
 });
 
-const card = { title: "Mira", hook: "A smith", traits: "proud", secrets: "" };
+const card = { title: "Mira", hook: "A smith", traits: "proud", secrets: [] as SecretRow[] };
 
 test("an autosave that changes one text field is grouped under that field", () => {
   assert.equal(autosaveGroup(3, card, { ...card, hook: "A silver smith" }), "node:3:hook");
@@ -80,6 +82,61 @@ test("an autosave that changes one text field is grouped under that field", () =
 test("an autosave that changes several fields, or none, has no group key", () => {
   assert.equal(autosaveGroup(3, card, { ...card, hook: "x", title: "y" }), undefined);
   assert.equal(autosaveGroup(3, card, card), undefined);
+});
+
+const silas = { id: 4, title: "Silas Quint" };
+const changeling: SecretRow = { key: "12", id: 12, text: "She is a changeling.", knowers: [silas] };
+const debts: SecretRow = { key: "15", id: 15, text: "She owes the guard.", knowers: [] };
+const fresh: SecretRow = { key: "new-1", id: null, text: "", knowers: [] };
+const told = { ...card, secrets: [changeling, debts] };
+
+/** The group of an autosave that turns these secrets into those. */
+function secretsGroup(before: SecretRow[], after: SecretRow[]): string | undefined {
+  return autosaveGroup(3, { ...card, secrets: before }, { ...card, secrets: after });
+}
+
+test("typing in a saved secret is grouped under that secret's id", () => {
+  assert.equal(secretGroupKey(3, "12"), "node:3:secret:12");
+  assert.equal(secretsGroup([changeling, debts], [{ ...changeling, text: "She is" }, debts]), "node:3:secret:12");
+  assert.equal(secretsGroup([changeling, debts], [changeling, { ...debts, text: "She owes" }]), "node:3:secret:15");
+});
+
+test("typing a new secret has one group from its first letter, before and after the save that gives it an id", () => {
+  const typed = { ...fresh, text: "She" };
+  const saved = { ...typed, id: 16 };
+  const group = "node:3:secret:new-1";
+  assert.equal(secretsGroup([changeling], [changeling, typed]), group, "the save before did not know the row");
+  assert.equal(secretsGroup([changeling, fresh], [changeling, typed]), group, "the save before saw it blank");
+  assert.equal(secretsGroup([changeling, saved], [changeling, { ...saved, text: "She lies" }]), group);
+});
+
+test("clearing a secret's text, and typing in it again, stay in that secret's group", () => {
+  const cleared = { ...changeling, text: "" };
+  assert.equal(secretsGroup([changeling, debts], [cleared, debts]), "node:3:secret:12");
+  assert.equal(secretsGroup([{ ...cleared, id: null }], [{ ...changeling, id: null }]), "node:3:secret:12");
+});
+
+test("a blank new row and a new id are not changes, so they do not split another field's group", () => {
+  const hook = { ...told, hook: "A silver smith", secrets: [...told.secrets, fresh] };
+  assert.equal(autosaveGroup(3, told, hook), "node:3:hook");
+  assert.equal(secretsGroup([{ ...debts, id: null }], [debts]), undefined);
+});
+
+test("a new row holding only U+0085 is blank, as the engine counts it, so it is no change", () => {
+  const nel: SecretRow = { key: "new-2", id: null, text: "\u0085", knowers: [] };
+  assert.equal(autosaveGroup(3, told, { ...told, hook: "A silver smith", secrets: [...told.secrets, nel] }), "node:3:hook");
+});
+
+test("removing a secret, or changing who knows it, is a step of its own", () => {
+  assert.equal(secretsGroup([changeling, debts], [debts]), undefined);
+  assert.equal(secretsGroup([changeling], [{ ...changeling, knowers: [] }]), undefined);
+  assert.equal(secretsGroup([changeling], [{ ...changeling, text: "She lies.", knowers: [] }]), undefined);
+});
+
+test("a save that changes two secrets, or a secret and another field, has no group", () => {
+  const both = [{ ...changeling, text: "x" }, { ...debts, text: "y" }];
+  assert.equal(secretsGroup([changeling, debts], both), undefined);
+  assert.equal(autosaveGroup(3, told, { ...told, hook: "x", secrets: [{ ...changeling, text: "x" }, debts] }), undefined);
 });
 
 test("a selected Node that still exists stays selected after a reload", () => {

@@ -26,12 +26,13 @@ use world_engine::{
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
-    ConversationKind, ConversationRecord,
+    ConversationKind, ConversationRecord, SecretContent,
 };
 use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
-    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
-    VectorIndex, EMBEDDING_DIMENSIONS,
+    embedding_progress, keyword_search, keyword_search_with_secrets, secret_node_ids,
+    secret_node_titles, semantic_search, stale_embeddings, store_embedding, VectorIndex,
+    EMBEDDING_DIMENSIONS,
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
@@ -46,6 +47,8 @@ struct Fixture {
     edge: i64,
     session: i64,
     event: i64,
+    /// A Node with the Secret Label that nobody knows (ADR 0034).
+    cult: i64,
 }
 
 fn tier_named(path: &Path, name: &str) -> i64 {
@@ -112,6 +115,20 @@ fn fixture() -> Fixture {
     .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
+    update_node(
+        &path,
+        a,
+        NodeContent {
+            title: "Harasia".into(),
+            secrets: vec![SecretContent {
+                text: "It is sinking.".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
     let label = create_label(&path, "Ruin").unwrap().id;
     let edge = create_edge(&path, a, b, "located in", false).unwrap().id;
     assign_label_to_tier(&path, label, tier_named(&path, "City")).unwrap();
@@ -152,6 +169,14 @@ fn fixture() -> Fixture {
         None,
     )
     .unwrap();
+    let cult = create_node(&path, "The Cult").unwrap().id;
+    let secret_label = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Secret")
+        .unwrap()
+        .id;
+    set_node_labels(&path, cult, &[secret_label]).unwrap();
     Fixture {
         _dir: Arc::new(dir),
         dir: dir_path,
@@ -162,6 +187,7 @@ fn fixture() -> Fixture {
         edge,
         session,
         event,
+        cult,
     }
 }
 
@@ -279,6 +305,27 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 keyword_search(&f.path, "Harasia", 5).unwrap();
+            },
+        },
+        Command {
+            name: "keyword_search_with_secrets",
+            kind: Reads,
+            run: |f| {
+                keyword_search_with_secrets(&f.path, "Harasia", 5).unwrap();
+            },
+        },
+        Command {
+            name: "secret_node_ids",
+            kind: Reads,
+            run: |f| {
+                secret_node_ids(&f.path, &[f.cult]).unwrap();
+            },
+        },
+        Command {
+            name: "secret_node_titles",
+            kind: Reads,
+            run: |f| {
+                secret_node_titles(&f.path).unwrap();
             },
         },
         Command {
@@ -759,6 +806,20 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "secret_texts",
+            kind: Reads,
+            run: |f| {
+                world_engine::secret_texts(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
+            name: "node_known_by_count",
+            kind: Reads,
+            run: |f| {
+                world_engine::node_known_by_count(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
             name: "node_deletion_impact",
             kind: Reads,
             run: |f| {
@@ -1007,6 +1068,13 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "set_node_knowers",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_node_knowers(&f.path, f.cult, &[f.a]).unwrap();
+            },
+        },
+        Command {
             name: "accept_session_edge",
             kind: Writes,
             run: |f| {
@@ -1087,7 +1155,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 18] = [
+const ENGINE_SOURCES: [&str; 19] = [
     include_str!("../src/audiences.rs"),
     include_str!("../src/calendar.rs"),
     include_str!("../src/dates.rs"),
@@ -1103,6 +1171,7 @@ const ENGINE_SOURCES: [&str; 18] = [
     include_str!("../src/graph.rs"),
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
+    include_str!("../src/secrets.rs"),
     include_str!("../src/proposals.rs"),
     include_str!("../src/session_ai.rs"),
     include_str!("../src/world_rules.rs"),
@@ -1250,6 +1319,9 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "calendar_renames",
         "eras",
         "node_dates",
+        "secrets",
+        "secret_knowers",
+        "node_knowers",
     ]
     .iter()
     .map(|table| {

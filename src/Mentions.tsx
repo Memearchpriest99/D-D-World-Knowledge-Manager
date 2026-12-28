@@ -39,6 +39,7 @@ function openQuery(value: string, cursor: number): Query | null {
 // "Create Stub" first makes a title-only Node and mentions it.
 export function MentionEditor({
   label,
+  ariaLabel,
   value,
   onChange,
   worldPath,
@@ -47,6 +48,8 @@ export function MentionEditor({
   hint,
 }: {
   label: string;
+  // The field's accessible name when it is not the label's text (a secret's field is named "Secret 1").
+  ariaLabel?: string;
   // A vocabulary hint for the field, shown as a trigger beside the label (kept out of the label so its name stays the plain text).
   hint?: VocabTerm;
   value: string;
@@ -108,9 +111,9 @@ export function MentionEditor({
       <label>
         {label}
         {multiline ? (
-          <textarea value={value} onChange={handleChange} />
+          <textarea aria-label={ariaLabel} value={value} onChange={handleChange} />
         ) : (
-          <input value={value} onChange={handleChange} />
+          <input aria-label={ariaLabel} value={value} onChange={handleChange} />
         )}
       </label>
       {hint && <VocabHint term={hint} className="field-hint">?</VocabHint>}

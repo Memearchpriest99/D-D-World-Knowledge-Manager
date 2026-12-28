@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
+use world_engine::SecretContent;
 
 /// Wall-clock budgets and `best_of` for the scale tests (`tests/*scale*.rs`).
 pub mod timing;
@@ -273,10 +274,62 @@ const STEP_16_EDGE_AUDIENCES: &str = "CREATE TABLE edge_audiences (
          PRIMARY KEY (edge_id, node_id)
      );";
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=16;
+/// Schema version 17 (ADR 0034, secrets-and-knowers): each secret in a row of its own, who knows it, and who knows a
+/// secret Node (ticket 04).
+/// The rows are moved by `move_secrets_v17`, which then drops the old text column.
+/// Until this version ships, later tickets of the set extend this step in place.
+const STEP_17_SECRETS: &str = "CREATE TABLE secrets (
+         id INTEGER PRIMARY KEY,
+         node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         position INTEGER NOT NULL,
+         text TEXT NOT NULL
+     );
+     CREATE TABLE secret_knowers (
+         secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
+         node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         PRIMARY KEY (secret_id, node_id)
+     );
+     CREATE INDEX secrets_node_id ON secrets(node_id);
+     CREATE TABLE node_knowers (
+         node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         knower_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         PRIMARY KEY (node_id, knower_id)
+     );";
 
-/// Builds a World file at `version` (1 to 16) in `dir`, named `<stem>.world`, and returns its path.
+/// Schema version 17 (ticket 04): the built-in Secret Label, given as rows only. A custom Label of that name is not
+/// seeded here (the upgrade test covers it).
+fn seed_secret_label_v17(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES ('Secret', 1)",
+        [],
+    )
+    .unwrap();
+}
+
+/// Schema version 17: a Node's secrets text that is not blank becomes its first secret, as stored.
+fn move_secrets_v17(conn: &Connection) {
+    let texts: Vec<(i64, String)> = conn
+        .prepare("SELECT id, secrets FROM nodes ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    for (node_id, text) in texts.iter().filter(|(_, text)| !text.trim().is_empty()) {
+        conn.execute(
+            "INSERT INTO secrets (node_id, position, text) VALUES (?1, 0, ?2)",
+            params![node_id, text],
+        )
+        .unwrap();
+    }
+    conn.execute_batch("ALTER TABLE nodes DROP COLUMN secrets;")
+        .unwrap();
+}
+
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=17;
+
+/// Builds a World file at `version` (1 to 17) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -339,6 +392,11 @@ fn apply_step(conn: &Connection, to: u32) {
         14 => seed_needs_detail_v14(conn),
         15 => conn.execute_batch(STEP_15_CALENDAR).unwrap(),
         16 => conn.execute_batch(STEP_16_EDGE_AUDIENCES).unwrap(),
+        17 => {
+            conn.execute_batch(STEP_17_SECRETS).unwrap();
+            move_secrets_v17(conn);
+            seed_secret_label_v17(conn);
+        }
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }
@@ -477,6 +535,155 @@ pub fn use_temp_checkpoints() -> &'static Path {
     });
     world_engine::set_checkpoint_dir(folder);
     folder
+}
+
+/// One stored secret of a Node, with the ids of the Nodes that know it, lowest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSecret {
+    pub id: i64,
+    pub position: i64,
+    pub text: String,
+    pub knowers: Vec<i64>,
+}
+
+/// Stores a secret on a Node and returns its id. For the states the text-field commands cannot make: a second
+/// secret, and knowers. Moves the revision on, as a write does, so no cached graph outlives it.
+pub fn add_secret(path: &Path, node_id: i64, position: i64, text: &str, knowers: &[i64]) -> i64 {
+    let conn = open(path);
+    conn.execute(
+        "INSERT INTO secrets (node_id, position, text) VALUES (?1, ?2, ?3)",
+        params![node_id, position, text],
+    )
+    .expect("the World stores secrets in rows");
+    let id = conn.last_insert_rowid();
+    for knower in knowers {
+        conn.execute(
+            "INSERT INTO secret_knowers (secret_id, node_id) VALUES (?1, ?2)",
+            params![id, knower],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('revision', '1')
+         ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
+        [],
+    )
+    .unwrap();
+    id
+}
+
+/// The secrets a Node holds, as the card sends them back: each with its id, text and knowers. Saving this list
+/// unchanged keeps every secret, and a secret left out of it is deleted.
+pub fn as_list(path: &Path, node_id: i64) -> Vec<SecretContent> {
+    stored_secrets(path, node_id)
+        .into_iter()
+        .map(|s| SecretContent {
+            id: Some(s.id),
+            text: s.text,
+            knower_ids: s.knowers,
+        })
+        .collect()
+}
+
+/// The secrets stored on a Node, in the DM's order.
+pub fn stored_secrets(path: &Path, node_id: i64) -> Vec<StoredSecret> {
+    let conn = open(path);
+    let mut secrets: Vec<StoredSecret> = conn
+        .prepare("SELECT id, position, text FROM secrets WHERE node_id = ?1 ORDER BY position, id")
+        .expect("the World stores secrets in rows")
+        .query_map(params![node_id], |r| {
+            Ok(StoredSecret {
+                id: r.get(0)?,
+                position: r.get(1)?,
+                text: r.get(2)?,
+                knowers: Vec::new(),
+            })
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    for secret in &mut secrets {
+        secret.knowers = conn
+            .prepare("SELECT node_id FROM secret_knowers WHERE secret_id = ?1 ORDER BY node_id")
+            .unwrap()
+            .query_map(params![secret.id], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+    }
+    secrets
+}
+
+/// The ids stored as knowing a secret Node, lowest first.
+pub fn stored_node_knowers(path: &Path, node_id: i64) -> Vec<i64> {
+    open(path)
+        .prepare("SELECT knower_id FROM node_knowers WHERE node_id = ?1 ORDER BY knower_id")
+        .expect("the World stores who knows a secret Node")
+        .query_map(params![node_id], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
+}
+
+/// Every row a query returns, each as one line of text, sorted.
+pub fn rows(conn: &Connection, sql: &str) -> Vec<String> {
+    let mut stmt = conn.prepare(sql).unwrap();
+    let columns = stmt.column_count();
+    let mut rows: Vec<String> = stmt
+        .query_map([], |row| {
+            let cells: Vec<String> = (0..columns)
+                .map(|i| format!("{:?}", row.get::<_, rusqlite::types::Value>(i).unwrap()))
+                .collect();
+            Ok(cells.join("|"))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// Every row of every table that holds World content, whatever tables the World has. Left out: the meta table, the
+/// full-text index, and what undo does not cover (vectors, conversations, hop buttons).
+pub fn content(path: &Path) -> Vec<(String, Vec<String>)> {
+    let conn = open(path);
+    let tables: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table'
+               AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'node_fts%'
+               AND name NOT IN ('meta', 'node_vectors', 'conversations', 'hop_buttons')
+             ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    tables
+        .into_iter()
+        .map(|table| {
+            let rows = rows(&conn, &format!("SELECT * FROM {table}"));
+            (table, rows)
+        })
+        .collect()
+}
+
+/// Fails when the file is damaged, a row points at a row that is gone, or the full-text index is out of step.
+pub fn assert_sound(path: &Path) {
+    let conn = open(path);
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+    assert!(
+        rows(&conn, "PRAGMA foreign_key_check").is_empty(),
+        "a row points at a row that is gone"
+    );
+    conn.execute(
+        "INSERT INTO node_fts (node_fts, rank) VALUES ('integrity-check', 1)",
+        [],
+    )
+    .expect("the full-text index matches the Nodes");
 }
 
 /// Every table and its columns, in name order, read from the file's own schema.

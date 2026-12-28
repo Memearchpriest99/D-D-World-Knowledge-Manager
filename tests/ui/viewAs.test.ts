@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { asOfParam, type AsOfPreference } from "../../src/asOf.ts";
 import {
+  answerForView,
   audienceParam,
   DM_EVERYTHING,
   ghostingActive,
@@ -10,6 +11,7 @@ import {
   hiddenCount,
   viewActive,
   viewKey,
+  viewerKey,
 } from "../../src/viewAs.ts";
 
 const JUNE_1 = { year: 1000, month: 6, day: 1 };
@@ -66,4 +68,20 @@ test("the view key changes with the date, the Audience and the preference", () =
   assert.notEqual(base, viewKey(JUNE_1, 7, "ghosted"));
   assert.notEqual(base, viewKey(null, 7, "hidden"));
   assert.equal(viewKey(null, DM_EVERYTHING, "hidden"), viewKey(null, null, "hidden"));
+});
+
+test("an answer is drawn only for the View it was asked for, so an old View never stays on screen", () => {
+  const before = viewerKey(4, "hidden");
+  const after = viewerKey(5, "hidden");
+  const answer = { view: before, data: ["Silas"] };
+  assert.deepEqual(answerForView(answer, before), ["Silas"]);
+  assert.equal(answerForView(answer, after), null, "a new View draws nothing until its own answer arrives");
+  assert.equal(answerForView(null, before), null);
+});
+
+test("the viewer changes with the Audience, and with the preference only while there is one", () => {
+  assert.notEqual(viewerKey(7, "hidden"), viewerKey(8, "hidden"));
+  assert.notEqual(viewerKey(7, "hidden"), viewerKey(DM_EVERYTHING, "hidden"));
+  assert.notEqual(viewerKey(7, "ghosted"), viewerKey(7, "hidden"), "a ghosted answer holds what hiding leaves out");
+  assert.equal(viewerKey(DM_EVERYTHING, "ghosted"), viewerKey(DM_EVERYTHING, "hidden"));
 });

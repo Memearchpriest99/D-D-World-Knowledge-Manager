@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 use world_engine::{
     create_node, create_world, list_labels, search_nodes, set_node_labels, update_node,
-    EngineError, NodeContent,
+    EngineError, NodeContent, SecretContent,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -167,7 +167,10 @@ fn only_titles_are_searched_so_dm_secrets_and_hooks_stay_out_of_results() {
             title: "Brother Hollis".into(),
             hook: "Keeps the chapel bell".into(),
             traits: vec![],
-            secrets: "Secretly a dragon in disguise".into(),
+            secrets: vec![SecretContent {
+                text: "Secretly a dragon in disguise".into(),
+                ..Default::default()
+            }],
         },
         None,
     )

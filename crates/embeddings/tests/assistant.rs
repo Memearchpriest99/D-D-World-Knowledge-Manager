@@ -12,8 +12,8 @@ use embeddings::{
 use inference::{Ai, AiState, Cancel, FakeBackend, Gpu, Priority, Scripted};
 use tempfile::TempDir;
 use world_engine::{
-    create_edge, create_node, create_world, parse_model_tiers, stale_embeddings, store_embedding,
-    update_node, ModelTiers, NodeContent,
+    create_edge, create_node, create_world, get_node, parse_model_tiers, stale_embeddings,
+    store_embedding, update_node, ModelTiers, NodeContent, SecretContent,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -74,7 +74,15 @@ impl Rig {
         let content = NodeContent {
             title: title.into(),
             hook: hook.into(),
-            secrets: secrets.into(),
+            // The Node is new when the helper runs, so it has no secrets to keep: blank text means none.
+            secrets: if secrets.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![SecretContent {
+                    text: secrets.into(),
+                    ..Default::default()
+                }]
+            },
             ..Default::default()
         };
         update_node(&self.world, id, content, None).unwrap();
@@ -185,11 +193,76 @@ fn the_context_gives_each_node_its_one_hop_edges_and_secrets_only_when_included(
     assert!(node.secrets.is_none());
     assert!(!public.to_text().contains("hollow"));
     assert_eq!(
-        full.nodes[0].secrets.as_deref(),
-        Some("The walls are hollow.")
+        full.nodes[0].secrets,
+        Some(vec!["The walls are hollow.".to_string()])
     );
     assert!(full.to_text().contains("hollow"));
     assert!(public.to_text().contains("Duke Arvel"));
+}
+
+#[test]
+fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_it() {
+    let rig = rig(vec![rtx()]);
+    let silas = rig.node("Silas Quint", "A forger.", "");
+    let guard = rig.node("Boar Guard", "", "");
+    let duke = rig.node("Duke Perrin", "Lord of the marches.", "");
+    let conn = rusqlite::Connection::open(&rig.world).unwrap();
+    // The second secret is stored first: the DM's order counts, not the order of storing.
+    for (position, text) in [
+        (1, format!("He reports to the @[Boar Guard](node:{guard}).")),
+        (0, "He is a changeling.".to_string()),
+    ] {
+        conn.execute(
+            "INSERT INTO secrets (node_id, position, text) VALUES (?1, ?2, ?3)",
+            rusqlite::params![duke, position, text],
+        )
+        .expect("the World stores secrets in rows");
+        conn.execute(
+            "INSERT INTO secret_knowers (secret_id, node_id) VALUES (?1, ?2)",
+            [conn.last_insert_rowid(), silas],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let text = |include_secrets: bool| {
+        lore_context(&rig.world, &[duke], include_secrets)
+            .unwrap()
+            .to_text()
+    };
+
+    // Whole texts, so nothing about who knows the secrets can be in them.
+    let public = format!("[{duke}] Duke Perrin (Unsorted)\nHook: Lord of the marches.");
+    assert_eq!(text(false), public);
+    assert_eq!(
+        text(true),
+        format!(
+            "{public}\nDM Secrets: He is a changeling.\nDM Secrets: He reports to the Boar Guard."
+        )
+    );
+
+    // With the first secret removed, the one after it is still given.
+    let rest: Vec<SecretContent> = get_node(&rig.world, duke)
+        .unwrap()
+        .secrets
+        .into_iter()
+        .skip(1)
+        .map(|s| SecretContent {
+            id: Some(s.id),
+            text: s.text,
+            knower_ids: s.knowers.iter().map(|k| k.id).collect(),
+        })
+        .collect();
+    let blank_first = NodeContent {
+        title: "Duke Perrin".into(),
+        hook: "Lord of the marches.".into(),
+        secrets: rest,
+        ..Default::default()
+    };
+    update_node(&rig.world, duke, blank_first, None).unwrap();
+    assert_eq!(
+        text(true),
+        format!("{public}\nDM Secrets: He reports to the Boar Guard.")
+    );
 }
 
 #[test]
@@ -257,7 +330,10 @@ fn a_stale_node_is_left_out_of_the_assistant_and_the_search_box_alike() {
         NodeContent {
             title: "Duke Arvel".into(),
             hook: "Lord of the river lands.".into(),
-            secrets: "He poisoned queen Ysolde.".into(),
+            secrets: vec![SecretContent {
+                text: "He poisoned queen Ysolde.".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         },
         None,

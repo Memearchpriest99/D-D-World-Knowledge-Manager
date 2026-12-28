@@ -13,6 +13,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
+use super::secrets;
 use super::{classify, edge_from_row, load_node, write_world, Edge, EngineError, Node, HOOK_LIMIT};
 
 /// Reads a Node's trait bullets. A damaged list is an error, never silently emptied.
@@ -30,7 +31,6 @@ pub(crate) const TOKEN_MIDDLE: &str = "](node:";
 #[serde(tag = "field", content = "index", rename_all = "lowercase")]
 pub enum TextField {
     Hook,
-    Secrets,
     Trait(usize),
 }
 
@@ -57,11 +57,11 @@ pub fn set_node_text(
     group: Option<&str>,
 ) -> Result<TextChange, EngineError> {
     write_world(path, group, |tx| {
-        let (mut hook, mut secrets, traits_json): (String, String, String) = tx
+        let (mut hook, traits_json): (String, String) = tx
             .query_row(
-                "SELECT hook, secrets, traits FROM nodes WHERE id = ?1",
+                "SELECT hook, traits FROM nodes WHERE id = ?1",
                 params![node_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => EngineError::NodeNotFound(node_id),
@@ -80,7 +80,6 @@ pub fn set_node_text(
                 }
                 hook = value.to_string();
             }
-            TextField::Secrets => secrets = value.to_string(),
             TextField::Trait(index) => {
                 let len = traits.len();
                 if index > len {
@@ -99,8 +98,8 @@ pub fn set_node_text(
         let traits_json = serde_json::to_string(&traits).map_err(io::Error::other)?;
         let previous = mentioned_nodes(tx, path, node_id)?;
         tx.execute(
-            "UPDATE nodes SET hook = ?1, traits = ?2, secrets = ?3 WHERE id = ?4",
-            params![hook, traits_json, secrets, node_id],
+            "UPDATE nodes SET hook = ?1, traits = ?2 WHERE id = ?3",
+            params![hook, traits_json, node_id],
         )
         .map_err(|e| classify(path, e))?;
         let (created, removed) = reconcile(tx, path, node_id, &previous)?;
@@ -312,48 +311,69 @@ fn rewrite_mentions_of(
     let pattern = format!("%(node:{id})%");
     let mut stmt = tx
         .prepare(
-            "SELECT id, hook, traits, secrets FROM nodes
-             WHERE hook LIKE ?1 OR traits LIKE ?1 OR secrets LIKE ?1",
+            "SELECT id, hook, traits FROM nodes
+             WHERE hook LIKE ?1 OR traits LIKE ?1
+                OR id IN (SELECT node_id FROM secrets WHERE text LIKE ?1)",
         )
         .map_err(|e| classify(path, e))?;
-    let rows: Vec<(i64, String, String, String)> = stmt
+    let rows: Vec<(i64, String, String)> = stmt
         .query_map(params![pattern], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .map_err(|e| classify(path, e))?
         .collect::<rusqlite::Result<_>>()
         .map_err(|e| classify(path, e))?;
     drop(stmt);
-    for (node_id, hook, traits_json, secrets) in rows {
+    for (node_id, hook, traits_json) in rows {
         let only_id =
             |text: &str| rewrite(text, |m| if m.id == id { replacement(m) } else { None });
         let hook = only_id(&hook);
-        let secrets = only_id(&secrets);
         let traits: Vec<String> = parse_traits(&traits_json, path)?
             .iter()
             .map(|t| only_id(t))
             .collect();
         let traits_json = serde_json::to_string(&traits).map_err(io::Error::other)?;
         tx.execute(
-            "UPDATE nodes SET hook = ?1, traits = ?2, secrets = ?3 WHERE id = ?4",
-            params![hook, traits_json, secrets, node_id],
+            "UPDATE nodes SET hook = ?1, traits = ?2 WHERE id = ?3",
+            params![hook, traits_json, node_id],
         )
         .map_err(|e| classify(path, e))?;
+        let secret_rows: Vec<(i64, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, text FROM secrets WHERE node_id = ?1")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map(params![node_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(|e| classify(path, e))?;
+            rows.collect::<rusqlite::Result<_>>()
+                .map_err(|e| classify(path, e))?
+        };
+        for (secret_id, text) in secret_rows {
+            let shown = only_id(&text);
+            if shown != text {
+                tx.execute(
+                    "UPDATE secrets SET text = ?1 WHERE id = ?2",
+                    params![shown, secret_id],
+                )
+                .map_err(|e| classify(path, e))?;
+            }
+        }
     }
     Ok(())
 }
 
-/// The hook, secrets and each trait of a Node, in that order.
+/// The hook, each secret and each trait of a Node, in that order.
 fn texts_of(tx: &Transaction, path: &Path, id: i64) -> Result<Vec<String>, EngineError> {
-    let (hook, secrets, traits_json): (String, String, String) = tx
+    let (hook, traits_json): (String, String) = tx
         .query_row(
-            "SELECT hook, secrets, traits FROM nodes WHERE id = ?1",
+            "SELECT hook, traits FROM nodes WHERE id = ?1",
             params![id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|e| classify(path, e))?;
     let traits: Vec<String> = parse_traits(&traits_json, path)?;
-    let mut texts = vec![hook, secrets];
+    let mut texts = vec![hook];
+    texts.extend(secrets::texts_of(tx, path, id)?);
     texts.extend(traits);
     Ok(texts)
 }

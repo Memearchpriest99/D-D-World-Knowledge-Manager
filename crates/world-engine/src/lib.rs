@@ -48,9 +48,9 @@ pub use checkpoint::{
 };
 mod embeddings;
 pub use embeddings::{
-    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
-    EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex, EMBEDDING_DIMENSIONS,
-    EMBED_TEXT_LIMIT,
+    embedding_progress, keyword_search, keyword_search_with_secrets, semantic_search,
+    stale_embeddings, store_embedding, EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex,
+    EMBEDDING_DIMENSIONS, EMBED_TEXT_LIMIT,
 };
 mod model_tiers;
 pub use model_tiers::{
@@ -69,9 +69,14 @@ pub use conversations::{
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
 mod audiences;
+mod secrets;
 pub use audiences::{
     accept_session_edge, delete_node_refusal, edge_audiences_of_node, set_edge_audiences,
     DeleteNodeRefusal, EdgeAudiences,
+};
+pub use secrets::{
+    node_known_by_count, secret_node_ids, secret_node_titles, secret_texts, set_node_knowers,
+    AudienceNode, Secret, SecretContent,
 };
 mod calendar;
 pub use calendar::{
@@ -107,7 +112,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 16;
+pub const CURRENT_SCHEMA_VERSION: u32 = 17;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -140,6 +145,10 @@ pub const DEFAULT_LABEL: &str = "Unsorted";
 /// The built-in Label that marks a Node as provisional (ADR 0030). Recognised by name, cannot be renamed or
 /// deleted. The Label has no other behaviour: the list of its Nodes and the provisional mark are the only uses.
 pub const NEEDS_DETAIL_LABEL: &str = "Needs detail";
+
+/// The built-in Label that marks a whole Node as secret (ADR 0034). Recognised by name, cannot be renamed or deleted.
+/// A Node that carries it has a Known by list, and the list is empty when nobody knows the Node.
+pub const SECRET_LABEL: &str = "Secret";
 
 /// How many entries the recent-Worlds list keeps.
 pub const RECENT_LIMIT: usize = 10;
@@ -189,6 +198,8 @@ pub enum EngineError {
         limit: usize,
     },
     NodeNotFound(i64),
+    /// A secret id that is not a secret of this Node, or that a secret list names twice. Nothing is saved.
+    SecretNotFound(i64),
     /// A Label needs a name.
     InvalidLabelName,
     /// A Label with this name (ignoring case) is already in the catalogue.
@@ -231,6 +242,8 @@ pub enum EngineError {
     LabelNotFound(i64),
     /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
     NodeNeedsLabel,
+    /// A Known by list is set on a Node without the Secret Label. Nothing is saved.
+    NotSecret(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
     /// A Time State word that is neither `current` nor `past`.
@@ -316,6 +329,7 @@ impl EngineError {
             EngineError::TitleContainsMentionToken => "TitleContainsMentionToken",
             EngineError::HookTooLong { .. } => "HookTooLong",
             EngineError::NodeNotFound(_) => "NodeNotFound",
+            EngineError::SecretNotFound(_) => "SecretNotFound",
             EngineError::InvalidLabelName => "InvalidLabelName",
             EngineError::DuplicateLabel(_) => "DuplicateLabel",
             EngineError::LabelNotFound(_) => "LabelNotFound",
@@ -329,6 +343,7 @@ impl EngineError {
             EngineError::AmbiguousAudience { .. } => "AmbiguousAudience",
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
+            EngineError::NotSecret(_) => "NotSecret",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
             EngineError::UnknownCertainty(_) => "UnknownCertainty",
@@ -399,6 +414,9 @@ impl fmt::Display for EngineError {
                 "The hook is {length} characters; the limit is {limit}. Nothing was saved."
             ),
             EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
+            EngineError::SecretNotFound(id) => {
+                write!(f, "No secret with id {id} on this Node. Nothing was saved.")
+            }
             EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
             EngineError::DuplicateLabel(_) => write!(f, "Label already exists."),
             EngineError::InvalidCalendar(reason) => write!(f, "{reason} Nothing was saved."),
@@ -434,6 +452,10 @@ impl fmt::Display for EngineError {
             EngineError::NodeNeedsLabel => {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
             }
+            EngineError::NotSecret(id) => write!(
+                f,
+                "Node {id} needs the Secret Label before it can have a Known by list. Nothing was saved."
+            ),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::UnknownTimeState(word) => {
                 write!(f, "Unknown Time State {word}: use current or past.")
@@ -743,6 +765,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             13 => upgrade_13_to_14(&tx, path)?,
             14 => calendar::upgrade_14_to_15(&tx, path)?,
             15 => audiences::upgrade_15_to_16(&tx, path)?,
+            16 => notes.extend(secrets::upgrade_16_to_17(&tx, path)?),
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1201,13 +1224,18 @@ pub struct Node {
     /// The Labels on this Node, sorted by name.
     pub labels: Vec<Label>,
     pub traits: Vec<String>,
-    pub secrets: String,
-    /// True while the Node has a title and nothing else.
+    /// Every DM Secret of this Node in the DM's order, each with the Nodes that know it.
+    pub secrets: Vec<Secret>,
+    /// True while the Node has a title and nothing else (no hook, no traits and no secret).
     pub stub: bool,
     /// True when the Node has more traits than TRAIT_NUDGE_THRESHOLD. Saved anyway.
     pub over_trait_nudge: bool,
     /// True when the Node carries the Session Log Label (ignoring case). The panel reads this flag.
     pub is_session_log: bool,
+    /// True when the Node carries the built-in Secret Label (ADR 0034).
+    pub secret: bool,
+    /// The Nodes that know this secret Node, lowest id first. Empty means nobody. Empty for a Node without the Label.
+    pub knowers: Vec<AudienceNode>,
 }
 
 /// The editable fields of a Node. Title is required; the rest may be empty.
@@ -1216,7 +1244,9 @@ pub struct NodeContent {
     pub title: String,
     pub hook: String,
     pub traits: Vec<String>,
-    pub secrets: String,
+    /// The whole list of secrets (see `secrets::write_list`). An empty list deletes every secret of the Node, so there
+    /// is no default: a call without it is an error.
+    pub secrets: Vec<SecretContent>,
 }
 
 /// The number of characters a hook shows: mentions count as the title they display.
@@ -1261,7 +1291,7 @@ fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
             .collect(),
-        secrets: content.secrets.trim().to_string(),
+        secrets: content.secrets,
     })
 }
 
@@ -1279,16 +1309,11 @@ pub fn update_node(
         let old_title = title_of(tx, path, id)?;
         let previous = mentions::mentioned_nodes(tx, path, id)?;
         tx.execute(
-            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
-            params![
-                content.title,
-                content.hook,
-                traits_json,
-                content.secrets,
-                id
-            ],
+            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3 WHERE id = ?4",
+            params![content.title, content.hook, traits_json, id],
         )
         .map_err(|e| classify(path, e))?;
+        secrets::write_list(tx, path, id, &content.secrets)?;
         if old_title != content.title {
             mentions::show_new_title(tx, path, id, &content.title)?;
         }
@@ -1379,7 +1404,7 @@ pub fn list_needs_detail(path: &Path) -> Result<Vec<Node>, EngineError> {
     collect_nodes(
         &conn,
         path,
-        "SELECT n.id, n.title, n.hook, n.traits, n.secrets
+        "SELECT n.id, n.title, n.hook, n.traits
          FROM nodes n
          JOIN node_labels nl ON nl.node_id = n.id
          JOIN labels l ON l.id = nl.label_id
@@ -1394,7 +1419,7 @@ pub fn list_nodes(path: &Path) -> Result<Vec<Node>, EngineError> {
     collect_nodes(
         &conn,
         path,
-        "SELECT id, title, hook, traits, secrets FROM nodes ORDER BY id",
+        "SELECT id, title, hook, traits FROM nodes ORDER BY id",
         [],
     )
 }
@@ -1406,7 +1431,7 @@ pub fn list_nodes_with_label(path: &Path, label_id: i64) -> Result<Vec<Node>, En
     collect_nodes(
         &conn,
         path,
-        "SELECT n.id, n.title, n.hook, n.traits, n.secrets
+        "SELECT n.id, n.title, n.hook, n.traits
          FROM nodes n JOIN node_labels nl ON nl.node_id = n.id
          WHERE nl.label_id = ?1 ORDER BY n.id",
         params![label_id],
@@ -1427,12 +1452,13 @@ fn collect_nodes(
         .collect::<rusqlite::Result<Vec<Node>>>()
         .map_err(|e| classify(path, e))?;
     attach_labels(conn, path, &mut nodes)?;
+    secrets::attach(conn, path, &mut nodes)?;
     Ok(nodes)
 }
 
 pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node, EngineError> {
     let mut node = match conn.query_row(
-        "SELECT id, title, hook, traits, secrets FROM nodes WHERE id = ?1",
+        "SELECT id, title, hook, traits FROM nodes WHERE id = ?1",
         params![id],
         node_from_row,
     ) {
@@ -1442,6 +1468,7 @@ pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node,
     };
     node.labels = labels_of(conn, path, id)?;
     node.is_session_log = is_session_log_labelled(&node.labels);
+    secrets::attach(conn, path, std::slice::from_mut(&mut node))?;
     Ok(node)
 }
 
@@ -1463,8 +1490,7 @@ pub(crate) fn load_nodes(
     let mut nodes = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(CHUNK) {
         let marks = vec!["?"; chunk.len()].join(",");
-        let sql =
-            format!("SELECT id, title, hook, traits, secrets FROM nodes WHERE id IN ({marks})");
+        let sql = format!("SELECT id, title, hook, traits FROM nodes WHERE id IN ({marks})");
         let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
         let rows = stmt
             .query_map(rusqlite::params_from_iter(chunk.iter()), node_from_row)
@@ -1474,6 +1500,7 @@ pub(crate) fn load_nodes(
         }
     }
     attach_labels(conn, path, &mut nodes)?;
+    secrets::attach(conn, path, &mut nodes)?;
     Ok(nodes)
 }
 
@@ -1481,9 +1508,9 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
     let traits_json: String = row.get(3)?;
     let traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();
     let hook: String = row.get(2)?;
-    let secrets: String = row.get(4)?;
-    // Labels are classification, not content, so they do not make a Node stop being a Stub.
-    let stub = hook.is_empty() && traits.is_empty() && secrets.is_empty();
+    // Labels are classification, not content, so they do not make a Node stop being a Stub. The secrets are not
+    // in this row: `secrets::attach` clears the Stub flag of a Node that holds one.
+    let stub = hook.is_empty() && traits.is_empty();
     let over_trait_nudge = traits.len() > TRAIT_NUDGE_THRESHOLD;
     Ok(Node {
         id: row.get(0)?,
@@ -1491,10 +1518,12 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         hook,
         labels: Vec::new(),
         traits,
-        secrets,
+        secrets: Vec::new(),
         stub,
         over_trait_nudge,
         is_session_log: false,
+        secret: false,
+        knowers: Vec::new(),
     })
 }
 
@@ -1701,6 +1730,7 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
         for id in label_ids {
             require_label(tx, path, *id)?;
         }
+        let was_secret = secrets::has_secret_label(tx, path, node_id)?;
         tx.execute(
             "DELETE FROM node_labels WHERE node_id = ?1",
             params![node_id],
@@ -1712,6 +1742,12 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
                 params![node_id, *id],
             )
             .map_err(|e| classify(path, e))?;
+        }
+        // A secret Node keeps no public vector, and the one it had goes in this write, not at the next refresh.
+        embeddings::drop_secret_public_vectors(tx, path, Some(node_id))?;
+        // A Node that loses the Secret Label loses its Known by list too, so adding the Label again starts empty.
+        if was_secret && !secrets::has_secret_label(tx, path, node_id)? {
+            secrets::clear_node_knowers(tx, path, node_id)?;
         }
         let node = load_node(tx, path, node_id)?;
         Ok((node, format!("Change Labels on {title}")))

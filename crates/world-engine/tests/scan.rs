@@ -20,7 +20,12 @@ const WRITE_KEYWORDS: [&str; 11] = [
 ];
 
 /// Writes allowed outside the shared write path and the migrations: (file, enclosing function, reason).
-const ALLOWED_WRITES: [(&str, &str, &str); 10] = [
+const ALLOWED_WRITES: [(&str, &str, &str); 11] = [
+    (
+        "embeddings.rs",
+        "drop_secret_public_vectors",
+        "called inside the label write and undo's replay, in their transaction; the public vector of a secret Node is derived data, so it is not undone (secrets-and-knowers ticket 05, ADR 0034)",
+    ),
     (
         "embeddings.rs",
         "mark_vectors_stale",

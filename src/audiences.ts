@@ -59,3 +59,13 @@ export function pickerChoices(
   );
   return [...chosen, ...rest.slice(0, Math.max(0, limit - chosen.length))];
 }
+
+/** The picker's search field name. `subject` names what is picked for, such as "edge 7" or "secret 2". */
+export function findNodeName(subject: string): string {
+  return `Find a Node for Known by, ${subject}`;
+}
+
+/** A Node's checkbox name in the picker. `subject` as in findNodeName. */
+export function knowsName(title: string, subject: string): string {
+  return `${title} knows ${subject}`;
+}

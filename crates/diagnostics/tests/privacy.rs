@@ -9,7 +9,7 @@ use serde_json::json;
 use tempfile::tempdir;
 use world_engine::{
     checkpoint_on_open, clear_checkpoint_dir, clear_event_sink, create_edge, create_node,
-    create_world, set_checkpoint_dir, set_event_sink, set_node_text, TextField,
+    create_world, set_checkpoint_dir, set_event_sink, update_node, NodeContent, SecretContent,
 };
 
 const TITLE: &str = "Velmora the Ashen Queen";
@@ -22,7 +22,20 @@ fn a_known_nodes_text_never_appears_in_the_default_log() {
     create_world(&world, "Lore").unwrap();
     let queen = create_node(&world, TITLE).unwrap().id;
     let crypt = create_node(&world, "Crypt").unwrap().id;
-    set_node_text(&world, queen, TextField::Secrets, SECRET, None).unwrap();
+    update_node(
+        &world,
+        queen,
+        NodeContent {
+            title: TITLE.into(),
+            secrets: vec![SecretContent {
+                text: SECRET.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
     create_edge(&world, queen, crypt, "located in", true).unwrap();
     // The reverse containment Edge closes a loop: the engine's message names both Nodes.
     let error = create_edge(&world, crypt, queen, "located in", true).unwrap_err();

@@ -1,0 +1,585 @@
+//! Secrets (ADR 0034). A Node's DM Secrets are rows of the `secrets` table, one row per secret, in the DM's order
+//! (`position`, from 0). Each secret may have knowers in `secret_knowers` (schema 17): Nodes that know it, by id.
+//!
+//! The card saves the whole list (`write_list`), and the list is the whole truth. Rows are updated in place, never
+//! replaced, because a replaced row would take its knowers with it by cascade and break undo. The engine's readers that
+//! need only the texts (vectors, mentions, the Lore Assistant) use `texts_of` and `texts_of_many`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use rusqlite::types::Value;
+use rusqlite::{params, Connection, Transaction};
+use serde::{Deserialize, Serialize};
+
+use crate::{classify, connect, load_node, require_node, EngineError, Node, SECRET_LABEL};
+
+/// Ids per query, the same chunk size `load_nodes` uses.
+const CHUNK: usize = 500;
+
+/// Schema version 17: the secrets, who knows them, and who knows a secret Node (ADR 0034). Takes over a custom Label
+/// named Secret, adds the built-in one, copies each Node's `secrets` text that is not blank into a secret of its own at
+/// position 0, exactly as stored, with no knowers, then drops the column. Each step is idempotent: the tables are
+/// created only if missing, the Label is taken over only while a custom one exists, and the copy and the drop run only
+/// while `nodes.secrets` still exists. The frozen version 17 fixture in `tests/support` must match the tables.
+pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineError> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS secrets (
+             id INTEGER PRIMARY KEY,
+             node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+             position INTEGER NOT NULL,
+             text TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS secret_knowers (
+             secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
+             node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+             PRIMARY KEY (secret_id, node_id)
+         );
+         CREATE INDEX IF NOT EXISTS secrets_node_id ON secrets(node_id);
+         CREATE TABLE IF NOT EXISTS node_knowers (
+             node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+             knower_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+             PRIMARY KEY (node_id, knower_id)
+         );",
+    )
+    .map_err(|e| classify(path, e))?;
+    let notes = take_over_secret_label(tx, path)?;
+    let has_text_column: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('nodes') WHERE name = 'secrets'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    if has_text_column == 0 {
+        return Ok(notes);
+    }
+    // Blank is what Rust's trim() calls blank. SQLite's trim() would miss tabs, line breaks and no-break spaces.
+    let texts: Vec<(i64, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT id, secrets FROM nodes ORDER BY id")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| classify(path, e))?
+    };
+    for (node_id, text) in texts.iter().filter(|(_, text)| !text.trim().is_empty()) {
+        tx.execute(
+            "INSERT INTO secrets (node_id, position, text) VALUES (?1, 0, ?2)",
+            params![node_id, text],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    tx.execute_batch("ALTER TABLE nodes DROP COLUMN secrets;")
+        .map_err(|e| classify(path, e))?;
+    Ok(notes)
+}
+
+/// Adds the built-in Secret Label (ADR 0034). A custom Label of that name (ignoring case) is taken over with its id
+/// and Node assignments, as World Rules was in version 13. The note counts the Nodes it now marks, and is given only
+/// when a custom Label was taken over and some Node carries it, so running the step again says nothing.
+fn take_over_secret_label(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineError> {
+    let custom: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM labels WHERE name = ?1 COLLATE NOCASE AND builtin = 0",
+            params![SECRET_LABEL],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    let marked: i64 = if custom == 0 {
+        0
+    } else {
+        tx.query_row(
+            "SELECT COUNT(DISTINCT nl.node_id) FROM node_labels nl
+             JOIN labels l ON l.id = nl.label_id
+             WHERE l.name = ?1 COLLATE NOCASE AND l.builtin = 0",
+            params![SECRET_LABEL],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?
+    };
+    tx.execute(
+        "UPDATE labels SET name = ?1, builtin = 1 WHERE name = ?1 COLLATE NOCASE",
+        params![SECRET_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "INSERT INTO labels (name, builtin)
+         SELECT ?1, 1 WHERE NOT EXISTS (SELECT 1 FROM labels WHERE name = ?1 COLLATE NOCASE)",
+        params![SECRET_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(match marked {
+        0 => Vec::new(),
+        1 => vec![
+            "1 Node with your own Secret Label is now secret. Nobody is recorded as knowing it, so View as hides it until you fill in its Known by list.".to_string(),
+        ],
+        n => vec![format!(
+            "{n} Nodes with your own Secret Label are now secret. Nobody is recorded as knowing them, so View as hides them until you fill in their Known by lists."
+        )],
+    })
+}
+
+/// A Node that knows a secret, by id and title (ADR 0034). The wire form is camelCase like the rest of a Secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudienceNode {
+    pub id: i64,
+    pub title: String,
+}
+
+/// One of a Node's DM Secrets, in the DM's order, with the Nodes that know it (lowest id first).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Secret {
+    pub id: i64,
+    pub node_id: i64,
+    pub position: i64,
+    pub text: String,
+    pub knowers: Vec<AudienceNode>,
+}
+
+/// One entry of a Node's secret list as the card sends it. An entry with no id is a new secret. Its knowers are the
+/// ids of Nodes, and a Node may name itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretContent {
+    pub id: Option<i64>,
+    pub text: String,
+    pub knower_ids: Vec<i64>,
+}
+
+/// The secrets of each of these Nodes, in the DM's order, without their knowers. One query per chunk of ids.
+fn rows_of_many(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashMap<i64, Vec<Secret>>, EngineError> {
+    let mut by_node: HashMap<i64, Vec<Secret>> = HashMap::new();
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT id, node_id, position, text FROM secrets
+             WHERE node_id IN ({marks}) ORDER BY node_id, position, id"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                Ok(Secret {
+                    id: row.get(0)?,
+                    node_id: row.get(1)?,
+                    position: row.get(2)?,
+                    text: row.get(3)?,
+                    knowers: Vec::new(),
+                })
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let secret = row.map_err(|e| classify(path, e))?;
+            by_node.entry(secret.node_id).or_default().push(secret);
+        }
+    }
+    Ok(by_node)
+}
+
+/// Fills in the knowers of these secrets, lowest Node id first. One query per chunk of secret ids.
+fn attach_knowers(
+    conn: &Connection,
+    path: &Path,
+    by_node: &mut HashMap<i64, Vec<Secret>>,
+) -> Result<(), EngineError> {
+    let secret_ids: Vec<i64> = by_node.values().flatten().map(|s| s.id).collect();
+    let mut knowers: HashMap<i64, Vec<AudienceNode>> = HashMap::new();
+    for chunk in secret_ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT k.secret_id, n.id, n.title FROM secret_knowers k
+             JOIN nodes n ON n.id = k.node_id
+             WHERE k.secret_id IN ({marks}) ORDER BY k.secret_id, n.id"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    AudienceNode {
+                        id: row.get(1)?,
+                        title: row.get(2)?,
+                    },
+                ))
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (secret_id, knower) = row.map_err(|e| classify(path, e))?;
+            knowers.entry(secret_id).or_default().push(knower);
+        }
+    }
+    for secret in by_node.values_mut().flatten() {
+        secret.knowers = knowers.remove(&secret.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// Every secret text of each of these Nodes, in the DM's order. A Node with none has no entry.
+pub(crate) fn texts_of_many(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashMap<i64, Vec<String>>, EngineError> {
+    Ok(rows_of_many(conn, path, ids)?
+        .into_iter()
+        .map(|(id, rows)| (id, rows.into_iter().map(|s| s.text).collect()))
+        .collect())
+}
+
+/// Every secret text of one Node, in the DM's order.
+pub(crate) fn texts_of(
+    conn: &Connection,
+    path: &Path,
+    node_id: i64,
+) -> Result<Vec<String>, EngineError> {
+    Ok(texts_of_many(conn, path, &[node_id])?
+        .remove(&node_id)
+        .unwrap_or_default())
+}
+
+/// Every secret text of a Node, in the DM's order, for a caller outside the engine (the Lore Assistant).
+/// Nothing about who knows a secret is returned.
+pub fn secret_texts(path: &Path, node_id: i64) -> Result<Vec<String>, EngineError> {
+    let conn = connect(path)?;
+    texts_of(&conn, path, node_id)
+}
+
+/// How many Known by entries a Node has: the secrets that name it as a knower, and the secret Nodes that do. A Node's
+/// own secrets count when it knows them. Edge Audiences are not counted. Deleting the Node removes exactly these entries.
+pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineError> {
+    let conn = connect(path)?;
+    require_node(&conn, path, node_id)?;
+    let count: i64 = conn
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM secret_knowers WHERE node_id = ?1)
+                  + (SELECT COUNT(*) FROM node_knowers WHERE knower_id = ?1)",
+            params![node_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    Ok(count as usize)
+}
+
+/// The SQL that selects the ids of Nodes carrying the built-in Secret Label, for a query to filter with, the Label's
+/// name bound to parameter `?param`. It is the rule `secret_ids_of` applies, so a filter in SQL and the batched check agree.
+pub(crate) fn secret_ids_sql(param: usize) -> String {
+    format!(
+        "SELECT nl.node_id FROM node_labels nl JOIN labels l ON l.id = nl.label_id WHERE l.name = ?{param}"
+    )
+}
+
+/// The Node ids among these that carry the built-in Secret Label (ADR 0034): the one rule for "this Node is secret".
+/// One query per chunk of ids, so a Node's Edges can be checked together and never one query each.
+pub(crate) fn secret_ids_of(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashSet<i64>, EngineError> {
+    let mut found = HashSet::new();
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT DISTINCT nl.node_id FROM node_labels nl
+             JOIN labels l ON l.id = nl.label_id
+             WHERE l.name = ? AND nl.node_id IN ({marks})"
+        );
+        let mut args: Vec<Value> = vec![Value::Text(SECRET_LABEL.to_string())];
+        args.extend(chunk.iter().map(|id| Value::Integer(*id)));
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            found.insert(row.map_err(|e| classify(path, e))?);
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the Node carries the built-in Secret Label, so its Known by list applies.
+pub(crate) fn has_secret_label(
+    conn: &Connection,
+    path: &Path,
+    node_id: i64,
+) -> Result<bool, EngineError> {
+    Ok(secret_ids_of(conn, path, &[node_id])?.contains(&node_id))
+}
+
+/// The ids, among these, of the Nodes that are secret (ADR 0034), for a caller outside the engine (the Lore Assistant).
+pub fn secret_node_ids(path: &Path, ids: &[i64]) -> Result<HashSet<i64>, EngineError> {
+    let conn = connect(path)?;
+    secret_ids_of(&conn, path, ids)
+}
+
+/// The id and title of every secret Node, lowest id first, for a caller outside the engine that reads titles.
+pub fn secret_node_titles(path: &Path) -> Result<Vec<(i64, String)>, EngineError> {
+    let conn = connect(path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT n.id, n.title FROM nodes n
+             JOIN node_labels nl ON nl.node_id = n.id
+             JOIN labels l ON l.id = nl.label_id
+             WHERE l.name = ?1 ORDER BY n.id",
+        )
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![SECRET_LABEL], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
+        .map_err(|e| classify(path, e))
+}
+
+/// The Known by list of each of these Nodes, lowest id first. One query per chunk of ids.
+fn knowers_of_many(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashMap<i64, Vec<AudienceNode>>, EngineError> {
+    let mut by_node: HashMap<i64, Vec<AudienceNode>> = HashMap::new();
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT k.node_id, n.id, n.title FROM node_knowers k
+             JOIN nodes n ON n.id = k.knower_id
+             WHERE k.node_id IN ({marks}) ORDER BY k.node_id, n.id"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    AudienceNode {
+                        id: row.get(1)?,
+                        title: row.get(2)?,
+                    },
+                ))
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (node_id, knower) = row.map_err(|e| classify(path, e))?;
+            by_node.entry(node_id).or_default().push(knower);
+        }
+    }
+    Ok(by_node)
+}
+
+/// Sets each Node's secrets, its Stub flag, whether it is secret and its Known by list. The hook and traits decide the
+/// rest of the Stub rule: a Node is a Stub only while it holds no secret at all. Called by every loader that builds
+/// Nodes, after their Labels are attached.
+pub(crate) fn attach(
+    conn: &Connection,
+    path: &Path,
+    nodes: &mut [Node],
+) -> Result<(), EngineError> {
+    let ids: Vec<i64> = nodes.iter().map(|n| n.id).collect();
+    let mut by_node = rows_of_many(conn, path, &ids)?;
+    attach_knowers(conn, path, &mut by_node)?;
+    let known_by: Vec<i64> = nodes
+        .iter()
+        .filter(|n| n.labels.iter().any(|l| l.name == SECRET_LABEL))
+        .map(|n| n.id)
+        .collect();
+    let mut knowers = knowers_of_many(conn, path, &known_by)?;
+    for node in nodes.iter_mut() {
+        let secrets = by_node.remove(&node.id).unwrap_or_default();
+        node.stub = node.stub && secrets.is_empty();
+        node.secrets = secrets;
+        node.secret = node.labels.iter().any(|l| l.name == SECRET_LABEL);
+        node.knowers = knowers.remove(&node.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// What an Audience may read of a Node (ADR 0034): only the secrets it knows, no Known by list, and the Stub flag over
+/// what is left. Without an Audience the Node is left whole. Used by every query that takes a View as filter.
+pub(crate) fn for_audience(node: &mut Node, audience: Option<i64>) {
+    let Some(who) = audience else { return };
+    node.secrets
+        .retain(|s| s.knowers.iter().any(|k| k.id == who));
+    for secret in &mut node.secrets {
+        secret.knowers.clear();
+    }
+    node.knowers.clear();
+    node.stub = node.hook.is_empty() && node.traits.is_empty() && node.secrets.is_empty();
+}
+
+/// Replaces the Known by list of a secret Node (ADR 0034). The list is the whole truth, and an empty one means nobody.
+/// The Node must carry the Secret Label, every knower must be a Node, and nothing is saved when either fails.
+/// Only the rows that differ are written, so undo replays the change exactly.
+pub fn set_node_knowers(
+    path: &Path,
+    node_id: i64,
+    knower_ids: &[i64],
+) -> Result<Node, EngineError> {
+    crate::undo::write_world(path, None, |tx| {
+        let title = crate::title_of(tx, path, node_id)?;
+        if !has_secret_label(tx, path, node_id)? {
+            return Err(EngineError::NotSecret(node_id));
+        }
+        let mut wanted = knower_ids.to_vec();
+        wanted.sort_unstable();
+        wanted.dedup();
+        for &knower in &wanted {
+            require_node(tx, path, knower)?;
+        }
+        let current: Vec<i64> = {
+            let mut stmt = tx
+                .prepare("SELECT knower_id FROM node_knowers WHERE node_id = ?1")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map(params![node_id], |row| row.get(0))
+                .map_err(|e| classify(path, e))?;
+            rows.collect::<rusqlite::Result<_>>()
+                .map_err(|e| classify(path, e))?
+        };
+        for knower in current.iter().filter(|k| !wanted.contains(k)) {
+            tx.execute(
+                "DELETE FROM node_knowers WHERE node_id = ?1 AND knower_id = ?2",
+                params![node_id, knower],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        for knower in wanted.iter().filter(|k| !current.contains(k)) {
+            tx.execute(
+                "INSERT INTO node_knowers (node_id, knower_id) VALUES (?1, ?2)",
+                params![node_id, knower],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        let node = load_node(tx, path, node_id)?;
+        Ok((node, format!("Set who knows {title}")))
+    })
+}
+
+/// Removes the Known by list of a Node that lost the Secret Label. Called in the same write as the label change.
+pub(crate) fn clear_node_knowers(
+    tx: &Transaction,
+    path: &Path,
+    node_id: i64,
+) -> Result<(), EngineError> {
+    tx.execute(
+        "DELETE FROM node_knowers WHERE node_id = ?1",
+        params![node_id],
+    )
+    .map_err(|e| classify(path, e))?;
+    Ok(())
+}
+
+/// Writes the Node's whole secret list. The list is the whole truth: an entry with an id changes that secret, an entry
+/// without one is new, a stored secret missing from the list is deleted with its knowers, and the position follows the
+/// list. Blank text drops the entry. An id that is not a secret of this Node, or that the list names twice, and a
+/// knower that is not a Node, are refused before anything is written. Text equal to the stored text once both are
+/// trimmed is left as stored. Only the knower rows that differ are changed, so no cascade deletes a kept row.
+pub(crate) fn write_list(
+    tx: &Transaction,
+    path: &Path,
+    node_id: i64,
+    list: &[SecretContent],
+) -> Result<(), EngineError> {
+    let stored = rows_of_many(tx, path, &[node_id])?
+        .remove(&node_id)
+        .unwrap_or_default();
+    let mut named = HashSet::new();
+    for entry in list {
+        if let Some(id) = entry.id {
+            let ours = stored.iter().any(|s| s.id == id);
+            if !ours || !named.insert(id) {
+                return Err(EngineError::SecretNotFound(id));
+            }
+        }
+    }
+    let kept: Vec<&SecretContent> = list.iter().filter(|e| !e.text.trim().is_empty()).collect();
+    let mut knower_sets = Vec::with_capacity(kept.len());
+    for entry in &kept {
+        let mut ids = entry.knower_ids.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        for &knower in &ids {
+            require_node(tx, path, knower)?;
+        }
+        knower_sets.push(ids);
+    }
+
+    let keep: HashSet<i64> = kept.iter().filter_map(|e| e.id).collect();
+    for secret in stored.iter().filter(|s| !keep.contains(&s.id)) {
+        tx.execute("DELETE FROM secrets WHERE id = ?1", params![secret.id])
+            .map_err(|e| classify(path, e))?;
+    }
+    for (position, (entry, knowers)) in kept.iter().zip(&knower_sets).enumerate() {
+        let position = position as i64;
+        let text = entry.text.trim();
+        let id = match entry.id {
+            Some(id) => {
+                let Some(current) = stored.iter().find(|s| s.id == id) else {
+                    return Err(EngineError::SecretNotFound(id));
+                };
+                let text = if current.text.trim() == text {
+                    current.text.as_str()
+                } else {
+                    text
+                };
+                if current.position != position || current.text != text {
+                    tx.execute(
+                        "UPDATE secrets SET text = ?1, position = ?2 WHERE id = ?3",
+                        params![text, position, id],
+                    )
+                    .map_err(|e| classify(path, e))?;
+                }
+                id
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO secrets (node_id, position, text) VALUES (?1, ?2, ?3)",
+                    params![node_id, position, text],
+                )
+                .map_err(|e| classify(path, e))?;
+                tx.last_insert_rowid()
+            }
+        };
+        write_knowers(tx, path, id, knowers)?;
+    }
+    Ok(())
+}
+
+/// Makes the knowers of one secret exactly these Nodes, changing only the rows that differ.
+fn write_knowers(
+    tx: &Transaction,
+    path: &Path,
+    secret_id: i64,
+    knowers: &[i64],
+) -> Result<(), EngineError> {
+    let mut stmt = tx
+        .prepare("SELECT node_id FROM secret_knowers WHERE secret_id = ?1")
+        .map_err(|e| classify(path, e))?;
+    let current: Vec<i64> = stmt
+        .query_map(params![secret_id], |row| row.get(0))
+        .map_err(|e| classify(path, e))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| classify(path, e))?;
+    drop(stmt);
+    for node in current.iter().filter(|n| !knowers.contains(n)) {
+        tx.execute(
+            "DELETE FROM secret_knowers WHERE secret_id = ?1 AND node_id = ?2",
+            params![secret_id, node],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    for node in knowers.iter().filter(|n| !current.contains(n)) {
+        tx.execute(
+            "INSERT INTO secret_knowers (secret_id, node_id) VALUES (?1, ?2)",
+            params![secret_id, node],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    Ok(())
+}

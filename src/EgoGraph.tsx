@@ -30,7 +30,19 @@ import { EdgeActionBar, type SelectedEdge } from "./EdgeActionBar";
 import { AsOfScrubber } from "./AsOfScrubber";
 import { AS_OF_PREFERENCE_KEY, asOfParam, ghostClass, ghostSet, parseAsOfPreference, type AsOfDate, type AsOfPreference, type GhostSet } from "./asOf";
 import { ViewAsPicker, type AudienceChoice } from "./ViewAsPicker";
-import { audienceParam, DM_EVERYTHING, ghostingActive, viewActive, viewKey, type HiddenInView, type ViewAs } from "./viewAs";
+import {
+  answerForView,
+  audienceParam,
+  ghostingActive,
+  viewActive,
+  viewKey,
+  viewerKey,
+  DM_EVERYTHING,
+  type HiddenInView,
+  type ViewAnswer,
+  type ViewAs,
+} from "./viewAs";
+import { canvasTitle } from "./secretNodes";
 import { useCalendar } from "./useCalendar";
 import { E2E, setCanvasProbe } from "./e2eProbe";
 
@@ -97,6 +109,9 @@ export function EgoGraph({
   onCreateFirst,
   onRecentre,
   onOpenCard,
+  viewAs,
+  onViewAs,
+  hiddenFocus,
 }: {
   worldPath: string;
   focusId: number | null;
@@ -105,6 +120,11 @@ export function EgoGraph({
   onCreateFirst: () => void;
   onRecentre: (id: number) => void;
   onOpenCard: (id: number) => void;
+  // "View as" (ADR 0028) is held by the Nodes screen, which also reads it for the card. The canvas only shows it.
+  viewAs: ViewAs;
+  onViewAs: (view: ViewAs) => void;
+  // The note for a focus the View as Audience does not know (ADR 0034), or null when the focus is shown.
+  hiddenFocus: string | null;
 }) {
   const prompt = canvasPrompt({ nodeCount, focusId });
   // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
@@ -126,15 +146,17 @@ export function EgoGraph({
   );
   // "View as" (ADR 0028): the Audience the canvas is seen through (null for DM (everything)), the Nodes it can name, and
   // the Nodes and Edges the view leaves out, as the engine names them. Ghosting fades that set; hiding only counts it.
-  const [viewAs, setViewAs] = useState<ViewAs>(DM_EVERYTHING);
-  const [hiddenInView, setHiddenInView] = useState<HiddenInView | null>(null);
+  const [hiddenInView, setHiddenInView] = useState<ViewAnswer<HiddenInView> | null>(null);
   const [nodeChoices, setNodeChoices] = useState<AudienceChoice[]>([]);
   const asOf = asOfParam(asOfDate, asOfPreference);
   const audience = audienceParam(viewAs, asOfPreference);
   const viewRequest = viewKey(asOfDate, viewAs, asOfPreference);
+  const viewer = viewerKey(viewAs, asOfPreference);
+  // The hidden set only while it answers the viewer on screen, so an old Audience's chip and ghosts never stay.
+  const hiddenNow = answerForView(hiddenInView, viewer);
   const ghost: GhostSet | null = useMemo(
-    () => (ghostingActive(asOfDate, viewAs, asOfPreference) ? ghostSet(hiddenInView) : null),
-    [hiddenInView, asOfDate, viewAs, asOfPreference],
+    () => (ghostingActive(asOfDate, viewAs, asOfPreference) ? ghostSet(hiddenNow) : null),
+    [hiddenNow, asOfDate, viewAs, asOfPreference],
   );
   // The Edge tapped on the canvas, for the action bar. Cleared when the focus moves.
   const [selectedEdge, setSelectedEdge] = useState<SelectedEdge | null>(null);
@@ -148,12 +170,18 @@ export function EgoGraph({
     if (!hasCalendar && mode === "timeline") setMode("graph");
   }, [hasCalendar, mode]);
   // The last loaded answer and the request it answers. The canvas keeps drawing it until the next range arrives.
-  const [loaded, setLoaded] = useState<{ key: string; data: Neighbourhood; containers: Map<number, number | null> } | null>(null);
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    view: string;
+    data: Neighbourhood;
+    containers: Map<number, number | null>;
+  } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
   const generation = useRef(0);
   const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${filterKey}|${viewRequest}`;
-  const hood = loaded?.data ?? null;
+  // The canvas draws only an answer for the viewer on screen: while a new Audience loads, nothing stale is drawn.
+  const hood = answerForView(loaded ? { view: loaded.view, data: loaded.data } : null, viewer);
   // Show more only applies while the loaded batches answer the current request.
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const [hover, setHover] = useState<HoverCard | null>(null);
@@ -188,7 +216,12 @@ export function EgoGraph({
     ])
       .then(([result, placements]) => {
         if (current !== generation.current) return;
-        setLoaded({ key, data: result, containers: new Map(placements.map((p) => [p.node_id, p.container_id])) });
+        setLoaded({
+          key,
+          view: viewer,
+          data: result,
+          containers: new Map(placements.map((p) => [p.node_id, p.container_id])),
+        });
         setError("");
       })
       .catch((e) => {
@@ -196,10 +229,9 @@ export function EgoGraph({
       });
   }, [worldPath, focusId, range, revision, mode, filterKey, viewRequest]);
 
-  // A different World starts with the scrubber off and the View as on everything.
+  // A different World starts with the scrubber off. The View as is reset by the Nodes screen, which holds it.
   useEffect(() => {
     setAsOfDate(null);
-    setViewAs(DM_EVERYTHING);
   }, [worldPath]);
 
   // The Nodes "View as" can name, reloaded after each write so a new Node is offered at once.
@@ -223,14 +255,23 @@ export function EgoGraph({
       setHiddenInView(null);
       return;
     }
+    // An answer that arrives after the View changed is ignored.
+    let live = true;
     invoke<HiddenInView>("hidden_in_view", { worldPath, asOf: asOfDate, audience: viewAs })
-      .then(setHiddenInView)
-      .catch((e) => setError(String(e)));
-  }, [worldPath, revision, asOfDate, viewAs]);
+      .then((data) => {
+        if (live) setHiddenInView({ view: viewer, data });
+      })
+      .catch((e) => {
+        if (live) setError(String(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [worldPath, revision, asOfDate, viewAs, viewRequest]);
 
   // The chip: back to everything, in one click (the Audience and the date both go).
   function returnToEverything() {
-    setViewAs(DM_EVERYTHING);
+    onViewAs(DM_EVERYTHING);
     setAsOfDate(null);
   }
 
@@ -243,6 +284,13 @@ export function EgoGraph({
   useEffect(() => {
     setSelectedEdge(null);
   }, [focusId]);
+
+  // A new View as, or a Hidden or Ghosted change, closes the tapped Edge and the hover card: what is drawn under them may
+  // now differ. Only the raw Audience and the preference are compared, so a change of date keeps them as before.
+  useEffect(() => {
+    setSelectedEdge(null);
+    setHover(null);
+  }, [viewAs, asOfPreference]);
 
   function setFilter(next: EdgeFilter) {
     setFilterMemory((prev) => rememberFilter(prev, worldPath, next));
@@ -474,9 +522,9 @@ export function EgoGraph({
         <ViewAsPicker
           nodes={nodeChoices}
           view={viewAs}
-          onView={setViewAs}
+          onView={onViewAs}
           date={asOfDate}
-          hidden={hiddenInView}
+          hidden={hiddenNow}
           onReturnToEverything={returnToEverything}
           preference={asOfPreference}
           onPreference={setAsOfPreference}
@@ -507,9 +555,16 @@ export function EgoGraph({
           asOf={asOf}
           audience={audience}
           ghost={ghost}
+          hiddenFocus={hiddenFocus}
         />
       ) : mode === "timeline" ? (
-        <TimelineMode worldPath={worldPath} focusId={focusId} onOpenCard={onOpenCard} onRecentre={onRecentre} />
+        <TimelineMode
+          worldPath={worldPath}
+          focusId={focusId}
+          viewAs={viewAs}
+          onOpenCard={onOpenCard}
+          onRecentre={onRecentre}
+        />
       ) : (
       <>
       {hood?.truncated && pagingCurrent && (
@@ -556,6 +611,7 @@ export function EgoGraph({
         <div ref={containerRef} className="graph-canvas" data-testid="ego-graph" />
         {prompt === "createFirst" && <FirstStepPrompt overlay onCreate={onCreateFirst} />}
         {prompt === "pickNode" && <p className="graph-empty">Select a Node to explore its connections</p>}
+        {hiddenFocus !== null && <p className="graph-empty">{hiddenFocus}</p>}
         {notice && (
           <p role="status" className="graph-notice">
             {notice}
@@ -619,6 +675,8 @@ function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | nu
     data: {
       id: String(n.node.id),
       title: n.node.title,
+      // The text the canvas draws: a secret Node carries its marker (ADR 0034). `title` stays plain for the probe.
+      label: canvasTitle(n.node),
       hook: n.node.hook,
       labels: n.node.labels.map((l) => l.name).join(", "),
       hops: n.hops,

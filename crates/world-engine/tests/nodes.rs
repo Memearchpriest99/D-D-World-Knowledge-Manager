@@ -7,7 +7,7 @@ use world_engine::CURRENT_SCHEMA_VERSION;
 use tempfile::tempdir;
 use world_engine::{
     create_node, create_world, get_node, list_nodes, open_world, update_node, EngineError,
-    NodeContent, HOOK_LIMIT, TRAIT_NUDGE_THRESHOLD,
+    NodeContent, SecretContent, HOOK_LIMIT, TRAIT_NUDGE_THRESHOLD,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -28,7 +28,7 @@ fn a_node_created_with_only_a_title_persists_after_reopening_the_world() {
     assert_eq!(reopened.title, "The Old Inn");
     assert_eq!(reopened.hook, "");
     assert!(reopened.traits.is_empty());
-    assert_eq!(reopened.secrets, "");
+    assert!(reopened.secrets.is_empty());
 }
 
 #[test]
@@ -67,7 +67,10 @@ fn every_field_of_a_node_can_be_edited_and_the_edit_persists_after_reopening() {
             title: "The Old Inn at Brackwater".into(),
             hook: "A smuggler's haunt with a cellar that floods at high tide.".into(),
             traits: traits(&["smells of tar", "creaking sign"]),
-            secrets: "The innkeeper is the smugglers' paymaster.".into(),
+            secrets: vec![SecretContent {
+                text: "The innkeeper is the smugglers' paymaster.".into(),
+                ..Default::default()
+            }],
         },
         None,
     )
@@ -78,8 +81,9 @@ fn every_field_of_a_node_can_be_edited_and_the_edit_persists_after_reopening() {
     assert_eq!(saved.title, "The Old Inn at Brackwater");
     assert_eq!(reopened, saved);
     assert_eq!(reopened.traits, traits(&["smells of tar", "creaking sign"]));
+    assert_eq!(reopened.secrets.len(), 1);
     assert_eq!(
-        reopened.secrets,
+        reopened.secrets[0].text,
         "The innkeeper is the smugglers' paymaster."
     );
     assert!(!reopened.stub);
@@ -206,7 +210,10 @@ fn blank_traits_are_dropped_and_titles_and_hooks_are_trimmed() {
             title: "  The Old Inn  ".into(),
             hook: "  Smoky.  ".into(),
             traits: traits(&["  ", "Brave", ""]),
-            secrets: "   ".into(),
+            secrets: vec![SecretContent {
+                text: "   ".into(),
+                ..Default::default()
+            }],
         },
         None,
     )
@@ -215,7 +222,7 @@ fn blank_traits_are_dropped_and_titles_and_hooks_are_trimmed() {
     assert_eq!(saved.title, "The Old Inn");
     assert_eq!(saved.hook, "Smoky.");
     assert_eq!(saved.traits, traits(&["Brave"]));
-    assert_eq!(saved.secrets, "");
+    assert!(saved.secrets.is_empty());
 }
 
 #[test]
@@ -291,7 +298,10 @@ fn a_node_with_only_a_title_is_a_stub_until_any_content_is_added() {
         id,
         NodeContent {
             title: "The Old Inn".into(),
-            secrets: "Hidden.".into(),
+            secrets: vec![SecretContent {
+                text: "Hidden.".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         },
         None,

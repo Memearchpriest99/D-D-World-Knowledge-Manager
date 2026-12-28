@@ -12,7 +12,7 @@ use world_engine::{
     create_edge, create_label, create_node, create_world, list_labels, save_calendar, save_eras,
     set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates,
     set_node_labels, update_node, CalendarInput, Certainty, DateEntry, DatePrecision, EraInput,
-    NodeContent, TimeState,
+    NodeContent, SecretContent, TimeState,
 };
 
 use crate::build::{Expect, ExpectedAction};
@@ -521,11 +521,21 @@ fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     let mut ids = Vec::new();
     for node in &facts.nodes {
         let created = create_node(path, &node.title)?;
+        // The file keeps one secrets text per Node: non-blank text is one secret with no knowers.
+        let secrets = if node.secrets.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![SecretContent {
+                id: None,
+                text: node.secrets.clone(),
+                knower_ids: Vec::new(),
+            }]
+        };
         let content = NodeContent {
             title: node.title.clone(),
             hook: node.hook.clone(),
             traits: node.traits.clone(),
-            secrets: node.secrets.clone(),
+            secrets,
         };
         update_node(path, created.id, content, None)?;
         if !node.labels.is_empty() {

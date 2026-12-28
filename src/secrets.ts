@@ -1,0 +1,157 @@
+// DM Secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
+// stored; this module holds the rows on screen, works out what a save sends, and merges what a save returns into the
+// rows the DM is still typing in.
+
+import type { AudienceNode } from "./audiences";
+
+/** One secret as the engine returns it: its id, its position, its text and the Nodes that know it. */
+export interface SecretData {
+  id: number;
+  nodeId: number;
+  position: number;
+  text: string;
+  knowers: AudienceNode[];
+}
+
+/**
+ * One row of the card. `key` names the row on screen and never changes while the row is shown, so focus stays with
+ * it. `id` is the saved secret's id, or null when the engine does not hold the row (a new one, or one whose text was
+ * cleared by a save).
+ */
+export interface SecretRow {
+  key: string;
+  id: number | null;
+  text: string;
+  knowers: AudienceNode[];
+}
+
+/** One entry of the list a save sends: `knowerIds` are Node ids, and the engine trims the text it stores. */
+export interface SecretEntry {
+  id: number | null;
+  text: string;
+  knowerIds: number[];
+}
+
+export const REMOVE_SECRET_WARNING = "Older Checkpoints keep this text.";
+
+const NOBODY = "Known by nobody in the World. Only you know this.";
+
+// The engine trims with Rust, which removes the Unicode White_Space characters. JS trim() differs: it also removes
+// U+FEFF and keeps U+0085. A row that one side calls blank and the other does not would shift every id after it
+// when a save is merged, so blank is decided by Rust's set.
+const RUST_WHITE_SPACE = /^[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/;
+
+/** Whether the text is blank, as the engine counts it (Rust's trim: a row of spaces is blank). */
+export function isBlank(text: string): boolean {
+  return RUST_WHITE_SPACE.test(text);
+}
+
+/**
+ * The rows with the id dropped from every row whose secret the Node does not hold. Such a row was removed (an Undo,
+ * or a save the Node predates), so its id would make the engine refuse the next save. With no id, the next save
+ * inserts the row again with its text and knowers, and the engine deletes the secret it no longer lists.
+ */
+export function forgetMissingSecrets(rows: SecretRow[], held: SecretData[]): SecretRow[] {
+  const ids = new Set(held.map((s) => s.id));
+  return rows.map((r) => (r.id !== null && !ids.has(r.id) ? { ...r, id: null } : r));
+}
+
+/**
+ * The rows the card shows for the engine's secrets, in the engine's order. A row already on screen keeps its key by
+ * its id. Blank new rows on screen stay at the end, and so does a cleared row's knowers (the row keeps its key, with
+ * no id, so typing in it again restores them). A row whose secret is gone is dropped.
+ */
+export function secretRows(saved: SecretData[], shown: SecretRow[] = []): SecretRow[] {
+  const rows = saved.map((s) => {
+    const onScreen = shown.find((r) => r.id === s.id);
+    return {
+      key: onScreen?.key ?? String(s.id),
+      id: s.id,
+      text: s.text,
+      knowers: s.knowers,
+    };
+  });
+  const kept = shown.filter(
+    (r) => r.id === null && isBlank(r.text) && !rows.some((m) => m.key === r.key),
+  );
+  return [...rows, ...kept];
+}
+
+/** A blank row, last, known by nobody. `n` numbers the key, so each new row has its own. */
+export function addSecretRow(rows: SecretRow[], n: number): SecretRow[] {
+  return [...rows, { key: `new-${n}`, id: null, text: "", knowers: [] }];
+}
+
+/** The rows with one row's text changed. */
+export function editSecretText(rows: SecretRow[], key: string, text: string): SecretRow[] {
+  return rows.map((r) => (r.key === key ? { ...r, text } : r));
+}
+
+/** The rows with one row's knowers set to these Node ids, in the order of the candidate Nodes' ids. */
+export function setSecretKnowers(
+  rows: SecretRow[],
+  key: string,
+  ids: number[],
+  nodes: AudienceNode[],
+): SecretRow[] {
+  const knowers = nodes
+    .filter((n) => ids.includes(n.id))
+    .sort((a, b) => a.id - b.id);
+  return rows.map((r) => (r.key === key ? { ...r, knowers } : r));
+}
+
+/** The rows without the one with this key. */
+export function removeSecretRow(rows: SecretRow[], key: string): SecretRow[] {
+  return rows.filter((r) => r.key !== key);
+}
+
+/**
+ * The list a save sends: every row with text, in order, with its id and its knower ids. A blank row is not sent, so a
+ * new blank one saves nothing and a saved row cleared to blank is deleted by the engine.
+ */
+export function secretContent(rows: SecretRow[]): SecretEntry[] {
+  return rows
+    .filter((r) => !isBlank(r.text))
+    .map((r) => ({ id: r.id, text: r.text, knowerIds: r.knowers.map((k) => k.id) }));
+}
+
+/**
+ * The rows after a save, for the rows on screen now. `sent` is what the save was asked with; `saved` is the engine's
+ * list in the same order as the sent rows that had text. Each row that was sent takes its id from the engine, so the
+ * next save updates that secret instead of making a second one. A sent row the engine did not keep (it was blank)
+ * has no id. A row not sent is left as it is. The text and knowers on screen are kept as typed.
+ */
+export function mergeSavedSecrets(now: SecretRow[], sent: SecretRow[], saved: SecretData[]): SecretRow[] {
+  const idByKey = new Map<string, number>();
+  sent
+    .filter((r) => !isBlank(r.text))
+    .forEach((r, i) => {
+      const s = saved[i];
+      if (s) idByKey.set(r.key, s.id);
+    });
+  const sentKeys = new Set(sent.map((r) => r.key));
+  return now.map((r) => {
+    const id = idByKey.get(r.key);
+    if (id !== undefined) return { ...r, id };
+    if (sentKeys.has(r.key)) return { ...r, id: null };
+    return r;
+  });
+}
+
+/** Whether removing this row needs the Checkpoint warning: a saved row, or a row with text. A blank new row needs none. */
+export function removalNeedsWarning(row: SecretRow): boolean {
+  return row.id !== null || !isBlank(row.text);
+}
+
+/** The line under a secret's picker: who knows it, or that nobody does. */
+export function secretKnownBySummary(knowers: AudienceNode[]): string {
+  if (knowers.length === 0) return NOBODY;
+  return `Known by ${knowers.map((k) => k.title).join(", ")}.`;
+}
+
+/** The delete confirmation's line for the Known by entries that go with a Node. Nothing at zero. */
+export function knownByLossText(count: number): string {
+  if (count === 0) return "";
+  if (count === 1) return "1 Known by entry on a secret or a secret Node will be removed with it.";
+  return `${count} Known by entries on secrets or secret Nodes will be removed with it.`;
+}

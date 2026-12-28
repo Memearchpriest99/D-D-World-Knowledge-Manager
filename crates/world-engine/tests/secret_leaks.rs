@@ -1,0 +1,141 @@
+//! Who knows a secret stays on the card (ADR 0034, secrets-and-knowers ticket 02): no text the engine hands to a model
+//! or a search names a knower, in any mode. The lore context's own test is `crates/embeddings/tests/secret_knowers.rs`.
+mod support;
+
+use std::path::{Path, PathBuf};
+
+use support::open;
+use tempfile::{tempdir, TempDir};
+use world_engine::{
+    create_node, create_world, get_node, keyword_search, list_labels, pinned_context,
+    session_ai_request, set_node_labels, stale_embeddings, update_node, NodeContent, SecretContent,
+    VectorIndex, SESSION_LOG_LABEL, WORLD_RULES_LABEL,
+};
+
+/// A name and an id that can only come from a Known by list.
+const KNOWER: &str = "Zorvath Kreel";
+const KNOWER_ID: i64 = 987_654;
+const SECRET: &str = "Magic is a changeling's lie.";
+
+/// "No spellcasting" is a World Rule with a hook and two secrets, both known by the knower. No text names him.
+struct World {
+    _dir: TempDir,
+    path: PathBuf,
+    rule: i64,
+}
+
+fn set_label(path: &Path, id: i64, name: &str) {
+    let labels = list_labels(path).unwrap();
+    let label = labels.iter().find(|l| l.name == name).unwrap().id;
+    set_node_labels(path, id, &[label]).unwrap();
+}
+
+fn world() -> World {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("campaign.world");
+    create_world(&path, "Eldermarch").unwrap();
+    let rule = create_node(&path, "No spellcasting").unwrap().id;
+    open(&path)
+        .execute(
+            "INSERT INTO nodes (id, title) VALUES (?1, ?2)",
+            rusqlite::params![KNOWER_ID, KNOWER],
+        )
+        .unwrap();
+    set_label(&path, rule, WORLD_RULES_LABEL);
+    let secret = |text: &str| SecretContent {
+        id: None,
+        text: text.into(),
+        knower_ids: vec![KNOWER_ID],
+    };
+    let content = NodeContent {
+        title: "No spellcasting".into(),
+        hook: "Magic is not cast.".into(),
+        secrets: vec![secret(SECRET), secret("Relics are bones.")],
+        ..Default::default()
+    };
+    let saved = update_node(&path, rule, content, None).unwrap();
+    assert_eq!(saved.secrets[1].knowers[0].title, KNOWER);
+    World {
+        _dir: dir,
+        path,
+        rule,
+    }
+}
+
+fn assert_names_no_knower(text: &str, what: &str) {
+    for leak in ["Zorvath", "Kreel", "987654"] {
+        assert!(!text.contains(leak), "{what} contains {leak:?}: {text}");
+    }
+}
+
+#[test]
+fn no_vector_text_names_who_knows_a_secret() {
+    let w = world();
+    let jobs = stale_embeddings(&w.path, "model").unwrap();
+
+    let of_rule: Vec<_> = jobs.iter().filter(|j| j.node_id == w.rule).collect();
+    assert_eq!(of_rule.len(), 2, "a public and a full text");
+    for job in of_rule {
+        assert_names_no_knower(&job.text, "a vector text");
+        let full = job.index == VectorIndex::Full;
+        assert_eq!(job.text.contains(SECRET), full, "{}", job.text);
+        assert_eq!(job.text.contains("Relics are bones."), full);
+    }
+}
+
+#[test]
+fn no_pinned_rule_names_who_knows_its_secrets() {
+    let w = world();
+
+    for include_secrets in [false, true] {
+        let text = pinned_context(&w.path, include_secrets, 10_000)
+            .unwrap()
+            .text;
+        assert_names_no_knower(&text, "the pinned rules");
+        assert_eq!(text.contains(SECRET), include_secrets, "{text}");
+    }
+}
+
+#[test]
+fn keyword_search_finds_no_node_by_its_secrets_or_by_who_knows_them() {
+    let w = world();
+    let found = |query: &str| -> Vec<i64> {
+        keyword_search(&w.path, query, 10)
+            .unwrap()
+            .iter()
+            .map(|h| h.id)
+            .collect()
+    };
+
+    assert_eq!(found("Zorvath"), [KNOWER_ID], "only the Node itself");
+    assert!(found("changeling").is_empty());
+}
+
+#[test]
+fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
+    let w = world();
+    let relic = create_node(&w.path, "Relic").unwrap().id;
+    let session = create_node(&w.path, "Session 1").unwrap().id;
+    set_label(&w.path, session, SESSION_LOG_LABEL);
+    let content = NodeContent {
+        title: "Session 1".into(),
+        traits: vec![format!(
+            "@[No spellcasting](node:{}) broke @[Relic](node:{relic}).",
+            w.rule
+        )],
+        ..Default::default()
+    };
+    update_node(&w.path, session, content, None).unwrap();
+
+    let prompt = session_ai_request(&w.path, session)
+        .unwrap()
+        .expect("a pair to ask about")
+        .prompt;
+
+    assert!(prompt.contains("No spellcasting"), "{prompt}");
+    assert_names_no_knower(&prompt, "the session prompt");
+    for secret in [SECRET, "changeling", "bones"] {
+        assert!(!prompt.contains(secret), "{prompt}");
+    }
+    assert_eq!(get_node(&w.path, w.rule).unwrap().secrets.len(), 2);
+}
