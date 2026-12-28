@@ -60,6 +60,15 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 - If the same Node is also mentioned in the public text, the Edge is an ordinary public one. If several secrets mention it, whoever knows any of them knows the Edge.
 - The DM's canvas shows it, marked as secret. View as hides it from an Audience that does not know it.
 
+## Choices made before building (DM, 2026-12-28)
+
+- **Who knows a secret is not sent to the model yet.** Today's Lore Assistant cannot tell a question asked as the DM from one about what X knows, so with secrets on it gets each secret without its Known by list. The full list comes with the reading step of ADR 0036. Until then the card shows it.
+- **Renaming a secret Edge keeps it secret.** It becomes public when the same Node is mentioned in public text. (The upgrade below still leaves an Edge renamed before it as public.)
+- **Public text may name a `Secret` Node.** The app warns and does not block. The title can then reach the model with secrets off, because it is part of the DM's public text.
+- **Taking the `Secret` Label off a Node deletes its Known by list.** Undo brings both back.
+- **Deleting a secret does not remove it from older Checkpoints,** and the confirmation says so.
+- **Session Logs.** The local model may see the title of a `Secret` Node that a Session Log names, and that Node's Edges, but no secret text and no Known by list. A suggested Edge to a `Secret` Node starts with that Node's knowers. If it has none, the DM must choose who knows it before accepting.
+
 ## Upgrade
 
 - A schema step turns each Node's secrets text into one secret with no knowers. Nothing is split or guessed.
