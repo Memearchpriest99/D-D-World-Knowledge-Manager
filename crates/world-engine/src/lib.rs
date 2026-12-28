@@ -63,11 +63,6 @@ pub use proposals::{
     ConvertProposal, EndEdgeGroup, EndEdgeProposal, HistoricalEvent, NewEdgeProposal,
     ProposalEvidence, SessionProposals, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
-mod onboarding;
-pub use onboarding::{
-    accept_node_proposal, graph_summary, AcceptedProposal, GraphSummary, NodeProposal,
-    ProposedLink, SummaryEdge, SummaryNode, SUMMARY_NODE_LIMIT,
-};
 mod conversations;
 pub use conversations::{
     delete_conversation, list_conversations, load_conversation, save_conversation,

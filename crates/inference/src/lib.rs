@@ -13,7 +13,6 @@ pub mod benchmark;
 mod budget;
 mod fake;
 mod models;
-mod onboarding;
 mod onboarding_summary;
 mod other_programs;
 mod pinned;
@@ -31,14 +30,9 @@ pub use backend::{
 pub use budget::{budget_bytes, tiers_that_fit};
 pub use fake::{FakeBackend, FakeLoad, Scripted, DEFAULT_FAKE_PROPOSAL_TEXT, DEFAULT_FAKE_REPLY};
 pub use models::{file_sha256, ModelFolder, MODEL_FOLDER_ENV};
-pub use onboarding::{
-    parse_onboarding, Onboarding, OnboardingError, OnboardingMode, OnboardingStage, Redo, Turn,
-    TurnReply,
-};
 pub use onboarding_summary::{
-    delete_onboarding_summary, list_onboarding_summaries, open_onboarding_summary,
-    save_onboarding_summary, CreatedNode, OnboardingSummary, SavedOnboardingSummary,
-    SummaryRequest, SUMMARY_KIND,
+    delete_onboarding_summary, list_onboarding_summaries, open_onboarding_summary, CreatedNode,
+    OnboardingSummary, SavedOnboardingSummary,
 };
 pub use pinned::{pinned_rules, with_pinned_rules};
 pub use scheduler::Priority;
