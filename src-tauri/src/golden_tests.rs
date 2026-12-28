@@ -274,7 +274,7 @@ fn node_tiers_match_the_golden_fixture_with_an_inferred_tier_and_a_mismatch() {
     check(
         "node_tiers",
         &s,
-        crate::resolve_tiers(s.world.clone(), None, None).unwrap(),
+        crate::resolve_tiers(s.world.clone(), None, None, None, None).unwrap(),
     );
 }
 

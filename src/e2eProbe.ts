@@ -17,6 +17,8 @@ export interface Box {
 export interface NodeProbe {
   id: string;
   title: string;
+  /** The text drawn under the Node. */
+  label: string;
   classes: string[];
   /** The Tier band index in tree mode; null in graph mode. */
   band: number | null;
@@ -71,6 +73,7 @@ function measure(cy: Core, bandOf: Map<number, number> | null): CanvasProbe {
     nodes: cy.nodes().map((n) => ({
       id: n.id(),
       title: String(n.data("title") ?? ""),
+      label: String(n.style("label") ?? ""),
       classes: n.classes(),
       band: bandOf?.get(Number(n.id())) ?? null,
       box: boxOf(n.renderedBoundingBox({ includeLabels: false, includeOverlays: false })),

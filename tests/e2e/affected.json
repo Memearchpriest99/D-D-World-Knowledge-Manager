@@ -36,7 +36,7 @@
       "paths": ["src/Mentions.tsx", "tests/e2e/mentions.e2e.ts"],
       "specs": ["mentions.e2e.ts", "edges.e2e.ts"] },
     { "why": "The ego graph canvas and its probe.",
-      "paths": ["src/EgoGraph.tsx", "src/e2eProbe.ts", "src/hopRange.ts", "src/HopSwitcher.tsx", "src/CanvasControls.tsx", "tests/e2e/graph.e2e.ts"],
+      "paths": ["src/EgoGraph.tsx", "src/e2eProbe.ts", "src/hopRange.ts", "src/HopSwitcher.tsx", "src/CanvasControls.tsx", "src/collapse.ts", "src/collapseCanvas.ts", "tests/e2e/graph.e2e.ts"],
       "specs": ["graph.e2e.ts", "motion.e2e.ts", "edges.e2e.ts"] },
     { "why": "Motion reads the canvas probe every frame.",
       "paths": ["tests/e2e/motion.e2e.ts"],

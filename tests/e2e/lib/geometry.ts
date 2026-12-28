@@ -16,6 +16,7 @@ export interface Point {
 export interface ProbeNode {
   id: string;
   title: string;
+  label?: string;
   classes: string[];
   band: number | null;
   box: Box;
