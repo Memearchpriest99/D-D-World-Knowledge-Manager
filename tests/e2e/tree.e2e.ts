@@ -119,7 +119,10 @@ test.describe("tree mode structure", () => {
     await form.getByLabel("Title").fill("Shrine Cellar");
     await form.getByLabel("Title").press("Enter");
     const find = async (title: string) => (await readCanvas(page, "tree"))?.nodes.find((n) => n.title === title);
+    // Creating a child focuses it, and the tree holds only what the focus contains: go back to the container.
     await expect.poll(async () => (await find("Shrine Cellar"))?.band).toBe(0);
+    await selectNode(page, "Wandering Shrine");
+    await expect.poll(async () => [(await find("Wandering Shrine"))?.band, (await find("Shrine Cellar"))?.band]).toEqual([0, 0]);
     const shrine = (await find("Wandering Shrine"))!;
     const cellar = (await find("Shrine Cellar"))!;
     expect(shrine.band).toBe(0);
