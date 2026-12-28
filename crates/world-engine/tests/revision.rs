@@ -112,6 +112,7 @@ fn fixture() -> Fixture {
     .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
+    set_node_text(&path, a, TextField::Secrets, "It is sinking.", None).unwrap();
     let label = create_label(&path, "Ruin").unwrap().id;
     let edge = create_edge(&path, a, b, "located in", false).unwrap().id;
     assign_label_to_tier(&path, label, tier_named(&path, "City")).unwrap();
@@ -1250,8 +1251,14 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "calendar_renames",
         "eras",
         "node_dates",
+        "secrets",
+        "secret_knowers",
     ]
     .iter()
+    .filter(|table| {
+        // Drop this filter once the secret tables exist: until then a World keeps the text on the Node.
+        conn.prepare(&format!("SELECT 1 FROM {table}")).is_ok()
+    })
     .map(|table| {
         let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
         let columns = stmt.column_count();
