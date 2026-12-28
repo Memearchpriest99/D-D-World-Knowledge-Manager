@@ -16,10 +16,11 @@ mod support;
 
 use world_engine::{
     calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
-    list_labels, record_recent_world, save_calendar, set_edge_audiences, set_edge_certainty,
-    set_edge_dates, set_edge_time_state, set_node_dates, set_node_labels, set_node_text,
-    update_node, CalendarDate, CalendarInput, CalendarPreset, Certainty, DateEntry, DatePrecision,
-    EngineError, NodeContent, TextField, TimeState, WorldInfo,
+    list_labels, record_recent_world, save_calendar, save_conversation, set_edge_audiences,
+    set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates, set_node_labels,
+    set_node_text, update_node, CalendarDate, CalendarInput, CalendarPreset, Certainty,
+    ConversationKind, ConversationRecord, DateEntry, DatePrecision, EngineError, NodeContent,
+    TextField, TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -67,13 +68,14 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "calendar" => Some(calendar(&out)?),
         "audiences" => Some(audiences(&out)?),
         "audiences-tree" => Some(audiences_tree(&out)?),
+        "summary" => Some(summary(&out)?),
         "frozen" => {
             frozen(&out)?;
             None
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, audiences, audiences-tree or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, audiences, audiences-tree, summary or frozen"
             ))
         }
     };
@@ -330,6 +332,31 @@ fn audiences_tree(out: &Path) -> Seeded<WorldInfo> {
     edge(p, market, marches, "part of", true)?;
     let part = edge(p, harbour, marches, "part of", true)?;
     ok(set_edge_audiences(p, part, &[cult]))?;
+    Ok(info)
+}
+
+/// The body of an onboarding summary as the app stored it before onboarding was removed (ADR 0037): compact JSON,
+/// camelCase names. The ids are those of the two Nodes `summary` creates first.
+const SUMMARY_BODY: &str = r#"{"mode":"conversational","modeName":"Conversational","text":"Harasia is a port city of glass towers, ruled by Lady Veyl.","nodes":[{"id":1,"title":"Harasia"},{"id":2,"title":"Lady Veyl"}]}"#;
+
+/// Two Nodes and one saved onboarding summary (ADR 0023). The app makes no new summaries, so the settings dialog's
+/// list, open and delete are tested on this one.
+fn summary(out: &Path) -> Seeded<WorldInfo> {
+    let info = ok(create_world(out, "Summary World"))?;
+    let p = out;
+    node(p, "Harasia", &["City"])?;
+    node(p, "Lady Veyl", &["Person"])?;
+    ok(save_conversation(
+        p,
+        None,
+        &ConversationRecord {
+            kind: ConversationKind::OnboardingSummary,
+            title: "Conversational onboarding".into(),
+            turns: 0,
+            read_secrets: false,
+            body: SUMMARY_BODY.into(),
+        },
+    ))?;
     Ok(info)
 }
 

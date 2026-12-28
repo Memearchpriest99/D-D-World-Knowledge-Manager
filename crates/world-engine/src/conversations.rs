@@ -1,7 +1,8 @@
-//! The Lore Assistant's saved conversations (Phase 3 ticket 10, ADR 0023) and onboarding summaries. Each is
-//! one row of the World file's `conversations` table: a random id never reused, its kind (an assistant chat
-//! or the summary that replaces an onboarding conversation), times, a title, the number of turns, whether any
-//! answer read DM Secrets, and the conversation itself as JSON, which the engine stores without reading.
+//! The Lore Assistant's saved conversations (Phase 3 ticket 10, ADR 0023) and the saved onboarding summaries
+//! (ADR 0037: kept and deletable, none are made). Each is one row of the World file's `conversations` table:
+//! a random id never reused, its kind (an assistant chat or a saved onboarding summary), times, a title, the
+//! number of turns, whether any answer read DM Secrets, and the conversation itself as JSON, which the engine
+//! stores without reading.
 //!
 //! These writes are outside the shared write path, like saved hop buttons: not undoable and not counted in
 //! the revision. Every write runs with SQLite's `secure_delete` on, so text that is deleted or replaced is
@@ -25,7 +26,7 @@ pub enum ConversationKind {
     /// A Lore Assistant chat, kept turn by turn.
     #[default]
     Assistant,
-    /// The summary of an onboarding conversation, kept in place of its transcript once the DM approved it.
+    /// A saved onboarding summary, from before onboarding was removed (ADR 0037). Read and deleted, never made.
     OnboardingSummary,
 }
 

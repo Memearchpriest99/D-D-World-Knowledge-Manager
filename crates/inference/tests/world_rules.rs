@@ -1,9 +1,9 @@
-//! World Rules as pinned context (ADR 0027) over the fake backend: the onboarding turn and the model-assisted
-//! session proposal both open with the pinned text, identical on every call, and the pinned budget follows the
-//! tier in use (the tier file's figure, the smallest tier's when none is loaded).
+//! World Rules as pinned context (ADR 0027) over the fake backend: the model-assisted session proposal
+//! opens with the pinned text, and the pinned budget follows the tier in use (the tier file's figure, the smallest
+//! tier's when none is loaded).
 mod support;
 
-use inference::{pinned_rules, suggest_session_proposals, Scripted, Turn, SESSION_PROPOSAL_KIND};
+use inference::{pinned_rules, suggest_session_proposals, Scripted, SESSION_PROPOSAL_KIND};
 use serde_json::json;
 use support::{gpu, rtx, Rig};
 use world_engine::{
@@ -66,6 +66,7 @@ fn the_session_prompt_opens_with_the_pinned_rules_before_the_session_instruction
     rig.fake.push_reply(Scripted::Reply(
         json!({ "edges": [], "flips": [] }).to_string(),
     ));
+    let rules = pinned_rules(&ai, &path, false).unwrap();
 
     suggest_session_proposals(&ai, &path, session).unwrap();
 
@@ -76,41 +77,16 @@ fn the_session_prompt_opens_with_the_pinned_rules_before_the_session_instruction
         .find(|r| r.kind == SESSION_PROPOSAL_KIND)
         .expect("a session call");
     let system = &request.messages[0].content;
-    assert!(system.starts_with(HEADER), "pinned rules first: {system}");
-    assert!(system.contains("- [") && system.contains("No spellcasting"));
-    assert!(system.contains("You help a Dungeon Master"));
-}
-
-#[test]
-fn an_onboarding_turn_opens_with_the_pinned_rules_and_keeps_the_harness_after_them() {
-    let rig = Rig::new(vec![rtx(7131)]);
-    let (path, _) = world(&rig);
-    let ai = rig.ai();
-    ai.start();
-    rig.fake.set_reply(
-        "onboarding.turn",
-        &json!({ "reply": "Noted.", "proposals": [] }).to_string(),
-    );
-    let onboarding =
-        inference::parse_onboarding(include_str!("../../../data/onboarding/modes.json"))
-            .expect("onboarding data file");
-    let rules = pinned_rules(&ai, &path, false).unwrap();
-    let turn = Turn {
-        mode: "conversational".into(),
-        stage: 0,
-        labels: vec!["City".into()],
-        text: "Magic comes from the moons.".into(),
-        rules: rules.clone(),
-        ..Default::default()
-    };
-
-    onboarding.turn(&ai, &turn).unwrap();
-
-    let request = rig.fake.requests().pop().unwrap();
-    let system = &request.messages[0].content;
     assert!(rules.text.starts_with(HEADER));
-    assert!(system.starts_with(&rules.text), "pinned text at the start");
-    assert!(system.contains(onboarding.harness_prompt.trim()));
+    assert!(
+        system.starts_with(&rules.text),
+        "the whole pinned text first: {system}"
+    );
+    assert!(system.contains("- [") && system.contains("No spellcasting"));
+    assert!(
+        system[rules.text.len()..].contains("You help a Dungeon Master"),
+        "the session instructions come after the pinned text"
+    );
 }
 
 #[test]

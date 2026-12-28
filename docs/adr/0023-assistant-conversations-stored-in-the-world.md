@@ -4,7 +4,7 @@ Status: Accepted (DM decision, 2026-12-02). Drafted and built by an agent for Ph
 
 _Amended by ADR 0032 (planned): a Guide chat, which replaces the onboarding chat, is stored in the Chat history like any other chat. The Onboarding Summary is still offered at the end of a Guide._
 
-_Amended by ADR 0037 (not built yet): onboarding is removed until Guides exist, so no new onboarding summaries are made. Saved ones can still be opened and deleted._
+_Amended by ADR 0037 (built): onboarding is removed until Guides exist, so no new onboarding summaries are made. Saved ones can still be opened and deleted._
 
 The Lore Assistant's conversations (ticket 05) are kept per World so the DM can reopen and delete them.
 

@@ -103,7 +103,7 @@ pub(crate) fn spawn_benchmark(app: &AppHandle, ai: Arc<Ai>) {
 }
 
 impl AiShell {
-    /// The supervisor, for features that run models on it (embedding refresh in lore.rs, onboarding.rs) and
+    /// The supervisor, for features that run models on it (embedding refresh in lore.rs, Session Log proposals) and
     /// for model delivery, which asks it which tier to fetch (delivery.rs).
     pub fn ai(&self) -> Arc<Ai> {
         self.ai.clone()

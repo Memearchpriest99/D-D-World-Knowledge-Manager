@@ -114,7 +114,7 @@ struct FakeConfig {
     /// Loads that report a missing model file, as on a fresh install (after any crashes).
     #[serde(default)]
     missing_loads: u32,
-    /// Canned replies by request kind (for example `onboarding.turn`).
+    /// Canned replies by request kind (for example `proposal.session`).
     #[serde(default)]
     replies: HashMap<String, String>,
     /// A second backend id beside the primary (ticket 35). With it the primary is CUDA, which the rule prefers, and

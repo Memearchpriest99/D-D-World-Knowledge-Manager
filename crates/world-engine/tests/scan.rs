@@ -88,7 +88,7 @@ const SQL_KEYWORDS: [&str; 9] = [
 
 /// Tauri commands with no entry in the undo harness table (tests/revision.rs), each with why it is not a
 /// World write. A new Tauri command must be added to the table or here, so the scans see it.
-const TAURI_ONLY: [(&str, &str); 36] = [
+const TAURI_ONLY: [(&str, &str); 30] = [
     (
         "world_rules_status",
         "returns the pinned World Rules text and its budget for the Label catalogue (world_rules.rs); reads the World only, through the AI supervisor's budget",
@@ -152,30 +152,6 @@ const TAURI_ONLY: [(&str, &str); 36] = [
     (
         "cancel_model_download",
         "stops a model download (delivery.rs)",
-    ),
-    (
-        "onboarding_modes",
-        "lists the onboarding modes from the data file (onboarding.rs)",
-    ),
-    (
-        "onboarding_turn",
-        "reads the World summary and returns the model's proposals; writes nothing (onboarding.rs)",
-    ),
-    (
-        "onboarding_redo",
-        "returns the model's replacement for one proposal; writes nothing (onboarding.rs)",
-    ),
-    (
-        "onboarding_created_nodes",
-        "lists the Nodes onboarding created that are still in the World through list_nodes (Reads)",
-    ),
-    (
-        "onboarding_summary",
-        "returns the model's draft summary of a finished onboarding from graph_summary (Reads); writes nothing",
-    ),
-    (
-        "save_onboarding_summary",
-        "saves an approved onboarding summary through save_conversation (NoWorldData, outside undo, ADR 0023)",
     ),
     (
         "list_onboarding_summaries",
@@ -677,6 +653,229 @@ fn every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list() 
             "{name} is listed as a Tauri-only write but is not a Tauri command"
         );
     }
+}
+
+/// The onboarding commands that stay (ADR 0037): saved summaries can be listed, opened and deleted.
+const KEPT_ONBOARDING_COMMANDS: [&str; 3] = [
+    "list_onboarding_summaries",
+    "load_onboarding_summary",
+    "delete_onboarding_summary",
+];
+
+/// The command names in the shell's `generate_handler![...]` list, without their module paths.
+fn handler_names(text: &str) -> BTreeSet<String> {
+    let (_, rest) = text
+        .split_once("generate_handler![")
+        .expect("main.rs should hold the Tauri handler list");
+    let (list, _) = rest
+        .split_once(']')
+        .expect("the Tauri handler list should be closed");
+    lines_of(list)
+        .into_iter()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .flat_map(|line| line.split(','))
+        .map(|entry| entry.rsplit("::").next().unwrap_or("").trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The handler names that belong to the removed onboarding.
+fn removed_onboarding_commands(names: &BTreeSet<String>) -> Vec<&str> {
+    names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| {
+            *n == "accept_node_proposal"
+                || (n.contains("onboarding") && !KEPT_ONBOARDING_COMMANDS.contains(n))
+        })
+        .collect()
+}
+
+#[test]
+fn the_app_offers_no_onboarding_command_except_the_three_for_saved_summaries() {
+    let main = fs::read_to_string(tauri_src().join("main.rs")).unwrap();
+    let names = handler_names(&main);
+    assert!(
+        names.len() > 40,
+        "the handler scan should find the Tauri commands"
+    );
+    for kept in KEPT_ONBOARDING_COMMANDS {
+        assert!(
+            names.contains(kept),
+            "{kept} is missing from the handler list"
+        );
+    }
+    let removed = removed_onboarding_commands(&names);
+    assert!(
+        removed.is_empty(),
+        "onboarding was removed (ADR 0037), but the Tauri handler list still has: {removed:?}"
+    );
+}
+
+#[test]
+fn the_onboarding_command_scan_flags_a_planted_command_and_accepts_the_kept_ones() {
+    let names = handler_names(
+        "x.invoke_handler(diag::logged(tauri::generate_handler![
+            onboarding::onboarding_turn,
+            onboarding::save_onboarding_summary, // a comment
+            accept_node_proposal,
+            onboarding::list_onboarding_summaries,
+            onboarding::load_onboarding_summary,
+            onboarding::delete_onboarding_summary,
+            create_world
+        ]))",
+    );
+    assert_eq!(names.len(), 7);
+    assert_eq!(
+        removed_onboarding_commands(&names),
+        vec![
+            "accept_node_proposal",
+            "onboarding_turn",
+            "save_onboarding_summary"
+        ]
+    );
+}
+
+/// This file: the only one the scan below skips, because it holds the banned names.
+const SCAN_FILE: &str = "crates/world-engine/tests/scan.rs";
+
+/// Names only the removed onboarding used (ADR 0037): its commands, its harness and proposal types, its request
+/// kinds and its data file. A Guide or the World Agent that brings one back on purpose (ADR 0032) takes it off here.
+///
+/// `onboarding_summary` alone is not listed: it is also the stored kind and the module of the saved summaries. The
+/// removed command of that name is matched as it is defined, registered or called.
+const REMOVED_ONBOARDING_NAMES: [&str; 25] = [
+    "accept_node_proposal",
+    "onboarding_modes",
+    "onboarding_turn",
+    "onboarding_redo",
+    "onboarding_created_nodes",
+    "save_onboarding_summary",
+    "fn onboarding_summary",
+    "onboarding::onboarding_summary",
+    "(\"onboarding_summary\"",
+    "parse_onboarding",
+    "struct Onboarding",
+    "impl Onboarding",
+    "OnboardingMode",
+    "OnboardingStage",
+    "OnboardingError",
+    "OnboardingPanel",
+    "graph_summary",
+    "GraphSummary",
+    "NodeProposal",
+    "ProposedLink",
+    "AcceptedProposal",
+    "onboarding.turn",
+    "onboarding.redo",
+    "onboarding.summary",
+    "onboarding/modes.json",
+];
+
+/// Whether the text holds the name as a whole word: not as part of a longer identifier.
+fn holds_word(text: &str, name: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(name).any(|(at, _)| {
+        let end = at + name.len();
+        !(part(name.chars().next()) && part(text[..at].chars().next_back()))
+            && !(part(name.chars().next_back()) && part(text[end..].chars().next()))
+    })
+}
+
+/// Every file under a folder, subfolders included.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+/// The files of the app, the shell and the crates that hold a removed onboarding name, as "path: names", and how
+/// many files were read. Paths are relative to the root, with forward slashes.
+fn onboarding_leftovers(root: &Path) -> (Vec<String>, usize) {
+    let mut found = Vec::new();
+    let mut read = 0;
+    for folder in ["src", "src-tauri/src", "crates"] {
+        let files = files_under(&root.join(folder));
+        assert!(!files.is_empty(), "{folder} should hold files to scan");
+        for file in files {
+            let name = file
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if name == SCAN_FILE {
+                continue;
+            }
+            read += 1;
+            let bytes = fs::read(&file).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            let names: Vec<&str> = REMOVED_ONBOARDING_NAMES
+                .into_iter()
+                .filter(|n| holds_word(&text, n))
+                .collect();
+            if !names.is_empty() {
+                found.push(format!("{name}: {}", names.join(", ")));
+            }
+        }
+    }
+    (found, read)
+}
+
+#[test]
+fn no_removed_onboarding_name_is_left_in_the_app_the_shell_or_the_crates() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (found, read) = onboarding_leftovers(&root);
+    assert!(read > 200, "the scan read only {read} files");
+    assert!(
+        found.is_empty(),
+        "onboarding was removed (ADR 0037), but these files still name it:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_onboarding_scan_walks_subfolders_matches_whole_words_and_skips_only_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "src/deep/er/Panel.tsx",
+        "invoke<string>(\"onboarding_summary\", {});",
+    );
+    write("src-tauri/src/shell.rs", "pub fn onboarding_turn() {}");
+    write("crates/a/src/lib.rs", "/// See `onboarding.turn`.");
+    write(SCAN_FILE, "onboarding_turn");
+    write("crates/b/tests/scan.rs", "graph_summary(&path)");
+    // What stays: the saved summaries, their stored kind and longer names that only contain a removed one.
+    write(
+        "crates/c/src/kept.rs",
+        "mod onboarding_summary; use onboarding_summary::{list_onboarding_summaries}; \"onboarding_summary\" => 1, \
+         struct OnboardingSummary; paragraph_summary; onboarding_turned; my_onboarding_turn",
+    );
+
+    let (found, read) = onboarding_leftovers(dir.path());
+
+    assert_eq!(read, 5);
+    assert_eq!(
+        found,
+        vec![
+            "src/deep/er/Panel.tsx: (\"onboarding_summary\"",
+            "src-tauri/src/shell.rs: onboarding_turn",
+            "crates/a/src/lib.rs: onboarding.turn",
+            "crates/b/tests/scan.rs: graph_summary",
+        ]
+    );
 }
 
 /// Wire types in the Tauri layer that mirror an engine type, each with why it stays. The layer passes

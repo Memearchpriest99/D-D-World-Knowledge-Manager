@@ -1,10 +1,11 @@
 // The empty states of the World screen (ticket 06): the first-step prompt in a blank World, the pointing hint when
 // nothing is selected, one primary action in the sidebar, and Stubs shown only when there are some.
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
+import { closeSettings, openSettings } from "./helpers";
 
 const SOURCE = { type: "source", description: "src/emptyStates.ts" };
 
-// Opens the start screen and creates a blank World, as the onboarding spec does.
+// Opens the start screen and creates a blank World.
 async function createBlankWorld(app: AppSession, name: string) {
   const { page } = app;
   await page.waitForSelector("main.start", { timeout: 30_000 });
@@ -90,5 +91,64 @@ test.describe("empty states", () => {
     const secondary = fills.filter((f) => !f.primary);
     expect(secondary.length).toBeGreaterThan(0);
     for (const f of secondary) expect(f.background).not.toBe(primary!.background);
+  });
+});
+
+// Onboarding is removed until Guides exist (ADR 0037): a new World opens blank, with or without AI.
+const GPU = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
+const SMALL_GPU = { name: "Intel(R) UHD Graphics", totalMib: 4096, freeMib: 1800, integrated: true };
+
+/** Nothing of the onboarding panel is on screen: the panel, its mode list, its checklist or its stage text. */
+async function expectNoOnboarding(app: AppSession) {
+  const { page } = app;
+  await expect(page.getByRole("region", { name: "Onboarding", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Start your World" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start blank" })).toHaveCount(0);
+  await expect(page.getByLabel("Onboarding checklist")).toHaveCount(0);
+  await expect(page.getByLabel("Onboarding stage")).toHaveCount(0);
+  await expect(page.getByText(/Stage \d+ of \d+/)).toHaveCount(0);
+  // The three modes, and the first stage of each.
+  for (const name of ["Conversational", "Top-Down", "Bottom-Up", "Open conversation", "Cosmology", "Starting town"]) {
+    await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+  }
+}
+
+/** The new World is blank and shows no onboarding, and still shows none once its first Node is made. The panel was
+ * mounted a moment after the World screen, so a check made only at once could pass too early. */
+async function expectBlankStart(app: AppSession) {
+  const { page } = app;
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  await expect(sidebar.getByText("This World has no Nodes yet.")).toBeVisible();
+  await expect(page.locator("[data-node-item]")).toHaveCount(0);
+  await expectNoOnboarding(app);
+
+  await page.locator("#new-node-title").fill("Quillmarsh");
+  await sidebar.getByRole("button", { name: "Create Node" }).click();
+  await expect(page.locator("[data-node-item]").getByRole("button", { name: "Quillmarsh", exact: true })).toBeVisible();
+  await expectNoOnboarding(app);
+}
+
+test.describe("a new World with AI on", () => {
+  test.use({ fakeAi: { devices: [GPU] } });
+
+  test("opens blank, with no onboarding panel, mode list or stage text", { annotation: SOURCE }, async ({ app }) => {
+    const { page } = app;
+    await createBlankWorld(app, "Brightmoor");
+    // The mode list was offered only once AI was ready, so wait for that before looking.
+    await openSettings(page);
+    await expect(page.locator("#ai-settings > p[role=status]").first()).toContainText("AI is on:");
+    await closeSettings(page);
+    await expectBlankStart(app);
+  });
+});
+
+test.describe("a new World with AI off", () => {
+  test.use({ fakeAi: { devices: [SMALL_GPU] } });
+
+  test("opens blank, with the AI banner but no onboarding panel, checklist or stage text", { annotation: SOURCE }, async ({ app }) => {
+    const { page } = app;
+    await createBlankWorld(app, "Quietvale");
+    await expect(page.getByRole("alert", { name: "AI unavailable" })).toBeVisible();
+    await expectBlankStart(app);
   });
 });
