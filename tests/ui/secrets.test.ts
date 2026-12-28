@@ -166,8 +166,8 @@ test("removing a secret warns about Checkpoints, unless the row was never saved 
 
 test("the delete confirmation counts the Known by entries that go with the Node", () => {
   assert.equal(knownByLossText(0), "");
-  assert.equal(knownByLossText(1), "1 Known by entry on a secret will be removed with it.");
-  assert.equal(knownByLossText(3), "3 Known by entries on secrets will be removed with it.");
+  assert.equal(knownByLossText(1), "1 Known by entry on a secret or a secret Node will be removed with it.");
+  assert.equal(knownByLossText(3), "3 Known by entries on secrets or secret Nodes will be removed with it.");
 });
 
 // ---- a row whose secret the engine no longer holds, and text that Rust and JS disagree on ----

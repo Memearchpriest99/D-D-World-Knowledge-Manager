@@ -1,0 +1,137 @@
+// Pins what the UI does with a secret Node (ADR 0034, secrets-and-knowers ticket 04): its marker on the DM's canvas, and
+// what the card and the Timeline leave out during View as. They read unfiltered lists, so the UI applies the rule there.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import {
+  canvasTitle,
+  edgesInView,
+  hiddenFocusText,
+  hiddenFromView,
+  hiddenNodeIds,
+  nodesInView,
+  secretsInView,
+  SECRET_NODE_NOTE,
+  showsKnownBy,
+} from "../../src/secretNodes.ts";
+
+const aldric = { id: 1, title: "Aldric" };
+const silas = { id: 4, title: "Silas Quint" };
+const market = { id: 2, title: "Market", secret: false, knowers: [] };
+const cult = { id: 5, title: "The Cult", secret: true, knowers: [silas] };
+const relic = { id: 6, title: "The Relic", secret: true, knowers: [] };
+
+// ---- the marker --------------------------------------------------------------------------------
+
+test("a secret Node's title on the canvas says so in words, and a public Node's is its title alone", () => {
+  assert.equal(canvasTitle(cult), "The Cult (secret)");
+  assert.equal(canvasTitle(market), "Market");
+});
+
+test("the card says what the Secret Label does", () => {
+  assert.equal(SECRET_NODE_NOTE, "Hidden from everyone except those who know it.");
+});
+
+// ---- View as -----------------------------------------------------------------------------------
+
+test("View as hides a secret Node from an Audience that is not on its list, and an empty list means nobody", () => {
+  assert.equal(hiddenFromView(cult, aldric.id), true);
+  assert.equal(hiddenFromView(cult, silas.id), false);
+  assert.equal(hiddenFromView(market, aldric.id), false);
+  for (const viewer of [aldric.id, silas.id, market.id, relic.id]) {
+    assert.equal(hiddenFromView(relic, viewer), true, `Node ${viewer} is not on the empty list`);
+  }
+});
+
+test("viewing as the secret Node itself hides it unless it is listed", () => {
+  assert.equal(hiddenFromView(cult, cult.id), true);
+  assert.equal(hiddenFromView({ ...cult, knowers: [{ id: cult.id, title: "The Cult" }] }, cult.id), false);
+});
+
+test("the DM's view hides no Node, no secret and no Edge", () => {
+  const all = [market, cult, relic];
+  assert.deepEqual(nodesInView(all, null), all);
+  assert.deepEqual([...hiddenNodeIds(all, null)], []);
+  assert.deepEqual(secretsInView([{ text: "a", knowers: [] }], null), [{ text: "a", knowers: [] }]);
+  assert.equal(showsKnownBy(null), true);
+});
+
+test("the Timeline's Nodes under View as leave out the secret ones the Audience does not know, in the same order", () => {
+  const all = [relic, market, cult];
+  assert.deepEqual(nodesInView(all, silas.id), [market, cult]);
+  assert.deepEqual(nodesInView(all, aldric.id), [market]);
+  assert.deepEqual([...hiddenNodeIds(all, aldric.id)], [6, 5]);
+});
+
+test("the card under View as shows only the secrets the Audience knows, and one with an empty list never", () => {
+  const known = { key: "12", id: 12, text: "He gambles.", knowers: [silas] };
+  const nobody = { key: "15", id: 15, text: "He is a changeling.", knowers: [] };
+  const rows = [nobody, known];
+  assert.deepEqual(secretsInView(rows, silas.id), [known]);
+  assert.deepEqual(secretsInView(rows, aldric.id), []);
+  // The card still holds every row, since a save sends the whole list and the engine deletes what is not in it.
+  assert.deepEqual(rows, [nobody, known]);
+});
+
+test("no Known by list is shown during View as, not even to an Audience that is Node 0", () => {
+  assert.equal(showsKnownBy(silas.id), false);
+  assert.equal(showsKnownBy(0), false);
+  assert.equal(hiddenFromView(cult, 0), true);
+});
+
+test("the card's Edges to a Node that is hidden from the Audience are left out", () => {
+  const edges = [
+    { id: 1, other_id: 2 },
+    { id: 2, other_id: 5 },
+    { id: 3, other_id: 6 },
+  ];
+  assert.deepEqual(edgesInView(edges, hiddenNodeIds([market, cult, relic], silas.id)), [edges[0], edges[1]]);
+  assert.deepEqual(edgesInView(edges, new Set()), edges);
+});
+
+test("a hidden focus says that the Audience does not know the Node, and does not name it", () => {
+  assert.equal(hiddenFocusText("Aldric"), "Aldric does not know this Node.");
+});
+
+// ---- every query that draws a view is asked with the Audience ----------------------------------
+
+const VIEW_QUERIES = ["neighbourhood", "tree_view", "list_unplaced", "resolve_tiers", "hidden_in_view"];
+
+/** Every invoke() of a view query in `text`, with whether its arguments name the Audience. */
+function viewCalls(text: string): { command: string; audience: boolean }[] {
+  const calls: { command: string; audience: boolean }[] = [];
+  for (const m of text.matchAll(/\binvoke\b\s*(?:<[^()]*>)?\s*\(\s*["'`](\w+)["'`]/g)) {
+    if (!VIEW_QUERIES.includes(m[1])) continue;
+    let depth = 0;
+    let end = m.index + m[0].indexOf("(");
+    do {
+      if (text[end] === "(") depth += 1;
+      if (text[end] === ")") depth -= 1;
+      end += 1;
+    } while (depth > 0 && end < text.length);
+    calls.push({ command: m[1], audience: /\baudience\b/.test(text.slice(m.index, end)) });
+  }
+  return calls;
+}
+
+test("every query that draws a view names the Audience", () => {
+  const src = new URL("../../src/", import.meta.url);
+  const missing: string[] = [];
+  const found = new Set<string>();
+  for (const file of readdirSync(src).filter((name) => /\.tsx?$/.test(name))) {
+    for (const call of viewCalls(readFileSync(new URL(file, src), "utf8"))) {
+      found.add(call.command);
+      if (!call.audience) missing.push(`${file}: ${call.command}`);
+    }
+  }
+  assert.deepEqual([...found].sort(), [...VIEW_QUERIES].sort(), "the scan sees every view query");
+  assert.deepEqual(missing, []);
+});
+
+test("the scan flags a call without the Audience and accepts one with it", () => {
+  const text = 'invoke<A>("neighbourhood", { ids: f(1) }); invoke("tree_view", { g: f(2), audience }); invoke("list_nodes", {});';
+  assert.deepEqual(viewCalls(text), [
+    { command: "neighbourhood", audience: false },
+    { command: "tree_view", audience: true },
+  ]);
+});
