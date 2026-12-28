@@ -28,7 +28,7 @@ Typing `@Name` in any text field is the quickest way to create an edge: it links
 
 Containment edges ("located in", "part of") define the hierarchy used when you zoom out. Only a current, canon containment edge counts: a past or rumored one is drawn as a ghosted link and places nothing. A containment edge cannot close a loop, so a node can never be located inside something it contains.
 
-Any edge can be reversed with **Reverse direction** on its action bar. It swaps the source and target and keeps the predicate, time state and certainty. A reversed mention edge is no longer a mention edge. Existing edges are not changed automatically; a containment edge that now points the wrong way across height tiers is flagged.
+Any edge can be reversed with **Reverse direction** on its action bar. It swaps the source and target and keeps the predicate, time state and certainty. A reversed mention edge is no longer a mention edge. Existing edges are not changed automatically; a containment edge that points the wrong way, to a container in the same or a lower height tier, is flagged.
 
 ## The experience
 
