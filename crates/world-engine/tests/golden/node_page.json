@@ -12,6 +12,7 @@
         }
       ],
       "over_trait_nudge": false,
+      "secret_list": [],
       "secrets": "",
       "stub": false,
       "title": "Session 1",
@@ -31,6 +32,7 @@
         }
       ],
       "over_trait_nudge": false,
+      "secret_list": [],
       "secrets": "",
       "stub": true,
       "title": "Nowhere Stub",

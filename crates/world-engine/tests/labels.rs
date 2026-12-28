@@ -141,6 +141,7 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
         hook: "A fishing town on a tidal river.".into(),
         traits: vec!["smells of brine".into()],
         secrets: "The mayor is a lich.".into(),
+        ..Default::default()
     };
     update_node(&path, id, content.clone(), None).unwrap();
     let town = label_id(&path, "Town/Village");

@@ -42,6 +42,7 @@ fn world_with_rules(stem: &str) -> (tempfile::TempDir, std::path::PathBuf, i64, 
                 hook: hook.into(),
                 traits: traits.into_iter().map(String::from).collect(),
                 secrets: secrets.into(),
+                ..Default::default()
             },
             None,
         )

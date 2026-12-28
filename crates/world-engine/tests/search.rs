@@ -168,6 +168,7 @@ fn only_titles_are_searched_so_dm_secrets_and_hooks_stay_out_of_results() {
             hook: "Keeps the chapel bell".into(),
             traits: vec![],
             secrets: "Secretly a dragon in disguise".into(),
+            ..Default::default()
         },
         None,
     )

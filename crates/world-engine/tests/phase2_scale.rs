@@ -534,6 +534,7 @@ fn a_fifty_bullet_session_log_on_the_large_world_is_complete_and_converts_within
             hook: String::new(),
             traits: bullets,
             secrets: String::new(),
+            ..Default::default()
         },
         None,
     )

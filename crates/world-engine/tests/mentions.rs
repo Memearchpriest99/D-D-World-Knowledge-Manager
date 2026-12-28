@@ -494,6 +494,7 @@ fn a_hand_deleted_mention_edge_stays_deleted_while_its_mention_is_unchanged() {
             hook: node.hook,
             traits: node.traits,
             secrets: node.secrets,
+            ..Default::default()
         },
         None,
     )
