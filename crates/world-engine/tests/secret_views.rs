@@ -796,3 +796,48 @@ fn the_dms_view_carries_every_secret_and_every_known_by_list() {
         assert_eq!(node, get_node(&w.path, node.id).unwrap(), "{query}");
     }
 }
+
+// ---- a known secret Node is shown whatever its Edges --------------------------------------------
+
+#[test]
+fn a_secret_node_its_audience_knows_is_shown_even_when_all_its_edges_are_hidden() {
+    // The Cult's one Edge names the Harbour as its Audience, so Silas cannot see the Edge. The Cult is still his.
+    let w = empty_world();
+    let silas = w.node("Silas Quint");
+    let harbour = w.node("Harbour");
+    let cult = w.secret_node("The Cult", &[], &[silas]);
+    let rules = w.edge(cult, harbour, "rules");
+    set_edge_audiences(&w.path, rules, &[harbour]).unwrap();
+    let view = as_seen_by(silas);
+
+    assert_eq!(w.hidden(view), (vec![harbour], vec![rules]));
+    assert_eq!(w.reached(cult, view), [(cult, 0)]);
+    let focus = tree_view(&w.path, Some(cult), HopLimit::All, 0, true, view).unwrap();
+    assert_eq!(
+        focus.nodes.iter().map(|n| n.node.id).collect::<Vec<_>>(),
+        [cult]
+    );
+    assert!(w.unplaced(view).contains(&cult));
+
+    // The Harbour is public and its only Edge is hidden, so it is hidden as before. The Harbour sees the Edge.
+    w.assert_gone(cult, &[rules], as_seen_by(harbour));
+}
+
+#[test]
+fn a_secret_node_nobody_on_its_list_is_shown_for_no_audience_at_all() {
+    // Knowing the list is what shows a secret Node. A public Node with the same hidden Edge is still hidden.
+    let w = empty_world();
+    let silas = w.node("Silas Quint");
+    let harbour = w.node("Harbour");
+    let cult = w.secret_node("The Cult", &[], &[]);
+    let rules = w.edge(cult, harbour, "rules");
+    set_edge_audiences(&w.path, rules, &[harbour]).unwrap();
+    let view = as_seen_by(silas);
+
+    assert!(w.hidden(view).0.contains(&cult));
+    assert!(!w.unplaced(view).contains(&cult));
+    assert!(tree_view(&w.path, Some(cult), HopLimit::All, 0, true, view)
+        .unwrap()
+        .nodes
+        .is_empty());
+}

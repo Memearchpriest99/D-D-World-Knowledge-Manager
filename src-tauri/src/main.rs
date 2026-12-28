@@ -520,6 +520,14 @@ fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<N
     Ok(node)
 }
 
+/// Replaces the Known by list of a secret Node; an empty list means nobody knows it (ADR 0034).
+#[tauri::command]
+fn set_node_knowers(world_path: String, id: i64, knower_ids: Vec<i64>) -> Result<Node, String> {
+    let node = world_engine::set_node_knowers(Path::new(&world_path), id, &knower_ids)
+        .map_err(to_message)?;
+    Ok(node)
+}
+
 #[tauri::command]
 fn list_nodes_with_label(world_path: String, label_id: i64) -> Result<Vec<Node>, String> {
     let list = world_engine::list_nodes_with_label(Path::new(&world_path), label_id)
@@ -1026,6 +1034,7 @@ fn main() {
             rename_label,
             delete_label,
             set_node_labels,
+            set_node_knowers,
             list_nodes_with_label,
             create_edge,
             accept_session_edge,

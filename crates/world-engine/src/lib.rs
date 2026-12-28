@@ -74,7 +74,9 @@ pub use audiences::{
     accept_session_edge, delete_node_refusal, edge_audiences_of_node, set_edge_audiences,
     DeleteNodeRefusal, EdgeAudiences,
 };
-pub use secrets::{node_known_by_count, secret_texts, AudienceNode, Secret, SecretContent};
+pub use secrets::{
+    node_known_by_count, secret_texts, set_node_knowers, AudienceNode, Secret, SecretContent,
+};
 mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
@@ -142,6 +144,10 @@ pub const DEFAULT_LABEL: &str = "Unsorted";
 /// The built-in Label that marks a Node as provisional (ADR 0030). Recognised by name, cannot be renamed or
 /// deleted. The Label has no other behaviour: the list of its Nodes and the provisional mark are the only uses.
 pub const NEEDS_DETAIL_LABEL: &str = "Needs detail";
+
+/// The built-in Label that marks a whole Node as secret (ADR 0034). Recognised by name, cannot be renamed or deleted.
+/// A Node that carries it has a Known by list, and the list is empty when nobody knows the Node.
+pub const SECRET_LABEL: &str = "Secret";
 
 /// How many entries the recent-Worlds list keeps.
 pub const RECENT_LIMIT: usize = 10;
@@ -235,6 +241,8 @@ pub enum EngineError {
     LabelNotFound(i64),
     /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
     NodeNeedsLabel,
+    /// A Known by list is set on a Node without the Secret Label. Nothing is saved.
+    NotSecret(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
     /// A Time State word that is neither `current` nor `past`.
@@ -334,6 +342,7 @@ impl EngineError {
             EngineError::AmbiguousAudience { .. } => "AmbiguousAudience",
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
+            EngineError::NotSecret(_) => "NotSecret",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
             EngineError::UnknownCertainty(_) => "UnknownCertainty",
@@ -442,6 +451,10 @@ impl fmt::Display for EngineError {
             EngineError::NodeNeedsLabel => {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
             }
+            EngineError::NotSecret(id) => write!(
+                f,
+                "Node {id} needs the Secret Label before it can have a Known by list. Nothing was saved."
+            ),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::UnknownTimeState(word) => {
                 write!(f, "Unknown Time State {word}: use current or past.")
@@ -751,7 +764,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             13 => upgrade_13_to_14(&tx, path)?,
             14 => calendar::upgrade_14_to_15(&tx, path)?,
             15 => audiences::upgrade_15_to_16(&tx, path)?,
-            16 => secrets::upgrade_16_to_17(&tx, path)?,
+            16 => notes.extend(secrets::upgrade_16_to_17(&tx, path)?),
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1218,6 +1231,10 @@ pub struct Node {
     pub over_trait_nudge: bool,
     /// True when the Node carries the Session Log Label (ignoring case). The panel reads this flag.
     pub is_session_log: bool,
+    /// True when the Node carries the built-in Secret Label (ADR 0034).
+    pub secret: bool,
+    /// The Nodes that know this secret Node, lowest id first. Empty means nobody. Empty for a Node without the Label.
+    pub knowers: Vec<AudienceNode>,
 }
 
 /// The editable fields of a Node. Title is required; the rest may be empty.
@@ -1504,6 +1521,8 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         stub,
         over_trait_nudge,
         is_session_log: false,
+        secret: false,
+        knowers: Vec::new(),
     })
 }
 
@@ -1710,6 +1729,7 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
         for id in label_ids {
             require_label(tx, path, *id)?;
         }
+        let was_secret = secrets::has_secret_label(tx, path, node_id)?;
         tx.execute(
             "DELETE FROM node_labels WHERE node_id = ?1",
             params![node_id],
@@ -1721,6 +1741,10 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
                 params![node_id, *id],
             )
             .map_err(|e| classify(path, e))?;
+        }
+        // A Node that loses the Secret Label loses its Known by list too, so adding the Label again starts empty.
+        if was_secret && !secrets::has_secret_label(tx, path, node_id)? {
+            secrets::clear_node_knowers(tx, path, node_id)?;
         }
         let node = load_node(tx, path, node_id)?;
         Ok((node, format!("Change Labels on {title}")))

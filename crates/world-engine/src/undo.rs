@@ -35,7 +35,7 @@ struct TableSpec {
 
 /// The tables that hold World content. Hop buttons (view preferences), the meta table (which holds
 /// the revision) and the full-text index (kept by its own triggers) are not journaled.
-const JOURNALED: [TableSpec; 16] = [
+const JOURNALED: [TableSpec; 17] = [
     TableSpec {
         name: "nodes",
         columns: &["id", "title", "hook", "traits"],
@@ -50,6 +50,11 @@ const JOURNALED: [TableSpec; 16] = [
         name: "secret_knowers",
         columns: &["secret_id", "node_id"],
         key: &["secret_id", "node_id"],
+    },
+    TableSpec {
+        name: "node_knowers",
+        columns: &["node_id", "knower_id"],
+        key: &["node_id", "knower_id"],
     },
     TableSpec {
         name: "labels",
