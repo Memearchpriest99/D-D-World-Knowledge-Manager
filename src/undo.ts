@@ -32,8 +32,8 @@ export function undoButtonText(verb: "Undo" | "Redo", label: string | null): str
   return label === null || label.trim() === "" ? verb : `${verb}: ${label}`;
 }
 
-// The text fields of a Node card that autosave. Secrets are the rows of the DM Secrets list.
-export type TextField = "title" | "hook" | "traits" | "secrets";
+// The text fields of a Node card that autosave. Secrets are the rows of the DM Secrets list and group by row.
+export type TextField = "title" | "hook" | "traits";
 
 export interface CardText {
   title: string;
@@ -94,7 +94,7 @@ function secretChanges(before: SecretRow[], after: SecretRow[]): SecretChange[] 
 // fields (or none) give no key, so each save is its own step. A change of who knows a secret, or the removal
 // of a secret, is a step of its own, as is a change of more than one secret.
 export function autosaveGroup(nodeId: number, saved: CardText, next: CardText): string | undefined {
-  const changed: TextField[] = (["title", "hook", "traits"] as const).filter((f) => saved[f] !== next[f]);
+  const changed: (TextField | "secrets")[] = (["title", "hook", "traits"] as const).filter((f) => saved[f] !== next[f]);
   const changes = secretChanges(saved.secrets, next.secrets);
   if (changes.length > 0) changed.push("secrets");
   if (changed.length !== 1) return undefined;

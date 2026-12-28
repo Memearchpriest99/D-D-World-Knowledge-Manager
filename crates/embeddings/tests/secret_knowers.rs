@@ -62,11 +62,11 @@ fn no_known_by_list_reaches_the_lore_context_in_any_mode() {
         let content = NodeContent {
             title: title.into(),
             hook: hook.into(),
-            secret_list: Some(secrets.map(secret).to_vec()),
+            secrets: secrets.map(secret).to_vec(),
             ..Default::default()
         };
         let saved = update_node(&world, id, content, None).unwrap();
-        assert_eq!(saved.secret_list[1].knowers[0].title, KNOWER);
+        assert_eq!(saved.secrets[1].knowers[0].title, KNOWER);
     }
 
     let tiers = parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();

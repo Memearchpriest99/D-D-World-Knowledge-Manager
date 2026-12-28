@@ -8,6 +8,7 @@ use tempfile::tempdir;
 use world_engine::{
     create_label, create_node, create_world, get_node, list_labels, list_nodes,
     list_nodes_with_label, open_world, set_node_labels, update_node, EngineError, NodeContent,
+    SecretContent,
 };
 
 const CORE_LABELS: [&str; 15] = [
@@ -140,8 +141,10 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
         title: "Brackwater".into(),
         hook: "A fishing town on a tidal river.".into(),
         traits: vec!["smells of brine".into()],
-        secrets: "The mayor is a lich.".into(),
-        ..Default::default()
+        secrets: vec![SecretContent {
+            text: "The mayor is a lich.".into(),
+            ..Default::default()
+        }],
     };
     update_node(&path, id, content.clone(), None).unwrap();
     let town = label_id(&path, "Town/Village");
@@ -163,7 +166,8 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
     assert_eq!(names_of(&unchanged), vec!["City", "Person"]);
     assert_eq!(unchanged.hook, content.hook);
     assert_eq!(unchanged.traits, content.traits);
-    assert_eq!(unchanged.secrets, content.secrets);
+    assert_eq!(unchanged.secrets.len(), 1);
+    assert_eq!(unchanged.secrets[0].text, content.secrets[0].text);
 }
 
 #[test]

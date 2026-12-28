@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use world_engine::{Certainty, Label, NodeContent, TextField, TimeState};
+use world_engine::{Certainty, Label, NodeContent, SecretContent, TextField, TimeState};
 
 /// The World's name, as stored.
 pub const NAME: &str = "Golden World";
@@ -130,8 +130,15 @@ pub fn set_content(path: &Path, id: i64, hook: &str, traits: &[&str], secrets: &
         title,
         hook: hook.to_string(),
         traits: traits.iter().map(|t| t.to_string()).collect(),
-        secrets: secrets.to_string(),
-        ..Default::default()
+        // A Node is new when the fixture is built, so it has no secrets to keep: blank text means none.
+        secrets: if secrets.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![SecretContent {
+                text: secrets.to_string(),
+                ..Default::default()
+            }]
+        },
     };
     world_engine::update_node(path, id, content, None).expect("save a Node");
 }

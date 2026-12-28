@@ -16,11 +16,11 @@ mod support;
 
 use world_engine::{
     calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
-    list_labels, record_recent_world, save_calendar, save_conversation, set_edge_audiences,
-    set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates, set_node_labels,
-    set_node_text, update_node, CalendarDate, CalendarInput, CalendarPreset, Certainty,
-    ConversationKind, ConversationRecord, DateEntry, DatePrecision, EngineError, NodeContent,
-    TextField, TimeState, WorldInfo,
+    get_node, list_labels, record_recent_world, save_calendar, save_conversation,
+    set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates,
+    set_node_labels, set_node_text, update_node, CalendarDate, CalendarInput, CalendarPreset,
+    Certainty, ConversationKind, ConversationRecord, DateEntry, DatePrecision, EngineError,
+    NodeContent, SecretContent, TextField, TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -136,12 +136,21 @@ fn node(path: &Path, title: &str, labels: &[&str]) -> Seeded<i64> {
 
 /// Gives a Node its hook and trait bullets (the card's text).
 fn describe(path: &Path, id: i64, title: &str, hook: &str, traits: &[&str]) -> Seeded<()> {
+    // The Node's secrets are kept as they are: the list is the whole truth, so it is sent back unchanged.
+    let secrets = ok(get_node(path, id))?
+        .secrets
+        .into_iter()
+        .map(|s| SecretContent {
+            id: Some(s.id),
+            text: s.text,
+            knower_ids: s.knowers.into_iter().map(|k| k.id).collect(),
+        })
+        .collect();
     let content = NodeContent {
         title: title.to_string(),
         hook: hook.to_string(),
         traits: traits.iter().map(|t| t.to_string()).collect(),
-        secrets: String::new(),
-        secret_list: None,
+        secrets,
     };
     ok(update_node(path, id, content, None)).map(|_| ())
 }

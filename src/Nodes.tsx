@@ -59,7 +59,7 @@ export interface NodeData {
   labels: LabelData[];
   traits: string[];
   // Every DM Secret of the Node, in order, with the Nodes that know it (ADR 0034).
-  secret_list: SecretData[];
+  secrets: SecretData[];
   stub: boolean;
   over_trait_nudge: boolean;
   // True when the World Engine sees the Session Log Label (ignoring case).
@@ -421,7 +421,7 @@ function NodeCard({
   const [title, setTitle] = useState(node.title);
   const [hook, setHook] = useState(node.hook);
   const [traits, setTraits] = useState(node.traits.join("\n"));
-  const [secrets, setSecrets] = useState<SecretRow[]>(() => secretRows(node.secret_list));
+  const [secrets, setSecrets] = useState<SecretRow[]>(() => secretRows(node.secrets));
   // Numbers the keys of new secret rows, so no two rows on screen share one.
   const newSecrets = useRef(0);
   const [nudge, setNudge] = useState(node.over_trait_nudge);
@@ -457,13 +457,13 @@ function NodeCard({
       const saved = await mutate<NodeData>("update_node", { id: node.id, content: toContent(current.text), group });
       // The engine now holds the sent secrets with their ids. Record that here, before the next queued save starts,
       // so it updates those secrets rather than making them again. Rows typed while the save ran get their ids too.
-      const acceptedText = { ...current.text, secrets: mergeSavedSecrets(sent, sent, saved.secret_list) };
+      const acceptedText = { ...current.text, secrets: mergeSavedSecrets(sent, sent, saved.secrets) };
       accepted.current = { text: acceptedText, key: textKey(acceptedText) };
-      const liveRows = mergeSavedSecrets(latest.current.text.secrets, sent, saved.secret_list);
+      const liveRows = mergeSavedSecrets(latest.current.text.secrets, sent, saved.secrets);
       const liveText = { ...latest.current.text, secrets: liveRows };
       latest.current = { text: liveText, key: textKey(liveText) };
       // The functional form keeps an edit made since the last render, which the state still lacks.
-      setSecrets((rows) => mergeSavedSecrets(rows, sent, saved.secret_list));
+      setSecrets((rows) => mergeSavedSecrets(rows, sent, saved.secrets));
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
@@ -488,10 +488,10 @@ function NodeCard({
     if (key !== accepted.current.key) {
       // Unsaved edits keep the card, but a row whose secret the Node lost must save as a new secret. Only the typed
       // rows change: the accepted rows keep their ids, so the next save sees a change and sends them.
-      const liveText = { ...latest.current.text, secrets: forgetMissingSecrets(latest.current.text.secrets, node.secret_list) };
+      const liveText = { ...latest.current.text, secrets: forgetMissingSecrets(latest.current.text.secrets, node.secrets) };
       if (textKey(liveText) === latest.current.key) return;
       latest.current = { text: liveText, key: textKey(liveText) };
-      setSecrets((rows) => forgetMissingSecrets(rows, node.secret_list));
+      setSecrets((rows) => forgetMissingSecrets(rows, node.secrets));
       return;
     }
     if (JSON.stringify(fromNode) === JSON.stringify(accepted.current.text)) return;
@@ -613,7 +613,7 @@ function cardText(node: NodeData, shown: SecretRow[] = []): CardText {
     title: node.title,
     hook: node.hook,
     traits: node.traits.join("\n"),
-    secrets: secretRows(node.secret_list, shown),
+    secrets: secretRows(node.secrets, shown),
   };
 }
 
@@ -628,7 +628,7 @@ function toContent(text: CardText) {
     title: text.title,
     hook: text.hook,
     traits: text.traits.split("\n"),
-    secret_list: secretContent(text.secrets),
+    secrets: secretContent(text.secrets),
   };
 }
 

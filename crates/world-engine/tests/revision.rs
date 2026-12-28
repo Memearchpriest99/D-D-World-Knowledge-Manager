@@ -26,7 +26,7 @@ use world_engine::{
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
-    ConversationKind, ConversationRecord,
+    ConversationKind, ConversationRecord, SecretContent,
 };
 use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
@@ -112,7 +112,20 @@ fn fixture() -> Fixture {
     .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
-    set_node_text(&path, a, TextField::Secrets, "It is sinking.", None).unwrap();
+    update_node(
+        &path,
+        a,
+        NodeContent {
+            title: "Harasia".into(),
+            secrets: vec![SecretContent {
+                text: "It is sinking.".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
     let label = create_label(&path, "Ruin").unwrap().id;
     let edge = create_edge(&path, a, b, "located in", false).unwrap().id;
     assign_label_to_tier(&path, label, tier_named(&path, "City")).unwrap();

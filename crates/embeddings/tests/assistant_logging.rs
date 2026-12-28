@@ -8,7 +8,7 @@ use inference::{Ai, Cancel, FakeBackend, Priority};
 use serde_json::Value;
 use world_engine::{
     create_node, create_world, parse_model_tiers, stale_embeddings, store_embedding, update_node,
-    NodeContent,
+    NodeContent, SecretContent,
 };
 
 #[test]
@@ -36,7 +36,10 @@ fn an_answer_is_logged_as_ids_lengths_and_timings_only() {
     let content = NodeContent {
         title: "Duke Arvel".into(),
         hook: "Keeper of the crown.".into(),
-        secrets: "Buried beneath Stonemere.".into(),
+        secrets: vec![SecretContent {
+            text: "Buried beneath Stonemere.".into(),
+            ..Default::default()
+        }],
         ..Default::default()
     };
     update_node(&world, id, content, None).unwrap();

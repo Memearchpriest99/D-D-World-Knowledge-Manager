@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 use support::{
-    add_edge, add_node, add_secret, assert_sound, columns, content, frozen_world, meta, open, rows,
-    stored_secrets, use_temp_checkpoints,
+    add_edge, add_node, add_secret, as_list, assert_sound, columns, content, frozen_world, meta,
+    open, rows, stored_secrets, use_temp_checkpoints,
 };
 use tempfile::{tempdir, TempDir};
 use world_engine::{
@@ -157,7 +157,9 @@ fn each_nodes_text_becomes_one_secret_exactly_as_stored_that_nobody_knows() {
         assert_eq!(stored[0].text, text);
         assert_eq!(stored[0].position, 0);
         assert!(stored[0].knowers.is_empty());
-        assert_eq!(get_node(&path, node).unwrap().secrets, text);
+        let card = get_node(&path, node).unwrap();
+        let shown: Vec<&str> = card.secrets.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(shown, [text]);
         assert!(!get_node(&path, node).unwrap().stub);
     }
     assert_eq!(count(&path, "secrets"), texts.len() as i64);
@@ -178,7 +180,7 @@ fn a_node_with_blank_text_gets_no_secret() {
     assert_eq!(count(&path, "secrets"), 0);
     for node in nodes {
         let node = get_node(&path, node).unwrap();
-        assert_eq!(node.secrets, "");
+        assert!(node.secrets.is_empty());
         assert!(node.stub, "a Node with a title and nothing else is a Stub");
     }
 }
@@ -215,12 +217,14 @@ fn restoring_a_checkpoint_from_before_the_upgrade_upgrades_it_again() {
         .expect("the upgrade took a Checkpoint")
         .id
         .clone();
+    let mut rewritten = as_list(&path, duke);
+    rewritten[0].text = "Rewritten.".into();
     update_node(
         &path,
         duke,
         NodeContent {
             title: "Duke Perrin".into(),
-            secrets: "Rewritten.".into(),
+            secrets: rewritten,
             ..Default::default()
         },
         None,
@@ -231,7 +235,7 @@ fn restoring_a_checkpoint_from_before_the_upgrade_upgrades_it_again() {
 
     assert_eq!(meta(&path, "schema_version"), "17");
     assert_eq!(
-        get_node(&path, duke).unwrap().secrets,
+        get_node(&path, duke).unwrap().secrets[0].text,
         "He is a changeling."
     );
     assert_eq!(stored_secrets(&path, duke).len(), 1);
@@ -380,6 +384,7 @@ fn a_mention_in_an_upgraded_secret_still_follows_a_rename_and_keeps_its_edge() {
 
     let rename = |title: &str| NodeContent {
         title: title.into(),
+        secrets: as_list(&path, guard),
         ..Default::default()
     };
     update_node(&path, guard, rename("Wolf Guard"), None).unwrap();

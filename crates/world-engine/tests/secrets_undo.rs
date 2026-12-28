@@ -4,11 +4,11 @@ mod support;
 
 use std::path::PathBuf;
 
-use support::{add_secret, assert_sound, content, stored_secrets};
+use support::{add_secret, as_list, assert_sound, content, stored_secrets};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    clear_undo_history, create_node, create_world, delete_node, history_labels, redo,
-    set_node_text, set_undo_clock, undo, update_node, NodeContent, TextField,
+    clear_undo_history, create_node, create_world, delete_node, get_node, history_labels, redo,
+    set_node_text, set_undo_clock, undo, update_node, NodeContent, SecretContent, TextField,
 };
 
 /// Duke Perrin holds two secrets and knows one of them himself, the second mentions the Boar Guard. Lady Ysra holds
@@ -110,15 +110,52 @@ fn check(write: impl Fn(&World)) {
     }
 }
 
-fn set_secrets(w: &World, id: i64, text: &str, group: Option<&str>) {
-    set_node_text(&w.path, id, TextField::Secrets, text, group).unwrap();
+/// The Node's secrets as the card holds them, with the first one's text changed. Blank text removes the first one.
+fn with_first(w: &World, id: i64, text: &str) -> Vec<SecretContent> {
+    let mut list = as_list(&w.path, id);
+    if text.trim().is_empty() {
+        if !list.is_empty() {
+            list.remove(0);
+        }
+    } else if list.is_empty() {
+        list.push(new(text));
+    } else {
+        list[0].text = text.into();
+    }
+    list
 }
 
-fn save(w: &World, id: i64, title: &str, secrets: &str) {
+/// The Node's secrets with a new one typed in first, which takes no id of an old secret.
+fn with_new_first(w: &World, id: i64, text: &str) -> Vec<SecretContent> {
+    let mut list = as_list(&w.path, id);
+    list.insert(0, new(text));
+    list
+}
+
+fn new(text: &str) -> SecretContent {
+    SecretContent {
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+/// Saves the Node's secrets as this list, with its title, hook and traits as they are, in the undo group `group`.
+fn save_list(w: &World, id: i64, secrets: Vec<SecretContent>, group: Option<&str>) {
+    let card = get_node(&w.path, id).unwrap();
+    let content = NodeContent {
+        title: card.title,
+        hook: card.hook,
+        traits: card.traits,
+        secrets,
+    };
+    update_node(&w.path, id, content, group).unwrap();
+}
+
+fn save(w: &World, id: i64, title: &str, secrets: Vec<SecretContent>) {
     let content = NodeContent {
         title: title.into(),
         hook: "A new hook.".into(),
-        secrets: secrets.into(),
+        secrets,
         ..Default::default()
     };
     update_node(&w.path, id, content, None).unwrap();
@@ -126,29 +163,50 @@ fn save(w: &World, id: i64, title: &str, secrets: &str) {
 
 #[test]
 fn changing_the_text_is_undone_exactly() {
-    check(|w| set_secrets(w, w.duke, "He is cursed.", None));
+    check(|w| save_list(w, w.duke, with_first(w, w.duke, "He is cursed."), None));
 }
 
 #[test]
 fn saving_the_card_with_a_new_text_and_title_is_undone_exactly() {
-    check(|w| save(w, w.duke, "Duke Perrin II", "He is cursed."));
+    check(|w| {
+        save(
+            w,
+            w.duke,
+            "Duke Perrin II",
+            with_first(w, w.duke, "He is cursed."),
+        )
+    });
 }
 
 #[test]
 fn removing_a_secret_with_blank_text_is_undone_with_its_knowers() {
-    check(|w| set_secrets(w, w.duke, "", None));
-    check(|w| save(w, w.duke, "Duke Perrin", ""));
+    check(|w| save_list(w, w.duke, with_first(w, w.duke, ""), None));
+    check(|w| save(w, w.duke, "Duke Perrin", with_first(w, w.duke, "")));
 }
 
 #[test]
 fn a_first_secret_on_a_node_without_any_is_undone_exactly() {
-    check(|w| set_secrets(w, w.silas, "He forges letters.", None));
-    check(|w| save(w, w.silas, "Silas Quint", "He forges letters."));
+    check(|w| {
+        save_list(
+            w,
+            w.silas,
+            with_first(w, w.silas, "He forges letters."),
+            None,
+        )
+    });
+    check(|w| {
+        save(
+            w,
+            w.silas,
+            "Silas Quint",
+            with_first(w, w.silas, "He forges letters."),
+        )
+    });
 }
 
 #[test]
 fn renaming_a_node_mentioned_in_secrets_is_undone_exactly() {
-    check(|w| save(w, w.guard, "Wolf Guard", ""));
+    check(|w| save(w, w.guard, "Wolf Guard", vec![]));
 }
 
 #[test]
@@ -177,7 +235,7 @@ fn deleting_a_node_that_knows_secrets_is_undone_exactly() {
 fn typing_a_new_secret_is_one_step() {
     check(|w| {
         for text in ["He", "He forges", "He forges letters."] {
-            set_secrets(w, w.silas, text, Some("secrets"));
+            save_list(w, w.silas, with_first(w, w.silas, text), Some("secrets"));
         }
     });
 }
@@ -187,8 +245,13 @@ fn clearing_a_secret_and_typing_again_is_one_step_that_brings_its_knowers_back()
     // Lady Ysra's secret is the newest, so the row typed after it may take the same id. The Duke's is not.
     for holder in [|w: &World| w.duke, |w: &World| w.ysra] {
         check(|w| {
-            set_secrets(w, holder(w), "", Some("secrets"));
-            set_secrets(w, holder(w), "Something else.", Some("secrets"));
+            save_list(w, holder(w), with_first(w, holder(w), ""), Some("secrets"));
+            save_list(
+                w,
+                holder(w),
+                with_new_first(w, holder(w), "Something else."),
+                Some("secrets"),
+            );
         });
     }
 }
@@ -197,11 +260,22 @@ fn clearing_a_secret_and_typing_again_is_one_step_that_brings_its_knowers_back()
 fn steps_that_reuse_a_deleted_secrets_id_are_undone_in_turn() {
     let w = world();
     let before = content(&w.path);
+    let reused = stored_secrets(&w.path, w.ysra)[0].id;
 
     delete_node(&w.path, w.ysra).unwrap();
-    set_secrets(&w, w.silas, "He forges letters.", None);
+    save_list(
+        &w,
+        w.silas,
+        with_first(&w, w.silas, "He forges letters."),
+        None,
+    );
     let after = content(&w.path);
-    assert_eq!(stored_secrets(&w.path, w.silas).len(), 1);
+    let made = stored_secrets(&w.path, w.silas);
+    assert_eq!(made.len(), 1);
+    assert_eq!(
+        made[0].id, reused,
+        "the new secret took the deleted one's id"
+    );
 
     undo(&w.path).unwrap();
     undo(&w.path).unwrap();

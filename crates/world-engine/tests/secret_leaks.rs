@@ -50,11 +50,11 @@ fn world() -> World {
     let content = NodeContent {
         title: "No spellcasting".into(),
         hook: "Magic is not cast.".into(),
-        secret_list: Some(vec![secret(SECRET), secret("Relics are bones.")]),
+        secrets: vec![secret(SECRET), secret("Relics are bones.")],
         ..Default::default()
     };
     let saved = update_node(&path, rule, content, None).unwrap();
-    assert_eq!(saved.secret_list[1].knowers[0].title, KNOWER);
+    assert_eq!(saved.secrets[1].knowers[0].title, KNOWER);
     World {
         _dir: dir,
         path,
@@ -137,5 +137,5 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
     for secret in [SECRET, "changeling", "bones"] {
         assert!(!prompt.contains(secret), "{prompt}");
     }
-    assert_eq!(get_node(&w.path, w.rule).unwrap().secret_list.len(), 2);
+    assert_eq!(get_node(&w.path, w.rule).unwrap().secrets.len(), 2);
 }

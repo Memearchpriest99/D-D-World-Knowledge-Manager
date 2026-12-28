@@ -31,7 +31,6 @@ pub(crate) const TOKEN_MIDDLE: &str = "](node:";
 #[serde(tag = "field", content = "index", rename_all = "lowercase")]
 pub enum TextField {
     Hook,
-    Secrets,
     Trait(usize),
 }
 
@@ -70,7 +69,6 @@ pub fn set_node_text(
             })?;
         let mut traits: Vec<String> = parse_traits(&traits_json, path)?;
         let value = text.trim();
-        let mut first_secret = None;
         match field {
             TextField::Hook => {
                 let length = visible_text(value).chars().count();
@@ -82,7 +80,6 @@ pub fn set_node_text(
                 }
                 hook = value.to_string();
             }
-            TextField::Secrets => first_secret = Some(value),
             TextField::Trait(index) => {
                 let len = traits.len();
                 if index > len {
@@ -105,9 +102,6 @@ pub fn set_node_text(
             params![hook, traits_json, node_id],
         )
         .map_err(|e| classify(path, e))?;
-        if let Some(secret) = first_secret {
-            secrets::write_first(tx, path, node_id, secret)?;
-        }
         let (created, removed) = reconcile(tx, path, node_id, &previous)?;
         let mention_edges = mention_edges_of(tx, path, node_id)?;
         let node = load_node(tx, path, node_id)?;

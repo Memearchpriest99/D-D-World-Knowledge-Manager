@@ -1210,10 +1210,8 @@ pub struct Node {
     /// The Labels on this Node, sorted by name.
     pub labels: Vec<Label>,
     pub traits: Vec<String>,
-    /// The text of the first secret (position 0), or empty. Kept for the old field; the card reads `secret_list`.
-    pub secrets: String,
     /// Every DM Secret of this Node in the DM's order, each with the Nodes that know it.
-    pub secret_list: Vec<Secret>,
+    pub secrets: Vec<Secret>,
     /// True while the Node has a title and nothing else (no hook, no traits and no secret).
     pub stub: bool,
     /// True when the Node has more traits than TRAIT_NUDGE_THRESHOLD. Saved anyway.
@@ -1228,14 +1226,9 @@ pub struct NodeContent {
     pub title: String,
     pub hook: String,
     pub traits: Vec<String>,
-    /// The text of the first secret (position 0). Blank removes that secret alone; the others and their knowers stay.
-    /// Ignored when `secret_list` is given.
-    #[serde(default)]
-    pub secrets: String,
-    /// The whole list of secrets, when the card sends one (see `secrets::write_list`). None leaves the secrets to the
-    /// old text field.
-    #[serde(default)]
-    pub secret_list: Option<Vec<SecretContent>>,
+    /// The whole list of secrets (see `secrets::write_list`). An empty list deletes every secret of the Node, so there
+    /// is no default: a call without it is an error.
+    pub secrets: Vec<SecretContent>,
 }
 
 /// The number of characters a hook shows: mentions count as the title they display.
@@ -1280,8 +1273,7 @@ fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
             .collect(),
-        secrets: content.secrets.trim().to_string(),
-        secret_list: content.secret_list,
+        secrets: content.secrets,
     })
 }
 
@@ -1303,10 +1295,7 @@ pub fn update_node(
             params![content.title, content.hook, traits_json, id],
         )
         .map_err(|e| classify(path, e))?;
-        match &content.secret_list {
-            Some(list) => secrets::write_list(tx, path, id, list)?,
-            None => secrets::write_first(tx, path, id, &content.secrets)?,
-        }
+        secrets::write_list(tx, path, id, &content.secrets)?;
         if old_title != content.title {
             mentions::show_new_title(tx, path, id, &content.title)?;
         }
@@ -1511,8 +1500,7 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         hook,
         labels: Vec::new(),
         traits,
-        secrets: String::new(),
-        secret_list: Vec::new(),
+        secrets: Vec::new(),
         stub,
         over_trait_nudge,
         is_session_log: false,
