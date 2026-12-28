@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,6 +24,9 @@ const TAIL_LINES: usize = 40;
 /// inherited the pipes can hold them open after the server has gone, so the wait is bounded and the tail is read
 /// as it is (ticket 12).
 const READER_WAIT: Duration = Duration::from_secs(1);
+
+/// How often a load looks whether the engine has exited, or the load was cancelled, while a health probe waits.
+const EXIT_POLL: Duration = Duration::from_millis(50);
 
 pub(crate) struct Server {
     pub role: &'static str,
@@ -98,6 +101,17 @@ pub(crate) struct Launch {
     pub backend: String,
     pub server_device: String,
     pub visible_env: String,
+}
+
+/// Asks /health once on a thread of its own and sends whether it answered 200. A probe nobody waits for any more
+/// ends by itself: its connect and its read are each capped at two seconds.
+fn health_probe(port: u16) -> Receiver<bool> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let reply = http::request(port, "GET", "/health", None, Duration::from_secs(2));
+        let _ = tx.send(matches!(reply, Ok((200, _))));
+    });
+    rx
 }
 
 impl Server {
@@ -212,9 +226,11 @@ impl Server {
     }
 
     /// Waits for /health to answer 200, failing with `Crashed` if the process dies first and with `Cancelled`
-    /// when `cancel` fires while it waits (ticket 28). Each health probe is itself capped at two seconds.
+    /// when `cancel` fires while it waits (ticket 28). Neither waits for the probe in flight: on Windows a connect
+    /// to a port the engine has not bound yet takes its whole limit to fail.
     pub fn wait_ready(&mut self, limit: Duration, cancel: &Cancel) -> Result<(), BackendError> {
         let started = Instant::now();
+        let mut probe = health_probe(self.port);
         loop {
             if let Some(exit) = self.exited() {
                 self.settle();
@@ -226,10 +242,10 @@ impl Server {
             if cancel.is_cancelled() {
                 return Err(BackendError::Cancelled);
             }
-            if let Ok((200, _)) =
-                http::request(self.port, "GET", "/health", None, Duration::from_secs(2))
-            {
-                return Ok(());
+            match probe.recv_timeout(EXIT_POLL) {
+                Ok(true) => return Ok(()),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Ok(false) | Err(RecvTimeoutError::Disconnected) => {}
             }
             if started.elapsed() > limit {
                 return Err(BackendError::LoadFailed {
@@ -241,6 +257,7 @@ impl Server {
                 });
             }
             thread::sleep(Duration::from_millis(200));
+            probe = health_probe(self.port);
         }
     }
 
