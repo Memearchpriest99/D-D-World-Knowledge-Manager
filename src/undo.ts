@@ -1,4 +1,4 @@
-import type { SecretRow } from "./secrets";
+import { isBlank, type SecretRow } from "./secrets.ts";
 
 // Pure rules for undo and redo (ticket 27). Kept free of the DOM and React so the node test runner
 // can load them; the components pass in what they see (focus, text, selection) and act on the answer.
@@ -79,11 +79,11 @@ function secretChanges(before: SecretRow[], after: SecretRow[]): SecretChange[] 
       const textChanged = b.text !== a.text;
       const knowersChanged = knowerIds(b) !== knowerIds(a);
       if (!textChanged && !knowersChanged) continue;
-      if (!knowersChanged && b.text.trim() === "" && a.text.trim() === "") continue;
+      if (!knowersChanged && isBlank(b.text) && isBlank(a.text)) continue;
       changes.push({ key, textOnly: textChanged && !knowersChanged });
-    } else if (a && a.text.trim() !== "") {
+    } else if (a && !isBlank(a.text)) {
       changes.push({ key, textOnly: true });
-    } else if (b && b.text.trim() !== "") {
+    } else if (b && !isBlank(b.text)) {
       changes.push({ key, textOnly: false });
     }
   }

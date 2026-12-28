@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import {
   addSecretRow,
   editSecretText,
+  forgetMissingSecrets,
+  isBlank,
   knownByLossText,
   mergeSavedSecrets,
   removalNeedsWarning,
@@ -166,4 +168,59 @@ test("the delete confirmation counts the Known by entries that go with the Node"
   assert.equal(knownByLossText(0), "");
   assert.equal(knownByLossText(1), "1 Known by entry on a secret will be removed with it.");
   assert.equal(knownByLossText(3), "3 Known by entries on secrets will be removed with it.");
+});
+
+// ---- a row whose secret the engine no longer holds, and text that Rust and JS disagree on ----
+
+test("an id the engine no longer holds is forgotten, so the next save inserts the row again with its text and knowers", () => {
+  // An Undo removed the secret 16 that the card still shows with its id.
+  const shown = [changeling, row("new-1", 16, "He is cursed.", [silas, ysra])];
+  const forgotten = forgetMissingSecrets(shown, [saved(12, 0, "He is a changeling.")]);
+
+  assert.deepEqual(forgotten, [changeling, row("new-1", null, "He is cursed.", [silas, ysra])]);
+  assert.deepEqual(secretContent(forgotten), [
+    { id: 12, text: "He is a changeling.", knowerIds: [4] },
+    { id: null, text: "He is cursed.", knowerIds: [4, 9] },
+  ]);
+});
+
+test("forgetting ids is right when the Node is older than the last save: nothing is duplicated or lost", () => {
+  // The card saved secret 20 a moment ago, but the Node it was given predates that save.
+  const shown = [row("new-1", 20, "He is cursed.", [silas])];
+  const forgotten = forgetMissingSecrets(shown, []);
+
+  const sent = secretContent(forgotten);
+  assert.deepEqual(sent, [{ id: null, text: "He is cursed.", knowerIds: [4] }]);
+  const ids = sent.map((e) => e.id).filter((id) => id !== null);
+  assert.deepEqual(ids, [], "no id names a secret the engine may have removed");
+});
+
+test("a row whose secret the Node still holds keeps its id", () => {
+  const shown = [changeling, debts];
+  assert.deepEqual(forgetMissingSecrets(shown, [saved(12, 0, "He is a changeling."), saved(15, 1, "He owes the guard.", [])]), shown);
+});
+
+test("a no-break space, a line break or a space is blank, as the engine counts it", () => {
+  assert.equal(isBlank("\u00a0"), true);
+  assert.equal(isBlank("\u3000 \n"), true);
+  assert.equal(isBlank(""), true);
+});
+
+test("U+0085 is blank, as the engine counts it, so its row is not sent and does not take an id", () => {
+  assert.equal(isBlank("\u0085"), true);
+  const sent = [row("new-1", null, "\u0085"), row("new-2", null, "He gambles.")];
+  assert.deepEqual(secretContent(sent), [{ id: null, text: "He gambles.", knowerIds: [4] }]);
+  assert.deepEqual(mergeSavedSecrets(sent, sent, [saved(17, 0, "He gambles.")]), [
+    row("new-1", null, "\u0085"),
+    row("new-2", 17, "He gambles."),
+  ]);
+});
+
+test("U+FEFF is text, as the engine counts it, so its row is sent and keeps the id order of the list", () => {
+  assert.equal(isBlank("\uFEFF"), false);
+  const sent = [row("new-1", null, "\uFEFF"), row("new-2", null, "He gambles.")];
+  assert.deepEqual(mergeSavedSecrets(sent, sent, [saved(16, 0, "\uFEFF"), saved(17, 1, "He gambles.")]), [
+    row("new-1", 16, "\uFEFF"),
+    row("new-2", 17, "He gambles."),
+  ]);
 });

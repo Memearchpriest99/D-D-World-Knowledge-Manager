@@ -122,6 +122,11 @@ test("a blank new row and a new id are not changes, so they do not split another
   assert.equal(secretsGroup([{ ...debts, id: null }], [debts]), undefined);
 });
 
+test("a new row holding only U+0085 is blank, as the engine counts it, so it is no change", () => {
+  const nel: SecretRow = { key: "new-2", id: null, text: "\u0085", knowers: [] };
+  assert.equal(autosaveGroup(3, told, { ...told, hook: "A silver smith", secrets: [...told.secrets, nel] }), "node:3:hook");
+});
+
 test("removing a secret, or changing who knows it, is a step of its own", () => {
   assert.equal(secretsGroup([changeling, debts], [debts]), undefined);
   assert.equal(secretsGroup([changeling], [{ ...changeling, knowers: [] }]), undefined);

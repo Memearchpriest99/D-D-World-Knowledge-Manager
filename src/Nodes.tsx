@@ -36,6 +36,7 @@ import { CardSecrets } from "./CardSecrets";
 import {
   addSecretRow,
   editSecretText,
+  forgetMissingSecrets,
   mergeSavedSecrets,
   removeSecretRow,
   secretContent,
@@ -461,7 +462,8 @@ function NodeCard({
       const liveRows = mergeSavedSecrets(latest.current.text.secrets, sent, saved.secret_list);
       const liveText = { ...latest.current.text, secrets: liveRows };
       latest.current = { text: liveText, key: textKey(liveText) };
-      setSecrets(liveRows);
+      // The functional form keeps an edit made since the last render, which the state still lacks.
+      setSecrets((rows) => mergeSavedSecrets(rows, sent, saved.secret_list));
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
@@ -483,7 +485,16 @@ function NodeCard({
   // The whole text is compared, knowers' titles included, so a renamed Node shows on the card.
   useEffect(() => {
     const fromNode = cardText(node, accepted.current.text.secrets);
-    if (JSON.stringify(fromNode) === JSON.stringify(accepted.current.text) || key !== accepted.current.key) return;
+    if (key !== accepted.current.key) {
+      // Unsaved edits keep the card, but a row whose secret the Node lost must save as a new secret. Only the typed
+      // rows change: the accepted rows keep their ids, so the next save sees a change and sends them.
+      const liveText = { ...latest.current.text, secrets: forgetMissingSecrets(latest.current.text.secrets, node.secret_list) };
+      if (textKey(liveText) === latest.current.key) return;
+      latest.current = { text: liveText, key: textKey(liveText) };
+      setSecrets((rows) => forgetMissingSecrets(rows, node.secret_list));
+      return;
+    }
+    if (JSON.stringify(fromNode) === JSON.stringify(accepted.current.text)) return;
     accepted.current = { text: fromNode, key: textKey(fromNode) };
     setTitle(fromNode.title);
     setHook(fromNode.hook);

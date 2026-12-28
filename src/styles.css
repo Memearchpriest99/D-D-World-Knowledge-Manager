@@ -639,6 +639,12 @@ body.pane-dragging .pane {
   cursor: pointer;
 }
 
+.secret-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 .edge-row {
   display: flex;
   flex-wrap: wrap;

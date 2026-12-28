@@ -36,9 +36,24 @@ export const REMOVE_SECRET_WARNING = "Older Checkpoints keep this text.";
 
 const NOBODY = "Known by nobody in the World. Only you know this.";
 
-/** Whether the text is blank, as the engine counts it (a row of spaces is blank). */
+// The engine trims with Rust, which removes the Unicode White_Space characters. JS trim() differs: it also removes
+// U+FEFF and keeps U+0085. A row that one side calls blank and the other does not would shift every id after it
+// when a save is merged, so blank is decided by Rust's set.
+const RUST_WHITE_SPACE = /^[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/;
+
+/** Whether the text is blank, as the engine counts it (Rust's trim: a row of spaces is blank). */
 export function isBlank(text: string): boolean {
-  return text.trim() === "";
+  return RUST_WHITE_SPACE.test(text);
+}
+
+/**
+ * The rows with the id dropped from every row whose secret the Node does not hold. Such a row was removed (an Undo,
+ * or a save the Node predates), so its id would make the engine refuse the next save. With no id, the next save
+ * inserts the row again with its text and knowers, and the engine deletes the secret it no longer lists.
+ */
+export function forgetMissingSecrets(rows: SecretRow[], held: SecretData[]): SecretRow[] {
+  const ids = new Set(held.map((s) => s.id));
+  return rows.map((r) => (r.id !== null && !ids.has(r.id) ? { ...r, id: null } : r));
 }
 
 /**
@@ -140,3 +155,4 @@ export function knownByLossText(count: number): string {
   if (count === 1) return "1 Known by entry on a secret will be removed with it.";
   return `${count} Known by entries on secrets will be removed with it.`;
 }
+
