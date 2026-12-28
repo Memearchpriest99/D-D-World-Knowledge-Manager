@@ -363,6 +363,29 @@ fn an_engine_that_fails_for_another_reason_is_not_started_again() {
 }
 
 #[test]
+fn a_crash_during_a_health_probe_does_not_wait_for_the_probe() {
+    // The first probe goes out before the engine has its port, and Windows keeps such a connect waiting for its
+    // whole 2 s limit. The engine dies 0.3 s after its start, so the crash must be seen while that probe waits.
+    // Measured from the engine's own start: how long Windows takes to start a process varies with the load.
+    let machine = Machine::new();
+    let engine_dir = machine.engine_dir("vulkan");
+    engine::install(&engine_dir, "crash_after_ms 300\n");
+    let ai = machine.ai(vec![machine.vulkan()]);
+
+    let status = ai.start();
+    let took = engine::since_start(&engine_dir);
+
+    assert!(
+        matches!(status.unavailable, Some(Unavailable::LoadCrashed { .. })),
+        "{status:?}"
+    );
+    assert!(
+        took < Duration::from_millis(1500),
+        "the crash was reported {took:?} after the engine started; it must not wait for the probe"
+    );
+}
+
+#[test]
 fn a_crash_at_load_is_reported_promptly_when_a_helper_holds_the_output_open() {
     // The engine starts a helper that inherits its output pipes and outlives it, then exits at load. The pipes
     // never reach end of file, so the crash must not wait for them: it is reported well within a couple of seconds,
@@ -387,8 +410,8 @@ fn a_crash_at_load_is_reported_promptly_when_a_helper_holds_the_output_open() {
         matches!(status.unavailable, Some(Unavailable::LoadCrashed { .. })),
         "{status:?}"
     );
-    // The start itself takes about 2.3 s with or without a helper: the health probe that was in flight when
-    // the engine died runs into its own 2 s cap. The helper adds at most READER_WAIT (1 s) on top.
+    // The engine dies 0.3 s after it starts and the helper adds READER_WAIT (1 s). The rest is Windows starting
+    // the process, which took up to 2 s with this file's tests running side by side.
     assert!(
         took < Duration::from_secs(5),
         "the crash took {took:?}; it must not wait for the helper"

@@ -26,6 +26,12 @@ pub fn starts(engine_dir: &Path) -> usize {
     fs::read_to_string(engine_dir.join("starts.log")).map_or(0, |text| text.lines().count())
 }
 
+/// How long ago the fake in this folder last started, by its own record of the start.
+pub fn since_start(engine_dir: &Path) -> Duration {
+    let started = fs::metadata(engine_dir.join("starts.log")).and_then(|m| m.modified());
+    started.unwrap().elapsed().unwrap_or_default()
+}
+
 /// The body of every chat request the fake in this folder has answered, in order.
 pub fn chat_bodies(engine_dir: &Path) -> Vec<serde_json::Value> {
     fs::read_to_string(engine_dir.join("chats.log"))
