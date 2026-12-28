@@ -320,7 +320,7 @@ pub fn semantic_search(
             params![
                 model,
                 index.as_str(),
-                !hide_secrets as i64,
+                hide_secrets as i64,
                 super::SECRET_LABEL
             ],
             |row| {

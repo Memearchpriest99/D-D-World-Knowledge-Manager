@@ -545,9 +545,9 @@ fn with_secrets_off_an_earlier_answer_about_a_node_that_is_secret_now_is_not_sen
             turn("CITED-TURN", &[rig.duke], &[rig.duke, rig.cult], false),
         ),
         (
-            "it was named and not cited",
+            "it was named, in other letter case, and not cited",
             turn(
-                "NAMED-TURN: he pays The Quiet Hand.",
+                "NAMED-TURN: he pays the QUIET hand.",
                 &[rig.duke],
                 &[],
                 false,
