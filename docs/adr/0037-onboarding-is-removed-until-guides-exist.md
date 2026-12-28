@@ -1,6 +1,6 @@
 # Onboarding is removed now, and its content is kept as documents until Guides replace it
 
-status: accepted (DM decision, 2026-12-25). Not built yet. Does not depend on ADRs 0034 to 0036. Supersedes ADR 0014, and the parts of ADR 0023 on creating onboarding summaries.
+status: completed (DM decision, 2026-12-25; built 2026-12-28). Does not depend on ADRs 0034 to 0036. Supersedes ADR 0014, and the parts of ADR 0023 on creating onboarding summaries.
 
 Onboarding's three modes will return as Guides inside the World Agent (ADR 0032). Until then the separate panel is one more feature to keep working and to change along with everything else. The app is still in development and nobody depends on it, so it goes now instead of when Guides are ready.
 

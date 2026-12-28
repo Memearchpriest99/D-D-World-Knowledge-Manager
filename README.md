@@ -6,7 +6,7 @@ A free, local-first worldbuilding and session-logging tool for Dungeon Masters. 
 
 ## Why
 
-Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, nowhere to begin. This app keeps lore as short, atomic facts and relationships, helps you start with guided AI-assisted onboarding, and keeps the data clean enough that an assistant can answer questions about your world without inventing things.
+Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, nowhere to begin. This app keeps lore as short, atomic facts and relationships, and keeps the data clean enough that an assistant can answer questions about your world without inventing things.
 
 ## How a world is modelled
 
@@ -32,7 +32,7 @@ Any edge can be reversed with **Reverse direction** on its action bar. It swaps 
 
 ## The experience
 
-**Onboarding.** With a GPU, a new world starts from one of three AI-guided modes; without one, it starts blank with a checklist of stage names (ADR 0014). The modes are: **Top-Down** (cosmology, magic, continents, kingdoms), **Bottom-Up** (a starting town, its economy, families, key NPCs), or **Conversational** (brain-dump and answer follow-ups). They share one engine and differ in their prompts and stages. Whatever the AI proposes appears as a proposal you can accept, edit by hand, or send back with a note ("make this a Faction") to redo just that item. Nothing enters your graph until you accept it.
+**Starting a world.** A new world starts blank. Guided starts (Top-Down, Bottom-Up, Conversational) return as Guides in the World Agent (ADR 0032); the former text is kept in `docs/guides/`.
 
 **Canvas.** Clicking a node shows it with its 1–2 hop neighbours and fades the rest. Zooming out collapses children into their parent hub. Current edges look normal; past and rumored edges each have their own ghosted style so they are easy to tell apart, and filters let you show or hide them. The interface is keyboard-first: `Tab` spawns a connected child node, and `@` autocompletes existing nodes (showing labels and hook, since titles may repeat) or creates a stub on the fly. Stubs are listed so you can fill them in later. A Node the DM marks `Needs detail` (a built-in Label, ADR 0030) is listed beside them until the Label is removed.
 
@@ -84,7 +84,7 @@ Worlds live in the OS app-data directory by default, and any `.world` file can b
 
 1. **Core data and canvas.** SQLite schema, open/save, index cards, `Tab` creation, `@mentions`, the 2-hop ego-graph.
 2. **Time and sessions.** Time state and certainty filtering, rule-based session log proposals, checkpoints and restore, undo.
-3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes, model-assisted session proposals, the lore assistant, and pinned World Rules the model always sees (ADR 0027).
+3. **Local AI.** The inference engine and installer, VRAM tiering, the three onboarding modes (since removed, ADR 0037), model-assisted session proposals, the lore assistant, and pinned World Rules the model always sees (ADR 0027).
 
 ## License
 
