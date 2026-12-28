@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use super::mentions::visible_text;
 use super::search::SearchHit;
+use super::secrets;
 use super::{classify, connect, load_nodes, require_node, EngineError, Node};
 
 /// The length of every stored vector (Qwen3-Embedding-0.6B at full size).
@@ -72,8 +73,9 @@ pub struct SemanticHit {
 }
 
 /// The text a Node's vector is made from. Mentions read as the title they show. The secrets go before
-/// the traits in the full text, so a long trait list cannot push them past the length limit.
-fn vector_text(node: &Node, index: VectorIndex) -> String {
+/// the traits in the full text, one line each in the DM's order, so a long trait list cannot push them past the
+/// length limit.
+fn vector_text(node: &Node, secrets: &[String], index: VectorIndex) -> String {
     let mut text = node.title.clone();
     if !node.labels.is_empty() {
         let names: Vec<&str> = node.labels.iter().map(|l| l.name.as_str()).collect();
@@ -82,8 +84,10 @@ fn vector_text(node: &Node, index: VectorIndex) -> String {
     if !node.hook.is_empty() {
         text += &format!("\nHook: {}", visible_text(&node.hook));
     }
-    if index == VectorIndex::Full && !node.secrets.is_empty() {
-        text += &format!("\nDM Secrets: {}", visible_text(&node.secrets));
+    if index == VectorIndex::Full {
+        for secret in secrets {
+            text += &format!("\nDM Secrets: {}", visible_text(secret));
+        }
     }
     if !node.traits.is_empty() {
         text += "\nTraits:";
@@ -104,8 +108,8 @@ fn hash_of(text: &str) -> String {
         .collect()
 }
 
-fn job(node: &Node, index: VectorIndex) -> EmbeddingJob {
-    let text = vector_text(node, index);
+fn job(node: &Node, secrets: &[String], index: VectorIndex) -> EmbeddingJob {
+    let text = vector_text(node, secrets, index);
     EmbeddingJob {
         node_id: node.id,
         index,
@@ -148,12 +152,15 @@ fn stored_tags(
 
 fn stale_on(conn: &Connection, path: &Path, model: &str) -> Result<Vec<EmbeddingJob>, EngineError> {
     let tags = stored_tags(conn, path, model)?;
-    let mut nodes = load_nodes(conn, path, &all_node_ids(conn, path)?)?;
+    let ids = all_node_ids(conn, path)?;
+    let mut nodes = load_nodes(conn, path, &ids)?;
     nodes.sort_by_key(|n| n.id);
+    let secret_texts = secrets::texts_of_many(conn, path, &ids)?;
     let mut jobs = Vec::new();
     for node in &nodes {
+        let texts = secret_texts.get(&node.id).map_or(&[][..], Vec::as_slice);
         for index in VectorIndex::ALL {
-            let wanted = job(node, index);
+            let wanted = job(node, texts, index);
             let stored = tags.get(&(node.id, index.as_str().to_string()));
             if stored != Some(&wanted.content_hash) {
                 jobs.push(wanted);
@@ -211,7 +218,8 @@ pub fn store_embedding(
     let node = load_nodes(&conn, path, &[node_id])?
         .pop()
         .ok_or(EngineError::NodeNotFound(node_id))?;
-    if job(&node, index).content_hash != content_hash {
+    let texts = secrets::texts_of(&conn, path, node_id)?;
+    if job(&node, &texts, index).content_hash != content_hash {
         return Ok(false);
     }
     conn.execute(
@@ -310,11 +318,13 @@ pub fn semantic_search(
             .into_iter()
             .map(|n| (n.id, n))
             .collect();
+        let secret_texts = secrets::texts_of_many(&conn, path, &ids)?;
         for (score, id, stored_hash) in batch {
             let Some(node) = nodes.remove(id) else {
                 continue;
             };
-            if job(&node, index).content_hash != *stored_hash {
+            let texts = secret_texts.get(id).map_or(&[][..], Vec::as_slice);
+            if job(&node, texts, index).content_hash != *stored_hash {
                 continue;
             }
             hits.push(SemanticHit {

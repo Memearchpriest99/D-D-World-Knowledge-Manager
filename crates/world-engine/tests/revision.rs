@@ -1255,10 +1255,6 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "secret_knowers",
     ]
     .iter()
-    .filter(|table| {
-        // Drop this filter once the secret tables exist: until then a World keeps the text on the Node.
-        conn.prepare(&format!("SELECT 1 FROM {table}")).is_ok()
-    })
     .map(|table| {
         let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
         let columns = stmt.column_count();

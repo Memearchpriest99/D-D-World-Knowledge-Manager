@@ -69,10 +69,12 @@ pub use conversations::{
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
 mod audiences;
+mod secrets;
 pub use audiences::{
     accept_session_edge, delete_node_refusal, edge_audiences_of_node, set_edge_audiences,
     DeleteNodeRefusal, EdgeAudiences,
 };
+pub use secrets::secret_texts;
 mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
@@ -107,7 +109,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 16;
+pub const CURRENT_SCHEMA_VERSION: u32 = 17;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -743,6 +745,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             13 => upgrade_13_to_14(&tx, path)?,
             14 => calendar::upgrade_14_to_15(&tx, path)?,
             15 => audiences::upgrade_15_to_16(&tx, path)?,
+            16 => secrets::upgrade_16_to_17(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1201,8 +1204,9 @@ pub struct Node {
     /// The Labels on this Node, sorted by name.
     pub labels: Vec<Label>,
     pub traits: Vec<String>,
+    /// The text of the first secret (position 0), or empty. The other secrets are read by the engine's own readers.
     pub secrets: String,
-    /// True while the Node has a title and nothing else.
+    /// True while the Node has a title and nothing else (no hook, no traits and no secret).
     pub stub: bool,
     /// True when the Node has more traits than TRAIT_NUDGE_THRESHOLD. Saved anyway.
     pub over_trait_nudge: bool,
@@ -1216,6 +1220,7 @@ pub struct NodeContent {
     pub title: String,
     pub hook: String,
     pub traits: Vec<String>,
+    /// The text of the first secret (position 0). Blank removes that secret alone; the others and their knowers stay.
     pub secrets: String,
 }
 
@@ -1279,16 +1284,11 @@ pub fn update_node(
         let old_title = title_of(tx, path, id)?;
         let previous = mentions::mentioned_nodes(tx, path, id)?;
         tx.execute(
-            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3, secrets = ?4 WHERE id = ?5",
-            params![
-                content.title,
-                content.hook,
-                traits_json,
-                content.secrets,
-                id
-            ],
+            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3 WHERE id = ?4",
+            params![content.title, content.hook, traits_json, id],
         )
         .map_err(|e| classify(path, e))?;
+        secrets::write_first(tx, path, id, &content.secrets)?;
         if old_title != content.title {
             mentions::show_new_title(tx, path, id, &content.title)?;
         }
@@ -1379,7 +1379,7 @@ pub fn list_needs_detail(path: &Path) -> Result<Vec<Node>, EngineError> {
     collect_nodes(
         &conn,
         path,
-        "SELECT n.id, n.title, n.hook, n.traits, n.secrets
+        "SELECT n.id, n.title, n.hook, n.traits
          FROM nodes n
          JOIN node_labels nl ON nl.node_id = n.id
          JOIN labels l ON l.id = nl.label_id
@@ -1394,7 +1394,7 @@ pub fn list_nodes(path: &Path) -> Result<Vec<Node>, EngineError> {
     collect_nodes(
         &conn,
         path,
-        "SELECT id, title, hook, traits, secrets FROM nodes ORDER BY id",
+        "SELECT id, title, hook, traits FROM nodes ORDER BY id",
         [],
     )
 }
@@ -1406,7 +1406,7 @@ pub fn list_nodes_with_label(path: &Path, label_id: i64) -> Result<Vec<Node>, En
     collect_nodes(
         &conn,
         path,
-        "SELECT n.id, n.title, n.hook, n.traits, n.secrets
+        "SELECT n.id, n.title, n.hook, n.traits
          FROM nodes n JOIN node_labels nl ON nl.node_id = n.id
          WHERE nl.label_id = ?1 ORDER BY n.id",
         params![label_id],
@@ -1427,12 +1427,13 @@ fn collect_nodes(
         .collect::<rusqlite::Result<Vec<Node>>>()
         .map_err(|e| classify(path, e))?;
     attach_labels(conn, path, &mut nodes)?;
+    secrets::attach(conn, path, &mut nodes)?;
     Ok(nodes)
 }
 
 pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node, EngineError> {
     let mut node = match conn.query_row(
-        "SELECT id, title, hook, traits, secrets FROM nodes WHERE id = ?1",
+        "SELECT id, title, hook, traits FROM nodes WHERE id = ?1",
         params![id],
         node_from_row,
     ) {
@@ -1442,6 +1443,7 @@ pub(crate) fn load_node(conn: &Connection, path: &Path, id: i64) -> Result<Node,
     };
     node.labels = labels_of(conn, path, id)?;
     node.is_session_log = is_session_log_labelled(&node.labels);
+    secrets::attach(conn, path, std::slice::from_mut(&mut node))?;
     Ok(node)
 }
 
@@ -1463,8 +1465,7 @@ pub(crate) fn load_nodes(
     let mut nodes = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(CHUNK) {
         let marks = vec!["?"; chunk.len()].join(",");
-        let sql =
-            format!("SELECT id, title, hook, traits, secrets FROM nodes WHERE id IN ({marks})");
+        let sql = format!("SELECT id, title, hook, traits FROM nodes WHERE id IN ({marks})");
         let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
         let rows = stmt
             .query_map(rusqlite::params_from_iter(chunk.iter()), node_from_row)
@@ -1474,6 +1475,7 @@ pub(crate) fn load_nodes(
         }
     }
     attach_labels(conn, path, &mut nodes)?;
+    secrets::attach(conn, path, &mut nodes)?;
     Ok(nodes)
 }
 
@@ -1481,9 +1483,9 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
     let traits_json: String = row.get(3)?;
     let traits: Vec<String> = serde_json::from_str(&traits_json).unwrap_or_default();
     let hook: String = row.get(2)?;
-    let secrets: String = row.get(4)?;
-    // Labels are classification, not content, so they do not make a Node stop being a Stub.
-    let stub = hook.is_empty() && traits.is_empty() && secrets.is_empty();
+    // Labels are classification, not content, so they do not make a Node stop being a Stub. The secrets are not
+    // in this row: `secrets::attach` clears the Stub flag of a Node that holds one.
+    let stub = hook.is_empty() && traits.is_empty();
     let over_trait_nudge = traits.len() > TRAIT_NUDGE_THRESHOLD;
     Ok(Node {
         id: row.get(0)?,
@@ -1491,7 +1493,7 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         hook,
         labels: Vec::new(),
         traits,
-        secrets,
+        secrets: String::new(),
         stub,
         over_trait_nudge,
         is_session_log: false,

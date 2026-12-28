@@ -286,7 +286,8 @@ const STEP_17_SECRETS: &str = "CREATE TABLE secrets (
          secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
          node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
          PRIMARY KEY (secret_id, node_id)
-     );";
+     );
+     CREATE INDEX secrets_node_id ON secrets(node_id);";
 
 /// Schema version 17: a Node's secrets text that is not blank becomes its first secret, as stored.
 fn move_secrets_v17(conn: &Connection) {

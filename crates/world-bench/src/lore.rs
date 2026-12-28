@@ -64,8 +64,8 @@ pub(crate) fn lore_entries(
         if !node.traits.is_empty() {
             text.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
         }
-        if let Some(secrets) = &node.secrets {
-            text.push_str(&format!("DM Secrets: {secrets}\n"));
+        for secret in node.secrets.iter().flatten() {
+            text.push_str(&format!("DM Secrets: {secret}\n"));
         }
         if !node.edges.is_empty() {
             text.push_str("Edges:\n");

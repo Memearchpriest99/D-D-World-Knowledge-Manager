@@ -185,8 +185,8 @@ fn the_context_gives_each_node_its_one_hop_edges_and_secrets_only_when_included(
     assert!(node.secrets.is_none());
     assert!(!public.to_text().contains("hollow"));
     assert_eq!(
-        full.nodes[0].secrets.as_deref(),
-        Some("The walls are hollow.")
+        full.nodes[0].secrets,
+        Some(vec!["The walls are hollow.".to_string()])
     );
     assert!(full.to_text().contains("hollow"));
     assert!(public.to_text().contains("Duke Arvel"));

@@ -134,8 +134,9 @@ pub struct ContextNode {
     pub labels: Vec<String>,
     pub hook: String,
     pub traits: Vec<String>,
-    /// The DM Secrets, only when the conversation includes them and the Node has any.
-    pub secrets: Option<String>,
+    /// The DM Secrets, one entry per secret in the DM's order. Only when the conversation includes them and the
+    /// Node has any. Who knows a secret is never given.
+    pub secrets: Option<Vec<String>>,
     pub edges: Vec<ContextEdge>,
 }
 
@@ -200,8 +201,8 @@ impl LoreContext {
             if !node.traits.is_empty() {
                 text.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
             }
-            if let Some(secrets) = &node.secrets {
-                text.push_str(&format!("DM Secrets: {secrets}\n"));
+            for secret in node.secrets.iter().flatten() {
+                text.push_str(&format!("DM Secrets: {secret}\n"));
             }
             if !node.edges.is_empty() {
                 text.push_str("Edges:\n");
@@ -256,13 +257,21 @@ pub fn lore_context(
                 rumor: e.edge.certainty == Certainty::Rumor,
             })
             .collect();
-        let secrets = visible_text(&node.secrets);
+        let secrets: Vec<String> = if include_secrets {
+            world_engine::secret_texts(world, id)?
+                .iter()
+                .map(|s| visible_text(s))
+                .filter(|s| !s.trim().is_empty())
+                .collect()
+        } else {
+            Vec::new()
+        };
         nodes.push(ContextNode {
             id: node.id,
             labels: node.labels.into_iter().map(|l| l.name).collect(),
             hook: visible_text(&node.hook),
             traits: node.traits.iter().map(|t| visible_text(t)).collect(),
-            secrets: (include_secrets && !secrets.trim().is_empty()).then_some(secrets),
+            secrets: (!secrets.is_empty()).then_some(secrets),
             edges,
             title: node.title,
         });
