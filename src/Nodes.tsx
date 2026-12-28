@@ -32,6 +32,18 @@ import { InWorldDateSection } from "./InWorldDateSection";
 import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
 import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
+import { CardSecrets } from "./CardSecrets";
+import {
+  addSecretRow,
+  editSecretText,
+  mergeSavedSecrets,
+  removeSecretRow,
+  secretContent,
+  secretRows,
+  setSecretKnowers,
+  type SecretData,
+  type SecretRow,
+} from "./secrets";
 
 export interface LabelData {
   id: number;
@@ -45,7 +57,8 @@ export interface NodeData {
   hook: string;
   labels: LabelData[];
   traits: string[];
-  secrets: string;
+  // Every DM Secret of the Node, in order, with the Nodes that know it (ADR 0034).
+  secret_list: SecretData[];
   stub: boolean;
   over_trait_nudge: boolean;
   // True when the World Engine sees the Session Log Label (ignoring case).
@@ -407,19 +420,21 @@ function NodeCard({
   const [title, setTitle] = useState(node.title);
   const [hook, setHook] = useState(node.hook);
   const [traits, setTraits] = useState(node.traits.join("\n"));
-  const [secrets, setSecrets] = useState(node.secrets);
+  const [secrets, setSecrets] = useState<SecretRow[]>(() => secretRows(node.secret_list));
+  // Numbers the keys of new secret rows, so no two rows on screen share one.
+  const newSecrets = useRef(0);
   const [nudge, setNudge] = useState(node.over_trait_nudge);
   const [hookLength, setHookLength] = useState<HookLength | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
   const text: CardText = { title, hook, traits, secrets };
-  const key = JSON.stringify(text);
+  const key = textKey(text);
   // The newest text, read by the save paths that run outside a render (the timer and unmount).
   const latest = useRef({ text, key });
   latest.current = { text, key };
   // The text the engine last accepted. It starts as the text the card was opened with.
-  const accepted = useRef({ text: cardText(node), key: JSON.stringify(cardText(node)) });
+  const accepted = useRef({ text: cardText(node), key: textKey(cardText(node)) });
   const gone = useRef(false);
 
   // Saves run one after another. A flush that starts during an autosave waits for it, then saves what is still unsaved.
@@ -437,8 +452,16 @@ function NodeCard({
     try {
       // Typing in one field then pausing is one undo step: the group key names the field that changed.
       const group = autosaveGroup(node.id, accepted.current.text, current.text) ?? null;
+      const sent = current.text.secrets;
       const saved = await mutate<NodeData>("update_node", { id: node.id, content: toContent(current.text), group });
-      accepted.current = current;
+      // The engine now holds the sent secrets with their ids. Record that here, before the next queued save starts,
+      // so it updates those secrets rather than making them again. Rows typed while the save ran get their ids too.
+      const acceptedText = { ...current.text, secrets: mergeSavedSecrets(sent, sent, saved.secret_list) };
+      accepted.current = { text: acceptedText, key: textKey(acceptedText) };
+      const liveRows = mergeSavedSecrets(latest.current.text.secrets, sent, saved.secret_list);
+      const liveText = { ...latest.current.text, secrets: liveRows };
+      latest.current = { text: liveText, key: textKey(liveText) };
+      setSecrets(liveRows);
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
@@ -457,11 +480,11 @@ function NodeCard({
 
   // An undo or redo (or any write that changes this Node) shows on the card. Unsaved edits here win:
   // the autosave saves them over the new text.
+  // The whole text is compared, knowers' titles included, so a renamed Node shows on the card.
   useEffect(() => {
-    const fromNode = cardText(node);
-    const fromNodeKey = JSON.stringify(fromNode);
-    if (fromNodeKey === accepted.current.key || key !== accepted.current.key) return;
-    accepted.current = { text: fromNode, key: fromNodeKey };
+    const fromNode = cardText(node, accepted.current.text.secrets);
+    if (JSON.stringify(fromNode) === JSON.stringify(accepted.current.text) || key !== accepted.current.key) return;
+    accepted.current = { text: fromNode, key: textKey(fromNode) };
     setTitle(fromNode.title);
     setHook(fromNode.hook);
     setTraits(fromNode.traits);
@@ -538,19 +561,20 @@ function NodeCard({
       />
       <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
       <InWorldDateSection node={node} worldPath={worldPath} />
-      <details className="card-secrets">
-        <summary>
-          DM Secrets <span className="chip chip-secret">Hidden at the table</span>
-        </summary>
-        <MentionEditor
-          label="Secrets"
-          multiline
-          value={secrets}
-          onChange={setSecrets}
-          worldPath={worldPath}
-          excludeId={node.id}
-        />
-      </details>
+      <CardSecrets
+        worldPath={worldPath}
+        nodeId={node.id}
+        rows={secrets}
+        // The Node itself is offered too: a Node may know its own secret.
+        candidates={[node, ...others]}
+        onText={(rowKey, value) => setSecrets((rows) => editSecretText(rows, rowKey, value))}
+        onKnowers={(rowKey, ids) => setSecrets((rows) => setSecretKnowers(rows, rowKey, ids, [node, ...others]))}
+        onAdd={() => {
+          const n = ++newSecrets.current;
+          setSecrets((rows) => addSecretRow(rows, n));
+        }}
+        onRemove={(rowKey) => setSecrets((rows) => removeSecretRow(rows, rowKey))}
+      />
       <DeleteNode
         node={node}
         worldPath={worldPath}
@@ -571,13 +595,28 @@ function noticeClass(kind: Notice["kind"]): string {
   return "muted";
 }
 
-// The card's text as the engine stores it, with traits one per line.
-function cardText(node: NodeData): CardText {
-  return { title: node.title, hook: node.hook, traits: node.traits.join("\n"), secrets: node.secrets };
+// The card's text as the engine stores it, with traits one per line. `shown` keeps the rows already on screen.
+function cardText(node: NodeData, shown: SecretRow[] = []): CardText {
+  return {
+    title: node.title,
+    hook: node.hook,
+    traits: node.traits.join("\n"),
+    secrets: secretRows(node.secret_list, shown),
+  };
 }
 
-// The content update_node takes: traits as a list.
+// The text that counts as unsaved: a blank secret is not a secret, so it does not count.
+function textKey(text: CardText): string {
+  return JSON.stringify({ title: text.title, hook: text.hook, traits: text.traits, secrets: secretContent(text.secrets) });
+}
+
+// The content update_node takes: traits as a list, and the whole list of secrets.
 function toContent(text: CardText) {
-  return { title: text.title, hook: text.hook, traits: text.traits.split("\n"), secrets: text.secrets };
+  return {
+    title: text.title,
+    hook: text.hook,
+    traits: text.traits.split("\n"),
+    secret_list: secretContent(text.secrets),
+  };
 }
 
