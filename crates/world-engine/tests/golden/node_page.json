@@ -4,6 +4,7 @@
       "hook": "",
       "id": 6,
       "is_session_log": true,
+      "knowers": [],
       "labels": [
         {
           "builtin": true,
@@ -12,6 +13,7 @@
         }
       ],
       "over_trait_nudge": false,
+      "secret": false,
       "secrets": [],
       "stub": false,
       "title": "Session 1",
@@ -23,6 +25,7 @@
       "hook": "",
       "id": 7,
       "is_session_log": false,
+      "knowers": [],
       "labels": [
         {
           "builtin": true,
@@ -31,6 +34,7 @@
         }
       ],
       "over_trait_nudge": false,
+      "secret": false,
       "secrets": [],
       "stub": true,
       "title": "Nowhere Stub",

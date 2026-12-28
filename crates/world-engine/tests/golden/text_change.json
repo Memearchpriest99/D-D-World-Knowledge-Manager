@@ -25,6 +25,7 @@
     "hook": "Trade with @[Hollow Keep](node:3).",
     "id": 2,
     "is_session_log": false,
+    "knowers": [],
     "labels": [
       {
         "builtin": true,
@@ -33,6 +34,7 @@
       }
     ],
     "over_trait_nudge": false,
+    "secret": false,
     "secrets": [],
     "stub": false,
     "title": "Vell",

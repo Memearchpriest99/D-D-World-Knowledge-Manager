@@ -46,6 +46,8 @@ struct Fixture {
     edge: i64,
     session: i64,
     event: i64,
+    /// A Node with the Secret Label that nobody knows (ADR 0034).
+    cult: i64,
 }
 
 fn tier_named(path: &Path, name: &str) -> i64 {
@@ -166,6 +168,14 @@ fn fixture() -> Fixture {
         None,
     )
     .unwrap();
+    let cult = create_node(&path, "The Cult").unwrap().id;
+    let secret_label = list_labels(&path)
+        .unwrap()
+        .into_iter()
+        .find(|l| l.name == "Secret")
+        .unwrap()
+        .id;
+    set_node_labels(&path, cult, &[secret_label]).unwrap();
     Fixture {
         _dir: Arc::new(dir),
         dir: dir_path,
@@ -176,6 +186,7 @@ fn fixture() -> Fixture {
         edge,
         session,
         event,
+        cult,
     }
 }
 
@@ -1035,6 +1046,13 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "set_node_knowers",
+            kind: Writes,
+            run: |f| {
+                world_engine::set_node_knowers(&f.path, f.cult, &[f.a]).unwrap();
+            },
+        },
+        Command {
             name: "accept_session_edge",
             kind: Writes,
             run: |f| {
@@ -1281,6 +1299,7 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "node_dates",
         "secrets",
         "secret_knowers",
+        "node_knowers",
     ]
     .iter()
     .map(|table| {

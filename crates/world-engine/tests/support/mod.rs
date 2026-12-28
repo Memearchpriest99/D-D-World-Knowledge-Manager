@@ -274,7 +274,8 @@ const STEP_16_EDGE_AUDIENCES: &str = "CREATE TABLE edge_audiences (
          PRIMARY KEY (edge_id, node_id)
      );";
 
-/// Schema version 17 (ADR 0034, secrets-and-knowers ticket 01): each secret in a row of its own, and who knows it.
+/// Schema version 17 (ADR 0034, secrets-and-knowers): each secret in a row of its own, who knows it, and who knows a
+/// secret Node (ticket 04).
 /// The rows are moved by `move_secrets_v17`, which then drops the old text column.
 /// Until this version ships, later tickets of the set extend this step in place.
 const STEP_17_SECRETS: &str = "CREATE TABLE secrets (
@@ -288,7 +289,22 @@ const STEP_17_SECRETS: &str = "CREATE TABLE secrets (
          node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
          PRIMARY KEY (secret_id, node_id)
      );
-     CREATE INDEX secrets_node_id ON secrets(node_id);";
+     CREATE INDEX secrets_node_id ON secrets(node_id);
+     CREATE TABLE node_knowers (
+         node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         knower_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+         PRIMARY KEY (node_id, knower_id)
+     );";
+
+/// Schema version 17 (ticket 04): the built-in Secret Label, given as rows only. A custom Label of that name is not
+/// seeded here (the upgrade test covers it).
+fn seed_secret_label_v17(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO labels (name, builtin) VALUES ('Secret', 1)",
+        [],
+    )
+    .unwrap();
+}
 
 /// Schema version 17: a Node's secrets text that is not blank becomes its first secret, as stored.
 fn move_secrets_v17(conn: &Connection) {
@@ -379,6 +395,7 @@ fn apply_step(conn: &Connection, to: u32) {
         17 => {
             conn.execute_batch(STEP_17_SECRETS).unwrap();
             move_secrets_v17(conn);
+            seed_secret_label_v17(conn);
         }
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
@@ -595,6 +612,17 @@ pub fn stored_secrets(path: &Path, node_id: i64) -> Vec<StoredSecret> {
             .collect();
     }
     secrets
+}
+
+/// The ids stored as knowing a secret Node, lowest first.
+pub fn stored_node_knowers(path: &Path, node_id: i64) -> Vec<i64> {
+    open(path)
+        .prepare("SELECT knower_id FROM node_knowers WHERE node_id = ?1 ORDER BY knower_id")
+        .expect("the World stores who knows a secret Node")
+        .query_map(params![node_id], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect()
 }
 
 /// Every row a query returns, each as one line of text, sorted.
