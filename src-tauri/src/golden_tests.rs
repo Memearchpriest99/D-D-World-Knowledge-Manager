@@ -16,7 +16,7 @@
 //! - neighbourhood.json and neighbourhood_all.json: neighbourhood, Neighbourhood in src/EgoGraph.tsx.
 //! - node_page.json: list_unplaced, UnplacedPage in src/TreeMode.tsx.
 //! - tiers.json: list_tiers, TierInput[] in src/TierSettings.tsx.
-//! - node_tiers.json: resolve_tiers. No TypeScript caller in src/ yet; TierRef in src/treeModel.ts is the Tier a Node sees.
+//! - node_tiers.json: resolve_tiers, Placement in src/EgoGraph.tsx; TierRef in src/treeModel.ts is the Tier a Node sees.
 //! - world_info.json: open_world, WorldInfo in src/App.tsx.
 //! - recent_worlds.json: recent_worlds, RecentWorld[] in src/App.tsx.
 //! - hook_length.json: hook_length, HookLength in src/Nodes.tsx.

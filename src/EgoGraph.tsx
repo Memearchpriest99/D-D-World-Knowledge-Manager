@@ -358,6 +358,8 @@ export function EgoGraph({
     const collapse = attachCollapse(cy, hood.focus_id, loaded.containers, () => {
       cy.elements().removeClass("lit");
       setHover(null);
+      // The action bar goes with its Edge.
+      setSelectedEdge((edge) => (edge && cy.getElementById(`e${edge.id}`).hasClass("folded") ? null : edge));
     });
 
     const applyZoomClass = () => {
