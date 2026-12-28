@@ -2,6 +2,8 @@
 
 status: pending
 
+What is missing: the warning checks only a Node's first container, and Tree mode draws an untiered container in the same row as its child, not above it.
+
 A containment Edge reads "child, located in or part of, container": its source is the contained Node and its target is the container ("Harasia located in The Sapphire Empire"). This matches how DMs write relationships and the examples in the README. `Tab` child creation therefore creates the new child as the source and the selected Node as the target, with the default Predicate "located in". Tree mode places the target above the source. This clarifies ADR 0015 and underlies the acyclic rule in ADR 0016. Existing Edges are not rewritten; the tier warning (ADR 0017) flags any that now read backwards.
 
 ## Known gaps

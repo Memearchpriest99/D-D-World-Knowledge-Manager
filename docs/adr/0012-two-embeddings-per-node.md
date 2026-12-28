@@ -1,6 +1,6 @@
 # Each Node has two embeddings: with and without DM Secrets
 
-status: pending
+status: completed
 
 Node vectors are built twice: a public one from title + hook + traits, and a full one that also includes DM Secrets. Retrieval searches the public index unless the user ticks "include secrets" for that call, so secrets cannot surface through semantic search by accident. Both are regenerated in the background after a short idle debounce when a Node's content changes. The cost is double the embedding work and storage.
 
@@ -20,6 +20,6 @@ Node vectors are built twice: a public one from title + hook + traits, and a ful
 
 ## Known gaps
 
-- A changed Node's old public vector stays in search until it is re-embedded (about 5 seconds after the last edit). Text moved from the public section into DM Secrets could therefore still match through the old public vector for that window. The intended rule is to mark both vectors stale at once on any change (edit, undo, redo, Checkpoint restore) and leave a stale Node out of retrieval until re-embedded; whether the implementation does so has not been checked.
+_Closed: search skips a stale vector until the Node is re-embedded, and a Checkpoint restore marks every vector stale (ticket 14). A test covers that DM Secrets reach the prompt context only with the toggle on._
+
 - A Node with no DM Secrets still gets two vectors. Storing only the public one for it would halve that Node's cost.
-- The text of retrieved Nodes that goes into the prompt must omit DM Secrets unless the conversation's toggle is on; this is stated above but has no dedicated test named in the tickets.
