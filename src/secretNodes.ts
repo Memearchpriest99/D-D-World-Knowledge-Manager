@@ -101,3 +101,49 @@ export function datedInView<T extends { nodeId: number }>(
 export function hiddenFocusText(audienceName: string): string {
   return `${audienceName} does not know this Node.`;
 }
+
+/** The Node ids a text mentions, in the order of first mention. Read as the engine reads a mention token
+ * (crates/world-engine/src/mentions.rs): `@[`, a title, `](node:`, digits, then `)`. A token that does not close is no mention. */
+export function mentionedNodeIds(text: string): number[] {
+  const middle = "](node:";
+  const ids: number[] = [];
+  let from = 0;
+  for (;;) {
+    const start = text.indexOf("@[", from);
+    if (start < 0) break;
+    const middleAt = text.indexOf(middle, start + 2);
+    if (middleAt < 0) break;
+    const digitsStart = middleAt + middle.length;
+    const digits = /^[0-9]+/.exec(text.slice(digitsStart))?.[0] ?? "";
+    const digitsEnd = digitsStart + digits.length;
+    if (digits !== "" && text[digitsEnd] === ")") {
+      const id = Number(digits);
+      if (!ids.includes(id)) ids.push(id);
+      from = digitsEnd + 1;
+    } else {
+      from = start + 2;
+    }
+  }
+  return ids;
+}
+
+/** The warning under a public text (a hook or the traits) that names a secret Node (ADR 0034). It names the Node by its
+ * title today, and it is not shown during View as or on a secret Node's own card, where none of its text is sent. It blocks
+ * nothing: the text saves as written, and the title then reaches the assistant while DM Secrets are off. */
+export function publicMentionWarning(
+  text: string,
+  card: { secret: boolean },
+  nodes: Pick<SecretNodeLike, "id" | "title" | "secret">[],
+  viewer: ViewAs,
+): string | null {
+  if (viewer !== null || card.secret) return null;
+  const titles = mentionedNodeIds(text)
+    .map((id) => nodes.find((n) => n.id === id))
+    .filter((n): n is Pick<SecretNodeLike, "id" | "title" | "secret"> => n !== undefined && n.secret)
+    .map((n) => n.title);
+  if (titles.length === 0) return null;
+  if (titles.length === 1) {
+    return `This text names a secret Node: ${titles[0]}. The assistant can read the title even while DM Secrets are off.`;
+  }
+  return `This text names secret Nodes: ${titles.join(", ")}. The assistant can read their titles even while DM Secrets are off.`;
+}

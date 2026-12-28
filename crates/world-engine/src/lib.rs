@@ -48,9 +48,9 @@ pub use checkpoint::{
 };
 mod embeddings;
 pub use embeddings::{
-    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
-    EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex, EMBEDDING_DIMENSIONS,
-    EMBED_TEXT_LIMIT,
+    embedding_progress, keyword_search, keyword_search_with_secrets, semantic_search,
+    stale_embeddings, store_embedding, EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex,
+    EMBEDDING_DIMENSIONS, EMBED_TEXT_LIMIT,
 };
 mod model_tiers;
 pub use model_tiers::{
@@ -75,7 +75,8 @@ pub use audiences::{
     DeleteNodeRefusal, EdgeAudiences,
 };
 pub use secrets::{
-    node_known_by_count, secret_texts, set_node_knowers, AudienceNode, Secret, SecretContent,
+    node_known_by_count, secret_node_ids, secret_node_titles, secret_texts, set_node_knowers,
+    AudienceNode, Secret, SecretContent,
 };
 mod calendar;
 pub use calendar::{
@@ -1742,6 +1743,8 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
             )
             .map_err(|e| classify(path, e))?;
         }
+        // A secret Node keeps no public vector, and the one it had goes in this write, not at the next refresh.
+        embeddings::drop_secret_public_vectors(tx, path, Some(node_id))?;
         // A Node that loses the Secret Label loses its Known by list too, so adding the Label again starts empty.
         if was_secret && !secrets::has_secret_label(tx, path, node_id)? {
             secrets::clear_node_knowers(tx, path, node_id)?;

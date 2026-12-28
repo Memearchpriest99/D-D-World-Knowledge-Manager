@@ -100,6 +100,13 @@ pub fn pinned_context(
             .map_err(|e| crate::classify(path, e))?
     };
 
+    // With secrets off a secret rule is not a rule at all here: it takes no budget and is not named as left out.
+    let ids = if include_secrets {
+        ids
+    } else {
+        let secret = secrets::secret_ids_of(&conn, path, &ids)?;
+        ids.into_iter().filter(|id| !secret.contains(id)).collect()
+    };
     let secret_texts = secrets::texts_of_many(&conn, path, &ids)?;
     let mut text = String::new();
     let mut included = Vec::new();

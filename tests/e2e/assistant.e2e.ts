@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
-import { selectNode } from "./helpers";
+import { addLabel, selectNode } from "./helpers";
 
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
 
@@ -78,6 +78,32 @@ test.describe("with AI on", () => {
     await toggle.uncheck();
     await expect(app.page.getByRole("status", { name: "Secrets marking" })).toHaveCount(0);
     await expect(panel).not.toHaveClass(/secrets-included/);
+  });
+
+  // ADR 0034, secrets-and-knowers ticket 05. The scripted reply cites Node 1, Eldermarch, whatever the model is sent.
+  test("a secret Node is not cited while secrets are off, at once, and is while they are on", async ({ app }) => {
+    const panel = app.page.locator(".lore-assistant");
+    // Finished turns only: a pending one shows no citation yet.
+    const turns = panel.locator(".assistant-turn:not([aria-busy])");
+    const cited = turns.last().locator(".citation", { hasText: "Eldermarch" });
+    await ask(app, "Who rules Eldermarch?");
+    await expect(cited.first()).toBeVisible();
+
+    await selectNode(app.page, "Eldermarch");
+    await addLabel(app.page, "Secret");
+    await ask(app, "Who rules Eldermarch?");
+    await expect(turns).toHaveCount(2);
+    await expect(cited).toHaveCount(0);
+
+    // With secrets on it is found again, once the refresh has embedded its text with the new Label.
+    await panel.getByRole("checkbox", { name: "Include DM Secrets in this conversation" }).check();
+    let asked = 2;
+    await expect(async () => {
+      await ask(app, "Who rules Eldermarch?");
+      asked += 1;
+      await expect(turns).toHaveCount(asked);
+      await expect(cited.first()).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
   });
 });
 

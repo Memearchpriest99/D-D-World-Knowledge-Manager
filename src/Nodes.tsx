@@ -34,7 +34,14 @@ import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 import { CardSecrets } from "./CardSecrets";
 import { SecretNode } from "./SecretNode";
-import { hiddenFocusText, hiddenFromView, proposalsShown, secretsInView, showsKnownBy } from "./secretNodes";
+import {
+  hiddenFocusText,
+  hiddenFromView,
+  proposalsShown,
+  publicMentionWarning,
+  secretsInView,
+  showsKnownBy,
+} from "./secretNodes";
 import { DM_EVERYTHING, type ViewAs } from "./viewAs";
 import type { AudienceNode } from "./audiences";
 import {
@@ -555,6 +562,11 @@ function NodeCard({
     };
   }, [hook]);
 
+  // Public text that names a secret Node is warned about, and saved as written (ADR 0034). Read from the live text.
+  const allNodes = [node, ...others];
+  const hookWarning = publicMentionWarning(hook, node, allNodes, viewAs);
+  const traitsWarning = publicMentionWarning(traits, node, allNodes, viewAs);
+
   return (
     <article
       id="index-card"
@@ -579,6 +591,11 @@ function NodeCard({
           {hookLength.length}/{hookLength.limit} characters
         </p>
       )}
+      {hookWarning && (
+        <p role="note" aria-label="Secret Nodes named in the hook">
+          {hookWarning}
+        </p>
+      )}
       <MentionEditor
         label="Traits (one per line)"
         multiline
@@ -587,6 +604,11 @@ function NodeCard({
         worldPath={worldPath}
         excludeId={node.id}
       />
+      {traitsWarning && (
+        <p role="note" aria-label="Secret Nodes named in the traits">
+          {traitsWarning}
+        </p>
+      )}
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
       {proposalsShown(node.is_session_log, viewAs) && (
         <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />

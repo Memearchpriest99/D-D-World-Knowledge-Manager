@@ -1,6 +1,7 @@
 // DM Secrets on the index card, each with who knows it (ADR 0034, secrets-and-knowers ticket 02): two secrets, a knower,
 // undo and redo, the removal warning, and the count in the delete confirmation. A whole Node can be secret too (ticket 04):
-// its card says who knows the Node, and that list goes and comes back with the Secret Label.
+// its card says who knows the Node, and that list goes and comes back with the Secret Label. Public text that mentions such a
+// Node is warned about and saved (ticket 05).
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
 import { addLabel, readCanvas, selectNode } from "./helpers";
 import type { Page } from "@playwright/test";
@@ -114,4 +115,71 @@ test("a secret Node says who knows it, and the list goes and comes back with the
   await expect(known).toHaveCount(0);
   await addLabel(page, "Secret");
   await expect(list).toHaveText(NOBODY);
+});
+
+test("public text that mentions a secret Node is saved with a warning, which goes with the mention or the Label", { annotation: SOURCE }, async ({ app }) => {
+  const page = app.page;
+  await openSeededWorld(app);
+  await selectNode(page, "Market");
+  await addLabel(page, "Secret");
+  // The DM's own title search still finds the Node.
+  const searchBox = page.getByRole("searchbox", { name: "Search Nodes" });
+  await searchBox.fill("Market");
+  await expect(page.getByRole("list", { name: "Search results" }).getByRole("button", { name: "Market", exact: true })).toBeVisible();
+  await searchBox.fill("");
+
+  await selectNode(page, "Aldric");
+  const text = "This text names a secret Node: Market. The assistant can read the title even while DM Secrets are off.";
+  const inHook = page.getByRole("note", { name: "Secret Nodes named in the hook", exact: true });
+  const inTraits = page.getByRole("note", { name: "Secret Nodes named in the traits", exact: true });
+  const suggestions = page.getByRole("listbox", { name: "Mention suggestions" });
+  const hook = page.getByLabel("Hook", { exact: true });
+  // Not exact: the label wraps the text area, so Playwright reads the typed text as part of the label.
+  const traits = page.getByLabel(/^Traits \(one per line\)/);
+  await expect(inHook).toHaveCount(0);
+
+  await hook.fill("Sells at @Mark");
+  await suggestions.getByRole("button", { name: "Market", exact: true }).click();
+  await expect(inHook).toHaveText(text);
+  await expect(inTraits).toHaveCount(0);
+  await expect(page.getByText("Saved.")).toBeVisible();
+  // Saved as before: the text is there when the card opens again. No new Edge, since Aldric already trades at Market.
+  await selectNode(page, "Harbour");
+  await expect(inHook).toHaveCount(0);
+  await selectNode(page, "Aldric");
+  await expect(hook).toHaveValue(/^Sells at @\[Market\]\(node:\d+\)$/);
+  await expect(inHook).toHaveText(text);
+
+  // Nothing is said to an Audience: the warning would tell it that the Node is secret.
+  const viewAs = page.getByRole("group", { name: "View as", exact: true }).getByRole("combobox", { name: /^View as/ });
+  await viewAs.selectOption({ label: "Aldric" });
+  await expect(hook).toBeVisible();
+  await expect(inHook).toHaveCount(0);
+  await viewAs.selectOption("");
+  await expect(inHook).toHaveText(text);
+
+  // Without the Label there is nothing to warn about, and Undo brings both back.
+  await selectNode(page, "Market");
+  await page.getByRole("button", { name: "Remove Secret", exact: true }).click();
+  await expect(page.locator("#index-card .chip-secret-node")).toHaveCount(0);
+  await selectNode(page, "Aldric");
+  await expect(hook).toHaveValue(/Market/);
+  await expect(inHook).toHaveCount(0);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(inHook).toHaveText(text);
+
+  // Without the mention it goes too. A trait is public text as well, and a secret is not.
+  await hook.fill("A trader.");
+  await expect(inHook).toHaveCount(0);
+  await traits.fill("Owes @Mark");
+  await suggestions.getByRole("button", { name: "Market", exact: true }).click();
+  await expect(inTraits).toHaveText(text);
+  await traits.fill("");
+  await expect(inTraits).toHaveCount(0);
+  await section(page).locator("summary").click();
+  await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
+  await secret(page, 1).fill("He robs @Mark");
+  await suggestions.getByRole("button", { name: "Market", exact: true }).click();
+  await expect(secret(page, 1)).toHaveValue(/node:\d+/);
+  await expect(page.getByRole("note", { name: /^Secret Nodes named in/ })).toHaveCount(0);
 });
