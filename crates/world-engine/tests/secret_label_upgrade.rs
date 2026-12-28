@@ -171,7 +171,7 @@ fn running_the_step_again_keeps_the_label_and_the_lists_and_says_nothing() {
     assert_eq!(notes(&again), [] as [&str; 0], "opening again");
     open(&path)
         .execute(
-            "UPDATE meta SET value = '16' WHERE key = 'schema_version'",
+            "UPDATE meta SET value = '16' WHERE key = 'schema_version'", // schema-guard: frozen (the step before this one)
             [],
         )
         .unwrap();
