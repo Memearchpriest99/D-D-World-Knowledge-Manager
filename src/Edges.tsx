@@ -14,7 +14,7 @@ import { useCalendar } from "./useCalendar";
 import { edgeDatesById, type EdgeDates } from "./edgeDates";
 import { audiencesById, knownByBadge, type AudienceNode, type EdgeAudiences } from "./audiences";
 import { KnownByPicker } from "./KnownByPicker";
-import { cardEdgesInView, hiddenNodeIds, showsKnownBy } from "./secretNodes";
+import { cardEdgesInView, edgeKnownByShown, noEdgesText, showsKnownBy, visibleNodeIds } from "./secretNodes";
 import type { ViewAs } from "./viewAs";
 
 export interface EdgeData {
@@ -105,10 +105,12 @@ export function Edges({
       current = false;
     };
   }, [worldPath, node.id, revision]);
-  const audienceByEdge = useMemo(() => audiencesById(audienceList ?? []), [audienceList]);
-  // What the card draws: during View as no Edge to a hidden Node, and none the Audience is left out of (ADR 0034).
+  // Null while the lists are unread or their read failed, so nothing reads as "known to everyone".
+  const audienceByEdge = useMemo(() => (audienceList === null ? null : audiencesById(audienceList)), [audienceList]);
+  // What the card draws: during View as no Edge to a Node the Audience does not see, and none it is left out of (ADR 0034).
   const knownBy = showsKnownBy(viewAs);
-  const shownEdges = cardEdgesInView(edges, audienceList === null ? null : audienceByEdge, hiddenNodeIds(others, viewAs), viewAs);
+  const shownEdges = cardEdgesInView(edges, audienceByEdge, visibleNodeIds(others, viewAs), viewAs);
+  const emptyText = noEdgesText(edges.length, shownEdges.length);
 
   // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
   async function run(command: string, args: Record<string, unknown>) {
@@ -138,7 +140,7 @@ export function Edges({
 
   return (
     <CardSection id="edges" title="Edges" open={open} onToggle={onToggle}>
-      {shownEdges.length === 0 && <p>No Edges yet.</p>}
+      {emptyText !== null && <p>{emptyText}</p>}
       <ul>
         {shownEdges.map((e) => (
           <EdgeRow
@@ -153,8 +155,8 @@ export function Edges({
             onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
             blocked={blockedEdges.has(e.id)}
             blockedByDelete={audienceEdges.has(e.id)}
-            audiences={audienceByEdge.get(e.id) ?? []}
-            knownBy={knownBy}
+            audiences={audienceByEdge?.get(e.id) ?? []}
+            knownBy={edgeKnownByShown(viewAs, audienceByEdge)}
             nodes={others}
             onSaveAudiences={(ids) => run("set_edge_audiences", { edgeId: e.id, audienceIds: ids })}
           />

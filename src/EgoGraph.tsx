@@ -278,11 +278,17 @@ export function EgoGraph({
     setAsOfPreferenceState(next);
   }
 
-  // A new focus Node, or a new View as, makes the tapped Edge stale. The raw View as is compared, so a same-Audience
-  // change (Hidden to Ghosted) keeps the bar.
+  // A new focus Node makes the tapped Edge stale.
   useEffect(() => {
     setSelectedEdge(null);
-  }, [focusId, viewAs]);
+  }, [focusId]);
+
+  // A new View as, or a Hidden or Ghosted change, closes the tapped Edge and the hover card: what is drawn under them may
+  // now differ. Only the raw Audience and the preference are compared, so a change of date keeps them as before.
+  useEffect(() => {
+    setSelectedEdge(null);
+    setHover(null);
+  }, [viewAs, asOfPreference]);
 
   function setFilter(next: EdgeFilter) {
     setFilterMemory((prev) => rememberFilter(prev, worldPath, next));

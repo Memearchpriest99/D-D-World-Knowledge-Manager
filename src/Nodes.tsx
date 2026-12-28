@@ -34,7 +34,7 @@ import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 import { CardSecrets } from "./CardSecrets";
 import { SecretNode } from "./SecretNode";
-import { hiddenFocusText, hiddenFromView, secretsInView, showsKnownBy } from "./secretNodes";
+import { hiddenFocusText, hiddenFromView, proposalsShown, secretsInView, showsKnownBy } from "./secretNodes";
 import { DM_EVERYTHING, type ViewAs } from "./viewAs";
 import type { AudienceNode } from "./audiences";
 import {
@@ -588,7 +588,7 @@ function NodeCard({
         excludeId={node.id}
       />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
-      {node.is_session_log && (
+      {proposalsShown(node.is_session_log, viewAs) && (
         <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
       )}
       <Edges

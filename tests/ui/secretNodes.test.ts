@@ -5,10 +5,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import {
   canvasTitle,
-  edgesInView,
   hiddenFocusText,
   hiddenFromView,
-  hiddenNodeIds,
   nodesInView,
   secretsInView,
   SECRET_NODE_NOTE,
@@ -51,7 +49,6 @@ test("viewing as the secret Node itself hides it unless it is listed", () => {
 test("the DM's view hides no Node, no secret and no Edge", () => {
   const all = [market, cult, relic];
   assert.deepEqual(nodesInView(all, null), all);
-  assert.deepEqual([...hiddenNodeIds(all, null)], []);
   assert.deepEqual(secretsInView([{ text: "a", knowers: [] }], null), [{ text: "a", knowers: [] }]);
   assert.equal(showsKnownBy(null), true);
 });
@@ -60,7 +57,6 @@ test("the Timeline's Nodes under View as leave out the secret ones the Audience 
   const all = [relic, market, cult];
   assert.deepEqual(nodesInView(all, silas.id), [market, cult]);
   assert.deepEqual(nodesInView(all, aldric.id), [market]);
-  assert.deepEqual([...hiddenNodeIds(all, aldric.id)], [6, 5]);
 });
 
 test("the card under View as shows only the secrets the Audience knows, and one with an empty list never", () => {
@@ -77,16 +73,6 @@ test("no Known by list is shown during View as, not even to an Audience that is 
   assert.equal(showsKnownBy(silas.id), false);
   assert.equal(showsKnownBy(0), false);
   assert.equal(hiddenFromView(cult, 0), true);
-});
-
-test("the card's Edges to a Node that is hidden from the Audience are left out", () => {
-  const edges = [
-    { id: 1, other_id: 2 },
-    { id: 2, other_id: 5 },
-    { id: 3, other_id: 6 },
-  ];
-  assert.deepEqual(edgesInView(edges, hiddenNodeIds([market, cult, relic], silas.id)), [edges[0], edges[1]]);
-  assert.deepEqual(edgesInView(edges, new Set()), edges);
 });
 
 test("a hidden focus says that the Audience does not know the Node, and does not name it", () => {

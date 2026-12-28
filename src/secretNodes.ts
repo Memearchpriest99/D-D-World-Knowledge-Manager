@@ -30,12 +30,6 @@ export function nodesInView<T extends Pick<SecretNodeLike, "secret" | "knowers">
   return viewer === null ? nodes : nodes.filter((n) => !hiddenFromView(n, viewer));
 }
 
-/** The ids of the Nodes an Audience does not see, in the order given. Empty with no Audience. */
-export function hiddenNodeIds(nodes: SecretNodeLike[], viewer: ViewAs): Set<number> {
-  if (viewer === null) return new Set();
-  return new Set(nodes.filter((n) => hiddenFromView(n, viewer)).map((n) => n.id));
-}
-
 /** The secrets of a card an Audience knows. The card keeps every row; only the drawn rows are filtered. */
 export function secretsInView<T extends { knowers: AudienceNode[] }>(rows: T[], viewer: ViewAs): T[] {
   return viewer === null ? rows : rows.filter((r) => r.knowers.some((k) => k.id === viewer));
@@ -46,24 +40,43 @@ export function showsKnownBy(viewer: ViewAs): boolean {
   return viewer === null;
 }
 
-/** The Edges an Audience sees: those whose other end is not hidden from it. */
-export function edgesInView<T extends { other_id: number }>(edges: T[], hidden: Set<number>): T[] {
-  return edges.filter((e) => !hidden.has(e.other_id));
+/** Whether an Edge's badge and Known by picker are drawn: only for the DM, and only once its Audience lists are read, so
+ * a click never saves over a list that was not read. */
+export function edgeKnownByShown(viewer: ViewAs, audiences: Map<number, AudienceNode[]> | null): boolean {
+  return viewer === null && audiences !== null;
 }
 
-/** The Edges a card draws for an Audience: none to a hidden Node, and none whose own Known by list leaves it out.
- * An Edge with no list (or an empty one) is for everyone. With no Audience (the DM) every Edge is drawn. While the
- * lists are unread (null) an Audience sees none. Filtering here changes what is drawn, never what is saved. */
+/** What a card says when it draws no Edge: nothing at all when it draws some; "No Edges yet." when there are none; and
+ * "No Edges in this view." when an Audience leaves them all out, without a count of what it does not know. */
+export function noEdgesText(total: number, shown: number): string | null {
+  if (shown > 0) return null;
+  return total === 0 ? "No Edges yet." : "No Edges in this view.";
+}
+
+/** A Session Log's proposals name Nodes and Edges an Audience may not know, so they are drawn for the DM only. */
+export function proposalsShown(isSessionLog: boolean, viewer: ViewAs): boolean {
+  return isSessionLog && viewer === null;
+}
+
+/** The ids of the Nodes an Audience sees, from the loaded list. Empty for nobody; with no Audience every id is listed. */
+export function visibleNodeIds(nodes: Pick<SecretNodeLike, "id" | "secret" | "knowers">[], viewer: ViewAs): Set<number> {
+  return new Set(nodesInView(nodes, viewer).map((n) => n.id));
+}
+
+/** The Edges a card draws for an Audience: only those whose other end the Audience sees (an Edge to a Node not in the
+ * list is left out), and none whose own Known by list leaves it out. An Edge with no list (or an empty one) is for
+ * everyone. With no Audience (the DM) every Edge is drawn. While the lists are unread (null) an Audience sees none.
+ * Filtering here changes what is drawn, never what is saved. */
 export function cardEdgesInView<T extends { id: number; other_id: number }>(
   edges: T[],
   audiences: Map<number, AudienceNode[]> | null,
-  hidden: Set<number>,
+  visible: Set<number>,
   viewer: ViewAs,
 ): T[] {
   if (viewer === null) return edges;
   if (audiences === null) return [];
   return edges.filter((e) => {
-    if (hidden.has(e.other_id)) return false;
+    if (!visible.has(e.other_id)) return false;
     const list = audiences.get(e.id) ?? [];
     return list.length === 0 || list.some((k) => k.id === viewer);
   });
