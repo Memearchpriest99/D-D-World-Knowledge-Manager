@@ -112,6 +112,7 @@ fn fixture() -> Fixture {
     .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
+    set_node_text(&path, a, TextField::Secrets, "It is sinking.", None).unwrap();
     let label = create_label(&path, "Ruin").unwrap().id;
     let edge = create_edge(&path, a, b, "located in", false).unwrap().id;
     assign_label_to_tier(&path, label, tier_named(&path, "City")).unwrap();
@@ -759,6 +760,13 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "secret_texts",
+            kind: Reads,
+            run: |f| {
+                world_engine::secret_texts(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
             name: "node_deletion_impact",
             kind: Reads,
             run: |f| {
@@ -1087,7 +1095,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 18] = [
+const ENGINE_SOURCES: [&str; 19] = [
     include_str!("../src/audiences.rs"),
     include_str!("../src/calendar.rs"),
     include_str!("../src/dates.rs"),
@@ -1103,6 +1111,7 @@ const ENGINE_SOURCES: [&str; 18] = [
     include_str!("../src/graph.rs"),
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
+    include_str!("../src/secrets.rs"),
     include_str!("../src/proposals.rs"),
     include_str!("../src/session_ai.rs"),
     include_str!("../src/world_rules.rs"),
@@ -1250,6 +1259,8 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "calendar_renames",
         "eras",
         "node_dates",
+        "secrets",
+        "secret_knowers",
     ]
     .iter()
     .map(|table| {

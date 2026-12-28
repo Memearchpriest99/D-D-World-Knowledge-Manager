@@ -16,3 +16,5 @@ world-engine = { path = "../world-engine" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Seeds the World states no command makes yet (tests/assistant.rs).
+rusqlite = { version = "0.43.0", features = ["bundled"] }

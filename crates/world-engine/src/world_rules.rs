@@ -10,7 +10,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::mentions::visible_text;
-use crate::{connect, load_node, EngineError, Label, Node, NEEDS_DETAIL_LABEL};
+use crate::{connect, load_node, secrets, EngineError, Label, Node, NEEDS_DETAIL_LABEL};
 
 /// The built-in Label of the World Rules Nodes. Recognised by name, cannot be renamed or deleted (ADR 0027).
 pub const WORLD_RULES_LABEL: &str = "World Rules";
@@ -100,6 +100,7 @@ pub fn pinned_context(
             .map_err(|e| crate::classify(path, e))?
     };
 
+    let secret_texts = secrets::texts_of_many(&conn, path, &ids)?;
     let mut text = String::new();
     let mut included = Vec::new();
     let mut left_out = Vec::new();
@@ -114,7 +115,11 @@ pub fn pinned_context(
             left_out.push(rule);
             continue;
         }
-        let line = rule_line(&node, include_secrets);
+        let line = rule_line(
+            &node,
+            secret_texts.get(&id).map_or(&[][..], Vec::as_slice),
+            include_secrets,
+        );
         let candidate = if text.is_empty() {
             format!("{PINNED_HEADER}\n{line}")
         } else {
@@ -137,9 +142,9 @@ pub fn pinned_context(
     })
 }
 
-/// One rule as a line: `- [id] Title (provisional): hook Traits: a; b. DM Secrets: s`. The hook and traits are
-/// the public text, with mentions shown as their titles.
-fn rule_line(node: &Node, include_secrets: bool) -> String {
+/// One rule as a line: `- [id] Title (provisional): hook Traits: a; b. DM Secrets: s. DM Secrets: t`, one per secret
+/// in the DM's order. The hook and traits are the public text, with mentions shown as their titles.
+fn rule_line(node: &Node, secrets: &[String], include_secrets: bool) -> String {
     let mut body = Vec::new();
     let hook = visible_text(&node.hook);
     if !hook.trim().is_empty() {
@@ -155,9 +160,11 @@ fn rule_line(node: &Node, include_secrets: bool) -> String {
         body.push(format!("Traits: {}.", traits.join("; ")));
     }
     if include_secrets {
-        let secrets = visible_text(&node.secrets);
-        if !secrets.trim().is_empty() {
-            body.push(format!("DM Secrets: {}", secrets.trim()));
+        for secret in secrets {
+            let secret = visible_text(secret);
+            if !secret.trim().is_empty() {
+                body.push(format!("DM Secrets: {}", secret.trim()));
+            }
         }
     }
     let marker = if is_provisional(&node.labels) {
