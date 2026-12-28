@@ -15,6 +15,7 @@ import {
   mergeTreeBatches,
   hiddenChildCount,
   containsNothing,
+  layoutRows,
 } from "../../src/treeModel.ts";
 
 const tier = (id, name, position, colour_slot) => ({ id, name, position, colour_slot });
@@ -219,4 +220,38 @@ test("a focused Node that contains nothing is the empty case, with or without ot
   assert.equal(containsNothing([5, 6], 5), false);
   assert.equal(containsNothing([], null), true);
   assert.equal(containsNothing([1], null), false);
+});
+
+const link = (source, target) => ({ source, target });
+const bandsOf = (...groups) => groups.map((nodeIds, i) => ({ key: "b" + i, name: "B" + i, colourSlot: 0, position: i, nodeIds }));
+
+test("bands with no container and child of their own take one row each", () => {
+  const { rowOf, spans } = layoutRows(bandsOf([1], [2, 3]), [link(2, 1), link(3, 1)]);
+  assert.deepEqual(spans, [{ first: 0, count: 1 }, { first: 1, count: 1 }]);
+  assert.deepEqual([1, 2, 3].map((id) => rowOf.get(id)), [0, 1, 1]);
+});
+
+test("a child in its container's band takes a lower sub-row, to any depth, and later bands move down", () => {
+  // 3 is in 2, 2 is in 1, all in the first band; 4 is in the band below.
+  const { rowOf, spans } = layoutRows(bandsOf([3, 2, 1, 5], [4]), [link(3, 2), link(2, 1), link(4, 3)]);
+  assert.deepEqual([1, 2, 3, 5].map((id) => rowOf.get(id)), [0, 1, 2, 0]);
+  assert.deepEqual(spans, [{ first: 0, count: 3 }, { first: 3, count: 1 }]);
+  assert.equal(rowOf.get(4), 3);
+});
+
+test("a child of two containers in its band sits below the deeper one", () => {
+  const { rowOf } = layoutRows(bandsOf([1, 2, 3]), [link(3, 1), link(2, 1), link(3, 2)]);
+  assert.deepEqual([1, 2, 3].map((id) => rowOf.get(id)), [0, 1, 2]);
+});
+
+test("a containment loop in damaged data does not hang, and every Node still gets a row", () => {
+  const { rowOf, spans } = layoutRows(bandsOf([1, 2, 3]), [link(1, 2), link(2, 1), link(3, 2), link(3, 3)]);
+  assert.deepEqual([1, 2, 3].map((id) => rowOf.get(id)), [0, 0, 0]);
+  assert.deepEqual(spans, [{ first: 0, count: 1 }]);
+});
+
+test("a link to a Node that is not shown is ignored", () => {
+  const { rowOf } = layoutRows(bandsOf([1]), [link(1, 99), link(99, 1)]);
+  assert.equal(rowOf.get(1), 0);
+  assert.equal(rowOf.has(99), false);
 });

@@ -83,6 +83,51 @@ export function buildBands(items: TreeItem[]): { bands: Band[]; bandIndexOf: Map
   return { bands, bandIndexOf };
 }
 
+export interface BandSpan {
+  // The band's first row, counted from the top of the canvas, and how many rows it holds.
+  first: number;
+  count: number;
+}
+
+// Splits each band into sub-rows so that a container is drawn above what it contains (ADR 0018): a Node
+// sits one row below the lowest of its containers in the same band. Links run child (source) to container
+// (target). Nodes caught in a loop in damaged data stay where the walk left them, so it always ends.
+export function layoutRows(
+  bands: readonly Band[],
+  links: readonly { source: number; target: number }[],
+): { rowOf: Map<number, number>; spans: BandSpan[] } {
+  const rowOf = new Map<number, number>();
+  const spans: BandSpan[] = [];
+  let first = 0;
+  for (const band of bands) {
+    const depth = new Map<number, number>(band.nodeIds.map((id) => [id, 0]));
+    const children = new Map<number, number[]>();
+    const waiting = new Map<number, number>();
+    for (const { source, target } of links) {
+      if (!depth.has(source) || !depth.has(target)) continue;
+      children.set(target, [...(children.get(target) ?? []), source]);
+      waiting.set(source, (waiting.get(source) ?? 0) + 1);
+    }
+    // A Node is placed once all its containers in this band are; the list grows as they are.
+    const ready = band.nodeIds.filter((id) => !waiting.has(id));
+    for (const id of ready) {
+      for (const child of children.get(id) ?? []) {
+        depth.set(child, Math.max(depth.get(child)!, depth.get(id)! + 1));
+        waiting.set(child, waiting.get(child)! - 1);
+        if (waiting.get(child) === 0) ready.push(child);
+      }
+    }
+    let count = 1;
+    for (const [id, row] of depth) {
+      rowOf.set(id, first + row);
+      count = Math.max(count, row + 1);
+    }
+    spans.push({ first, count });
+    first += count;
+  }
+  return { rowOf, spans };
+}
+
 export interface OutlineRow {
   id: number;
   title: string;

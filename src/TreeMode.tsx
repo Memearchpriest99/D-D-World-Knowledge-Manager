@@ -15,6 +15,7 @@ import {
   buildBands,
   containsNothing,
   hiddenChildCount,
+  layoutRows,
   mergeTreeBatches,
   outlineKeyAction,
   outlineRows,
@@ -88,11 +89,12 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-function bandCentreY(band: number): number {
-  return band * BAND_HEIGHT_PX + BAND_HEIGHT_PX / 2;
+// A row is one band high; a band with sub-rows is several rows (see layoutRows).
+function rowCentreY(row: number): number {
+  return row * BAND_HEIGHT_PX + BAND_HEIGHT_PX / 2;
 }
 
-function bandAt(y: number): number {
+function rowAt(y: number): number {
   return Math.floor(y / BAND_HEIGHT_PX);
 }
 
@@ -132,25 +134,26 @@ function elementsFor(view: TreeView, labelsOn: boolean, ghost: GhostSet | null):
 }
 
 // Where each Node goes: x from dagre over the containment links (few crossings), spread apart within its
-// band; y is the middle of its band. dagre moves the Nodes, so they are put back before returning.
-function targetsFor(cy: Core, bandOf: Map<number, number>, bandCount: number): Map<string, Point> {
+// row; y is the middle of its row. dagre moves the Nodes, so they are put back before returning.
+function targetsFor(cy: Core, rowOf: Map<number, number>): Map<string, Point> {
   const before = new Map<string, Point>();
   cy.nodes().forEach((n) => {
     before.set(n.id(), { x: n.position("x"), y: n.position("y") });
   });
   const containment = cy.edges().filter((e) => e.data("containment") === true);
   cy.layout({ ...DAGRE_OPTIONS, eles: cy.nodes().union(containment) } as cytoscape.LayoutOptions).run();
-  const byBand: string[][] = Array.from({ length: bandCount }, () => []);
+  const byRow = new Map<number, string[]>();
   cy.nodes().forEach((n) => {
-    byBand[bandOf.get(Number(n.id())) ?? 0].push(n.id());
+    const row = rowOf.get(Number(n.id())) ?? 0;
+    byRow.set(row, [...(byRow.get(row) ?? []), n.id()]);
   });
   const targets = new Map<string, Point>();
-  byBand.forEach((ids, band) => {
+  byRow.forEach((ids, row) => {
     const xs = spreadBand(
       ids.map((id) => cy.getElementById(id).position("x")),
       NODE_PITCH_PX,
     );
-    ids.forEach((id, k) => targets.set(id, { x: xs[k], y: bandCentreY(band) }));
+    ids.forEach((id, k) => targets.set(id, { x: xs[k], y: rowCentreY(row) }));
   });
   cy.nodes().forEach((n) => {
     const p = before.get(n.id());
@@ -159,8 +162,8 @@ function targetsFor(cy: Core, bandOf: Map<number, number>, bandCount: number): M
   return targets;
 }
 
-// Moves the Nodes to their targets and routes every link: straight between adjacent bands, through a
-// free gap in each band it crosses, and above the Nodes when both ends share a band. Routing ignores the
+// Moves the Nodes to their targets and routes every link: straight between adjacent rows, through a
+// free gap in each row it crosses, and above the Nodes when both ends share a row. Routing ignores the
 // ghosted styles: past and rumored links are routed like any other link, so they stay visible.
 function moveTo(cy: Core, targets: Map<string, Point>, animate: boolean) {
   cy.nodes().forEach((n) => {
@@ -171,7 +174,7 @@ function moveTo(cy: Core, targets: Map<string, Point>, animate: boolean) {
   });
   const occupied = new Map<number, number[]>();
   targets.forEach((p) => {
-    const band = bandAt(p.y);
+    const band = rowAt(p.y);
     occupied.set(band, [...(occupied.get(band) ?? []), p.x]);
   });
   cy.edges().forEach((e) => {
@@ -179,9 +182,10 @@ function moveTo(cy: Core, targets: Map<string, Point>, animate: boolean) {
     const t = targets.get(e.target().id());
     if (!s || !t) return;
     const points = routeWaypoints({
-      from: { x: s.x, band: bandAt(s.y) },
-      to: { x: t.x, band: bandAt(t.y) },
-      bandY: bandCentreY,
+      // Routing works on rows: each is a band of its own to it.
+      from: { x: s.x, band: rowAt(s.y) },
+      to: { x: t.x, band: rowAt(t.y) },
+      bandY: rowCentreY,
       occupied: (band) => occupied.get(band) ?? [],
       clearance: LANE_CLEARANCE_PX,
     });
@@ -252,6 +256,12 @@ export function TreeMode({
   const data = loaded?.data ?? null;
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const model = useMemo(() => (data ? buildBands(data.nodes) : null), [data]);
+  const layout = useMemo(() => {
+    if (!data || !model) return null;
+    // Only current, canon containment places Nodes (ADR 0015).
+    const structural = data.edges.filter((e) => e.containment && e.time_state === "current" && e.certainty === "canon");
+    return layoutRows(model.bands, structural);
+  }, [data, model]);
   const rows = useMemo(() => (data ? outlineRows(data.nodes, collapsed) : []), [data, collapsed]);
   const tabRow = rows.findIndex((r) => r.id === activeId);
   const stopIndex = tabRow >= 0 ? tabRow : Math.max(0, rows.findIndex((r) => r.id === focusId));
@@ -338,7 +348,7 @@ export function TreeMode({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!data || !model || !el) {
+    if (!data || !model || !layout || !el) {
       controlsRef.current = null;
       return;
     }
@@ -357,8 +367,7 @@ export function TreeMode({
     if (E2E) setCanvasProbe("tree", cy, model.bandIndexOf);
     cyRef.current = cy;
     restyleWhenFontsLoad(cy, treeStyle);
-    const bandCount = model.bands.length;
-    moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), false);
+    moveTo(cy, targetsFor(cy, layout.rowOf), false);
     cy.fit(cy.elements(), FIT_PADDING_PX);
 
     const applyZoomClass = () => {
@@ -381,7 +390,7 @@ export function TreeMode({
       // Fit moves the bands back to their places and then fits, so it also does what the old Reset button did.
       fit: () => {
         cy.stop();
-        moveTo(cy, targetsFor(cy, model.bandIndexOf, bandCount), !reduced);
+        moveTo(cy, targetsFor(cy, layout.rowOf), !reduced);
         clearTimeout(resetTimer);
         if (reduced) fitCanvas();
         else resetTimer = setTimeout(fitCanvas, MOTION_MS);
@@ -459,8 +468,9 @@ export function TreeMode({
 
   const stageHeight = containerRef.current?.clientHeight ?? 0;
   const bandViews = (model?.bands ?? []).map((band, index) => {
-    const top = viewport.panY + viewport.zoom * index * BAND_HEIGHT_PX;
-    const height = viewport.zoom * BAND_HEIGHT_PX;
+    const span = layout!.spans[index];
+    const top = viewport.panY + viewport.zoom * span.first * BAND_HEIGHT_PX;
+    const height = viewport.zoom * span.count * BAND_HEIGHT_PX;
     return { band, top, height };
   });
   const notice = data ? predicateNotice(data.edges.length) : null;

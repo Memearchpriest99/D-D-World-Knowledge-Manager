@@ -109,6 +109,26 @@ test.describe("tree mode structure", () => {
     await expect(page.locator(".outline-warning")).toHaveCount(0);
   });
 
+  test("an untiered container is drawn above its untiered child, in the same band", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    // Both have no Tier, so both sit in the No Tier band: the child takes a sub-row below its container.
+    await selectNode(page, "Wandering Shrine");
+    await page.locator("[data-node-item]").getByRole("button", { name: "Wandering Shrine", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    const form = page.getByRole("form", { name: "New child of Wandering Shrine" });
+    await form.getByLabel("Title").fill("Shrine Cellar");
+    await form.getByLabel("Title").press("Enter");
+    const find = async (title: string) => (await readCanvas(page, "tree"))?.nodes.find((n) => n.title === title);
+    await expect.poll(async () => (await find("Shrine Cellar"))?.band).toBe(0);
+    const shrine = (await find("Wandering Shrine"))!;
+    const cellar = (await find("Shrine Cellar"))!;
+    expect(shrine.band).toBe(0);
+    expect(cellar.box.y1).toBeGreaterThan(shrine.box.y2);
+    const band = (await page.locator(".tree-band").first().boundingBox())!;
+    const stage = (await page.getByTestId("tree-canvas").boundingBox())!;
+    expect(stage.y + (cellar.box.y1 + cellar.box.y2) / 2).toBeLessThan(band.y + band.height);
+  });
+
   test("a second container and a redundant shortcut are both drawn", { annotation: SOURCE }, async ({ app }) => {
     const canvas = await readCanvas(app.page, "tree");
     const id = (title: string) => canvas!.nodes.find((n) => n.title === title)!.id;
