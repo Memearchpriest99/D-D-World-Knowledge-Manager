@@ -14,6 +14,8 @@ import { useCalendar } from "./useCalendar";
 import { edgeDatesById, type EdgeDates } from "./edgeDates";
 import { audiencesById, knownByBadge, type AudienceNode, type EdgeAudiences } from "./audiences";
 import { KnownByPicker } from "./KnownByPicker";
+import { cardEdgesInView, hiddenNodeIds, showsKnownBy } from "./secretNodes";
+import type { ViewAs } from "./viewAs";
 
 export interface EdgeData {
   id: number;
@@ -35,12 +37,15 @@ export function Edges({
   node,
   worldPath,
   others,
+  viewAs,
   open,
   onToggle,
 }: {
   node: NodeData;
   worldPath: string;
   others: NodeData[];
+  // The View as Audience (null for the DM). During View as the card shows only what the Audience knows.
+  viewAs: ViewAs;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -55,20 +60,6 @@ export function Edges({
   const [targetId, setTargetId] = useState<number | "">("");
   const [predicate, setPredicate] = useState("");
   const [containment, setContainment] = useState(false);
-
-  useEffect(() => {
-    let current = true;
-    invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id })
-      .then((found) => {
-        if (current) setEdges(found);
-      })
-      .catch((e) => {
-        if (current) setError(String(e));
-      });
-    return () => {
-      current = false;
-    };
-  }, [node.id, worldPath, revision]);
 
   const hasCalendar = calendar !== null;
   useEffect(() => {
@@ -89,13 +80,23 @@ export function Edges({
     };
   }, [worldPath, node.id, revision, hasCalendar]);
   const datesByEdge = useMemo(() => edgeDatesById(datesList), [datesList]);
-  // The Audiences of every Edge in this list, read in one request (ADR 0028), so badges need no request per row.
-  const [audienceList, setAudienceList] = useState<EdgeAudiences[]>([]);
+  // The Edges and the Audiences of every Edge in this list, read together (ADR 0028) and set together. The Audiences are
+  // null until read, and stay null if their read fails: an Audience then sees no Edge rather than an unchecked one.
+  const [audienceList, setAudienceList] = useState<EdgeAudiences[] | null>(null);
   useEffect(() => {
     let current = true;
-    invoke<EdgeAudiences[]>("edge_audiences_of_node", { worldPath, nodeId: node.id })
-      .then((found) => {
-        if (current) setAudienceList(found);
+    const audiences = invoke<EdgeAudiences[]>("edge_audiences_of_node", { worldPath, nodeId: node.id }).then(
+      (found) => found,
+      (e) => {
+        if (current) setError(String(e));
+        return null;
+      },
+    );
+    Promise.all([invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id }), audiences])
+      .then(([found, audienceFound]) => {
+        if (!current) return;
+        setEdges(found);
+        setAudienceList(audienceFound);
       })
       .catch((e) => {
         if (current) setError(String(e));
@@ -104,7 +105,10 @@ export function Edges({
       current = false;
     };
   }, [worldPath, node.id, revision]);
-  const audienceByEdge = useMemo(() => audiencesById(audienceList), [audienceList]);
+  const audienceByEdge = useMemo(() => audiencesById(audienceList ?? []), [audienceList]);
+  // What the card draws: during View as no Edge to a hidden Node, and none the Audience is left out of (ADR 0034).
+  const knownBy = showsKnownBy(viewAs);
+  const shownEdges = cardEdgesInView(edges, audienceList === null ? null : audienceByEdge, hiddenNodeIds(others, viewAs), viewAs);
 
   // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
   async function run(command: string, args: Record<string, unknown>) {
@@ -134,9 +138,9 @@ export function Edges({
 
   return (
     <CardSection id="edges" title="Edges" open={open} onToggle={onToggle}>
-      {edges.length === 0 && <p>No Edges yet.</p>}
+      {shownEdges.length === 0 && <p>No Edges yet.</p>}
       <ul>
-        {edges.map((e) => (
+        {shownEdges.map((e) => (
           <EdgeRow
             key={e.id}
             edge={e}
@@ -150,45 +154,48 @@ export function Edges({
             blocked={blockedEdges.has(e.id)}
             blockedByDelete={audienceEdges.has(e.id)}
             audiences={audienceByEdge.get(e.id) ?? []}
+            knownBy={knownBy}
             nodes={others}
             onSaveAudiences={(ids) => run("set_edge_audiences", { edgeId: e.id, audienceIds: ids })}
           />
         ))}
       </ul>
-      <form
-        onSubmit={(ev) => {
-          ev.preventDefault();
-          if (targetId !== "" && predicate.trim() !== "") void addEdge();
-        }}
-      >
-        <label>
-          {containment ? "Container (target) Node" : "Target Node"}
-          <select value={targetId} onChange={(ev) => setTargetId(ev.target.value === "" ? "" : Number(ev.target.value))}>
-            <option value="">Choose a Node</option>
-            {others.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Predicate
-          <input value={predicate} placeholder="e.g. secretly funds" onChange={(ev) => setPredicate(ev.target.value)} />
-        </label>
-        <label>
-          <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} /> Containment
-        </label>{" "}
-        <VocabHint term="Containment">?</VocabHint>
-        {containment && (
-          <p className="containment-hint">
-            {containmentHint(node.title, others.find((o) => o.id === targetId)?.title ?? "")}
-          </p>
-        )}
-        <button type="submit" disabled={targetId === "" || predicate.trim() === ""}>
-          Add Edge
-        </button>
-      </form>
+      {knownBy && (
+        <form
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            if (targetId !== "" && predicate.trim() !== "") void addEdge();
+          }}
+        >
+          <label>
+            {containment ? "Container (target) Node" : "Target Node"}
+            <select value={targetId} onChange={(ev) => setTargetId(ev.target.value === "" ? "" : Number(ev.target.value))}>
+              <option value="">Choose a Node</option>
+              {others.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Predicate
+            <input value={predicate} placeholder="e.g. secretly funds" onChange={(ev) => setPredicate(ev.target.value)} />
+          </label>
+          <label>
+            <input type="checkbox" checked={containment} onChange={(ev) => setContainment(ev.target.checked)} /> Containment
+          </label>{" "}
+          <VocabHint term="Containment">?</VocabHint>
+          {containment && (
+            <p className="containment-hint">
+              {containmentHint(node.title, others.find((o) => o.id === targetId)?.title ?? "")}
+            </p>
+          )}
+          <button type="submit" disabled={targetId === "" || predicate.trim() === ""}>
+            Add Edge
+          </button>
+        </form>
+      )}
       {error && <p role="alert">{error}</p>}
     </CardSection>
   );
@@ -206,6 +213,7 @@ function EdgeRow({
   blocked,
   blockedByDelete,
   audiences,
+  knownBy,
   nodes,
   onSaveAudiences,
 }: {
@@ -223,6 +231,8 @@ function EdgeRow({
   blockedByDelete: boolean;
   // Who knows this Edge (ADR 0028); none means everyone.
   audiences: AudienceNode[];
+  // False during View as: no audience badge and no Known by picker, so no list of who knows an Edge is drawn.
+  knownBy: boolean;
   nodes: AudienceNode[];
   onSaveAudiences: (audienceIds: number[]) => Promise<boolean>;
 }) {
@@ -239,7 +249,7 @@ function EdgeRow({
       </span>
       {blocked && <span> [Blocks calendar edit]</span>}
       {blockedByDelete && <span> [Blocks delete]</span>}
-      {knownByBadge(audiences) && <span className="audience-badge"> [{knownByBadge(audiences)}]</span>}
+      {knownBy && knownByBadge(audiences) && <span className="audience-badge"> [{knownByBadge(audiences)}]</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}
       <label>
         <input
@@ -254,7 +264,7 @@ function EdgeRow({
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
       <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
-      <KnownByPicker subject={`edge ${edge.id}`} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />{" "}
+      {knownBy && <KnownByPicker subject={`edge ${edge.id}`} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />}{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

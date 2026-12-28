@@ -9,7 +9,7 @@ import { meanYearDays, type Calendar, type DatedRename } from "./calendar";
 import { readCalendar } from "./useCalendar";
 import type { Era } from "./eras";
 import type { AudienceNode } from "./audiences";
-import { canvasTitle, nodesInView } from "./secretNodes";
+import { canvasTitle, datedInView, nodesInView } from "./secretNodes";
 import type { ViewAs } from "./viewAs";
 import {
   DEFAULT_MIN_ERA_PX,
@@ -163,7 +163,8 @@ export function TimelineMode({
 
   const model = useMemo(() => {
     if (!loaded) return null;
-    const items = timelineItems(loaded.calendar, loaded.dated);
+    // An Audience's axis and Eras come from what it may see: a hidden dated Node stretches neither (ADR 0034).
+    const items = timelineItems(loaded.calendar, datedInView(loaded.dated, loaded.nodes, viewAs));
     const eras = buildAxisEras(
       loaded.calendar,
       loaded.eras.map((era) => ({ name: era.name, start: era.start, secret: era.secret })),
@@ -176,7 +177,7 @@ export function TimelineMode({
       epochs: epochMarkers(loaded.calendar, loaded.eras),
       renames: renameMarkers(loaded.calendar, loaded.renames),
     };
-  }, [loaded]);
+  }, [loaded, viewAs]);
 
   // The scale, the layout and the Fit rule. Null until the calendar and the viewport are known.
   const scene = useMemo(() => {

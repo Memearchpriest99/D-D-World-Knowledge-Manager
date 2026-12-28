@@ -51,6 +51,39 @@ export function edgesInView<T extends { other_id: number }>(edges: T[], hidden: 
   return edges.filter((e) => !hidden.has(e.other_id));
 }
 
+/** The Edges a card draws for an Audience: none to a hidden Node, and none whose own Known by list leaves it out.
+ * An Edge with no list (or an empty one) is for everyone. With no Audience (the DM) every Edge is drawn. While the
+ * lists are unread (null) an Audience sees none. Filtering here changes what is drawn, never what is saved. */
+export function cardEdgesInView<T extends { id: number; other_id: number }>(
+  edges: T[],
+  audiences: Map<number, AudienceNode[]> | null,
+  hidden: Set<number>,
+  viewer: ViewAs,
+): T[] {
+  if (viewer === null) return edges;
+  if (audiences === null) return [];
+  return edges.filter((e) => {
+    if (hidden.has(e.other_id)) return false;
+    const list = audiences.get(e.id) ?? [];
+    return list.length === 0 || list.some((k) => k.id === viewer);
+  });
+}
+
+/** The dated Nodes an Audience may place: those it does not see are left out, so they stretch neither the axis nor an Era.
+ * A dated entry with no Node in the list is left out for an Audience, and kept for the DM. */
+export function datedInView<T extends { nodeId: number }>(
+  dated: T[],
+  nodes: Pick<SecretNodeLike, "id" | "secret" | "knowers">[],
+  viewer: ViewAs,
+): T[] {
+  if (viewer === null) return dated;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  return dated.filter((d) => {
+    const node = byId.get(d.nodeId);
+    return node !== undefined && !hiddenFromView(node, viewer);
+  });
+}
+
 /** What a hidden focus says, naming the Audience but not the Node. */
 export function hiddenFocusText(audienceName: string): string {
   return `${audienceName} does not know this Node.`;

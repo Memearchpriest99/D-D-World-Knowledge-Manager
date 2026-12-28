@@ -99,9 +99,11 @@ export function CardSecrets({
           </button>
         </div>
       )}
-      <button type="button" onClick={onAdd}>
-        Add Secret
-      </button>
+      {knownBy && (
+        <button type="button" onClick={onAdd}>
+          Add Secret
+        </button>
+      )}
     </details>
   );
 }

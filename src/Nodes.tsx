@@ -230,12 +230,13 @@ export function Nodes({
     selected !== null && viewAs !== null && hiddenFromView(selected, viewAs)
       ? hiddenFocusText(allNodes.find((n) => n.id === viewAs)?.title ?? "This Audience")
       : null;
-  const selectedVisible = selected !== null;
+  // A focus the Audience does not know is not drawn, so no child form can be opened on it (ADR 0034).
+  const selectedVisible = selected !== null && hiddenFocus === null;
 
-  // Any selection change closes an open child creator.
+  // Any selection change, or the focus going out of sight, closes an open child creator. It stays closed until chosen again.
   useEffect(() => {
     setChildOpen(false);
-  }, [selectedId]);
+  }, [selectedId, selectedVisible]);
 
   // A jump to a Node's card: clears the Label filter so the Node is listed, then scrolls to the card.
   function openCard(id: number) {
@@ -385,7 +386,7 @@ export function Nodes({
         />
       </main>
       <section className="pane pane-card" aria-label="Index card">
-        {selected && childOpen && (
+        {selectedVisible && childOpen && (
           <ChildCreator
             parent={selected}
             worldPath={worldPath}
@@ -594,6 +595,7 @@ function NodeCard({
         node={node}
         worldPath={worldPath}
         others={others}
+        viewAs={viewAs}
         open={sectionsOpen.edges}
         onToggle={() => onToggleSection("edges")}
       />

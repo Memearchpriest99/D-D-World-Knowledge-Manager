@@ -278,10 +278,11 @@ export function EgoGraph({
     setAsOfPreferenceState(next);
   }
 
-  // A new focus Node makes the tapped Edge stale.
+  // A new focus Node, or a new View as, makes the tapped Edge stale. The raw View as is compared, so a same-Audience
+  // change (Hidden to Ghosted) keeps the bar.
   useEffect(() => {
     setSelectedEdge(null);
-  }, [focusId]);
+  }, [focusId, viewAs]);
 
   function setFilter(next: EdgeFilter) {
     setFilterMemory((prev) => rememberFilter(prev, worldPath, next));
@@ -546,6 +547,7 @@ export function EgoGraph({
           asOf={asOf}
           audience={audience}
           ghost={ghost}
+          hiddenFocus={hiddenFocus}
         />
       ) : mode === "timeline" ? (
         <TimelineMode

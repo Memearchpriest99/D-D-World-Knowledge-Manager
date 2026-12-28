@@ -1,6 +1,8 @@
 // Pure rules for tree mode: the Tier bands, the outline list, its keyboard movement, the waypoints that
 // keep every containment link visible, and joining tree batches. No DOM, Cytoscape or Tauri here.
 
+import { canvasTitle } from "./secretNodes.ts";
+
 // Band colour slot used for the neutral "No Tier" band (band-7). Tier colour slots run 0 to 6.
 export const NO_TIER_SLOT = 7;
 // Height of one Tier band on the canvas, in canvas units. Nodes sit at the middle of their band.
@@ -17,7 +19,7 @@ export interface TierRef {
 
 // One Node of a tree_view batch, as the World Engine returns it (only the fields tree mode reads).
 export interface TreeItem {
-  node: { id: number; title: string };
+  node: { id: number; title: string; secret: boolean };
   depth: number;
   tier: TierRef | null;
   inferred: boolean;
@@ -36,6 +38,25 @@ export function hiddenChildCount(item: TreeItem, loaded: ReadonlySet<number>): n
 // focused Node itself with one.
 export function containsNothing(nodeIds: readonly number[], focusId: number | null): boolean {
   return focusId === null ? nodeIds.length === 0 : nodeIds.every((id) => id === focusId);
+}
+
+// The canvas label: the title (a secret Node says so), a text marker for a lower-Tier container, and a count of the
+// containment children not loaded yet.
+export function treeLabel(item: TreeItem, loaded: ReadonlySet<number>): string {
+  let text = canvasTitle(item.node);
+  if (item.mismatch) text += " (!)";
+  const hidden = hiddenChildCount(item, loaded);
+  if (hidden > 0) text += ` (+${hidden} more)`;
+  return text;
+}
+
+// What the tree says in place of its canvas. A hidden focus is named first (the Audience does not know it); then an
+// empty tree says why. Null while the answer is unread (nodeIds null) and the focus is shown, or when there is a tree.
+export function treeNote(nodeIds: readonly number[] | null, focusId: number | null, hiddenFocusNote: string | null): string | null {
+  if (hiddenFocusNote !== null) return hiddenFocusNote;
+  if (nodeIds === null) return null;
+  if (!containsNothing(nodeIds, focusId)) return null;
+  return focusId === null ? "No containment links yet. Create a child under a Node to build the tree." : "This Node contains nothing yet.";
 }
 
 export function bandToken(slot: number): string {
@@ -170,7 +191,7 @@ export function outlineRows(items: TreeItem[], collapsed: ReadonlySet<number>): 
       const index = rows.length;
       rows.push({
         id: item.node.id,
-        title: item.node.title,
+        title: canvasTitle(item.node),
         level,
         parentIndex,
         hasChildren: kids.length > 0,

@@ -13,8 +13,8 @@ import {
   BAND_HEIGHT_PX,
   bandToken,
   buildBands,
-  containsNothing,
-  hiddenChildCount,
+  treeLabel,
+  treeNote,
   layoutRows,
   mergeTreeBatches,
   outlineKeyAction,
@@ -35,6 +35,7 @@ import type { SelectedEdge } from "./EdgeActionBar";
 import { FirstStepPrompt } from "./FirstStepPrompt";
 import { CanvasControls } from "./CanvasControls";
 import { answerForView } from "./viewAs";
+import { canvasTitle } from "./secretNodes";
 
 cytoscape.use(dagre);
 
@@ -99,19 +100,10 @@ function rowAt(y: number): number {
   return Math.floor(y / BAND_HEIGHT_PX);
 }
 
-// The Node's label: its title, a text marker for a lower-Tier container, and a count of hidden children.
-function labelFor(item: TreeItem, loaded: ReadonlySet<number>): string {
-  let text = item.node.title;
-  if (item.mismatch) text += " (!)";
-  const hidden = hiddenChildCount(item, loaded);
-  if (hidden > 0) text += ` (+${hidden} more)`;
-  return text;
-}
-
 function elementsFor(view: TreeView, labelsOn: boolean, ghost: GhostSet | null): ElementDefinition[] {
   const ids = new Set(view.nodes.map((n) => n.node.id));
   const nodes: ElementDefinition[] = view.nodes.map((item) => ({
-    data: { id: String(item.node.id), title: item.node.title, label: labelFor(item, ids) },
+    data: { id: String(item.node.id), title: item.node.title, label: treeLabel(item, ids) },
     classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : "", ghostClass(ghost, item.node.id, "nodes")]
       .filter(Boolean)
       .join(" "),
@@ -214,6 +206,7 @@ export function TreeMode({
   onCreateFirst,
   onSelect,
   onSelectEdge,
+  hiddenFocus,
 }: {
   worldPath: string;
   focusId: number | null;
@@ -230,6 +223,8 @@ export function TreeMode({
   onCreateFirst: () => void;
   onSelect: (id: number) => void;
   onSelectEdge: (edge: SelectedEdge | null) => void;
+  // The focus, when the Audience does not know it: named in place of the canvas (ADR 0034).
+  hiddenFocus: string | null;
 }) {
   const { revision } = useWorldRevision();
   const { blocked } = useLabelHighlight();
@@ -436,11 +431,11 @@ export function TreeMode({
       cyRef.current = null;
       cy.destroy();
     };
-  }, [loaded, themeVersion, ghost]);
+  }, [data, themeVersion, ghost]);
 
   useEffect(() => {
     if (cyRef.current) markBlocked(cyRef.current, blocked);
-  }, [blocked, loaded, themeVersion]);
+  }, [blocked, data, themeVersion]);
 
   function toggleCollapsed(id: number, collapse: boolean) {
     setCollapsed((prev) => {
@@ -481,7 +476,7 @@ export function TreeMode({
     return { band, top, height };
   });
   const notice = data ? predicateNotice(data.edges.length) : null;
-  const empty = data !== null && containsNothing(data.nodes.map((n) => n.node.id), focusId);
+  const note = treeNote(data ? data.nodes.map((n) => n.node.id) : null, focusId, hiddenFocus);
 
   return (
     <div className="tree-body">
@@ -555,13 +550,7 @@ export function TreeMode({
           })}
         </div>
         {blank && <FirstStepPrompt overlay onCreate={onCreateFirst} />}
-        {empty && !blank && (
-          <p className="graph-empty">
-            {focusId === null
-              ? "No containment links yet. Create a child under a Node to build the tree."
-              : "This Node contains nothing yet."}
-          </p>
-        )}
+        {note !== null && !blank && <p className="graph-empty">{note}</p>}
         {notice && (
           <p role="status" className="graph-notice">
             {notice}
@@ -582,7 +571,7 @@ export function TreeMode({
                     choose(n.id);
                   }}
                 >
-                  {n.title}
+                  {canvasTitle(n)}
                 </button>
               </li>
             ))}
