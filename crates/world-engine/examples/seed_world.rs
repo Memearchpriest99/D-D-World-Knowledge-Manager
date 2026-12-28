@@ -141,6 +141,7 @@ fn describe(path: &Path, id: i64, title: &str, hook: &str, traits: &[&str]) -> S
         hook: hook.to_string(),
         traits: traits.iter().map(|t| t.to_string()).collect(),
         secrets: String::new(),
+        secret_list: None,
     };
     ok(update_node(path, id, content, None)).map(|_| ())
 }

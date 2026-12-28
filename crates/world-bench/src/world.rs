@@ -526,6 +526,7 @@ fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
             hook: node.hook.clone(),
             traits: node.traits.clone(),
             secrets: node.secrets.clone(),
+            secret_list: None,
         };
         update_node(path, created.id, content, None)?;
         if !node.labels.is_empty() {

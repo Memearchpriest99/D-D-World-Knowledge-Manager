@@ -74,7 +74,7 @@ pub use audiences::{
     accept_session_edge, delete_node_refusal, edge_audiences_of_node, set_edge_audiences,
     DeleteNodeRefusal, EdgeAudiences,
 };
-pub use secrets::secret_texts;
+pub use secrets::{node_known_by_count, secret_texts, AudienceNode, Secret, SecretContent};
 mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
@@ -191,6 +191,8 @@ pub enum EngineError {
         limit: usize,
     },
     NodeNotFound(i64),
+    /// A secret id that is not a secret of this Node, or that a secret list names twice. Nothing is saved.
+    SecretNotFound(i64),
     /// A Label needs a name.
     InvalidLabelName,
     /// A Label with this name (ignoring case) is already in the catalogue.
@@ -318,6 +320,7 @@ impl EngineError {
             EngineError::TitleContainsMentionToken => "TitleContainsMentionToken",
             EngineError::HookTooLong { .. } => "HookTooLong",
             EngineError::NodeNotFound(_) => "NodeNotFound",
+            EngineError::SecretNotFound(_) => "SecretNotFound",
             EngineError::InvalidLabelName => "InvalidLabelName",
             EngineError::DuplicateLabel(_) => "DuplicateLabel",
             EngineError::LabelNotFound(_) => "LabelNotFound",
@@ -401,6 +404,9 @@ impl fmt::Display for EngineError {
                 "The hook is {length} characters; the limit is {limit}. Nothing was saved."
             ),
             EngineError::NodeNotFound(id) => write!(f, "No Node with id {id} in this World."),
+            EngineError::SecretNotFound(id) => {
+                write!(f, "No secret with id {id} on this Node. Nothing was saved.")
+            }
             EngineError::InvalidLabelName => write!(f, "A Label needs a name."),
             EngineError::DuplicateLabel(_) => write!(f, "Label already exists."),
             EngineError::InvalidCalendar(reason) => write!(f, "{reason} Nothing was saved."),
@@ -1204,8 +1210,10 @@ pub struct Node {
     /// The Labels on this Node, sorted by name.
     pub labels: Vec<Label>,
     pub traits: Vec<String>,
-    /// The text of the first secret (position 0), or empty. The other secrets are read by the engine's own readers.
+    /// The text of the first secret (position 0), or empty. Kept for the old field; the card reads `secret_list`.
     pub secrets: String,
+    /// Every DM Secret of this Node in the DM's order, each with the Nodes that know it.
+    pub secret_list: Vec<Secret>,
     /// True while the Node has a title and nothing else (no hook, no traits and no secret).
     pub stub: bool,
     /// True when the Node has more traits than TRAIT_NUDGE_THRESHOLD. Saved anyway.
@@ -1221,7 +1229,13 @@ pub struct NodeContent {
     pub hook: String,
     pub traits: Vec<String>,
     /// The text of the first secret (position 0). Blank removes that secret alone; the others and their knowers stay.
+    /// Ignored when `secret_list` is given.
+    #[serde(default)]
     pub secrets: String,
+    /// The whole list of secrets, when the card sends one (see `secrets::write_list`). None leaves the secrets to the
+    /// old text field.
+    #[serde(default)]
+    pub secret_list: Option<Vec<SecretContent>>,
 }
 
 /// The number of characters a hook shows: mentions count as the title they display.
@@ -1267,6 +1281,7 @@ fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
             .filter(|t| !t.is_empty())
             .collect(),
         secrets: content.secrets.trim().to_string(),
+        secret_list: content.secret_list,
     })
 }
 
@@ -1288,7 +1303,10 @@ pub fn update_node(
             params![content.title, content.hook, traits_json, id],
         )
         .map_err(|e| classify(path, e))?;
-        secrets::write_first(tx, path, id, &content.secrets)?;
+        match &content.secret_list {
+            Some(list) => secrets::write_list(tx, path, id, list)?,
+            None => secrets::write_first(tx, path, id, &content.secrets)?,
+        }
         if old_title != content.title {
             mentions::show_new_title(tx, path, id, &content.title)?;
         }
@@ -1494,6 +1512,7 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         labels: Vec::new(),
         traits,
         secrets: String::new(),
+        secret_list: Vec::new(),
         stub,
         over_trait_nudge,
         is_session_log: false,
