@@ -98,17 +98,15 @@ export function App() {
     refreshRecent().catch((e) => setError(String(e)));
   }, []);
 
-  async function run(action: () => Promise<WorldInfo>): Promise<boolean> {
+  async function run(action: () => Promise<WorldInfo>) {
     try {
       const info = await action();
       setWorld(info);
       setError("");
       setNotice("");
       await refreshRecent();
-      return true;
     } catch (e) {
       setError(String(e));
-      return false;
     }
   }
 
