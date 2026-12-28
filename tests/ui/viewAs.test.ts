@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { asOfParam, type AsOfPreference } from "../../src/asOf.ts";
 import {
+  answerForView,
   audienceParam,
   DM_EVERYTHING,
   ghostingActive,
@@ -66,4 +67,13 @@ test("the view key changes with the date, the Audience and the preference", () =
   assert.notEqual(base, viewKey(JUNE_1, 7, "ghosted"));
   assert.notEqual(base, viewKey(null, 7, "hidden"));
   assert.equal(viewKey(null, DM_EVERYTHING, "hidden"), viewKey(null, null, "hidden"));
+});
+
+test("an answer is drawn only for the View it was asked for, so an old View never stays on screen", () => {
+  const before = viewKey(null, 4, "hidden");
+  const after = viewKey(null, 5, "hidden");
+  const answer = { view: before, data: ["Silas"] };
+  assert.deepEqual(answerForView(answer, before), ["Silas"]);
+  assert.equal(answerForView(answer, after), null, "a new View draws nothing until its own answer arrives");
+  assert.equal(answerForView(null, before), null);
 });

@@ -21,7 +21,7 @@ test.describe("Session Log proposals", () => {
     await expect(page.getByRole("button", { name: "Accept new Edge The Far Isles → Lord Mire" })).toHaveCount(0);
   });
 
-  test("each control on a proposal takes keyboard focus under its own name", { annotation: SOURCE }, async ({ app }) => {
+  test("each control on a proposal takes keyboard focus under its own name, and View as draws no proposals", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Session 12");
@@ -33,6 +33,20 @@ test.describe("Session Log proposals", () => {
     }
     const accept = page.getByRole("button", { name: "Accept new Edge Lord Mire → The Far Isles", exact: true });
     await expect(accept).toBeDisabled();
+
+    // Proposals name Nodes and Edges an Audience may not know, so the card leaves the section out (ADR 0034).
+    const viewAs = page.getByRole("group", { name: "View as", exact: true });
+    const audience = viewAs.getByRole("combobox", { name: /^View as/ });
+    const proposals = page.locator("#index-card details.proposals");
+    await audience.selectOption({ label: "King Aldric" });
+    for (const choice of ["Hidden", "Ghosted (dashed and faded)"]) {
+      await viewAs.getByRole("radio", { name: choice, exact: true }).check();
+      await expect(proposals).toHaveCount(0);
+      await expect(page.locator("#index-card")).toBeVisible();
+    }
+    await audience.selectOption({ label: "DM (everything)" });
+    await expect(proposals).toBeVisible();
+    await expect(accept).toBeVisible();
   });
 
   test("a dismissed proposal stays dismissed after the Session Log is reopened",{ annotation: SOURCE }, async ({ app }) => {

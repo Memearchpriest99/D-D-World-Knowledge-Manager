@@ -33,6 +33,10 @@ import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
 import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 import { CardSecrets } from "./CardSecrets";
+import { SecretNode } from "./SecretNode";
+import { hiddenFocusText, hiddenFromView, proposalsShown, secretsInView, showsKnownBy } from "./secretNodes";
+import { DM_EVERYTHING, type ViewAs } from "./viewAs";
+import type { AudienceNode } from "./audiences";
 import {
   addSecretRow,
   editSecretText,
@@ -64,6 +68,9 @@ export interface NodeData {
   over_trait_nudge: boolean;
   // True when the World Engine sees the Session Log Label (ignoring case).
   is_session_log: boolean;
+  // True when the Node carries the Secret Label, and the Nodes that know it (ADR 0034). Empty means nobody.
+  secret: boolean;
+  knowers: AudienceNode[];
 }
 
 // Edits save on their own this long after the DM stops typing.
@@ -213,12 +220,23 @@ export function Nodes({
   }
 
   const selected = allNodes.find((n) => n.id === selectedId) ?? null;
-  const selectedVisible = selected !== null;
+  // "View as" (ADR 0028) is held here, so the card and the canvas read the same Audience. A World starts on everything.
+  const [viewAs, setViewAs] = useState<ViewAs>(DM_EVERYTHING);
+  useEffect(() => {
+    setViewAs(DM_EVERYTHING);
+  }, [worldPath]);
+  // The focus, when the Audience does not know it, is named instead of drawn (ADR 0034). Null when it is shown.
+  const hiddenFocus =
+    selected !== null && viewAs !== null && hiddenFromView(selected, viewAs)
+      ? hiddenFocusText(allNodes.find((n) => n.id === viewAs)?.title ?? "This Audience")
+      : null;
+  // A focus the Audience does not know is not drawn, so no child form can be opened on it (ADR 0034).
+  const selectedVisible = selected !== null && hiddenFocus === null;
 
-  // Any selection change closes an open child creator.
+  // Any selection change, or the focus going out of sight, closes an open child creator. It stays closed until chosen again.
   useEffect(() => {
     setChildOpen(false);
-  }, [selectedId]);
+  }, [selectedId, selectedVisible]);
 
   // A jump to a Node's card: clears the Label filter so the Node is listed, then scrolls to the card.
   function openCard(id: number) {
@@ -362,10 +380,13 @@ export function Nodes({
           onCreateFirst={focusNewNode}
           onRecentre={(id) => setSelectedId(id)}
           onOpenCard={openCard}
+          viewAs={viewAs}
+          onViewAs={setViewAs}
+          hiddenFocus={hiddenFocus}
         />
       </main>
       <section className="pane pane-card" aria-label="Index card">
-        {selected && childOpen && (
+        {selectedVisible && childOpen && (
           <ChildCreator
             parent={selected}
             worldPath={worldPath}
@@ -373,7 +394,9 @@ export function Nodes({
             onCancel={() => setChildOpen(false)}
           />
         )}
-        {selected ? (
+        {selected && hiddenFocus !== null ? (
+          <p className="empty">{hiddenFocus}</p>
+        ) : selected ? (
           <NodeCard
             key={selected.id}
             node={selected}
@@ -383,6 +406,7 @@ export function Nodes({
             onOpenNode={openCard}
             sectionsOpen={sectionsOpen}
             onToggleSection={(section) => setSectionsOpen((o) => toggleOpen(o, section))}
+            viewAs={viewAs}
             onDeleted={async () => {
               setSelectedId(null);
             }}
@@ -406,6 +430,7 @@ function NodeCard({
   onOpenNode,
   sectionsOpen,
   onToggleSection,
+  viewAs,
   onDeleted,
 }: {
   node: NodeData;
@@ -414,6 +439,8 @@ function NodeCard({
   worldPath: string;
   onOpenNode: (id: number) => void;
   sectionsOpen: OpenState;
+  // "View as" (ADR 0028): what the card shows of the secrets and the Known by lists for this Audience.
+  viewAs: ViewAs;
   onToggleSection: (section: keyof OpenState) => void;
   onDeleted: () => Promise<void>;
 }) {
@@ -539,6 +566,7 @@ function NodeCard({
     >
       {/* The card is headed by the Node's own title, live as the DM types. */}
       <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
+      {node.secret && <span className="chip chip-secret-node">Secret</span>}
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <label>
@@ -560,22 +588,29 @@ function NodeCard({
         excludeId={node.id}
       />
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
-      {node.is_session_log && (
+      {proposalsShown(node.is_session_log, viewAs) && (
         <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
       )}
       <Edges
         node={node}
         worldPath={worldPath}
         others={others}
+        viewAs={viewAs}
         open={sectionsOpen.edges}
         onToggle={() => onToggleSection("edges")}
       />
       <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
       <InWorldDateSection node={node} worldPath={worldPath} />
+      {node.secret && showsKnownBy(viewAs) && (
+        <SecretNode nodeId={node.id} knowers={node.knowers} candidates={[node, ...others]} />
+      )}
       <CardSecrets
         worldPath={worldPath}
         nodeId={node.id}
-        rows={secrets}
+        // During View as the card draws only the secrets this Audience knows. The state keeps every row, so a save
+        // sends the whole list and the engine deletes nothing the DM has not removed.
+        rows={secretsInView(secrets, viewAs)}
+        knownBy={showsKnownBy(viewAs)}
         // The Node itself is offered too: a Node may know its own secret.
         candidates={[node, ...others]}
         onText={(rowKey, value) => setSecrets((rows) => editSecretText(rows, rowKey, value))}

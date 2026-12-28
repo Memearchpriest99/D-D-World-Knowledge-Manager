@@ -19,6 +19,13 @@ export async function closeSettings(page: Page): Promise<void> {
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
 }
 
+/** Puts a Label on the Node whose card is open, from the card's Add label list. */
+export async function addLabel(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "Add label", exact: true }).click();
+  await page.getByRole("list", { name: "Labels you can add" }).getByRole("button", { name, exact: true }).click();
+  await expect(page.getByRole("button", { name: `Remove ${name}`, exact: true })).toBeVisible();
+}
+
 /** Selects a Node from the Nodes list by its exact title. */
 export async function selectNode(page: Page, title: string): Promise<void> {
   await page.locator("[data-node-item]").getByRole("button", { name: title, exact: true }).click();

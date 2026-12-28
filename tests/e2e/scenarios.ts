@@ -7,6 +7,8 @@ export const SCENARIOS = {
   rules: { worldName: "Rules World" },
   // A calendar (ADR 0026) with an Edge dated 100 to 140, an Event in 500 and an undated Edge: the as-of view (ADR 0031).
   calendar: { worldName: "Calendar World" },
+  // The calendar World with one Era, so the Timeline's axis has a width (ADR 0031).
+  "calendar-eras": { worldName: "Calendar World" },
   // Audiences (ADR 0028): an Edge known only by the Cult, viewed as the Aldric in "View as" (ticket 02).
   audiences: { worldName: "Audience World" },
   // Tree mode's View as (ADR 0018, ADR 0028): a containment Edge to Harbour known only by the Cult.

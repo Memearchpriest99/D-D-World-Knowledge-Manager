@@ -20,7 +20,7 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     {
       selector: "node",
       style: {
-        label: "data(title)",
+        label: "data(label)",
         "text-wrap": "wrap",
         "text-max-width": "110px",
         "font-family": token("font-body"),
@@ -105,7 +105,7 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
         "underlay-color": danger,
         "underlay-opacity": 0.4,
         "underlay-padding": 8,
-        label: (ele: cytoscape.NodeSingular) => withBadge(ele.data("foldLabel") ?? ele.data("title"), true),
+        label: (ele: cytoscape.NodeSingular) => withBadge(ele.data("foldLabel") ?? ele.data("label"), true),
       } as cytoscape.Css.Node,
     },
   ];

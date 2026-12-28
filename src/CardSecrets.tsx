@@ -17,6 +17,7 @@ export function CardSecrets({
   nodeId,
   rows,
   candidates,
+  knownBy,
   onText,
   onKnowers,
   onAdd,
@@ -26,6 +27,8 @@ export function CardSecrets({
   nodeId: number;
   rows: SecretRow[];
   candidates: AudienceNode[];
+  // False during View as: no Known by list is drawn for an Audience (ADR 0034).
+  knownBy: boolean;
   onText: (key: string, text: string) => void;
   onKnowers: (key: string, ids: number[]) => void;
   onAdd: () => void;
@@ -59,16 +62,18 @@ export function CardSecrets({
                 worldPath={worldPath}
                 excludeId={nodeId}
               />
-              <KnownByPicker
-                subject={`secret ${n}`}
-                nodes={candidates}
-                audiences={row.knowers}
-                summary={secretKnownBySummary}
-                onSave={async (ids) => {
-                  onKnowers(row.key, ids);
-                  return true;
-                }}
-              />
+              {knownBy && (
+                <KnownByPicker
+                  subject={`secret ${n}`}
+                  nodes={candidates}
+                  audiences={row.knowers}
+                  summary={secretKnownBySummary}
+                  onSave={async (ids) => {
+                    onKnowers(row.key, ids);
+                    return true;
+                  }}
+                />
+              )}
               <button type="button" onClick={() => askRemove(row)}>
                 Remove Secret {n}
               </button>
@@ -94,9 +99,11 @@ export function CardSecrets({
           </button>
         </div>
       )}
-      <button type="button" onClick={onAdd}>
-        Add Secret
-      </button>
+      {knownBy && (
+        <button type="button" onClick={onAdd}>
+          Add Secret
+        </button>
+      )}
     </details>
   );
 }
