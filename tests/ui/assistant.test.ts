@@ -75,7 +75,9 @@ test("secrets are marked while a conversation includes them", () => {
   assert.equal(secretsMarking(newConversation()), null);
   assert.equal(
     secretsMarking(withSecrets(newConversation(), true)),
-    "DM Secrets are included: answers in this conversation may reveal them.",
+    "DM Secrets are included: answers in this conversation may reveal them. " +
+      "The assistant is not told who knows each secret, so it may wrongly say that a character knows one. " +
+      "The card shows who does.",
   );
 });
 
