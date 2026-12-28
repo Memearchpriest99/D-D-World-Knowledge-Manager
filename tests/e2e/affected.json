@@ -7,13 +7,16 @@
       "specs": ["upgrade.e2e.ts", "settings.e2e.ts", "card.e2e.ts", "search.e2e.ts", "world-rules.e2e.ts", "needs-detail.e2e.ts"] },
     { "why": "Node list and the Stubs list on the World screen.",
       "paths": ["src/Nodes.tsx", "src/NodeSearch.tsx", "src/nodeList.ts", "tests/e2e/card.e2e.ts"],
-      "specs": ["card.e2e.ts", "empty.e2e.ts", "needs-detail.e2e.ts", "structure.e2e.ts", "search.e2e.ts"] },
+      "specs": ["card.e2e.ts", "empty.e2e.ts", "needs-detail.e2e.ts", "structure.e2e.ts", "search.e2e.ts", "secrets.e2e.ts"] },
+    { "why": "DM Secrets on the card, each with who knows it (ADR 0034).",
+      "paths": ["src/CardSecrets.tsx", "src/secrets.ts", "crates/world-engine/src/secrets.rs", "tests/e2e/secrets.e2e.ts"],
+      "specs": ["secrets.e2e.ts", "card.e2e.ts"] },
     { "why": "The Stubs list and its empty states.",
       "paths": ["src/Stubs.tsx"],
       "specs": ["empty.e2e.ts", "vocab.e2e.ts", "needs-detail.e2e.ts"] },
     { "why": "The index card: sections, Labels and the delete confirmation.",
       "paths": ["src/CardSection.tsx", "src/cardSections.ts", "src/CardLabels.tsx", "src/ChildCreator.tsx", "src/DeleteNode.tsx"],
-      "specs": ["card.e2e.ts", "structure.e2e.ts"] },
+      "specs": ["card.e2e.ts", "structure.e2e.ts", "secrets.e2e.ts"] },
     { "why": "Containment is shared by the card and the tree.",
       "paths": ["src/containment.ts"],
       "specs": ["card.e2e.ts", "tree.e2e.ts"] },
@@ -112,7 +115,7 @@
       "specs": ["upgrade.e2e.ts"] },
     { "why": "Undo and Redo and the header controls.",
       "paths": ["src/UndoRedo.tsx", "src/undo.ts", "tests/e2e/undo.e2e.ts"],
-      "specs": ["undo.e2e.ts", "undo-text.e2e.ts", "checkpoints.e2e.ts"] },
+      "specs": ["undo.e2e.ts", "undo-text.e2e.ts", "checkpoints.e2e.ts", "secrets.e2e.ts"] },
     { "why": "Ctrl+Z inside a text field is the field's own.",
       "paths": ["tests/e2e/undo-text.e2e.ts"],
       "specs": ["undo-text.e2e.ts"] },
@@ -124,6 +127,6 @@
       "specs": ["as-of.e2e.ts", "timeline.e2e.ts"] },
     { "why": "Audiences: Known by and View as (ADR 0028).",
       "paths": ["src/KnownByPicker.tsx", "src/ViewAsPicker.tsx", "src/audiences.ts", "src/soleAudience.ts", "src/viewAs.ts", "crates/world-engine/src/audiences.rs", "tests/e2e/known-by.e2e.ts", "tests/e2e/view-as.e2e.ts"],
-      "specs": ["known-by.e2e.ts", "view-as.e2e.ts", "edges.e2e.ts"] }
+      "specs": ["known-by.e2e.ts", "view-as.e2e.ts", "edges.e2e.ts", "secrets.e2e.ts"] }
   ]
 }

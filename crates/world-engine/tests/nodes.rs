@@ -68,6 +68,7 @@ fn every_field_of_a_node_can_be_edited_and_the_edit_persists_after_reopening() {
             hook: "A smuggler's haunt with a cellar that floods at high tide.".into(),
             traits: traits(&["smells of tar", "creaking sign"]),
             secrets: "The innkeeper is the smugglers' paymaster.".into(),
+            ..Default::default()
         },
         None,
     )
@@ -207,6 +208,7 @@ fn blank_traits_are_dropped_and_titles_and_hooks_are_trimmed() {
             hook: "  Smoky.  ".into(),
             traits: traits(&["  ", "Brave", ""]),
             secrets: "   ".into(),
+            ..Default::default()
         },
         None,
     )

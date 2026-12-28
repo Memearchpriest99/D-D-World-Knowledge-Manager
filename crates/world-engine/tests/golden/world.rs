@@ -131,6 +131,7 @@ pub fn set_content(path: &Path, id: i64, hook: &str, traits: &[&str], secrets: &
         hook: hook.to_string(),
         traits: traits.iter().map(|t| t.to_string()).collect(),
         secrets: secrets.to_string(),
+        ..Default::default()
     };
     world_engine::update_node(path, id, content, None).expect("save a Node");
 }

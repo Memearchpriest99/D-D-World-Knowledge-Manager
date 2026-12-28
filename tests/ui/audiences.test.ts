@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   audiencesById,
+  findNodeName,
   knownByBadge,
   knownBySummary,
+  knowsName,
   pickerChoices,
   toggleAudience,
   type AudienceNode,
@@ -57,4 +59,15 @@ test("the picker limit never cuts off a selected Node", () => {
     pickerChoices(nodes, [4], "", 1).map((n) => n.id),
     [4],
   );
+});
+
+test("an Edge's picker keeps its wording and its accessible names", () => {
+  assert.equal(knownBySummary([]), "Known to everyone. Pick Nodes to limit who knows it.");
+  assert.equal(findNodeName("edge 7"), "Find a Node for Known by, edge 7");
+  assert.equal(knowsName("Merchants", "edge 7"), "Merchants knows edge 7");
+});
+
+test("a secret's picker names the secret in the same way", () => {
+  assert.equal(findNodeName("secret 2"), "Find a Node for Known by, secret 2");
+  assert.equal(knowsName("Merchants", "secret 2"), "Merchants knows secret 2");
 });

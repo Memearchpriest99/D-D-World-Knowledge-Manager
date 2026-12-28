@@ -92,7 +92,11 @@ export function answerChips(answer: Answer): { label: string; nodes: Citation[] 
 
 /** The marking shown while a conversation includes DM Secrets, or null while it does not. */
 export function secretsMarking(conversation: Conversation): string | null {
-  return conversation.includeSecrets ? "DM Secrets are included: answers in this conversation may reveal them." : null;
+  return conversation.includeSecrets
+    ? "DM Secrets are included: answers in this conversation may reveal them. " +
+        "The assistant is not told who knows each secret, so it may wrongly say that a character knows one. " +
+        "The card shows who does."
+    : null;
 }
 
 /** Why the assistant cannot answer and what it does instead, or null when AI is on. `reason` is why AI is off

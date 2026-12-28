@@ -254,7 +254,7 @@ function EdgeRow({
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
       <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
-      <KnownByPicker edgeId={edge.id} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />{" "}
+      <KnownByPicker subject={`edge ${edge.id}`} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

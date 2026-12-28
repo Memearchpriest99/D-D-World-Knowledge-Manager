@@ -55,6 +55,7 @@ fn node(path: &Path, title: &str, hook: &str, traits: &[&str], secrets: &str) ->
             hook: hook.into(),
             traits: traits.iter().map(|t| t.to_string()).collect(),
             secrets: secrets.into(),
+            ..Default::default()
         },
         None,
     )
@@ -520,6 +521,7 @@ fn a_sentence_moved_into_secrets_leaves_search_before_the_refresh_runs() {
             hook: "Ruler of the river city".into(),
             traits: vec![],
             secrets: "He drinks souls".into(),
+            ..Default::default()
         },
         None,
     )

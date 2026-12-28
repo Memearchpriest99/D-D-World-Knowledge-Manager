@@ -4,6 +4,7 @@ import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
 import { soleAudienceRefusal, soleAudienceRows, soleAudienceText } from "./soleAudience";
+import { knownByLossText } from "./secrets";
 
 // Deleting a Node is two steps: the engine reports how many Edges would go with it,
 // and nothing is deleted until the DM confirms that count.
@@ -19,12 +20,19 @@ export function DeleteNode({
   const { mutate } = useWorldRevision();
   const { highlight, blocked, reportSoleAudience, soleAudience } = useLabelHighlight();
   const [edgeCount, setEdgeCount] = useState<number | null>(null);
+  // The Known by entries on secrets that deleting the Node removes with it.
+  const [knownBy, setKnownBy] = useState(0);
   const [error, setError] = useState("");
 
   async function askFirst() {
     try {
       setError("");
-      setEdgeCount(await invoke<number>("node_deletion_impact", { worldPath, id: node.id }));
+      const [edges, entries] = await Promise.all([
+        invoke<number>("node_deletion_impact", { worldPath, id: node.id }),
+        invoke<number>("node_known_by_count", { worldPath, id: node.id }),
+      ]);
+      setEdgeCount(edges);
+      setKnownBy(entries);
     } catch (e) {
       setError(String(e));
     }
@@ -69,7 +77,8 @@ export function DeleteNode({
     <div role="alertdialog" aria-label="Confirm Node deletion">
       <p>
         Delete &quot;{node.title}&quot;? {edgeText}
-        {labelText} This cannot be undone.
+        {labelText}
+        {knownByLossText(knownBy) ? ` ${knownByLossText(knownBy)}` : ""} This cannot be undone.
       </p>
       {soleAudience && soleAudienceRows(soleAudience).length > 0 && (
         <ul aria-label="Edges that would lose their only Audience">

@@ -69,7 +69,7 @@ test.describe("with AI on", () => {
 
     await toggle.check();
     await expect(app.page.getByRole("status", { name: "Secrets marking" })).toHaveText(
-      "DM Secrets are included: answers in this conversation may reveal them.",
+      "DM Secrets are included: answers in this conversation may reveal them. The assistant is not told who knows each secret, so it may wrongly say that a character knows one. The card shows who does.",
     );
     await expect(panel).toHaveClass(/secrets-included/);
     await ask(app, "Who rules Eldermarch?");
