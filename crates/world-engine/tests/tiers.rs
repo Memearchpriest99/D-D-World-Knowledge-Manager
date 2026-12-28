@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 use world_engine::{
     assign_label_to_tier, create_edge, create_label, create_node, create_world, list_labels,
-    list_tiers, open_world, resolve_tiers, set_node_labels, unassign_label_from_tier, EngineError,
-    NodeTier, Tier,
+    list_tiers, open_world, resolve_tiers, set_edge_certainty, set_edge_time_state,
+    set_node_labels, unassign_label_from_tier, Certainty, EngineError, NodeTier, Tier, TimeState,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -386,4 +386,55 @@ fn a_damaged_containment_loop_resolves_every_node_in_it_to_unplaced() {
         assert_eq!(tier_name(&placed), None, "a loop has no band to take");
         assert!(!placed.inferred && !placed.mismatch);
     }
+}
+
+#[test]
+fn a_backwards_second_containment_edge_is_flagged() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (eldermarch, thornhold, _) = tiered_world(&path);
+    // Under the World (the right way round) first, then also inside a City, which is lower.
+    let marsh = node_labelled(&path, "Marsh", &["Continent"]);
+    create_edge(&path, marsh, eldermarch, "located in", true).unwrap();
+    create_edge(&path, marsh, thornhold, "located in", true).unwrap();
+
+    let placed = resolved(&path, marsh);
+
+    assert!(placed.mismatch, "the second container is in a lower Tier");
+    assert_eq!(
+        placed.container_id,
+        Some(eldermarch),
+        "placement still follows the first container"
+    );
+}
+
+#[test]
+fn a_past_or_rumoured_backwards_second_containment_edge_is_not_flagged() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (eldermarch, thornhold, _) = tiered_world(&path);
+    let marsh = node_labelled(&path, "Marsh", &["Continent"]);
+    create_edge(&path, marsh, eldermarch, "located in", true).unwrap();
+    let second = create_edge(&path, marsh, thornhold, "located in", true)
+        .unwrap()
+        .id;
+
+    set_edge_time_state(&path, second, TimeState::Past).unwrap();
+    assert!(!resolved(&path, marsh).mismatch, "past");
+
+    set_edge_time_state(&path, second, TimeState::Current).unwrap();
+    set_edge_certainty(&path, second, Certainty::Rumor).unwrap();
+    assert!(!resolved(&path, marsh).mismatch, "rumoured");
+}
+
+#[test]
+fn a_second_container_in_a_higher_tier_is_not_flagged() {
+    let dir = tempdir().unwrap();
+    let path = new_world(dir.path());
+    let (eldermarch, thornhold, _) = tiered_world(&path);
+    let quarter = node_labelled(&path, "Old Quarter", &["Dungeon/POI"]);
+    create_edge(&path, quarter, thornhold, "located in", true).unwrap();
+    create_edge(&path, quarter, eldermarch, "located in", true).unwrap();
+
+    assert!(!resolved(&path, quarter).mismatch);
 }

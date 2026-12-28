@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect, openSeededWorld } from "./harness";
 import { readCanvas, selectNode } from "./helpers";
 import { labelProblems } from "./lib/geometry";
@@ -169,5 +170,60 @@ test.describe("graph mode with 600 Nodes", () => {
     await expect.poll(async () => (await readCanvas(page, "graph"))?.nodes.length ?? 0).toBe(600);
     const ids = (await readCanvas(page, "graph"))!.nodes.map((n) => n.id);
     expect(new Set(ids).size).toBe(600);
+  });
+});
+
+test.describe("graph mode semantic zoom", () => {
+  // Eldermarch holds Northmarch, which holds Khazan, and so on down to Mire Keep: five containment levels.
+  async function openAll(page: Page) {
+    // Read when the canvas is built, so zoom and Fit apply at once.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await selectNode(page, "Eldermarch");
+    await page.getByRole("radio", { name: "All", exact: true }).click();
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.nodes.some((n) => n.title === "Mire Keep") ?? false).toBe(true);
+  }
+  const node = async (page: Page, title: string) => (await readCanvas(page, "graph"))!.nodes.find((n) => n.title === title)!;
+  const foldedTitles = async (page: Page) =>
+    (await readCanvas(page, "graph"))!.nodes.filter((n) => n.classes.includes("folded")).map((n) => n.title);
+  const press = async (page: Page, name: "Zoom in" | "Zoom out", times: number) => {
+    for (let i = 0; i < times; i++) await page.getByRole("button", { name, exact: true }).click();
+  };
+
+  test("opens expanded, folds children into their hub as it zooms out, and unfolds as it zooms in", { annotation: SOURCE }, async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await openAll(page);
+    expect(await foldedTitles(page)).toEqual([]);
+    const before = (await node(page, "Lord Mire")).box;
+
+    // Two steps out (0.64 of the fitted zoom) fold the deepest level only.
+    await press(page, "Zoom out", 2);
+    await expect.poll(async () => foldedTitles(page)).toEqual(["Mire Keep"]);
+    expect((await node(page, "Lord Mire")).label).toBe("Lord Mire\n(+1 inside)");
+
+    await press(page, "Zoom in", 2);
+    await expect.poll(async () => foldedTitles(page)).toEqual([]);
+    const after = (await node(page, "Lord Mire")).box;
+    expect(after.x1).toBeCloseTo(before.x1, 0);
+    expect(after.y1).toBeCloseTo(before.y1, 0);
+  });
+
+  test("zoomed far out only top-level hubs are left, joined by plain lines, and Fit expands again", { annotation: SOURCE }, async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await openAll(page);
+    await press(page, "Zoom out", 8);
+    await expect.poll(async () => (await node(page, "Eldermarch")).label).toBe("Eldermarch\n(+8 inside)");
+    const canvas = (await readCanvas(page, "graph"))!;
+    expect(await foldedTitles(page)).toContain("Northmarch");
+    // Sable Isle folds under its first container, so its second one is joined to the hub by a plain line.
+    const shrine = canvas.nodes.find((n) => n.title === "Wandering Shrine")!;
+    const hub = canvas.nodes.find((n) => n.title === "Eldermarch")!;
+    const line = canvas.edges.find((e) => e.classes.includes("fold-line") && [e.source, e.target].sort().join() === [shrine.id, hub.id].sort().join());
+    expect(line?.label).toBe("");
+
+    await page.getByRole("button", { name: "Fit", exact: true }).click();
+    await expect.poll(async () => foldedTitles(page)).toEqual([]);
+    expect((await readCanvas(page, "graph"))!.edges.some((e) => e.classes.includes("fold-line"))).toBe(false);
   });
 });
