@@ -16,11 +16,11 @@ mod support;
 
 use world_engine::{
     calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
-    get_node, list_labels, record_recent_world, save_calendar, save_conversation,
+    get_node, list_labels, record_recent_world, save_calendar, save_conversation, save_eras,
     set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates,
     set_node_labels, set_node_text, update_node, CalendarDate, CalendarInput, CalendarPreset,
     Certainty, ConversationKind, ConversationRecord, DateEntry, DatePrecision, EngineError,
-    NodeContent, SecretContent, TextField, TimeState, WorldInfo,
+    EraInput, NodeContent, NotationKind, SecretContent, TextField, TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -66,6 +66,7 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "large" => Some(large(&out)?),
         "rules" => Some(rules(&out)?),
         "calendar" => Some(calendar(&out)?),
+        "calendar-eras" => Some(calendar_eras(&out)?),
         "audiences" => Some(audiences(&out)?),
         "audiences-tree" => Some(audiences_tree(&out)?),
         "summary" => Some(summary(&out)?),
@@ -75,7 +76,7 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, audiences, audiences-tree, summary or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, calendar-eras, audiences, audiences-tree, summary or frozen"
             ))
         }
     };
@@ -308,6 +309,25 @@ fn calendar(out: &Path) -> Seeded<WorldInfo> {
         Some(exact_day(510, 12, 31)),
     ))?;
     node(p, "Unsung Feast", &["Event"])?;
+    Ok(info)
+}
+
+/// The `calendar` World with one Era, open at the start. The Timeline has an axis with a width only when there is an
+/// Era, and that Era starts at the earliest Event: the Siege in 480, or the Coronation in 500 when the Siege is hidden.
+fn calendar_eras(out: &Path) -> Seeded<WorldInfo> {
+    let info = calendar(out)?;
+    ok(save_eras(
+        out,
+        vec![EraInput {
+            name: "Age of Ash".into(),
+            start: None,
+            epoch: None,
+            primary: NotationKind::After,
+            hook: None,
+            secret: false,
+            dm_secret: None,
+        }],
+    ))?;
     Ok(info)
 }
 

@@ -18,6 +18,23 @@ function viewAsSelect(page: Page) {
   return viewAs(page).getByRole("combobox", { name: /^View as/ });
 }
 
+/** Where the middle of a canvas element is on the page. */
+async function middleOf(page: Page, box: { x1: number; x2: number; y1: number; y2: number }): Promise<{ x: number; y: number }> {
+  const surface = (await page.locator(".graph-canvas").first().boundingBox())!;
+  return { x: surface.x + (box.x1 + box.x2) / 2, y: surface.y + (box.y1 + box.y2) / 2 };
+}
+
+/** Taps the canvas Edge with this Predicate, once the canvas draws it and is still. */
+async function tapEdge(page: Page, predicate: string): Promise<void> {
+  const find = async () => {
+    const canvas = await readCanvas(page, "graph");
+    return canvas && !canvas.animating ? canvas.edges.find((e) => e.label.includes(predicate)) : undefined;
+  };
+  await expect.poll(async () => (await find()) !== undefined).toBe(true);
+  const at = await middleOf(page, (await find())!.box);
+  await page.mouse.click(at.x, at.y);
+}
+
 async function titles(page: Page): Promise<string[]> {
   return ((await readCanvas(page, "graph"))?.nodes ?? []).map((n) => n.title);
 }
@@ -37,9 +54,17 @@ test.describe("View as in Graph mode", () => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Aldric");
+    // The pointer rests on Harbour, so its tooltip is open when the View changes.
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.animating ?? true).toBe(false);
+    const harbour = (await readCanvas(page, "graph"))!.nodes.find((n) => n.title === "Harbour")!;
+    const at = await middleOf(page, harbour.box);
+    await page.mouse.move(at.x - 5, at.y - 5);
+    await page.mouse.move(at.x, at.y, { steps: 4 });
+    await expect(page.getByRole("tooltip")).toContainText("Harbour");
 
     await viewAsSelect(page).selectOption({ label: "Aldric" });
 
+    await expect(page.getByRole("tooltip").filter({ hasText: "Harbour" })).toHaveCount(0);
     await expect.poll(async () => (await titles(page)).includes("Harbour")).toBe(false);
     expect(await titles(page)).toContain("Market");
     // Two things are left out: the `rules` Edge and Harbour, which only that Edge reaches.
@@ -132,8 +157,9 @@ test.describe("View as and what is secret", () => {
 
     await viewAsSelect(page).selectOption({ label: "Aldric" });
 
-    // Harbour and `rules` as before, and now Market with `trades at`, an Edge that everyone knows.
-    await expect(viewAs(page).getByRole("button", { name: "4 hidden" })).toBeVisible();
+    // Harbour and `rules` as before, and now Market with `trades at`, an Edge that everyone knows. The fifth is Aldric: a
+    // public Node whose Edges are all out of sight is left out too (ADR 0028), though the canvas keeps it as the focus.
+    await expect(viewAs(page).getByRole("button", { name: "5 hidden" })).toBeVisible();
     await expect.poll(() => titles(page)).toEqual(["Aldric"]);
     await viewAs(page).getByRole("radio", { name: /^Ghosted/ }).check();
     await expect
@@ -152,6 +178,7 @@ test.describe("View as and what is secret", () => {
     await expect(known.locator("p.known-by-summary")).toHaveText("Known by Aldric.");
     await selectNode(page, "Aldric");
     await viewAsSelect(page).selectOption({ label: "Aldric" });
+    // Aldric knows Market now, so `trades at` is back and Aldric keeps an Edge: Harbour and `rules` are left.
     await expect(viewAs(page).getByRole("button", { name: "2 hidden" })).toBeVisible();
     await expect.poll(() => titles(page)).toContain("Market");
   });
@@ -210,10 +237,7 @@ test.describe("View as and what is secret", () => {
     await selectNode(page, "Aldric");
     await card.locator("details.card-secrets summary").click();
     await dmControls();
-    await expect.poll(async () => (await readCanvas(page, "graph"))?.edges.some((e) => e.label.includes("trades at")) ?? false).toBe(true);
-    const trades = (await readCanvas(page, "graph"))!.edges.find((e) => e.label.includes("trades at"))!;
-    const surface = await page.locator(".graph-canvas").first().boundingBox();
-    await page.mouse.click(surface!.x + (trades.box.x1 + trades.box.x2) / 2, surface!.y + (trades.box.y1 + trades.box.y2) / 2);
+    await tapEdge(page, "trades at");
     const bar = page.getByRole("region", { name: "Selected Edge" });
     await expect(bar).toContainText("trades at");
 
@@ -230,6 +254,15 @@ test.describe("View as and what is secret", () => {
       await expect(edges.locator("form")).toHaveCount(0);
       await expect(addSecret).toHaveCount(0);
     }
+    // Ghosted still draws `rules`, faded, so the DM can tap it: its bar names Harbour, and goes when Hidden takes it away.
+    await tapEdge(page, "rules");
+    await expect(bar).toContainText("Harbour");
+    await viewAs(page).getByRole("radio", { name: "Hidden", exact: true }).check();
+    await expect(bar).toHaveCount(0);
+    await tapEdge(page, "trades at");
+    await expect(bar).toContainText("trades at");
+    await viewAs(page).getByRole("radio", { name: /^Ghosted/ }).check();
+    await expect(bar).toHaveCount(0);
     await viewAsSelect(page).selectOption({ label: "DM (everything)" });
     await dmControls();
 
@@ -241,6 +274,12 @@ test.describe("View as and what is secret", () => {
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText("rules");
     await expect(card).not.toContainText("Market");
+    // Aldric knows neither Edge. The card says so without a number, and does not claim that there are none.
+    await expect(edges.getByText("No Edges in this view.", { exact: true })).toHaveCount(0);
+    await viewAsSelect(page).selectOption({ label: "Aldric" });
+    await expect(rows).toHaveCount(0);
+    await expect(edges.getByText("No Edges in this view.", { exact: true })).toBeVisible();
+    await expect(edges).not.toContainText("No Edges yet.");
   });
 
   test("a focus that goes out of sight takes its child form with it, and Tree mode says why it is empty", { annotation: { type: "source", description: "src/Nodes.tsx" } }, async ({ app }) => {
@@ -268,11 +307,14 @@ test.describe("View as and what is secret", () => {
     await expect(page.getByText("This Node contains nothing yet.")).toHaveCount(0);
     await viewAsSelect(page).selectOption({ label: "DM (everything)" });
     await expect(page.getByText("This Node contains nothing yet.")).toBeVisible();
+    // The form was closed, not only out of sight.
+    await expect(form).toHaveCount(0);
   });
 });
 
 test.describe("View as on the Timeline", () => {
-  test.use({ scenario: "calendar" });
+  // With an Era: without one the axis has no width, so nothing could show that a hidden Event stretches it.
+  test.use({ scenario: "calendar-eras" });
 
   test("a secret Event the Audience does not know is on neither the axis nor the tray", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
@@ -288,6 +330,7 @@ test.describe("View as on the Timeline", () => {
     // The Siege began 20 years before the Coronation, so the DM's axis starts there and an Audience's does not. At era
     // zoom 20 years are about 36 px.
     const axisWidth = () => timeline.locator(".timeline-axis").evaluate((el) => (el as HTMLElement).offsetWidth);
+    await expect.poll(axisWidth).toBeGreaterThan(100);
     const dmWidth = await axisWidth();
 
     // The Timeline cannot fade a Node, so it leaves them out whichever way the canvas treats what is hidden.
