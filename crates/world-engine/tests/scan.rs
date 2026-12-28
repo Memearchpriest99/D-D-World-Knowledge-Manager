@@ -679,6 +679,87 @@ fn every_tauri_command_is_in_the_undo_harness_table_or_on_the_tauri_only_list() 
     }
 }
 
+/// The onboarding commands that stay (ADR 0037): saved summaries can be listed, opened and deleted.
+const KEPT_ONBOARDING_COMMANDS: [&str; 3] = [
+    "list_onboarding_summaries",
+    "load_onboarding_summary",
+    "delete_onboarding_summary",
+];
+
+/// The command names in the shell's `generate_handler![...]` list, without their module paths.
+fn handler_names(text: &str) -> BTreeSet<String> {
+    let (_, rest) = text
+        .split_once("generate_handler![")
+        .expect("main.rs should hold the Tauri handler list");
+    let (list, _) = rest
+        .split_once(']')
+        .expect("the Tauri handler list should be closed");
+    lines_of(list)
+        .into_iter()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .flat_map(|line| line.split(','))
+        .map(|entry| entry.rsplit("::").next().unwrap_or("").trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The handler names that belong to the removed onboarding.
+fn removed_onboarding_commands(names: &BTreeSet<String>) -> Vec<&str> {
+    names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| {
+            *n == "accept_node_proposal"
+                || (n.contains("onboarding") && !KEPT_ONBOARDING_COMMANDS.contains(n))
+        })
+        .collect()
+}
+
+#[test]
+fn the_app_offers_no_onboarding_command_except_the_three_for_saved_summaries() {
+    let main = fs::read_to_string(tauri_src().join("main.rs")).unwrap();
+    let names = handler_names(&main);
+    assert!(
+        names.len() > 40,
+        "the handler scan should find the Tauri commands"
+    );
+    for kept in KEPT_ONBOARDING_COMMANDS {
+        assert!(
+            names.contains(kept),
+            "{kept} is missing from the handler list"
+        );
+    }
+    let removed = removed_onboarding_commands(&names);
+    assert!(
+        removed.is_empty(),
+        "onboarding was removed (ADR 0037), but the Tauri handler list still has: {removed:?}"
+    );
+}
+
+#[test]
+fn the_onboarding_command_scan_flags_a_planted_command_and_accepts_the_kept_ones() {
+    let names = handler_names(
+        "x.invoke_handler(diag::logged(tauri::generate_handler![
+            onboarding::onboarding_turn,
+            onboarding::save_onboarding_summary, // a comment
+            accept_node_proposal,
+            onboarding::list_onboarding_summaries,
+            onboarding::load_onboarding_summary,
+            onboarding::delete_onboarding_summary,
+            create_world
+        ]))",
+    );
+    assert_eq!(names.len(), 7);
+    assert_eq!(
+        removed_onboarding_commands(&names),
+        vec![
+            "accept_node_proposal",
+            "onboarding_turn",
+            "save_onboarding_summary"
+        ]
+    );
+}
+
 /// Wire types in the Tauri layer that mirror an engine type, each with why it stays. The layer passes
 /// engine types through, so this is short. Only the delete-Label refusal payload is listed.
 const WIRE_MIRROR_ALLOW: [(&str, &str); 1] = [(
