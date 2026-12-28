@@ -193,6 +193,59 @@ fn the_context_gives_each_node_its_one_hop_edges_and_secrets_only_when_included(
 }
 
 #[test]
+fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_it() {
+    let rig = rig(vec![rtx()]);
+    let silas = rig.node("Silas Quint", "A forger.", "");
+    let guard = rig.node("Boar Guard", "", "");
+    let duke = rig.node("Duke Perrin", "Lord of the marches.", "");
+    let conn = rusqlite::Connection::open(&rig.world).unwrap();
+    // The second secret is stored first: the DM's order counts, not the order of storing.
+    for (position, text) in [
+        (1, format!("He reports to the @[Boar Guard](node:{guard}).")),
+        (0, "He is a changeling.".to_string()),
+    ] {
+        conn.execute(
+            "INSERT INTO secrets (node_id, position, text) VALUES (?1, ?2, ?3)",
+            rusqlite::params![duke, position, text],
+        )
+        .expect("the World stores secrets in rows");
+        conn.execute(
+            "INSERT INTO secret_knowers (secret_id, node_id) VALUES (?1, ?2)",
+            [conn.last_insert_rowid(), silas],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let text = |include_secrets: bool| {
+        lore_context(&rig.world, &[duke], include_secrets)
+            .unwrap()
+            .to_text()
+    };
+
+    // Whole texts, so nothing about who knows the secrets can be in them.
+    let public = format!("[{duke}] Duke Perrin (Unsorted)\nHook: Lord of the marches.");
+    assert_eq!(text(false), public);
+    assert_eq!(
+        text(true),
+        format!(
+            "{public}\nDM Secrets: He is a changeling.\nDM Secrets: He reports to the Boar Guard."
+        )
+    );
+
+    // With the first secret removed, the one after it is still given.
+    let blank_first = NodeContent {
+        title: "Duke Perrin".into(),
+        hook: "Lord of the marches.".into(),
+        ..Default::default()
+    };
+    update_node(&rig.world, duke, blank_first, None).unwrap();
+    assert_eq!(
+        text(true),
+        format!("{public}\nDM Secrets: He reports to the Boar Guard.")
+    );
+}
+
+#[test]
 fn citations_are_the_cited_nodes_that_were_in_the_context() {
     let rig = rig(vec![rtx()]);
     let harasia = rig.node("Harasia", "A walled city on the river.", "");
