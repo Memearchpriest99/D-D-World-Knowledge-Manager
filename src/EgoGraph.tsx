@@ -36,6 +36,7 @@ import {
   ghostingActive,
   viewActive,
   viewKey,
+  viewerKey,
   DM_EVERYTHING,
   type HiddenInView,
   type ViewAnswer,
@@ -150,8 +151,9 @@ export function EgoGraph({
   const asOf = asOfParam(asOfDate, asOfPreference);
   const audience = audienceParam(viewAs, asOfPreference);
   const viewRequest = viewKey(asOfDate, viewAs, asOfPreference);
-  // The hidden set only while it answers the View on screen, so an old View's chip and ghosts never stay.
-  const hiddenNow = answerForView(hiddenInView, viewRequest);
+  const viewer = viewerKey(viewAs, asOfPreference);
+  // The hidden set only while it answers the viewer on screen, so an old Audience's chip and ghosts never stay.
+  const hiddenNow = answerForView(hiddenInView, viewer);
   const ghost: GhostSet | null = useMemo(
     () => (ghostingActive(asOfDate, viewAs, asOfPreference) ? ghostSet(hiddenNow) : null),
     [hiddenNow, asOfDate, viewAs, asOfPreference],
@@ -178,8 +180,8 @@ export function EgoGraph({
   // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
   const generation = useRef(0);
   const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${filterKey}|${viewRequest}`;
-  // The canvas draws only the answer for the View on screen: while a new View loads, nothing stale is drawn.
-  const hood = answerForView(loaded ? { view: loaded.view, data: loaded.data } : null, viewRequest);
+  // The canvas draws only an answer for the viewer on screen: while a new Audience loads, nothing stale is drawn.
+  const hood = answerForView(loaded ? { view: loaded.view, data: loaded.data } : null, viewer);
   // Show more only applies while the loaded batches answer the current request.
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const [hover, setHover] = useState<HoverCard | null>(null);
@@ -216,7 +218,7 @@ export function EgoGraph({
         if (current !== generation.current) return;
         setLoaded({
           key,
-          view: viewRequest,
+          view: viewer,
           data: result,
           containers: new Map(placements.map((p) => [p.node_id, p.container_id])),
         });
@@ -257,7 +259,7 @@ export function EgoGraph({
     let live = true;
     invoke<HiddenInView>("hidden_in_view", { worldPath, asOf: asOfDate, audience: viewAs })
       .then((data) => {
-        if (live) setHiddenInView({ view: viewRequest, data });
+        if (live) setHiddenInView({ view: viewer, data });
       })
       .catch((e) => {
         if (live) setError(String(e));

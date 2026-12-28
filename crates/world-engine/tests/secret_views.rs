@@ -619,6 +619,40 @@ fn a_date_and_an_audience_each_hide_their_own() {
 }
 
 #[test]
+fn a_date_alone_hides_an_unreached_secret_node_as_it_does_a_public_one() {
+    let w = empty_world();
+    save_calendar(&w.path, calendar_preset(CalendarPreset::EarthStyle)).unwrap();
+    let start = DateEntry::Exact {
+        year: Some(500),
+        month: Some(1),
+        day: Some(1),
+        precision: DatePrecision::Day,
+        about: false,
+    };
+    let rite = w.node("The Rite");
+    w.set_labels(rite, &["Event"]);
+    set_node_dates(&w.path, rite, Some(start), None).unwrap();
+    // Each is linked only to an Event that has not happened yet.
+    let public = w.node("The Hall");
+    let secret = w.secret_node("The Crypt", &[], &[]);
+    w.edge(rite, public, "held at");
+    w.edge(rite, secret, "held at");
+    let on = |year| EdgeFilter {
+        as_of: Some(CalendarDate {
+            year,
+            month: 1,
+            day: 1,
+        }),
+        ..EdgeFilter::default()
+    };
+
+    let early = w.hidden(on(400)).0;
+    assert!(early.contains(&public) && early.contains(&secret));
+    let late = w.hidden(on(600)).0;
+    assert!(!late.contains(&public) && !late.contains(&secret));
+}
+
+#[test]
 fn what_is_hidden_is_exactly_what_the_filtered_query_leaves_out() {
     // Ghosted mode asks for everything and fades the hidden set, so the two must agree.
     let s = scene();

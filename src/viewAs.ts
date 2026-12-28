@@ -46,8 +46,14 @@ export function viewKey(date: AsOfDate | null, view: ViewAs, preference: AsOfPre
   return `${preference}:${dateText}:${view ?? "dm"}`;
 }
 
-// An answer to a query, with the View it was asked for. The canvas, the Tree and the hidden count draw an answer only
-// while it belongs to the View on screen, so an old View never stays drawn while the new one loads.
+// Whose view a drawing belongs to, without the date: a step of the date keeps the old drawing until the new one arrives,
+// and a change of Audience does not. The preference counts only for an Audience, whose ghosted answer holds everything.
+export function viewerKey(view: ViewAs, preference: AsOfPreference): string {
+  return view === null ? "dm" : `${preference}:${view}`;
+}
+
+// An answer to a query, with the viewer it was asked for (viewerKey). The canvas, the Tree and the hidden count draw an
+// answer only while it belongs to the viewer on screen, so an old Audience never stays drawn while the new one loads.
 export interface ViewAnswer<T> {
   view: string;
   data: T;

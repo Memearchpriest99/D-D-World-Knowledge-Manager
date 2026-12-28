@@ -249,8 +249,10 @@ export function TreeMode({
   const callbacks = useRef({ onSelect, onSelectEdge });
   callbacks.current = { onSelect, onSelectEdge };
   const viewText = JSON.stringify({ asOf, audience });
+  // The date is not part of it, so a step of the date keeps the drawing until the new answer arrives.
+  const viewer = String(audience);
   const requestKey = `${worldPath}|${focusId}|${range}|${revision}|${includeOther}|${filter.includePast}|${filter.includeRumors}|${viewText}`;
-  const data = answerForView(loaded ? { view: loaded.view, data: loaded.data } : null, viewText);
+  const data = answerForView(loaded ? { view: loaded.view, data: loaded.data } : null, viewer);
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
   const model = useMemo(() => (data ? buildBands(data.nodes) : null), [data]);
   const layout = useMemo(() => {
@@ -273,7 +275,7 @@ export function TreeMode({
     invoke<TreeView>("tree_view", { worldPath, focusId, levels: range, includeOtherLinks: includeOther, ...filterParams(filter), asOf, audience })
       .then((result) => {
         if (current !== generation.current) return;
-        setLoaded({ key, view: viewText, data: result });
+        setLoaded({ key, view: viewer, data: result });
         setError("");
       })
       .catch((e) => {
@@ -316,10 +318,10 @@ export function TreeMode({
       });
   }
 
-  // A new View leaves no unplaced list of the old one on screen.
+  // A new Audience leaves no unplaced list of the old one on screen.
   useEffect(() => {
     setUnplaced(null);
-  }, [viewText]);
+  }, [viewer]);
 
   // The unplaced list loads when opened and again after each write.
   useEffect(() => {
