@@ -1,13 +1,14 @@
-//! The field names of the engine types that cross the wire for the audiences work (ADR 0028). The UI reads these
-//! names as JSON, so a missing camelCase rename shows up only in the app. These tests pin the names on the engine side.
+//! The field names of the engine types that cross the wire for the audiences work (ADR 0028) and for
+//! secrets with their knowers (ADR 0034). The UI reads these names as JSON, so a missing camelCase rename shows up only
+//! in the app. These tests pin the names on the engine side.
 
 use tempfile::tempdir;
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, delete_node_refusal,
     edge_audiences_of_node, hidden_in_view, list_dated, list_labels, repeat_occurrences_in_range,
     save_calendar, set_edge_audiences, set_node_dates, set_node_labels, set_node_repeat,
-    AiPredicateSuggestion, CalendarDate, CalendarPreset, DateEntry, DatePrecision, EdgeFilter,
-    EngineError, Repeat,
+    update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
+    EdgeFilter, EngineError, NodeContent, Repeat, SecretContent,
 };
 
 /// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
@@ -155,4 +156,66 @@ fn a_dated_node_and_its_occurrences_serialise_under_camel_case_names() {
         "a NodeOccurrences entry",
     );
     assert_keys(&value["occurrences"][0], &["start", "end"], "an Occurrence");
+}
+
+#[test]
+fn a_secret_serialises_under_camel_case_names_with_its_knowers_as_id_and_title() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("wire.world");
+    create_world(&path, "Wire").unwrap();
+    let duke = create_node(&path, "Duke Perrin").unwrap().id;
+    // The Duke knows his own secret, so a knower that carried its own secrets would never end.
+    let content = NodeContent {
+        title: "Duke Perrin".to_string(),
+        secret_list: Some(vec![SecretContent {
+            id: None,
+            text: "He is a changeling.".to_string(),
+            knower_ids: vec![duke],
+        }]),
+        ..Default::default()
+    };
+
+    let node = serde_json::to_value(update_node(&path, duke, content, None).unwrap()).unwrap();
+
+    // A Node's own keys are snake_case.
+    let secret = &node["secret_list"][0];
+    assert_keys(
+        secret,
+        &["id", "nodeId", "position", "text", "knowers"],
+        "a Secret",
+    );
+    assert_eq!(secret["nodeId"], duke);
+    assert_keys(&secret["knowers"][0], &["id", "title"], "a knower");
+}
+
+#[test]
+fn a_nodes_content_reads_the_secret_list_the_card_sends_and_defaults_to_none() {
+    let read = |json: serde_json::Value| serde_json::from_value::<NodeContent>(json).unwrap();
+
+    // The card sends the list and no longer sends the old field.
+    let card = read(serde_json::json!({
+        "title": "Duke Perrin", "hook": "", "traits": [],
+        "secret_list": [
+            { "id": 7, "text": "He is a changeling.", "knowerIds": [3] },
+            { "id": null, "text": "He gambles.", "knowerIds": [] },
+        ],
+    }));
+    let entry = |id, text: &str, knower_ids| SecretContent {
+        id,
+        text: text.to_string(),
+        knower_ids,
+    };
+    assert_eq!(
+        card.secret_list,
+        Some(vec![
+            entry(Some(7), "He is a changeling.", vec![3]),
+            entry(None, "He gambles.", vec![]),
+        ])
+    );
+
+    let old = read(serde_json::json!({
+        "title": "Duke Perrin", "hook": "", "traits": [], "secrets": "He is a changeling."
+    }));
+    assert_eq!(old.secret_list, None);
+    assert_eq!(old.secrets, "He is a changeling.");
 }

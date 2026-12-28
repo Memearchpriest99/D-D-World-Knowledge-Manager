@@ -767,6 +767,13 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "node_known_by_count",
+            kind: Reads,
+            run: |f| {
+                world_engine::node_known_by_count(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
             name: "node_deletion_impact",
             kind: Reads,
             run: |f| {
