@@ -30,8 +30,9 @@ use world_engine::{
 };
 use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
-    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
-    VectorIndex, EMBEDDING_DIMENSIONS,
+    embedding_progress, keyword_search, keyword_search_with_secrets, secret_node_ids,
+    secret_node_titles, semantic_search, stale_embeddings, store_embedding, VectorIndex,
+    EMBEDDING_DIMENSIONS,
 };
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
@@ -304,6 +305,27 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 keyword_search(&f.path, "Harasia", 5).unwrap();
+            },
+        },
+        Command {
+            name: "keyword_search_with_secrets",
+            kind: Reads,
+            run: |f| {
+                keyword_search_with_secrets(&f.path, "Harasia", 5).unwrap();
+            },
+        },
+        Command {
+            name: "secret_node_ids",
+            kind: Reads,
+            run: |f| {
+                secret_node_ids(&f.path, &[f.cult]).unwrap();
+            },
+        },
+        Command {
+            name: "secret_node_titles",
+            kind: Reads,
+            run: |f| {
+                secret_node_titles(&f.path).unwrap();
             },
         },
         Command {

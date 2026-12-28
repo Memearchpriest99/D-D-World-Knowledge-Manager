@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use rusqlite::types::Value;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
@@ -267,21 +268,75 @@ pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineErr
     Ok(count as usize)
 }
 
+/// The SQL that selects the ids of Nodes carrying the built-in Secret Label, for a query to filter with, the Label's
+/// name bound to parameter `?param`. It is the rule `secret_ids_of` applies, so a filter in SQL and the batched check agree.
+pub(crate) fn secret_ids_sql(param: usize) -> String {
+    format!(
+        "SELECT nl.node_id FROM node_labels nl JOIN labels l ON l.id = nl.label_id WHERE l.name = ?{param}"
+    )
+}
+
+/// The Node ids among these that carry the built-in Secret Label (ADR 0034): the one rule for "this Node is secret".
+/// One query per chunk of ids, so a Node's Edges can be checked together and never one query each.
+pub(crate) fn secret_ids_of(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashSet<i64>, EngineError> {
+    let mut found = HashSet::new();
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT DISTINCT nl.node_id FROM node_labels nl
+             JOIN labels l ON l.id = nl.label_id
+             WHERE l.name = ? AND nl.node_id IN ({marks})"
+        );
+        let mut args: Vec<Value> = vec![Value::Text(SECRET_LABEL.to_string())];
+        args.extend(chunk.iter().map(|id| Value::Integer(*id)));
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            found.insert(row.map_err(|e| classify(path, e))?);
+        }
+    }
+    Ok(found)
+}
+
 /// Whether the Node carries the built-in Secret Label, so its Known by list applies.
 pub(crate) fn has_secret_label(
     conn: &Connection,
     path: &Path,
     node_id: i64,
 ) -> Result<bool, EngineError> {
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM node_labels nl JOIN labels l ON l.id = nl.label_id
-             WHERE nl.node_id = ?1 AND l.name = ?2",
-            params![node_id, SECRET_LABEL],
-            |row| row.get(0),
+    Ok(secret_ids_of(conn, path, &[node_id])?.contains(&node_id))
+}
+
+/// The ids, among these, of the Nodes that are secret (ADR 0034), for a caller outside the engine (the Lore Assistant).
+pub fn secret_node_ids(path: &Path, ids: &[i64]) -> Result<HashSet<i64>, EngineError> {
+    let conn = connect(path)?;
+    secret_ids_of(&conn, path, ids)
+}
+
+/// The id and title of every secret Node, lowest id first, for a caller outside the engine that reads titles.
+pub fn secret_node_titles(path: &Path) -> Result<Vec<(i64, String)>, EngineError> {
+    let conn = connect(path)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT n.id, n.title FROM nodes n
+             JOIN node_labels nl ON nl.node_id = n.id
+             JOIN labels l ON l.id = nl.label_id
+             WHERE l.name = ?1 ORDER BY n.id",
         )
         .map_err(|e| classify(path, e))?;
-    Ok(count > 0)
+    let rows = stmt
+        .query_map(params![SECRET_LABEL], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
+        .map_err(|e| classify(path, e))
 }
 
 /// The Known by list of each of these Nodes, lowest id first. One query per chunk of ids.
