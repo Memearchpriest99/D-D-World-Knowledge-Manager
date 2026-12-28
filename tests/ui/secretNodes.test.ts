@@ -135,3 +135,41 @@ test("the scan flags a call without the Audience and accepts one with it", () =>
     { command: "tree_view", audience: true },
   ]);
 });
+
+// ---- the card's queries name no Audience, so the file that asks them applies the rule ----------
+
+const CARD_QUERIES = ["edge_audiences_of_node", "node_edges"];
+// The Selected Edge bar reads the one Edge the DM tapped, and closes when View as changes (view-as.e2e.ts).
+const ONE_TAPPED_EDGE = "EdgeActionBar.tsx";
+
+/** The card queries `text` asks, and whether it passes Edges through the rule. Comments do not count. */
+function cardQueries(text: string): { commands: string[]; filtered: boolean } {
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  return {
+    commands: CARD_QUERIES.filter((name) => new RegExp(`["'\`]${name}["'\`]`).test(code)),
+    filtered: /\bcardEdgesInView\s*\(/.test(code),
+  };
+}
+
+test("every file that reads a Node's Edges or who knows them leaves out what the Audience does not know", () => {
+  const src = new URL("../../src/", import.meta.url);
+  const found = new Set<string>();
+  const bypassing: string[] = [];
+  for (const file of readdirSync(src).filter((name) => /\.tsx?$/.test(name))) {
+    const { commands, filtered } = cardQueries(readFileSync(new URL(file, src), "utf8"));
+    for (const command of commands) {
+      found.add(command);
+      const exempt = file === ONE_TAPPED_EDGE && command === "node_edges";
+      if (!filtered && !exempt) bypassing.push(`${file}: ${command}`);
+    }
+  }
+  assert.deepEqual([...found].sort(), CARD_QUERIES, "the scan sees every card query");
+  assert.deepEqual(bypassing, []);
+});
+
+test("the card scan flags a file that never applies the rule, and a comment or an import does not satisfy it", () => {
+  const ask = 'invoke<A[]>("node_edges", { nodeId });';
+  assert.deepEqual(cardQueries(ask), { commands: ["node_edges"], filtered: false });
+  assert.equal(cardQueries(`import { cardEdgesInView } from "./secretNodes";\n// cardEdgesInView(edges)\n${ask}`).filtered, false);
+  assert.equal(cardQueries(`${ask} const drawn = cardEdgesInView(edges, a, h, v);`).filtered, true);
+});

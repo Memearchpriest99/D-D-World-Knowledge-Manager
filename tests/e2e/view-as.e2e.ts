@@ -1,6 +1,7 @@
 // "View as" (ADR 0028, ticket 02) in Graph mode: the picker defaults to DM (everything), viewing as an Audience hides what it
 // does not know, the N hidden chip returns to everything in one click, and Ghosted keeps those Nodes and marks them. A
-// secret Node goes with its Edges, the card hides what the Audience does not know, and so does the Timeline (ADR 0034).
+// secret Node goes with its Edges, the card hides what the Audience does not know, and so does the Timeline (ADR 0034). The
+// DM's Tree marks a secret Node in words.
 import { test, expect, openSeededWorld } from "./harness";
 import { addLabel, readCanvas, selectNode } from "./helpers";
 import type { Page } from "@playwright/test";
@@ -94,6 +95,28 @@ test.describe("View as in Tree mode", () => {
       .toBe(false);
     await expect(viewAs(page).getByRole("button", { name: /hidden$/ })).toBeVisible();
   });
+
+  test("the DM's Tree marks a secret Node on the canvas, in the outline and in the unplaced list", { annotation: { type: "source", description: "src/TreeMode.tsx" } }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    // The Cult is in no containment link, so it is unplaced; Market lies in Marches.
+    for (const title of ["Cult of the Seven", "Market"]) {
+      await selectNode(page, title);
+      await addLabel(page, "Secret");
+    }
+    await selectNode(page, "Marches");
+    await page.getByRole("radio", { name: "Tree", exact: true }).click();
+    await page.getByRole("radio", { name: "All", exact: true }).click();
+
+    const drawn = async (title: string) => (await readCanvas(page, "tree"))?.nodes.find((n) => n.title === title)?.label;
+    await expect.poll(() => drawn("Market")).toBe("Market (secret)");
+    expect(await drawn("Aldric")).toBe("Aldric");
+    const outline = page.getByRole("tree", { name: "Tree outline" });
+    await expect(outline.locator(".outline-title", { hasText: "Market" })).toHaveText("Market (secret)");
+    await page.getByRole("button", { name: /unplaced Node/ }).click();
+    const unplaced = page.getByRole("region", { name: "Unplaced Nodes" });
+    await expect(unplaced.getByRole("button", { name: "Cult of the Seven (secret)", exact: true })).toBeVisible();
+  });
 });
 
 test.describe("View as and what is secret", () => {
@@ -167,6 +190,85 @@ test.describe("View as and what is secret", () => {
     await expect(box(1)).toHaveValue("He is a changeling.");
     await expect(box(2)).toHaveValue("He gambles.");
   });
+
+  test("the card's Edges are those the Audience knows, with nothing to add or limit, and the Edge bar closes", { annotation: { type: "source", description: "src/Edges.tsx" } }, async ({ app }) => {
+    const page = app.page;
+    const card = page.locator("#index-card");
+    const edges = card.getByRole("region", { name: "Edges", exact: true });
+    const rows = edges.locator(".edge-row");
+    const addEdge = edges.getByRole("button", { name: "Add Edge", exact: true });
+    const addSecret = card.getByRole("button", { name: "Add Secret", exact: true });
+    const knownBy = card.getByRole("group", { name: "Known by", exact: true });
+    const dmControls = async () => {
+      await expect(rows).toHaveCount(2);
+      await expect(edges.locator(".audience-badge")).toHaveText("[Known by Cult of the Seven]");
+      await expect(knownBy).toHaveCount(2);
+      await expect(addEdge).toBeVisible();
+      await expect(addSecret).toBeVisible();
+    };
+    await openSeededWorld(app);
+    await selectNode(page, "Aldric");
+    await card.locator("details.card-secrets summary").click();
+    await dmControls();
+    await expect.poll(async () => (await readCanvas(page, "graph"))?.edges.some((e) => e.label.includes("trades at")) ?? false).toBe(true);
+    const trades = (await readCanvas(page, "graph"))!.edges.find((e) => e.label.includes("trades at"))!;
+    const surface = await page.locator(".graph-canvas").first().boundingBox();
+    await page.mouse.click(surface!.x + (trades.box.x1 + trades.box.x2) / 2, surface!.y + (trades.box.y1 + trades.box.y2) / 2);
+    const bar = page.getByRole("region", { name: "Selected Edge" });
+    await expect(bar).toContainText("trades at");
+
+    // Aldric knows `trades at`, so the bar's Edge is still drawn: only the change of View closes the bar.
+    await viewAsSelect(page).selectOption({ label: "Aldric" });
+    await expect(bar).toHaveCount(0);
+    for (const choice of ["Hidden", "Ghosted (dashed and faded)"]) {
+      await viewAs(page).getByRole("radio", { name: choice, exact: true }).check();
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText("trades at");
+      await expect(card).not.toContainText("Known by");
+      await expect(knownBy).toHaveCount(0);
+      await expect(addEdge).toHaveCount(0);
+      await expect(edges.locator("form")).toHaveCount(0);
+      await expect(addSecret).toHaveCount(0);
+    }
+    await viewAsSelect(page).selectOption({ label: "DM (everything)" });
+    await dmControls();
+
+    // Everyone knows `trades at`, but it ends in Market, which is secret now: the Cult is left with the Edge it knows.
+    await selectNode(page, "Market");
+    await addLabel(page, "Secret");
+    await selectNode(page, "Aldric");
+    await viewAsSelect(page).selectOption({ label: "Cult of the Seven" });
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("rules");
+    await expect(card).not.toContainText("Market");
+  });
+
+  test("a focus that goes out of sight takes its child form with it, and Tree mode says why it is empty", { annotation: { type: "source", description: "src/Nodes.tsx" } }, async ({ app }) => {
+    const page = app.page;
+    const item = page.locator("[data-node-item]").getByRole("button", { name: "Market", exact: true });
+    const form = page.getByRole("form", { name: "New child of Market" });
+    await openSeededWorld(app);
+    await selectNode(page, "Market");
+    await addLabel(page, "Secret");
+    await item.focus();
+    await page.keyboard.press("Tab");
+    await expect(form).toBeVisible();
+
+    await viewAsSelect(page).selectOption({ label: "Aldric" });
+    await expect(form).toHaveCount(0);
+    // Tab does not open it again while its Node is hidden.
+    await item.focus();
+    await page.keyboard.press("Tab");
+    await expect(item).not.toBeFocused();
+    await expect(form).toHaveCount(0);
+
+    // Once on the canvas and once in the card's place.
+    await page.getByRole("radio", { name: "Tree", exact: true }).click();
+    await expect(page.getByText("Aldric does not know this Node.")).toHaveCount(2);
+    await expect(page.getByText("This Node contains nothing yet.")).toHaveCount(0);
+    await viewAsSelect(page).selectOption({ label: "DM (everything)" });
+    await expect(page.getByText("This Node contains nothing yet.")).toBeVisible();
+  });
 });
 
 test.describe("View as on the Timeline", () => {
@@ -175,7 +277,7 @@ test.describe("View as on the Timeline", () => {
   test("a secret Event the Audience does not know is on neither the axis nor the tray", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
-    for (const title of ["Herald", "Unsung Feast"]) {
+    for (const title of ["Herald", "Siege", "Unsung Feast"]) {
       await selectNode(page, title);
       await addLabel(page, "Secret");
     }
@@ -183,15 +285,21 @@ test.describe("View as on the Timeline", () => {
     const timeline = page.getByRole("region", { name: "Timeline", exact: true });
     // The DM sees both, marked.
     await expect(timeline.getByRole("button", { name: "2 Nodes: Coronation, Herald (secret)", exact: true })).toBeVisible();
+    // The Siege began 20 years before the Coronation, so the DM's axis starts there and an Audience's does not. At era
+    // zoom 20 years are about 36 px.
+    const axisWidth = () => timeline.locator(".timeline-axis").evaluate((el) => (el as HTMLElement).offsetWidth);
+    const dmWidth = await axisWidth();
 
     // The Timeline cannot fade a Node, so it leaves them out whichever way the canvas treats what is hidden.
     for (const choice of ["Hidden", "Ghosted (dashed and faded)"]) {
       await viewAs(page).getByRole("radio", { name: choice, exact: true }).check();
       await viewAsSelect(page).selectOption({ label: "Aldric" });
       await expect(timeline.getByRole("button", { name: "Coronation", exact: true })).toBeVisible();
-      await expect(timeline.getByRole("button", { name: /Herald/ })).toHaveCount(0);
+      await expect(timeline.getByRole("button", { name: /Herald|Siege/ })).toHaveCount(0);
+      await expect.poll(axisWidth, "the axis begins at the first Event the Audience knows").toBeLessThan(dmWidth - 20);
       await expect(timeline.getByRole("button", { name: "Unplaced (0)", exact: true })).toBeVisible();
       await viewAsSelect(page).selectOption({ label: "DM (everything)" });
+      await expect.poll(axisWidth).toBe(dmWidth);
     }
   });
 });
