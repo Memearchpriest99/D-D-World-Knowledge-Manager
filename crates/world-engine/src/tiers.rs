@@ -102,9 +102,10 @@ pub struct NodeTier {
     pub inferred: bool,
     /// The first container: the target of the earliest containment Edge that starts at this Node.
     pub container_id: Option<i64>,
-    /// True when the container sits in the same or a lower Tier than this Node, a backwards
-    /// containment Edge (allowed, but flagged; ADR 0018). Only a Node with a tiered Label of its
-    /// own is flagged: an inferred Node shares its container's band only at the bottom Tier.
+    /// True when any container of the Node, not only the first, sits in the same or a lower Tier:
+    /// a backwards containment Edge (allowed, but flagged; ADR 0018). Only a Node with a tiered
+    /// Label of its own is flagged: an inferred Node shares its container's band only at the
+    /// bottom Tier.
     pub mismatch: bool,
 }
 
@@ -112,23 +113,23 @@ pub struct NodeTier {
 /// with none, it sits one band below its container (clamped to the bottom Tier), and with no
 /// tiered Label and no container it is unplaced.
 pub fn resolve_tiers(path: &Path, filter: EdgeFilter) -> Result<Vec<NodeTier>, EngineError> {
-    let (first_container, ids) = graph::containment_for_tiers(path, filter)?;
+    let (containers, ids) = graph::containment_for_tiers(path, filter)?;
     let conn = connect(path)?;
-    place_nodes(&conn, path, &first_container, &ids)
+    place_nodes(&conn, path, &containers, &ids)
 }
 
 /// Places each Node in `ids`: its Tier, whether that is inferred, its first container, and whether
-/// the container sits in a lower Tier. The one placement sequence, shared by the Tier command and
+/// any of its containers sits in the same or a lower Tier. The one placement sequence, shared by the Tier command and
 /// the tree view. It loads the Tiers and each Node's own Tier, then resolves; it reads no Node rows.
 pub(crate) fn place_nodes(
     conn: &Connection,
     path: &Path,
-    first_container: &HashMap<i64, i64>,
+    containers: &HashMap<i64, Vec<i64>>,
     ids: &[i64],
 ) -> Result<Vec<NodeTier>, EngineError> {
     let bands = load_bands(conn, path)?;
     let own = own_bands(conn, path, &bands)?;
-    Ok(resolve_bands(&bands, &own, first_container, ids))
+    Ok(resolve_bands(&bands, &own, containers, ids))
 }
 
 /// Every Tier in height order (the top Tier first), as the resolver sees them.
@@ -195,35 +196,37 @@ fn own_bands(
     Ok(own)
 }
 
-/// The Tier of each Node in `ids`, following containers upwards through `first_container`
-/// (each Node's earliest containment Edge). A container in a lower band than the Node is a mismatch.
+/// The Tier of each Node in `ids`, following first containers upwards. `containers` holds every
+/// container of each Node, oldest Edge first; any of them in the same or a lower band is a mismatch.
 fn resolve_bands(
     bands: &[TierRef],
     own: &HashMap<i64, usize>,
-    first_container: &HashMap<i64, i64>,
+    containers: &HashMap<i64, Vec<i64>>,
     ids: &[i64],
 ) -> Vec<NodeTier> {
     let mut resolver = BandResolver {
         own,
-        container: first_container,
+        containers,
         bottom: bands.len().checked_sub(1),
         memo: HashMap::new(),
     };
     ids.iter()
         .map(|&id| {
             let band = resolver.band(id);
-            let container_id = first_container.get(&id).copied();
-            let container_band = container_id.and_then(|c| resolver.band(c));
+            let all = containers.get(&id).map_or(&[][..], Vec::as_slice);
             // A container in the same band or a lower one reads backwards (ADR 0018). An inferred
             // Node is set one band below its container, so it can only match it by clamping at the
             // bottom Tier; that is not a backwards Edge, so only a Node with its own Tier is checked.
             let mismatch = own.contains_key(&id)
-                && matches!((band, container_band), (Some(b), Some(c)) if c >= b);
+                && band.is_some_and(|b| {
+                    all.iter()
+                        .any(|&c| resolver.band(c).is_some_and(|c| c >= b))
+                });
             NodeTier {
                 node_id: id,
                 tier: band.map(|b| bands[b].clone()),
                 inferred: band.is_some() && !own.contains_key(&id),
-                container_id,
+                container_id: all.first().copied(),
                 mismatch,
             }
         })
@@ -235,7 +238,7 @@ fn resolve_bands(
 /// cycle in damaged data resolves to unplaced instead of looping.
 struct BandResolver<'a> {
     own: &'a HashMap<i64, usize>,
-    container: &'a HashMap<i64, i64>,
+    containers: &'a HashMap<i64, Vec<i64>>,
     bottom: Option<usize>,
     memo: HashMap<i64, Option<usize>>,
 }
@@ -257,7 +260,7 @@ impl BandResolver<'_> {
                 break None;
             }
             chain.push(cur);
-            match self.container.get(&cur) {
+            match self.containers.get(&cur).and_then(|cs| cs.first()) {
                 Some(&parent) => cur = parent,
                 None => break None,
             }

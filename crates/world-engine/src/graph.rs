@@ -554,15 +554,6 @@ impl Graph {
         view
     }
 
-    /// The first container of each contained Node under `filter`.
-    fn first_containers(&self, filter: EdgeFilter) -> HashMap<i64, i64> {
-        let view = self.view(filter);
-        view.containers
-            .iter()
-            .map(|(&id, cs)| (id, cs[0]))
-            .collect()
-    }
-
     /// Breadth-first walk from `focus` over the Edges of `view`. Returns each reached Node's
     /// distance and the indices of the Edges incident to a Node closer than `limit` (no limit when None).
     fn walk(&self, view: &View, focus: i64, limit: Option<u32>) -> (HashMap<i64, u32>, Vec<usize>) {
@@ -659,7 +650,7 @@ pub struct TreeNode {
     /// The first container (ADR 0015): the target of the earliest current, canon containment Edge,
     /// whether or not that container is in this result.
     pub parent_id: Option<i64>,
-    /// True when the first container sits in the same or a lower Tier than this Node, a backwards
+    /// True when any container sits in the same or a lower Tier than this Node, a backwards
     /// containment Edge (allowed, but flagged; ADR 0018).
     pub mismatch: bool,
     /// Every containment child of this Node in the whole World, oldest Edge first, each once. The
@@ -773,14 +764,13 @@ fn tree_view_batch(
             .map(|n| (n.id, n))
             .collect()
     };
-    let first_container: HashMap<i64, i64> = graph.first_containers(filter);
-    let tiers: Vec<NodeTier> = place_nodes(&conn, path, &first_container, &batch_ids)?;
+    let tiers: Vec<NodeTier> = place_nodes(&conn, path, &view.containers, &batch_ids)?;
 
     let mut nodes = Vec::with_capacity(batch.len());
     for (i, &(_, depth, id)) in batch.iter().enumerate() {
         let node = loaded.remove(&id).ok_or(EngineError::NodeNotFound(id))?;
         let placed_tier = &tiers[i];
-        let parent_id = first_container.get(&id).copied();
+        let parent_id = placed_tier.container_id;
         let mut child_ids: Vec<i64> = Vec::new();
         if let Some(kids) = view.children.get(&id) {
             let mut seen: HashSet<i64> = HashSet::new();
@@ -922,13 +912,19 @@ impl View {
     }
 }
 
-/// The first container of every contained Node under `filter`, and every Node id: the inputs of
+/// Each contained Node's containers, oldest Edge first.
+pub(crate) type Containers = HashMap<i64, Vec<i64>>;
+
+/// The containers of every contained Node under `filter`, and every Node id: the inputs of
 /// tier resolution (ADR 0017), read from the same filtered containment set as the tree view.
 pub(crate) fn containment_for_tiers(
     path: &Path,
     filter: EdgeFilter,
-) -> Result<(HashMap<i64, i64>, Vec<i64>), EngineError> {
+) -> Result<(Containers, Vec<i64>), EngineError> {
     let mut conn = connect(path)?;
     let graph = cached_graph(path, &mut conn)?;
-    Ok((graph.first_containers(filter), graph.node_ids.clone()))
+    Ok((
+        graph.view(filter).containers.clone(),
+        graph.node_ids.clone(),
+    ))
 }
