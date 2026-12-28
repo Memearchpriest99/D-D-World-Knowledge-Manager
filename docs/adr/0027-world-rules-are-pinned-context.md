@@ -2,6 +2,8 @@
 
 status: built (post-v1 ticket 18). The budget and its measure are decided below; the provisional mark (ADR 0030) is built (post-v1 ticket 36).
 
+_Amended by ADR 0037 (built): onboarding was removed, so what this ADR says about onboarding turns and summaries no longer applies. The Lore Assistant and session proposals still get the pinned World Rules._
+
 Retrieval (vector search, then a 2-hop expansion) reaches only Nodes near the question, so setting-wide premises such as "there is no spellcasting", "opposite elements never combine" or "one attuner per relic" would never reach the model, which would fill the gap with defaults from its training. A built-in Label `World Rules`, recognised by name like `Session Log` (ADR 0003), marks Nodes whose hook and traits are sent on every AI turn: each onboarding turn (ADR 0014), each lore assistant answer and each model-assisted session proposal (ADR 0009). Only the public text is sent; DM Secrets keep their opt-in (ADR 0012).
 
 The pinned text has a fixed token budget set at implementation, so rules must be short, and the app warns when a World is over it.
