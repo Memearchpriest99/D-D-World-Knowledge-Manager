@@ -828,10 +828,16 @@ fn resolve_tiers(
     world_path: String,
     include_past: Option<bool>,
     include_rumors: Option<bool>,
+    as_of: Option<world_engine::CalendarDate>,
+    audience: Option<i64>,
 ) -> Result<Vec<NodeTier>, String> {
     let list = world_engine::resolve_tiers(
         Path::new(&world_path),
-        world_engine::EdgeFilter::from_flags(include_past, include_rumors),
+        world_engine::EdgeFilter {
+            as_of,
+            audience,
+            ..world_engine::EdgeFilter::from_flags(include_past, include_rumors)
+        },
     )
     .map_err(to_message)?;
     Ok(list)

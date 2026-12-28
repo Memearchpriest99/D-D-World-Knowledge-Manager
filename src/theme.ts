@@ -91,6 +91,11 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     { selector: "edge.as-of-ghost", style: { opacity: 0.3, "line-style": "dashed" } },
     // Hovering a dimmed Node restores it, with its neighbours and their Edges.
     { selector: "node.far.lit, edge.far.lit", style: { opacity: 1 } },
+    // Semantic zoom (ADR 0015): folded Nodes are hidden, a hub says how many it holds, and a plain line stands in for
+    // the Edges that left a folded Node.
+    { selector: "node.folded, edge.folded", style: { display: "none" } },
+    { selector: "node.hub", style: { label: "data(foldLabel)" } },
+    { selector: "edge.fold-line", style: { "target-arrow-shape": "none", events: "no" } },
     // A Node that blocks a Label delete: a steady red ring and halo (no animation), plus a text badge (labelBlock.ts).
     {
       selector: "node.blocked",
@@ -100,7 +105,7 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
         "underlay-color": danger,
         "underlay-opacity": 0.4,
         "underlay-padding": 8,
-        label: (ele: cytoscape.NodeSingular) => withBadge(ele.data("title"), true),
+        label: (ele: cytoscape.NodeSingular) => withBadge(ele.data("foldLabel") ?? ele.data("title"), true),
       } as cytoscape.Css.Node,
     },
   ];

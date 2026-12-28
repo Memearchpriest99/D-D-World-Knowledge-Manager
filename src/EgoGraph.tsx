@@ -14,6 +14,7 @@ import {
   widenSpacing,
 } from "./predicateLayout";
 import { labelsClear, type Box } from "./labelClearance";
+import { attachCollapse, OPEN_MIN_ZOOM } from "./collapseCanvas";
 import { HopSwitcher } from "./HopSwitcher";
 import { CanvasControls } from "./CanvasControls";
 import { ModeToggle } from "./ModeToggle";
@@ -43,6 +44,12 @@ interface GraphEdge {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   containment: boolean;
+}
+
+// Where the engine places a Node: its first container under the canvas's filter (ADR 0015).
+interface Placement {
+  node_id: number;
+  container_id: number | null;
 }
 
 // One batch of a neighbourhood. Nodes are nearest first; `truncated` means more follow at offset + returned.
@@ -141,7 +148,7 @@ export function EgoGraph({
     if (!hasCalendar && mode === "timeline") setMode("graph");
   }, [hasCalendar, mode]);
   // The last loaded answer and the request it answers. The canvas keeps drawing it until the next range arrives.
-  const [loaded, setLoaded] = useState<{ key: string; data: Neighbourhood } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; data: Neighbourhood; containers: Map<number, number | null> } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   // Bumped on every new request, so an answer for an earlier range, focus or revision is ignored.
   const generation = useRef(0);
@@ -175,10 +182,13 @@ export function EgoGraph({
       return;
     }
     const key = requestKey;
-    invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, ...filterParams(filter), asOf, audience })
-      .then((result) => {
+    Promise.all([
+      invoke<Neighbourhood>("neighbourhood", { worldPath, focusId, hops: range, ...filterParams(filter), asOf, audience }),
+      invoke<Placement[]>("resolve_tiers", { worldPath, ...filterParams(filter), asOf, audience }),
+    ])
+      .then(([result, placements]) => {
         if (current !== generation.current) return;
-        setLoaded({ key, data: result });
+        setLoaded({ key, data: result, containers: new Map(placements.map((p) => [p.node_id, p.container_id])) });
         setError("");
       })
       .catch((e) => {
@@ -258,7 +268,7 @@ export function EgoGraph({
         setLoaded((prev) => {
           if (!prev || prev.key !== key) return prev;
           const merged = mergeBatches(prev.data, batch);
-          return { key, data: { ...batch, nodes: merged.nodes, edges: merged.edges, returned: merged.nodes.length } };
+          return { ...prev, data: { ...batch, nodes: merged.nodes, edges: merged.edges, returned: merged.nodes.length } };
         });
       })
       .catch((e) => {
@@ -270,7 +280,7 @@ export function EgoGraph({
   }
 
   useEffect(() => {
-    if (!hood || !containerRef.current) {
+    if (!hood || !loaded || !containerRef.current) {
       controlsRef.current = null;
       return;
     }
@@ -280,7 +290,7 @@ export function EgoGraph({
       container: containerRef.current,
       elements: toElements(hood, labelsOn, ghost),
       style: graphStyle(),
-      minZoom: 0.2,
+      minZoom: OPEN_MIN_ZOOM,
       maxZoom: 3,
     });
 
@@ -319,12 +329,15 @@ export function EgoGraph({
       if (then) layout.one("layoutstop", then);
       layout.run();
     };
-    const fit = (animate: boolean) => {
+    const fit = (animate: boolean, then: () => void) => {
       cy.stop();
       // Without motion the fit is applied at once: a zero-length animation would still be queued, and the canvas
       // would report an animation in flight until the next frame.
-      if (animate) cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: MOTION_MS });
-      else cy.fit(cy.elements(), FIT_PADDING_PX);
+      if (animate) cy.animate({ fit: { eles: cy.elements(), padding: FIT_PADDING_PX }, duration: MOTION_MS, complete: then });
+      else {
+        cy.fit(cy.elements(), FIT_PADDING_PX);
+        then();
+      }
     };
 
     // Lay out and fit instantly, then widen while a label touches a Node, a Node title or another label.
@@ -341,6 +354,12 @@ export function EgoGraph({
       }
     }
 
+    // Zooming out folds contained Nodes into their hubs, relative to the zoom just fitted.
+    const collapse = attachCollapse(cy, hood.focus_id, loaded.containers, () => {
+      cy.elements().removeClass("lit");
+      setHover(null);
+    });
+
     const applyZoomClass = () => {
       if (labelsOn) return;
       const show = cy.zoom() >= ZOOM_SHOWS_LABELS;
@@ -351,10 +370,12 @@ export function EgoGraph({
       // Fit re-lays out the Nodes and then fits them, so it also does what the old Reset button did.
       fit: () => {
         cy.stop();
-        runLayout(!reduced, () => fit(!reduced));
+        collapse.expand();
+        runLayout(!reduced, () => fit(!reduced, collapse.fitted));
       },
       zoomBy: (factor) => {
         cy.stop();
+        collapse.resume();
         const level = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), cy.zoom() * factor));
         const renderedPosition = { x: cy.width() / 2, y: cy.height() / 2 };
         if (reduced) cy.zoom({ level, renderedPosition });
