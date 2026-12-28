@@ -8,7 +8,8 @@ use tempfile::{tempdir, TempDir};
 use world_engine::{
     add_hop_button, close_world, create_edge, create_label, create_node, create_world, delete_node,
     edges_of_node, get_node, history_labels, list_hop_buttons, list_nodes, redo, search_nodes,
-    set_node_labels, set_node_text, set_undo_clock, undo, world_revision, EngineError, TextField,
+    set_node_labels, set_node_text, set_undo_clock, undo, update_node, world_revision, EngineError,
+    NodeContent, SecretContent, TextField,
 };
 
 /// The clock the grouping tests control. Nothing else reads it.
@@ -191,7 +192,22 @@ fn a_pause_or_a_different_key_starts_a_new_step() {
     NOW.store(30_000, Ordering::SeqCst);
     set_node_text(&w.path, w.a, TextField::Hook, "two", Some("hook")).unwrap();
     NOW.store(30_100, Ordering::SeqCst);
-    set_node_text(&w.path, w.a, TextField::Secrets, "three", Some("secrets")).unwrap();
+    let card = get_node(&w.path, w.a).unwrap();
+    update_node(
+        &w.path,
+        w.a,
+        NodeContent {
+            title: card.title,
+            hook: card.hook,
+            traits: card.traits,
+            secrets: vec![SecretContent {
+                text: "three".into(),
+                ..Default::default()
+            }],
+        },
+        Some("secrets"),
+    )
+    .unwrap();
 
     undo(&w.path).unwrap();
     assert_eq!(

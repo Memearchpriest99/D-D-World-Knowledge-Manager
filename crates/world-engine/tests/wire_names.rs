@@ -167,18 +167,18 @@ fn a_secret_serialises_under_camel_case_names_with_its_knowers_as_id_and_title()
     // The Duke knows his own secret, so a knower that carried its own secrets would never end.
     let content = NodeContent {
         title: "Duke Perrin".to_string(),
-        secret_list: Some(vec![SecretContent {
+        secrets: vec![SecretContent {
             id: None,
             text: "He is a changeling.".to_string(),
             knower_ids: vec![duke],
-        }]),
+        }],
         ..Default::default()
     };
 
     let node = serde_json::to_value(update_node(&path, duke, content, None).unwrap()).unwrap();
 
     // A Node's own keys are snake_case.
-    let secret = &node["secret_list"][0];
+    let secret = &node["secrets"][0];
     assert_keys(
         secret,
         &["id", "nodeId", "position", "text", "knowers"],
@@ -189,13 +189,12 @@ fn a_secret_serialises_under_camel_case_names_with_its_knowers_as_id_and_title()
 }
 
 #[test]
-fn a_nodes_content_reads_the_secret_list_the_card_sends_and_defaults_to_none() {
+fn a_nodes_content_reads_the_secrets_the_card_sends() {
     let read = |json: serde_json::Value| serde_json::from_value::<NodeContent>(json).unwrap();
 
-    // The card sends the list and no longer sends the old field.
     let card = read(serde_json::json!({
         "title": "Duke Perrin", "hook": "", "traits": [],
-        "secret_list": [
+        "secrets": [
             { "id": 7, "text": "He is a changeling.", "knowerIds": [3] },
             { "id": null, "text": "He gambles.", "knowerIds": [] },
         ],
@@ -206,16 +205,25 @@ fn a_nodes_content_reads_the_secret_list_the_card_sends_and_defaults_to_none() {
         knower_ids,
     };
     assert_eq!(
-        card.secret_list,
-        Some(vec![
+        card.secrets,
+        vec![
             entry(Some(7), "He is a changeling.", vec![3]),
             entry(None, "He gambles.", vec![]),
-        ])
+        ]
     );
+}
 
-    let old = read(serde_json::json!({
+#[test]
+fn a_nodes_content_without_a_secrets_list_is_refused_so_nothing_is_deleted() {
+    // An empty list deletes every secret of the Node, so a call that leaves the list out is an error, never an empty list.
+    let read = |json: serde_json::Value| serde_json::from_value::<NodeContent>(json);
+
+    assert!(read(serde_json::json!({
+        "title": "Duke Perrin", "hook": "", "traits": [],
+    }))
+    .is_err());
+    assert!(read(serde_json::json!({
         "title": "Duke Perrin", "hook": "", "traits": [], "secrets": "He is a changeling."
-    }));
-    assert_eq!(old.secret_list, None);
-    assert_eq!(old.secrets, "He is a changeling.");
+    }))
+    .is_err());
 }

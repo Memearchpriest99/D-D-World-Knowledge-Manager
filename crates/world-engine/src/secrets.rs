@@ -1,15 +1,14 @@
 //! Secrets (ADR 0034). A Node's DM Secrets are rows of the `secrets` table, one row per secret, in the DM's order
 //! (`position`, from 0). Each secret may have knowers in `secret_knowers` (schema 17): Nodes that know it, by id.
 //!
-//! The card saves the whole list (`write_list`). The old text field, `NodeContent.secrets`, is the secret at position
-//! 0 (`write_first`); blank text there deletes that row alone. Rows are updated in place, never replaced, because a
-//! replaced row would take its knowers with it by cascade and break undo. The engine's readers that need only the
-//! texts (vectors, mentions, the Lore Assistant) use `texts_of` and `texts_of_many`.
+//! The card saves the whole list (`write_list`), and the list is the whole truth. Rows are updated in place, never
+//! replaced, because a replaced row would take its knowers with it by cascade and break undo. The engine's readers that
+//! need only the texts (vectors, mentions, the Lore Assistant) use `texts_of` and `texts_of_many`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::{classify, connect, require_node, EngineError, Node};
@@ -214,9 +213,8 @@ pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineErr
     Ok(count as usize)
 }
 
-/// Sets each Node's secret list and its text field from its first secret, and its Stub flag. The hook and traits
-/// decide the rest of the Stub rule: a Node is a Stub only while it holds no secret at all. Called by every loader
-/// that builds Nodes.
+/// Sets each Node's secrets and its Stub flag. The hook and traits decide the rest of the Stub rule: a Node is a Stub
+/// only while it holds no secret at all. Called by every loader that builds Nodes.
 pub(crate) fn attach(
     conn: &Connection,
     path: &Path,
@@ -227,50 +225,9 @@ pub(crate) fn attach(
     attach_knowers(conn, path, &mut by_node)?;
     for node in nodes.iter_mut() {
         let secrets = by_node.remove(&node.id).unwrap_or_default();
-        node.secrets = secrets
-            .iter()
-            .find(|s| s.position == 0)
-            .map(|s| s.text.clone())
-            .unwrap_or_default();
         node.stub = node.stub && secrets.is_empty();
-        node.secret_list = secrets;
+        node.secrets = secrets;
     }
-    Ok(())
-}
-
-/// Writes the Node's text field: changes the text of its position 0 secret in place, makes that secret when there is
-/// none, or deletes that row alone when the text is blank. Text that equals the stored text once both are trimmed is
-/// left as stored. Other secrets and their knowers are never touched. The rows are updated, never replaced, so a
-/// replaced row's knowers are not deleted by cascade.
-pub(crate) fn write_first(
-    tx: &Transaction,
-    path: &Path,
-    node_id: i64,
-    text: &str,
-) -> Result<(), EngineError> {
-    let current: Option<(i64, String)> = tx
-        .query_row(
-            "SELECT id, text FROM secrets WHERE node_id = ?1 AND position = 0 ORDER BY id LIMIT 1",
-            params![node_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| classify(path, e))?;
-    let blank = text.trim().is_empty();
-    let result = match (current, blank) {
-        (Some((id, _)), true) => tx.execute("DELETE FROM secrets WHERE id = ?1", params![id]),
-        (Some((id, stored)), false) if stored.trim() != text.trim() => tx.execute(
-            "UPDATE secrets SET text = ?1 WHERE id = ?2",
-            params![text.trim(), id],
-        ),
-        (Some(_), false) => Ok(0),
-        (None, true) => Ok(0),
-        (None, false) => tx.execute(
-            "INSERT INTO secrets (node_id, position, text) VALUES (?1, 0, ?2)",
-            params![node_id, text.trim()],
-        ),
-    };
-    result.map_err(|e| classify(path, e))?;
     Ok(())
 }
 

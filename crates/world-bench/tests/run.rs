@@ -213,7 +213,11 @@ fn the_generated_world_holds_the_nodes_and_edges_of_the_facts_file() {
     );
     assert_eq!(labels("night_market"), ["Unsorted"]);
     let ilse = nodes.iter().find(|n| n.id == id("ilse")).unwrap();
-    assert_eq!(ilse.secrets, "A drowned bell lies beneath her palace.");
+    assert_eq!(ilse.secrets.len(), 1);
+    assert_eq!(
+        ilse.secrets[0].text,
+        "A drowned bell lies beneath her palace."
+    );
 
     let edges: Vec<(i64, String, i64, TimeState, Certainty, bool)> =
         edges_of_node(&world, id("vare"))

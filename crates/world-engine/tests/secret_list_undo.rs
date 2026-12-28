@@ -35,7 +35,7 @@ impl World {
     fn save(&self, title: &str, list: Vec<SecretContent>, group: Option<&str>) {
         let content = NodeContent {
             title: title.into(),
-            secret_list: Some(list),
+            secrets: list,
             ..Default::default()
         };
         update_node(&self.path, self.duke, content, group).unwrap();

@@ -55,7 +55,7 @@
           }
         ],
         "over_trait_nudge": false,
-        "secret_list": [
+        "secrets": [
           {
             "id": 1,
             "knowers": [],
@@ -64,7 +64,6 @@
             "text": "The king is ill."
           }
         ],
-        "secrets": "The king is ill.",
         "stub": false,
         "title": "Kessel",
         "traits": [
@@ -100,8 +99,7 @@
           }
         ],
         "over_trait_nudge": false,
-        "secret_list": [],
-        "secrets": "",
+        "secrets": [],
         "stub": false,
         "title": "Vell",
         "traits": []
@@ -133,8 +131,7 @@
           }
         ],
         "over_trait_nudge": false,
-        "secret_list": [],
-        "secrets": "",
+        "secrets": [],
         "stub": false,
         "title": "Hollow Keep",
         "traits": []
@@ -164,8 +161,7 @@
           }
         ],
         "over_trait_nudge": false,
-        "secret_list": [],
-        "secrets": "",
+        "secrets": [],
         "stub": false,
         "title": "Ilse Varr",
         "traits": []

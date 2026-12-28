@@ -1,5 +1,5 @@
 //! A Node's DM Secrets saved as a list, each with the Nodes that know it (ADR 0034, secrets-and-knowers ticket 02).
-//! `NodeContent.secret_list` is the whole truth when it is given: an entry with an id changes that secret in place, an
+//! `NodeContent.secrets` is the whole truth: an entry with an id changes that secret in place, an
 //! entry without one is new, a stored secret missing from the list goes, and the order is the list's.
 mod support;
 
@@ -43,7 +43,7 @@ fn stored(id: i64, position: i64, text: &str, knowers: &[i64]) -> StoredSecret {
 
 /// The secrets a Node carries, in the shape the World stores them.
 fn carried(node: &Node) -> Vec<StoredSecret> {
-    node.secret_list
+    node.secrets
         .iter()
         .map(|s| {
             assert_eq!(s.node_id, node.id);
@@ -92,9 +92,7 @@ impl World {
         let content = NodeContent {
             title: get_node(&self.path, id).unwrap().title,
             hook: hook.into(),
-            // The old field is ignored whenever the list is given.
-            secrets: "The old field.".into(),
-            secret_list: Some(list),
+            secrets: list,
             ..Default::default()
         };
         update_node(&self.path, id, content, None)
@@ -157,13 +155,12 @@ fn a_new_list_is_stored_in_its_order_with_who_knows_each_secret() {
         ]
     );
     let duke = get_node(&w.path, w.duke).unwrap();
-    let known_by: Vec<&str> = duke.secret_list[0]
+    let known_by: Vec<&str> = duke.secrets[0]
         .knowers
         .iter()
         .map(|k| k.title.as_str())
         .collect();
     assert_eq!(known_by, ["Silas Quint", "Lady Ysra"]);
-    assert_eq!(duke.secrets, FIRST, "the old field still reads the first");
 }
 
 #[test]
@@ -182,7 +179,7 @@ fn every_read_of_a_node_carries_its_list() {
     ] {
         assert_eq!(carried(&node), w.duke_secrets(), "{name}");
     }
-    assert_eq!(get_node(&w.path, w.silas).unwrap().secret_list, []);
+    assert_eq!(get_node(&w.path, w.silas).unwrap().secrets, []);
 }
 
 #[test]

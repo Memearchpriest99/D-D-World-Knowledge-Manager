@@ -2,6 +2,8 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+
+use support::as_list;
 use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::Connection;
@@ -9,13 +11,33 @@ use tempfile::tempdir;
 use world_engine::{
     create_edge, create_node, create_world, delete_edge, delete_node, edges_of_node, get_node,
     list_nodes, list_stubs, open_world, rename_edge, set_node_text, update_node,
-    visible_hook_length, EdgeDirection, EngineError, NodeContent, TextField,
+    visible_hook_length, EdgeDirection, EngineError, NodeContent, SecretContent, TextField,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
     let path = dir.join("campaign.world");
     create_world(&path, "Eldermarch").expect("world should be created");
     path
+}
+
+/// Saves the Node's secrets as this list, with its title, hook and traits as they are.
+fn save_secrets(path: &Path, id: i64, secrets: Vec<SecretContent>) {
+    let card = get_node(path, id).unwrap();
+    let content = NodeContent {
+        title: card.title,
+        hook: card.hook,
+        traits: card.traits,
+        secrets,
+    };
+    update_node(path, id, content, None).unwrap();
+}
+
+/// A secret that is new to the list.
+fn secret(text: &str) -> SecretContent {
+    SecretContent {
+        text: text.into(),
+        ..Default::default()
+    }
 }
 
 /// The token the autocomplete writes into a field: a mention of Node `id`, shown as `title`.
@@ -71,13 +93,9 @@ fn repeated_mentions_of_one_node_create_only_one_edge() {
         None,
     )
     .unwrap();
-    let change = set_node_text(&path, king, TextField::Secrets, &token, None).unwrap();
+    save_secrets(&path, king, vec![secret(&token)]);
 
     assert_eq!(edges_of_node(&path, king).unwrap().len(), 1);
-    assert!(
-        change.created.is_empty(),
-        "a second mention must not create another Edge"
-    );
 }
 
 #[test]
@@ -141,7 +159,7 @@ fn a_mention_still_present_in_another_field_keeps_the_edge() {
     let hand = create_node(&path, "The Red Hand").unwrap().id;
     let token = mention(hand, "The Red Hand");
     set_node_text(&path, king, TextField::Hook, &token, None).unwrap();
-    set_node_text(&path, king, TextField::Secrets, &token, None).unwrap();
+    save_secrets(&path, king, vec![secret(&token)]);
 
     set_node_text(&path, king, TextField::Hook, "", None).unwrap();
 
@@ -210,14 +228,7 @@ fn renaming_the_target_updates_every_mention_of_it_and_keeps_the_edge() {
         None,
     )
     .unwrap();
-    set_node_text(
-        &path,
-        king,
-        TextField::Secrets,
-        &mention(hand, "The Red Hand"),
-        None,
-    )
-    .unwrap();
+    save_secrets(&path, king, vec![secret(&mention(hand, "The Red Hand"))]);
 
     update_node(
         &path,
@@ -235,7 +246,8 @@ fn renaming_the_target_updates_every_mention_of_it_and_keeps_the_edge() {
         card.hook,
         format!("Funds {}", mention(hand, "The Crimson Hand"))
     );
-    assert_eq!(card.secrets, mention(hand, "The Crimson Hand"));
+    assert_eq!(card.secrets.len(), 1);
+    assert_eq!(card.secrets[0].text, mention(hand, "The Crimson Hand"));
     let edges = edges_of_node(&path, king).unwrap();
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].other_id, hand);
@@ -481,7 +493,7 @@ fn a_hand_deleted_mention_edge_stays_deleted_while_its_mention_is_unchanged() {
     assert!(edges_of_node(&path, king).unwrap().is_empty());
 
     // A save of another field does not bring it back either.
-    set_node_text(&path, king, TextField::Secrets, "plots", None).unwrap();
+    save_secrets(&path, king, vec![secret("plots")]);
     assert!(edges_of_node(&path, king).unwrap().is_empty());
 
     // update_node, the other text-saving path, does not either.
@@ -493,8 +505,7 @@ fn a_hand_deleted_mention_edge_stays_deleted_while_its_mention_is_unchanged() {
             title: node.title,
             hook: node.hook,
             traits: node.traits,
-            secrets: node.secrets,
-            ..Default::default()
+            secrets: as_list(&path, king),
         },
         None,
     )

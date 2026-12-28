@@ -129,13 +129,14 @@ fn the_node_content_input_takes_the_ui_keys_and_a_saved_node_reads_them_back() {
         "title": "Vell",
         "hook": "A quiet port.",
         "traits": ["Fog", "Gulls"],
-        "secrets": "The harbour master smuggles."
+        "secrets": [{ "id": null, "text": "The harbour master smuggles.", "knowerIds": [] }]
     }))
     .expect("the UI's keys deserialise");
     let node = update_node(&path, vell, content, None).unwrap();
     assert_eq!(node.hook, "A quiet port.");
     assert_eq!(node.traits, vec!["Fog".to_string(), "Gulls".to_string()]);
-    assert_eq!(node.secrets, "The harbour master smuggles.");
+    let texts: Vec<&str> = node.secrets.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(texts, ["The harbour master smuggles."]);
 }
 
 #[test]

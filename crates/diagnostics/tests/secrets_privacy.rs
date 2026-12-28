@@ -29,7 +29,7 @@ fn secret_text_and_knowers_never_reach_the_log() {
         };
         let content = NodeContent {
             title: "Velmora".into(),
-            secret_list: Some(vec![secret]),
+            secrets: vec![secret],
             ..Default::default()
         };
         update_node(&world, queen, content, None)
