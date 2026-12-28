@@ -584,7 +584,8 @@ function NodeCard({
           const n = ++newSecrets.current;
           setSecrets((rows) => addSecretRow(rows, n));
         }}
-        onRemove={(rowKey) => setSecrets((rows) => removeSecretRow(rows, rowKey))}
+        // Pending edits are saved first, so the removal is an Undo step of its own and undoing it brings back all of it.
+        onRemove={(rowKey) => void persist().then(() => setSecrets((rows) => removeSecretRow(rows, rowKey)))}
       />
       <DeleteNode
         node={node}

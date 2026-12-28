@@ -155,4 +155,3 @@ export function knownByLossText(count: number): string {
   if (count === 1) return "1 Known by entry on a secret will be removed with it.";
   return `${count} Known by entries on secrets will be removed with it.`;
 }
-
