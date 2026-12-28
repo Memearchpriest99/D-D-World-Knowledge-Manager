@@ -744,7 +744,7 @@ const SCAN_FILE: &str = "crates/world-engine/tests/scan.rs";
 ///
 /// `onboarding_summary` alone is not listed: it is also the stored kind and the module of the saved summaries. The
 /// removed command of that name is matched as it is defined, registered or called.
-const REMOVED_ONBOARDING_NAMES: [&str; 24] = [
+const REMOVED_ONBOARDING_NAMES: [&str; 25] = [
     "accept_node_proposal",
     "onboarding_modes",
     "onboarding_turn",
@@ -768,6 +768,7 @@ const REMOVED_ONBOARDING_NAMES: [&str; 24] = [
     "AcceptedProposal",
     "onboarding.turn",
     "onboarding.redo",
+    "onboarding.summary",
     "onboarding/modes.json",
 ];
 

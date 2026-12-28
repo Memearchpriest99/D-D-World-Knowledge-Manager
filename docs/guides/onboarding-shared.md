@@ -52,7 +52,7 @@ Source: `crates/inference/src/onboarding.rs`, fn `system`, format string on line
 2. The mode's system prompt.
 3. The stage number in the mode (1-based), then the number of stages in the mode.
 4. The stage name, then the stage guidance.
-5. The Labels: the names of every Label in the World, sorted by name and joined with ", ". With no Labels the line is left empty after the colon.
+5. The Labels: the names of the Labels in the World, sorted by name and joined with ", ". `Session Log`, `World Rules` and `Needs detail` are left out, so the model is never offered them (`src-tauri/src/onboarding.rs`, fn `world_context`). With no Labels the line is left empty after the colon.
 6. The compact summary of accepted content, described below.
 
 Before all of this, the World Rules are placed first, followed by a blank line. This happens only when the World has Rules. With none, the system message starts at the harness prompt (`crates/inference/src/pinned.rs`, fn `with_pinned_rules`).
@@ -75,6 +75,7 @@ The compact summary (`GraphSummary::to_text`, `crates/world-engine/src/onboardin
 - With no accepted Nodes it is the single line `Nothing has been accepted yet.`
 - Otherwise it starts `Nodes:`, then one line per Node: `- Title`, then ` [Label, Label]` only if the Node has Labels, then `: hook` only if the hook is not empty.
 - The `Edges:` heading and its lines appear only when there are Edges. Each line is `- source predicate target`, followed by ` (past, rumor)`, ` (past)` or ` (rumor)` when the Edge is past or rumored, and nothing otherwise.
+- For the turn and the redo, World Rules that the pinned text already holds are left out, so each is sent once (ADR 0027; `src-tauri/src/onboarding.rs`, fn `world_context`).
 - When the World has more than 200 Nodes, only the 200 with the highest ids are sent, and the line `(Older Nodes are left out.)` is added. The limit is `SUMMARY_NODE_LIMIT`, 200.
 
 ### Turn: user message
