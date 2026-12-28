@@ -1,7 +1,7 @@
-//! Onboarding summaries (ADR 0023, onboarding section): when an onboarding conversation ends, the summary
-//! the DM approved is kept in the World file as a conversation of its own kind, in place of the transcript.
-//! It is listed apart from the assistant's chats, outside undo and the revision, scrubbed from every
-//! Checkpoint when deleted, and follows the same restore choice as the chats.
+//! Saved onboarding summaries (ADR 0023, ADR 0037): a summary a World already holds is kept in the World file
+//! as a conversation of its own kind. It is listed apart from the assistant's chats, outside undo and the
+//! revision, scrubbed from every Checkpoint when deleted, and follows the same restore choice as the chats.
+//! No code makes a new one any more.
 mod support;
 
 use std::path::{Path, PathBuf};

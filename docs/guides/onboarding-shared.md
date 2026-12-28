@@ -1,6 +1,6 @@
 # Onboarding: shared prompts and rules
 
-> Kept from the removed onboarding (ADR 0037) for the Guides ADR (ADR 0032). The text below is copied from `data/onboarding/modes.json`, and from the Rust source named in each section. Nothing here runs.
+> Kept from the removed onboarding (ADR 0037) for the Guides ADR (ADR 0032). The text below is copied from `data/onboarding/modes.json`, and from the Rust source named in each section. Nothing here runs. The source files named here were removed; read them in Git at commit 27a0d58.
 
 This document holds what all three Onboarding Modes share: the harness prompt, the redo prompt, the summary prompt, the number of recent messages, the rules that held up, and the prompt text that sits in code. Each prompt is copied on one line. Message frames keep their line breaks, which the source gives them.
 

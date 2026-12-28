@@ -1,8 +1,8 @@
 //! World Rules as pinned context (ADR 0027). A World Rules Node is a short statement of how the setting works
 //! ("there is no spellcasting"). Its public hook and traits are sent to the model on every AI turn that uses
 //! pinned context, at the start of the prompt, so retrieval cannot miss them. This module builds that text
-//! once, for every caller: the lore assistant, onboarding turns and session proposals (ADR 0009, 0014). The
-//! budget is in tokens, estimated (ADR 0027 leaves the tokenizer to implementation; see `estimate_tokens`).
+//! once, for every caller: the lore assistant and session proposals (ADR 0009, 0014). The budget is in
+//! tokens, estimated (ADR 0027 leaves the tokenizer to implementation; see `estimate_tokens`).
 //! Reads only; nothing here writes the World.
 
 use std::path::Path;

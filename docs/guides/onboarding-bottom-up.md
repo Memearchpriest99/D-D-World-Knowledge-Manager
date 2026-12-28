@@ -1,6 +1,6 @@
 # Onboarding mode: Bottom-Up
 
-> Kept from the removed onboarding (ADR 0037) for the Guides ADR (ADR 0032). The text below is copied from `data/onboarding/modes.json`, mode `bottom-up`. Nothing here runs.
+> Kept from the removed onboarding (ADR 0037) for the Guides ADR (ADR 0032). The text below is copied from `data/onboarding/modes.json`, mode `bottom-up`. Nothing here runs. The source files named here were removed; read them in Git at commit 27a0d58.
 
 Name: Bottom-Up
 
