@@ -1,4 +1,6 @@
 // The settings dialog (ticket 02): one modal behind a gear, with labelled sections, on the World screen and the start screen.
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
 import { selectNode } from "./helpers";
 
@@ -10,6 +12,15 @@ function gear(app: AppSession) {
 
 function dialog(app: AppSession) {
   return app.page.getByRole("dialog", { name: "Settings" });
+}
+
+/** Every file under a folder whose bytes contain the text. */
+function filesHolding(dir: string, text: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const file = path.join(dir, name);
+    if (statSync(file).isDirectory()) return filesHolding(file, text);
+    return readFileSync(file).includes(Buffer.from(text, "utf8")) ? [file] : [];
+  });
 }
 
 test.describe("on the World screen", () => {
@@ -204,6 +215,33 @@ test.describe("on the World screen", () => {
     await expect(dialog(app).getByRole("region", { name: "Onboarding summaries", exact: true })).toContainText(
       "No onboarding summaries saved.",
     );
+  });
+});
+
+test.describe("with a saved onboarding summary", () => {
+  test.use({ scenario: "summary" });
+
+  test("the summary opens to its text and Nodes, and deleting it for good leaves it in no file", async ({ app }) => {
+    const phrase = "port city of glass towers";
+    await openSeededWorld(app);
+    await gear(app).click();
+    const saved = dialog(app).getByRole("region", { name: "Onboarding summaries", exact: true });
+
+    await saved.getByRole("button", { name: "Conversational onboarding", exact: true }).click();
+    const opened = saved.getByLabel("Onboarding summary", { exact: true });
+    await expect(opened).toContainText("Harasia is a port city of glass towers, ruled by Lady Veyl.");
+    await expect(opened).toContainText("Nodes created: Harasia, Lady Veyl");
+    expect(filesHolding(app.dataDir, phrase).length).toBeGreaterThan(0);
+
+    // Delete asks first, and nothing goes until it is confirmed.
+    await saved.getByRole("button", { name: "Delete Conversational onboarding", exact: true }).click();
+    await expect(saved.getByRole("group", { name: "Confirm delete" })).toContainText("It cannot be undone.");
+    expect(filesHolding(app.dataDir, phrase).length).toBeGreaterThan(0);
+
+    await saved.getByRole("button", { name: "Delete for good", exact: true }).click();
+    await expect(saved).toContainText("No onboarding summaries saved.");
+    await expect(saved.getByRole("alert")).toHaveCount(0);
+    expect(filesHolding(app.dataDir, phrase)).toEqual([]);
   });
 });
 

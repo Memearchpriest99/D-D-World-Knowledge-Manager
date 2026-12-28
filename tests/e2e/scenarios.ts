@@ -11,6 +11,8 @@ export const SCENARIOS = {
   audiences: { worldName: "Audience World" },
   // Tree mode's View as (ADR 0018, ADR 0028): a containment Edge to Harbour known only by the Cult.
   "audiences-tree": { worldName: "Audience Tree World" },
+  // One onboarding summary saved before onboarding was removed (ADR 0023, ADR 0037), to open and delete in Settings.
+  summary: { worldName: "Summary World" },
   // Frozen by the seed tool at an old schema (schema-guard: frozen): opening it upgrades it. Named after the frozen builder's World.
   frozen: { worldName: "Eldermarch" },
 } as const;
