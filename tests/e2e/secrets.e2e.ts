@@ -363,3 +363,44 @@ test("View as shows no has secrets badge and no filter, and lists every Node", {
   await expect.poll(() => canvasLabels(page, "tree")).toEqual(["Market (has secrets)"]);
   await expect(outline).toHaveText(["Market (has secrets)"]);
 });
+
+test.describe("the has secrets filter and semantic zoom", () => {
+  // King Aldric funds Lord Mire, who holds Mire Keep and lies in Ashford, four containers deep.
+  test.use({ scenario: "hierarchy" });
+
+  test("zooming out folds only into Nodes the filter draws, so a Node whose container is left out stays with its Edge", { annotation: { type: "source", description: "src/collapseCanvas.ts" } }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    for (const title of ["Lord Mire", "Mire Keep"]) {
+      await openSecrets(page, title);
+      await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
+      await secret(page, 1).fill("It is watched.");
+      await expect(cardBadge(page)).toBeVisible();
+    }
+    // Read when the canvas is built, so zoom applies at once.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await selectNode(page, "King Aldric");
+    await page.getByRole("radio", { name: "All", exact: true }).click();
+    // Ashford holds Lord Mire and no secret, so it is loaded and then left out by the filter.
+    await expect.poll(() => canvasLabels(page)).toContain("Ashford");
+    await expect.poll(() => canvasLabels(page)).toContain("Mire Keep (has secrets)");
+    await secretsFilter(page).check();
+    await expect.poll(() => canvasLabels(page)).toEqual(["King Aldric", "Lord Mire (has secrets)", "Mire Keep (has secrets)"]);
+
+    // Down to the minimum zoom, where every level that can fold has folded.
+    const zoom = async () => (await readCanvas(page, "graph"))!.zoom;
+    let before: number;
+    do {
+      before = await zoom();
+      await page.getByRole("button", { name: "Zoom out", exact: true }).click();
+    } while ((await zoom()) < before);
+
+    const canvas = (await readCanvas(page, "graph"))!;
+    expect(canvas.nodes.filter((n) => n.classes.includes("folded")).map((n) => n.title)).toEqual(["Mire Keep"]);
+    expect(canvas.nodes.find((n) => n.title === "Lord Mire")?.label).toBe("Lord Mire (has secrets)\n(+1 inside)");
+    const funds = canvas.edges.filter((e) => e.label === "funds");
+    expect(funds).toHaveLength(1);
+    expect(funds[0].classes).not.toContain("folded");
+    // A stand-in line to a hub that is not drawn would raise a page error, and the harness fails the test on any.
+  });
+});
