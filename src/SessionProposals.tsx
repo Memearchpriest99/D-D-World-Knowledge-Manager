@@ -309,7 +309,7 @@ function NewEdgeRow({
         ))}
       </ul>
       {knownBy && (
-        <div className="known-by-choice">
+        <div>
           <label>
             <input
               type="checkbox"
@@ -549,17 +549,17 @@ function ConvertRow({
       <h3 id={headingId}>Convert This Session into a Historical Event</h3>
       <p className="proposal-note">Links the {n} mentioned {n === 1 ? "Node" : "Nodes"}.</p>
       {secret && (
-        <div className="proposal-switch">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={keepSecret}
-            aria-label="Keep this Event secret"
-            disabled={busy}
-            onClick={() => setKeepSecret((on) => !on)}
-          >
+        <div>
+          <label>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={keepSecret}
+              disabled={busy}
+              onChange={(e) => setKeepSecret(e.target.checked)}
+            />{" "}
             Keep this Event secret
-          </button>
+          </label>
           <p className="proposal-note">{SECRET_EVENT_NOTE}</p>
         </div>
       )}
