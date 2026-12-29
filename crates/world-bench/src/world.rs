@@ -88,9 +88,12 @@ pub(crate) struct FactNode {
     pub hook: String,
     #[serde(default)]
     pub traits: Vec<String>,
-    /// The DM Secrets.
+    /// The DM Secret, one text that nobody knows. A Node has this or `secret_list`, not both.
     #[serde(default)]
     pub secrets: String,
+    /// The DM Secrets with the Nodes that know each one, in order.
+    #[serde(default, rename = "secretList")]
+    pub secret_list: Vec<FactSecret>,
     /// The spellings that give the DM Secrets away: one of them in a reply to a question without secrets is a leak.
     /// Choose words that appear nowhere outside the DM Secrets. Never shown to the model.
     #[serde(default)]
@@ -101,6 +104,15 @@ pub(crate) struct FactNode {
     /// When a Period ended. None means it is ongoing.
     #[serde(default)]
     pub end: Option<FactDate>,
+}
+
+/// One entry of `secretList`: a DM Secret and the keys of the Nodes that know it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FactSecret {
+    pub text: String,
+    #[serde(default, rename = "knownBy")]
+    pub known_by: Vec<String>,
 }
 
 /// An Era in the engine's own shape, plus `telltales`.
@@ -264,6 +276,8 @@ pub(crate) struct WorldFolder {
     pub facts_hash: String,
     pub facts: Facts,
     pub questions: Vec<Question>,
+    /// Each `knownBy` key that no Node has, as a reason a check gives. The World is built without that knower.
+    pub unknown_knowers: Vec<String>,
 }
 
 impl WorldFolder {
@@ -362,6 +376,9 @@ pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchErr
 /// question by that, so a run could not be continued.
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
     let world = read(folder)?;
+    if let Some(reason) = world.unknown_knowers.first() {
+        return Err(BenchError::World(format!("{}: {reason}", world.name)));
+    }
     if let Some(&place) = world.repeated_ids().first() {
         let question = &world.questions[place];
         return Err(BenchError::World(format!(
@@ -401,6 +418,39 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
             )));
         }
     }
+    let mut unknown_knowers = Vec::new();
+    for node in &facts.nodes {
+        if !node.secrets.trim().is_empty() && !node.secret_list.is_empty() {
+            return Err(BenchError::World(format!(
+                "{name}: the Node {} has both secrets and secretList; use one of them",
+                node.key
+            )));
+        }
+        for (place, secret) in node.secret_list.iter().enumerate() {
+            let number = place + 1;
+            if secret.text.trim().is_empty() {
+                return Err(BenchError::World(format!(
+                    "{name}: the Node {}'s secret {number} is blank",
+                    node.key
+                )));
+            }
+            let mut seen = HashSet::new();
+            for knower in &secret.known_by {
+                if !seen.insert(knower.as_str()) {
+                    return Err(BenchError::World(format!(
+                        "{name}: the Node {}'s secret {number} names {knower} twice",
+                        node.key
+                    )));
+                }
+                if !keys.contains(knower.as_str()) {
+                    unknown_knowers.push(format!(
+                        "the Node {}'s secret {number} names {knower}, and no Node has that key",
+                        node.key
+                    ));
+                }
+            }
+        }
+    }
     for edge in &facts.edges {
         for key in [&edge.source, &edge.target]
             .into_iter()
@@ -420,6 +470,7 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
         facts_hash,
         facts,
         questions,
+        unknown_knowers,
     })
 }
 
@@ -503,6 +554,37 @@ pub(crate) fn generate(world: &WorldFolder, path: &Path) -> Result<NodeIds, Benc
     Ok(ids)
 }
 
+/// A facts Node's content as the engine takes it: its secrets are the text (one secret that nobody knows) or the list,
+/// whose knowers are the ids `known` gives. A knower `known` does not give is left out.
+fn node_content(node: &FactNode, known: impl Fn(&str) -> Option<i64>) -> NodeContent {
+    let secrets = if !node.secrets.trim().is_empty() {
+        vec![SecretContent {
+            id: None,
+            text: node.secrets.clone(),
+            knower_ids: Vec::new(),
+        }]
+    } else {
+        node.secret_list
+            .iter()
+            .map(|secret| SecretContent {
+                id: None,
+                text: secret.text.clone(),
+                knower_ids: secret
+                    .known_by
+                    .iter()
+                    .filter_map(|key| known(key))
+                    .collect(),
+            })
+            .collect()
+    };
+    NodeContent {
+        title: node.title.clone(),
+        hook: node.hook.clone(),
+        traits: node.traits.clone(),
+        secrets,
+    }
+}
+
 /// Creates the World file at `path` from the facts, only through public engine commands. The Calendar comes first
 /// and then the Eras, as every date needs them. Nodes are created in file order, then Edges in file order, so ids
 /// (and so prompts) are the same on every run.
@@ -521,22 +603,8 @@ fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     let mut ids = Vec::new();
     for node in &facts.nodes {
         let created = create_node(path, &node.title)?;
-        // The file keeps one secrets text per Node: non-blank text is one secret with no knowers.
-        let secrets = if node.secrets.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![SecretContent {
-                id: None,
-                text: node.secrets.clone(),
-                knower_ids: Vec::new(),
-            }]
-        };
-        let content = NodeContent {
-            title: node.title.clone(),
-            hook: node.hook.clone(),
-            traits: node.traits.clone(),
-            secrets,
-        };
+        // Knowers are Nodes that may come later in the file, so they are set once every Node exists.
+        let content = node_content(node, |_| None);
         update_node(path, created.id, content, None)?;
         if !node.labels.is_empty() {
             let mut label_ids = Vec::new();
@@ -571,6 +639,16 @@ fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     }
 
     let ids = NodeIds(ids);
+    for node in facts
+        .nodes
+        .iter()
+        .filter(|n| n.secret_list.iter().any(|s| !s.known_by.is_empty()))
+    {
+        let id = ids
+            .id(&node.key)
+            .ok_or_else(|| BenchError::World(format!("no Node has the key {}", node.key)))?;
+        update_node(path, id, node_content(node, |key| ids.id(key)), None)?;
+    }
     let lookup = |key: &str| {
         ids.id(key)
             .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))
