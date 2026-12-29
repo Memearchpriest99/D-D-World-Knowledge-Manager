@@ -195,8 +195,9 @@ export function outlineRows(
       seen.add(item.node.id);
       const kids = children.get(item.node.id) ?? [];
       const expanded = kids.length > 0 && !collapsed.has(item.node.id);
+      // A Node the filter leaves out has no row, so its children are always visited, collapsed or not.
       if (keep && !keep.has(item.node.id)) {
-        if (expanded) visit(kids, level, parentIndex);
+        visit(kids, level, parentIndex);
         return;
       }
       const index = rows.length;

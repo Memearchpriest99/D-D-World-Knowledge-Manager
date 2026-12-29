@@ -559,7 +559,7 @@ export function EgoGraph({
         )}
       </div>
       {selectedEdge && (
-        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
+        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} viewAs={viewAs} />
       )}
       {mode === "tree" ? (
         <TreeMode
