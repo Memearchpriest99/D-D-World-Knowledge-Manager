@@ -4,6 +4,7 @@
 // means nobody. Filtering here changes what is drawn, never what is saved.
 import type { AudienceNode } from "./audiences";
 import type { ViewAs } from "./viewAs";
+import { HAS_SECRETS, holdsSecrets } from "./secrets.ts";
 
 export const SECRET_NODE_NOTE = "Hidden from everyone except those who know it.";
 
@@ -15,9 +16,14 @@ export interface SecretNodeLike {
   knowers: AudienceNode[];
 }
 
-/** A Node's title on the DM's canvas: a secret Node says so in words, so it is told apart from a public one. */
-export function canvasTitle(node: { title: string; secret: boolean }): string {
-  return node.secret ? `${node.title} (secret)` : node.title;
+/**
+ * A Node's title on the DM's canvas: a secret Node says so in words, and a Node with a DM Secret says "has secrets" (ticket
+ * 08). Both marks can show together. The has secrets mark is drawn only when the DM is the viewer (null), never during View
+ * as and never when no viewer is named.
+ */
+export function canvasTitle(node: { title: string; secret: boolean; secrets?: readonly unknown[] }, viewer?: ViewAs): string {
+  const marks = [node.secret ? "secret" : "", viewer === null && holdsSecrets(node) ? HAS_SECRETS : ""].filter((m) => m !== "");
+  return marks.length === 0 ? node.title : `${node.title} (${marks.map((m) => m.toLowerCase()).join(", ")})`;
 }
 
 /** Whether the Audience does not see this Node: it is secret and the Audience is not on its list. */

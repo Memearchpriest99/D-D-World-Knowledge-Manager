@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use support::open;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_node, create_world, get_node, keyword_search, list_labels, pinned_context,
-    session_ai_request, set_node_labels, stale_embeddings, update_node, NodeContent, SecretContent,
-    VectorIndex, SESSION_LOG_LABEL, WORLD_RULES_LABEL,
+    create_node, create_world, edges_of_node, get_node, keyword_search, list_labels,
+    pinned_context, rename_edge, session_ai_request, set_node_knowers, set_node_labels,
+    stale_embeddings, update_node, NodeContent, SecretContent, VectorIndex, SECRET_LABEL,
+    SESSION_LOG_LABEL, WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list.
@@ -138,4 +139,54 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
         assert!(!prompt.contains(secret), "{prompt}");
     }
     assert_eq!(get_node(&w.path, w.rule).unwrap().secrets.len(), 2);
+}
+
+/// The kinds the test above leaves out: a secret on the log itself, who knows a Secret Node, and who knows a secret link.
+/// The titles of the Secret Node and of the link's other end may be there (spec, Decision 7).
+#[test]
+fn session_ai_request_never_sends_secret_text_or_a_known_by_list() {
+    let w = world();
+    let known = |text: String| SecretContent {
+        id: None,
+        text,
+        knower_ids: vec![KNOWER_ID],
+    };
+    let relic = create_node(&w.path, "Relic").unwrap().id;
+    let cult = create_node(&w.path, "The Cult").unwrap().id;
+    set_label(&w.path, cult, SECRET_LABEL);
+    set_node_knowers(&w.path, cult, &[KNOWER_ID]).unwrap();
+    let content = NodeContent {
+        title: "The Cult".into(),
+        secrets: vec![known(format!(
+            "It feeds the @[Relic](node:{relic}) with blood."
+        ))],
+        ..Default::default()
+    };
+    update_node(&w.path, cult, content, None).unwrap();
+    // A renamed secret link is one of the Cult's current Edges, so the prompt lists it.
+    let link = edges_of_node(&w.path, cult).unwrap()[0].edge.id;
+    assert!(rename_edge(&w.path, link, "secretly tends").unwrap().secret);
+    let session = create_node(&w.path, "Session 1").unwrap().id;
+    set_label(&w.path, session, SESSION_LOG_LABEL);
+    let content = NodeContent {
+        title: "Session 1".into(),
+        traits: vec![format!(
+            "@[The Cult](node:{cult}) broke @[No spellcasting](node:{}).",
+            w.rule
+        )],
+        secrets: vec![known(format!("The @[Relic](node:{relic}) was a forgery."))],
+        ..Default::default()
+    };
+    update_node(&w.path, session, content, None).unwrap();
+
+    let request = session_ai_request(&w.path, session)
+        .unwrap()
+        .expect("a pair to ask about");
+
+    assert!(request.prompt.contains("The Cult secretly tends Relic"));
+    let sent = format!("{}\n{}", request.prompt, request.schema);
+    assert_names_no_knower(&sent, "the session request");
+    for secret in ["blood", "forgery", SECRET, "bones"] {
+        assert!(!sent.contains(secret), "{secret:?} is in {sent}");
+    }
 }

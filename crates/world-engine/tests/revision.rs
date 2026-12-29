@@ -368,7 +368,7 @@ fn commands() -> Vec<Command> {
             name: "create_historical_event",
             kind: Writes,
             run: |f| {
-                create_historical_event(&f.path, f.session, None).unwrap();
+                create_historical_event(&f.path, f.session, None, false).unwrap();
             },
         },
         Command {
@@ -1080,6 +1080,21 @@ fn commands() -> Vec<Command> {
             run: |f| {
                 world_engine::accept_session_edge(&f.path, f.b, f.a, "rules", Some("Harasia"))
                     .unwrap();
+            },
+        },
+        Command {
+            name: "accept_session_edge_known_by",
+            kind: Writes,
+            run: |f| {
+                world_engine::accept_session_edge_known_by(
+                    &f.path,
+                    f.b,
+                    f.cult,
+                    "rules",
+                    &[f.a],
+                    false,
+                )
+                .unwrap();
             },
         },
         Command {

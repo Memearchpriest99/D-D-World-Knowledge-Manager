@@ -1,5 +1,7 @@
 // Session Log proposals (ticket 29): the wire shapes the World Engine returns and the pure rules the
 // Proposals section uses. No DOM or Tauri imports, so these run under node --test.
+import type { AudienceNode } from "./audiences.ts";
+import { publicMentionWarning } from "./secretNodes.ts";
 
 // The World Engine's session proposals view, camelCase as the Tauri command returns it. The engine decides
 // every rule in it (the count, the rows, the groups, the plain text); the panel only shows it.
@@ -77,9 +79,99 @@ export function createEdgeArgs(draft: EdgeDraft, predicate: string) {
   return { source: draft.sourceId, target: draft.targetId, predicate: predicate.trim(), containment: false };
 }
 
-// Accept is enabled only once the DM has typed or picked a Predicate.
-export function canAccept(predicate: string): boolean {
-  return predicate.trim() !== "";
+// Who knows a suggested Edge with a Secret Node at one end: the Nodes the DM picked, or everyone (ADR 0034).
+export interface KnownBy {
+  audiences: AudienceNode[];
+  everyone: boolean;
+}
+
+// A Node as the Session Log rules read it: its Secret Label and its Known by list (from list_nodes).
+export interface KnownByNode {
+  id: number;
+  title: string;
+  secret: boolean;
+  knowers: AudienceNode[];
+}
+
+export const SECRET_EVENT_NOTE = "On: only those who know this Session Log know the Event. Off: the Event is public.";
+
+const NOBODY: KnownBy = { audiences: [], everyone: false };
+
+// The Known by choice for a suggested Edge, or null when neither end is secret (nothing to choose). An end that is
+// not in the loaded list may be secret, so it counts as secret with nobody known. Between two secret Nodes it starts
+// with those who know both; with one, with that Node's knowers.
+export function startingAudiences(draft: EdgeDraft, nodes: KnownByNode[]): AudienceNode[] | null {
+  const ends = [draft.sourceId, draft.targetId].map((id) => nodes.find((n) => n.id === id));
+  const secretish = ends.filter((n) => n === undefined || n.secret);
+  if (secretish.length === 0) return null;
+  const lists = secretish.map((n) => (n === undefined ? [] : n.knowers));
+  return lists.reduce((common, list) => common.filter((k) => list.some((x) => x.id === k.id)), lists[0]);
+}
+
+// The choice in force: the DM's own once made, else the starting one. Null when there is nothing to choose.
+export function currentKnownBy(choice: KnownBy | null, starting: AudienceNode[] | null): KnownBy | null {
+  if (starting === null) return null;
+  return choice ?? { audiences: starting, everyone: false };
+}
+
+// The DM picked these Nodes (in the order given); picking any Node takes the place of "everyone".
+export function chooseAudiences(ids: number[], nodes: KnownByNode[]): KnownBy {
+  const audiences = ids
+    .map((id) => nodes.find((n) => n.id === id))
+    .filter((n): n is KnownByNode => n !== undefined)
+    .map((n) => ({ id: n.id, title: n.title }));
+  return { audiences, everyone: false };
+}
+
+// Known by everyone takes the place of the picked Nodes; unticking it leaves nobody chosen.
+export function chooseEveryone(on: boolean): KnownBy {
+  return on ? { audiences: [], everyone: true } : { audiences: [], everyone: false };
+}
+
+// The line under the picker: who knows the Edge, or that it would otherwise be public.
+export function knownByLine(knownBy: KnownBy): string {
+  if (knownBy.everyone) return "Known to everyone.";
+  if (knownBy.audiences.length === 0) {
+    return "Pick who knows this Edge, or tick Known by everyone. The link would otherwise be public.";
+  }
+  return `Known by ${knownBy.audiences.map((a) => a.title).join(", ")}.`;
+}
+
+// Accept is enabled once the DM has typed or picked a Predicate, and, for a secret end, has chosen who knows the
+// Edge. With no secret end (knownBy null) the Predicate alone decides.
+export function canAccept(predicate: string, knownBy: KnownBy | null = null): boolean {
+  if (predicate.trim() === "") return false;
+  return knownBy === null || knownBy.everyone || knownBy.audiences.length > 0;
+}
+
+// The accept_session_edge_known_by arguments for a new-Edge row with a secret end.
+export function acceptKnownByArgs(draft: EdgeDraft, predicate: string, knownBy: KnownBy) {
+  return {
+    source: draft.sourceId,
+    target: draft.targetId,
+    predicate: predicate.trim(),
+    audienceIds: knownBy.audiences.map((a) => a.id),
+    everyone: knownBy.everyone,
+  };
+}
+
+// The review's warning when a line of the Session Log names a secret Node. A secret log gives none.
+export function sessionLogWarning(
+  session: { secret: boolean; traits: string[] },
+  nodes: KnownByNode[],
+): string | null {
+  return publicMentionWarning(session.traits.join("\n"), { secret: session.secret }, nodes, null);
+}
+
+// The create_historical_event arguments: the title trimmed (null when blank, so the log's own is used), and secret
+// only when the log is secret and the switch is on.
+export function createEventArgs(session: { id: number; secret: boolean }, title: string, keepSecret: boolean) {
+  const named = title.trim();
+  return {
+    sessionNodeId: session.id,
+    title: named === "" ? null : named,
+    secret: session.secret && keepSecret,
+  };
 }
 
 export function edgeCreatedMessage(sourceTitle: string, predicate: string, targetTitle: string): string {

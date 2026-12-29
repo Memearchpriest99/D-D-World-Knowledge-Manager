@@ -97,6 +97,18 @@ test("collapsing a Node hides its children from the visible rows", () => {
   assert.equal(rows[2].hasChildren, true);
 });
 
+test("a Node the secrets filter leaves out never hides its children, collapsed or not", () => {
+  for (const collapsed of [new Set<number>(), new Set([3])]) {
+    const rows = outlineRows(tree, collapsed, null, new Set([1, 4]));
+    assert.deepEqual(rows.map((r) => [r.id, r.level, r.parentIndex]), [[1, 1, null], [4, 2, 0]]);
+  }
+});
+
+test("a collapsed Node the secrets filter keeps hides its own children, also through one that is left out", () => {
+  assert.deepEqual(outlineRows(tree, new Set([3]), null, new Set([1, 3, 4])).map((r) => r.id), [1, 3]);
+  assert.deepEqual(outlineRows(tree, new Set([1]), null, new Set([1, 4])).map((r) => r.id), [1]);
+});
+
 test("a Node whose parent is not in the response is a root", () => {
   const rows = outlineRows([item(8, { parent: 99, depth: 1 })], new Set());
   assert.deepEqual(rows.map((r) => [r.id, r.level, r.parentIndex]), [[8, 1, null]]);

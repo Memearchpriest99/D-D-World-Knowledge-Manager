@@ -26,6 +26,20 @@ test("a secret Node's title on the canvas says so in words, and a public Node's 
   assert.equal(canvasTitle(market), "Market");
 });
 
+test("the canvas title says which marks a Node has: secret, has secrets, or both (ticket 08)", () => {
+  const secrets = [{ id: 12 }];
+  assert.equal(canvasTitle({ ...market, secrets }, null), "Market (has secrets)");
+  assert.equal(canvasTitle({ ...cult, secrets }, null), "The Cult (secret, has secrets)");
+  assert.equal(canvasTitle({ ...cult, secrets: [] }, null), "The Cult (secret)");
+});
+
+test("the canvas title leaves out has secrets for an Audience, and where no viewer is named", () => {
+  const secrets = [{ id: 12 }];
+  assert.equal(canvasTitle({ ...market, secrets }, silas.id), "Market");
+  assert.equal(canvasTitle({ ...cult, secrets }, silas.id), "The Cult (secret)");
+  assert.equal(canvasTitle({ ...market, secrets }), "Market");
+});
+
 test("the card says what the Secret Label does", () => {
   assert.equal(SECRET_NODE_NOTE, "Hidden from everyone except those who know it.");
 });

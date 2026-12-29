@@ -3,7 +3,7 @@
 // secret Node goes with its Edges, the card hides what the Audience does not know, and so does the Timeline (ADR 0034). The
 // DM's Tree marks a secret Node in words.
 import { test, expect, openSeededWorld } from "./harness";
-import { addLabel, readCanvas, selectNode } from "./helpers";
+import { addLabel, middleOf, readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/ViewAsPicker.tsx" };
@@ -16,23 +16,6 @@ function viewAs(page: Page) {
 
 function viewAsSelect(page: Page) {
   return viewAs(page).getByRole("combobox", { name: /^View as/ });
-}
-
-/** Where the middle of a canvas element is on the page. */
-async function middleOf(page: Page, box: { x1: number; x2: number; y1: number; y2: number }): Promise<{ x: number; y: number }> {
-  const surface = (await page.locator(".graph-canvas").first().boundingBox())!;
-  return { x: surface.x + (box.x1 + box.x2) / 2, y: surface.y + (box.y1 + box.y2) / 2 };
-}
-
-/** Taps the canvas Edge with this Predicate, once the canvas draws it and is still. */
-async function tapEdge(page: Page, predicate: string): Promise<void> {
-  const find = async () => {
-    const canvas = await readCanvas(page, "graph");
-    return canvas && !canvas.animating ? canvas.edges.find((e) => e.label.includes(predicate)) : undefined;
-  };
-  await expect.poll(async () => (await find()) !== undefined).toBe(true);
-  const at = await middleOf(page, (await find())!.box);
-  await page.mouse.click(at.x, at.y);
 }
 
 async function titles(page: Page): Promise<string[]> {

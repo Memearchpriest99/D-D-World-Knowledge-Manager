@@ -18,6 +18,10 @@ Node vectors are built twice: a public one from title + hook + traits, and a ful
 - Earlier turns of a conversation go back to the model as history, except turns answered with secrets while secrets are now off, so turning the toggle off also keeps earlier secret answers out of the next prompt.
 - Without AI the assistant gives keyword results over titles and hooks, which never read secrets whatever the toggle says.
 
+## Amendment (ADR 0034, secrets-and-knowers ticket 05)
+
+- With the toggle on, keyword results also include `Secret` Nodes, by their title and hook. The sentence above holds only with the toggle off. DM Secret text and traits are still never searched by keyword.
+
 ## Known gaps
 
 _Closed: search skips a stale vector until the Node is re-embedded, and a Checkpoint restore marks every vector stale (ticket 14). A test covers that DM Secrets reach the prompt context only with the toggle on._

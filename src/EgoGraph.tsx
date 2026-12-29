@@ -43,6 +43,7 @@ import {
   type ViewAs,
 } from "./viewAs";
 import { canvasTitle } from "./secretNodes";
+import { secretsFilterNote, secretsFilterOn, secretsOnlyCanvas } from "./secrets";
 import { useCalendar } from "./useCalendar";
 import { E2E, setCanvasProbe } from "./e2eProbe";
 
@@ -113,6 +114,8 @@ export function EgoGraph({
   viewAs,
   onViewAs,
   hiddenFocus,
+  secretsOnly,
+  onSecretsOnly,
 }: {
   worldPath: string;
   focusId: number | null;
@@ -126,6 +129,9 @@ export function EgoGraph({
   onViewAs: (view: ViewAs) => void;
   // The note for a focus the View as Audience does not know (ADR 0034), or null when the focus is shown.
   hiddenFocus: string | null;
+  // The has secrets filter (ticket 08), held by the Nodes screen. It applies only in the DM's view.
+  secretsOnly: boolean;
+  onSecretsOnly: (on: boolean) => void;
 }) {
   const prompt = canvasPrompt({ nodeCount, focusId });
   // Any World write (Edges, Labels, text, children, deletions) moves the revision, so the canvas redraws at its hop range.
@@ -185,6 +191,12 @@ export function EgoGraph({
   const hood = answerForView(loaded ? { view: loaded.view, data: loaded.data } : null, viewer);
   // Show more only applies while the loaded batches answer the current request.
   const pagingCurrent = loaded !== null && loaded.key === requestKey;
+  // The has secrets filter only narrows what is drawn: the answer stays whole, for Show more and the containment logic.
+  const secretsOn = secretsFilterOn(secretsOnly, viewAs);
+  const drawn = useMemo(
+    () => (hood && secretsOn ? { ...hood, ...secretsOnlyCanvas(hood, hood.focus_id) } : hood),
+    [hood, secretsOn],
+  );
   const [hover, setHover] = useState<HoverCard | null>(null);
   const [error, setError] = useState("");
   // Bumped when the colour scheme or contrast preference changes, so the canvas is restyled.
@@ -329,15 +341,15 @@ export function EgoGraph({
   }
 
   useEffect(() => {
-    if (!hood || !loaded || !containerRef.current) {
+    if (!drawn || !loaded || !containerRef.current) {
       controlsRef.current = null;
       return;
     }
     const reduced = prefersReducedMotion();
-    const labelsOn = labelsAlwaysVisible(hood.edges.length);
+    const labelsOn = labelsAlwaysVisible(drawn.edges.length);
     const cy: Core = cytoscape({
       container: containerRef.current,
-      elements: toElements(hood, labelsOn, ghost),
+      elements: toElements(drawn, labelsOn, ghost, viewAs),
       style: graphStyle(),
       minZoom: OPEN_MIN_ZOOM,
       maxZoom: 3,
@@ -349,11 +361,11 @@ export function EgoGraph({
 
     // The room between rings comes from the longest label on any ring, so every label fits; the widening
     // loop below adds room while a label still touches a Node, a Node title or another label.
-    const hopOf = new Map(hood.nodes.map((n) => [n.node.id, n.hops]));
+    const hopOf = new Map(drawn.nodes.map((n) => [n.node.id, n.hops]));
     const longest = longestPredicateByRing(
-      hood.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e) })),
+      drawn.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e) })),
     );
-    const outermost = maxHop(hood);
+    const outermost = maxHop(drawn);
     let spacing = viewSpacing(Object.values(longest));
 
     const layoutOptions = (animate: boolean) => ({
@@ -404,7 +416,7 @@ export function EgoGraph({
     }
 
     // Zooming out folds contained Nodes into their hubs, relative to the zoom just fitted.
-    const collapse = attachCollapse(cy, hood.focus_id, loaded.containers, () => {
+    const collapse = attachCollapse(cy, drawn.focus_id, loaded.containers, () => {
       cy.elements().removeClass("lit");
       setHover(null);
       // The action bar goes with its Edge.
@@ -487,7 +499,7 @@ export function EgoGraph({
       cyRef.current = null;
       cy.destroy();
     };
-  }, [hood, themeVersion, mode, ghost]);
+  }, [drawn, themeVersion, mode, ghost, viewAs]);
 
   useEffect(() => {
     if (cyRef.current) markBlocked(cyRef.current, blocked);
@@ -520,6 +532,12 @@ export function EgoGraph({
             Show rumors
           </label>
         </div>
+        {viewAs === null && (
+          <label>
+            <input type="checkbox" checked={secretsOnly} onChange={(ev) => onSecretsOnly(ev.target.checked)} />
+            Only Nodes with secrets
+          </label>
+        )}
         <ViewAsPicker
           nodes={nodeChoices}
           view={viewAs}
@@ -541,7 +559,7 @@ export function EgoGraph({
         )}
       </div>
       {selectedEdge && (
-        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
+        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} viewAs={viewAs} />
       )}
       {mode === "tree" ? (
         <TreeMode
@@ -549,6 +567,8 @@ export function EgoGraph({
           focusId={focusId}
           range={range}
           filter={filter}
+          viewAs={viewAs}
+          secretsOnly={secretsOn}
           blank={prompt === "createFirst"}
           onCreateFirst={onCreateFirst}
           onSelect={onRecentre}
@@ -576,6 +596,7 @@ export function EgoGraph({
           </button>
         </p>
       )}
+      {drawn && secretsOn && secretsFilterNote(drawn.nodes) && <p role="status">{secretsFilterNote(drawn.nodes)}</p>}
       <div className="graph-toolbar">
         <CanvasControls
           disabled={!hood}
@@ -673,14 +694,14 @@ function canvasLabelsClear(cy: Core): boolean {
   return labelsClear({ labels, nodes, margin: LABEL_BOX_MARGIN_PX });
 }
 
-function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | null): ElementDefinition[] {
+function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | null, viewAs: ViewAs): ElementDefinition[] {
   const far = new Set(hood.nodes.filter((n) => n.hops === 2).map((n) => n.node.id));
   const nodes: ElementDefinition[] = hood.nodes.map((n) => ({
     data: {
       id: String(n.node.id),
       title: n.node.title,
       // The text the canvas draws: a secret Node carries its marker (ADR 0034). `title` stays plain for the probe.
-      label: canvasTitle(n.node),
+      label: canvasTitle(n.node, viewAs),
       hook: n.node.hook,
       labels: n.node.labels.map((l) => l.name).join(", "),
       hops: n.hops,

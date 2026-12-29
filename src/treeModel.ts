@@ -2,6 +2,7 @@
 // keep every containment link visible, and joining tree batches. No DOM, Cytoscape or Tauri here.
 
 import { canvasTitle } from "./secretNodes.ts";
+import type { ViewAs } from "./viewAs";
 
 // Band colour slot used for the neutral "No Tier" band (band-7). Tier colour slots run 0 to 6.
 export const NO_TIER_SLOT = 7;
@@ -19,7 +20,7 @@ export interface TierRef {
 
 // One Node of a tree_view batch, as the World Engine returns it (only the fields tree mode reads).
 export interface TreeItem {
-  node: { id: number; title: string; secret: boolean };
+  node: { id: number; title: string; secret: boolean; secrets?: { id: number }[] };
   depth: number;
   tier: TierRef | null;
   inferred: boolean;
@@ -42,8 +43,8 @@ export function containsNothing(nodeIds: readonly number[], focusId: number | nu
 
 // The canvas label: the title (a secret Node says so), a text marker for a lower-Tier container, and a count of the
 // containment children not loaded yet.
-export function treeLabel(item: TreeItem, loaded: ReadonlySet<number>): string {
-  let text = canvasTitle(item.node);
+export function treeLabel(item: TreeItem, loaded: ReadonlySet<number>, viewer?: ViewAs): string {
+  let text = canvasTitle(item.node, viewer);
   if (item.mismatch) text += " (!)";
   const hidden = hiddenChildCount(item, loaded);
   if (hidden > 0) text += ` (+${hidden} more)`;
@@ -165,8 +166,14 @@ export interface OutlineRow {
 }
 
 // The visible rows of the outline, depth first. A Node whose parent is not in the response is a root.
-// Children of a collapsed Node are left out.
-export function outlineRows(items: TreeItem[], collapsed: ReadonlySet<number>): OutlineRow[] {
+// Children of a collapsed Node are left out. `keep` (ticket 08) leaves out the Nodes it does not hold, and their children
+// still show in their place; the rows are built from every item, so no Node is said to have no children.
+export function outlineRows(
+  items: TreeItem[],
+  collapsed: ReadonlySet<number>,
+  viewer?: ViewAs,
+  keep?: ReadonlySet<number> | null,
+): OutlineRow[] {
   const ids = new Set(items.map((i) => i.node.id));
   const children = new Map<number, TreeItem[]>();
   const roots: TreeItem[] = [];
@@ -188,10 +195,15 @@ export function outlineRows(items: TreeItem[], collapsed: ReadonlySet<number>): 
       seen.add(item.node.id);
       const kids = children.get(item.node.id) ?? [];
       const expanded = kids.length > 0 && !collapsed.has(item.node.id);
+      // A Node the filter leaves out has no row, so its children are always visited, collapsed or not.
+      if (keep && !keep.has(item.node.id)) {
+        visit(kids, level, parentIndex);
+        return;
+      }
       const index = rows.length;
       rows.push({
         id: item.node.id,
-        title: canvasTitle(item.node),
+        title: canvasTitle(item.node, viewer),
         level,
         parentIndex,
         hasChildren: kids.length > 0,
