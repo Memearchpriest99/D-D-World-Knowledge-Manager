@@ -6,6 +6,7 @@ mod cli;
 mod common;
 mod conversation;
 mod harness;
+mod knowers;
 mod reference;
 mod report;
 mod run;
