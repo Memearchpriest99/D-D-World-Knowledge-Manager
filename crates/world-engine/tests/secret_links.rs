@@ -3,7 +3,7 @@
 //! These tests use no Edge.secret, so who knows an Edge is read from View as and from the list behind its badge.
 mod support;
 
-use support::links::{assert_known_by, assert_public, cards, secret};
+use support::links::{assert_known_by, assert_public, cards, listed, secret, viewers, Cards};
 use support::{as_list, open, rows};
 use world_engine::{
     create_edge, delete_node, edges_of_node, get_edge, get_node, rename_edge, reverse_edge,
@@ -257,6 +257,123 @@ fn a_reversed_link_stays_secret_with_the_same_knowers_after_either_card_is_saved
     assert_known_by(&w.path, link, &[w.silas]);
     w.write(w.duke, "Of the marches.", as_list(&w.path, w.duke));
     assert_known_by(&w.path, link, &[w.silas]);
+}
+
+#[test]
+fn a_reversed_link_follows_its_holder_when_the_save_removes_the_secret_it_came_from() {
+    let reversed = || {
+        let w = cards();
+        let link = w.duke_reports(&[w.silas]);
+        reverse_edge(&w.path, link).unwrap();
+        (w, link)
+    };
+
+    // The secret goes and public text names the Boar Guard instead, in one save.
+    let (w, link) = reversed();
+    let hook = format!("Seen with {}.", w.at(w.guard));
+    w.write(w.duke, &hook, vec![]);
+    assert_public(&w.path, link);
+
+    // The secret goes and another that names the Boar Guard comes, in one save.
+    let (w, link) = reversed();
+    assert_eq!(as_list(&w.path, w.duke).len(), 1);
+    let text = format!("He is the brother of {}.", w.at(w.guard));
+    w.write(w.duke, "", vec![secret(text, &[w.ysra])]);
+    assert_known_by(&w.path, link, &[w.ysra]);
+}
+
+#[test]
+fn public_text_at_the_other_end_does_not_open_a_link_that_a_secret_still_makes() {
+    let w = cards();
+    let link = w.duke_reports(&[w.silas]);
+    reverse_edge(&w.path, link).unwrap();
+    w.write(w.guard, &format!("Serves {}.", w.at(w.duke)), vec![]);
+    assert_known_by(&w.path, link, &[w.silas]);
+}
+
+/// A renamed link between the Duke and the Boar Guard whose secret is gone, so that nobody knows it.
+fn left_over(reversed: bool) -> (Cards, i64) {
+    let w = cards();
+    let link = w.duke_reports(&[w.silas]);
+    rename_edge(&w.path, link, "secretly serves").unwrap();
+    if reversed {
+        reverse_edge(&w.path, link).unwrap();
+    }
+    w.write(w.duke, "", vec![]);
+    assert_known_by(&w.path, link, &[]);
+    (w, link)
+}
+
+#[test]
+fn a_link_without_a_secret_follows_whichever_end_names_the_other_next() {
+    // Whether the save also makes a second Edge is left open, so only the link itself is looked at.
+    for reversed in [false, true] {
+        for duke_saves in [true, false] {
+            let case = format!("reversed: {reversed}, the Duke is saved: {duke_saves}");
+            let ends = |w: &Cards| {
+                if duke_saves {
+                    (w.duke, w.guard)
+                } else {
+                    (w.guard, w.duke)
+                }
+            };
+
+            let (w, link) = left_over(reversed);
+            let (saved, other) = ends(&w);
+            let text = format!("Fears {}.", w.at(other));
+            w.write(saved, "", vec![secret(&text, &[w.ysra])]);
+            assert_eq!(viewers(&w.path, link), [w.ysra], "a secret, {case}");
+            assert_known_by(&w.path, link, &[w.ysra]);
+
+            let (w, link) = left_over(reversed);
+            let (saved, other) = ends(&w);
+            w.write(saved, &format!("Fears {}.", w.at(other)), vec![]);
+            assert_eq!(listed(&w.path, link), None, "public text, {case}");
+            assert_public(&w.path, link);
+        }
+    }
+}
+
+#[test]
+fn public_text_that_named_the_other_end_all_along_does_not_open_a_link_without_a_secret() {
+    let w = cards();
+    let hook = format!("Serves {}.", w.at(w.duke));
+    w.write(w.guard, &hook, vec![]);
+    let link = w.duke_reports(&[w.silas]);
+    reverse_edge(&w.path, link).unwrap();
+    w.write(w.duke, "", vec![]);
+    assert_known_by(&w.path, link, &[]);
+
+    set_node_text(&w.path, w.guard, TextField::Trait(0), "Tall.", None).unwrap();
+    assert_known_by(&w.path, link, &[]);
+
+    // Taken out and written again, it names the Duke newly.
+    w.write(w.guard, "", vec![]);
+    assert_known_by(&w.path, link, &[]);
+    w.write(w.guard, &hook, vec![]);
+    assert_public(&w.path, link);
+}
+
+#[test]
+fn two_nodes_whose_secrets_name_each_other_have_a_link_each_that_follows_its_own_secret() {
+    let w = cards();
+    let from_duke = w.duke_reports(&[w.silas]);
+    let text = format!("Spies on {}.", w.at(w.duke));
+    w.write(w.guard, "", vec![secret(text, &[w.ysra])]);
+    let from_guard = w.link(w.guard, w.duke);
+    assert_known_by(&w.path, from_duke, &[w.silas]);
+    assert_known_by(&w.path, from_guard, &[w.ysra]);
+
+    let mut list = as_list(&w.path, w.duke);
+    list[0].knower_ids = vec![w.mill];
+    w.write(w.duke, "", list);
+    assert_known_by(&w.path, from_duke, &[w.mill]);
+    assert_known_by(&w.path, from_guard, &[w.ysra]);
+
+    w.write(w.guard, "", vec![]);
+    assert!(w.edges(w.guard, w.duke).is_empty());
+    assert_eq!(w.link(w.duke, w.guard), from_duke);
+    assert_known_by(&w.path, from_duke, &[w.mill]);
 }
 
 // ---- the Nodes at its ends ---------------------------------------------------------------------

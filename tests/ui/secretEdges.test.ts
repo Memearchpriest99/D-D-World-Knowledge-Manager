@@ -2,6 +2,7 @@
 // who knows it from its secrets, and an empty list is nobody. Ordinary Edges are pinned in viewAsScreen and edgeState.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { edgeClasses, edgeLabel } from "../../src/edgeState.ts";
 import { cardEdgesInView } from "../../src/secretNodes.ts";
 
@@ -22,6 +23,31 @@ test("a secret link has its own class, beside the past and rumor ones", () => {
   assert.deepEqual(edgeClasses(state), ["secret"]);
   assert.deepEqual(edgeClasses({ ...state, time_state: "past", certainty: "rumor" }).sort(), ["past", "rumor", "secret"]);
   assert.deepEqual(edgeClasses({ ...state, secret: false }), []);
+});
+
+// theme.ts reads its colours from the page, so its rules are read from the source. As in Cytoscape, the last rule that
+// matches an Edge decides each property.
+function canvasStyle(...classes: string[]): Record<string, string> {
+  const theme = readFileSync(new URL("../../src/theme.ts", import.meta.url), "utf8");
+  const style: Record<string, string> = {};
+  for (const [, selector, body] of theme.matchAll(/selector: "edge\.([\w.-]+)", style: \{([^}]*)\}/g)) {
+    if (!selector.split(".").every((c) => classes.includes(c))) continue;
+    for (const [, name, value] of body.matchAll(/"?([\w-]+)"?: ("[^"]*"|\[[^\]]*\]|\w+)/g)) style[name] = value;
+  }
+  return style;
+}
+
+test("a secret link has a fine dash, a rumored one stays dotted and a past one stays muted", () => {
+  const plain = canvasStyle("secret");
+  assert.equal(plain["line-style"], '"dashed"');
+  assert.ok(plain["line-dash-pattern"], "its dash is not that of a past Edge");
+  assert.equal(plain["line-color"], undefined, "its colour is the ordinary one");
+
+  assert.equal(canvasStyle("secret", "rumor")["line-style"], '"dotted"');
+
+  const past = canvasStyle("secret", "past");
+  for (const part of ["line-color", "target-arrow-color", "color"]) assert.equal(past[part], "muted", part);
+  assert.equal(past["line-style"], '"dashed"');
 });
 
 // ---- the card during View as -------------------------------------------------------------------

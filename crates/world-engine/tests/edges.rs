@@ -225,6 +225,7 @@ fn a_node_edge_serialises_with_the_edge_fields_at_the_top_level_then_direction_a
             "time_state": "current",
             "certainty": "canon",
             "containment": false,
+            "secret": false,
             "direction": "incoming",
             "other_id": king,
             "other_title": "King Aldric"

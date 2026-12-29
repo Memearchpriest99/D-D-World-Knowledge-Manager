@@ -14,7 +14,7 @@ use support::{
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_world, get_edge, get_node, list_checkpoints, open_world, rename_edge,
-    restore_checkpoint, update_node, NodeContent, RestoreChats, SecretContent,
+    restore_checkpoint, update_node, NodeContent, RestoreChats, SecretContent, WorldInfo,
     CURRENT_SCHEMA_VERSION,
 };
 
@@ -90,15 +90,24 @@ impl Old {
         update_node(&self.path, self.duke, content, None).unwrap();
     }
 
-    fn run_the_step_again(&self) {
+    /// Returns the notes about Known by lists.
+    fn run_the_step_again(&self) -> Vec<String> {
         open(&self.path)
             .execute(
                 "UPDATE meta SET value = '17' WHERE key = 'schema_version'",
                 [],
             )
             .unwrap();
-        assert_eq!(open_world(&self.path).unwrap().schema_version, 18);
+        let info = open_world(&self.path).unwrap();
+        assert_eq!(info.schema_version, 18);
+        notes(info)
     }
+}
+
+/// The upgrade notes about Known by lists. Other notes (the backup) are not this test's business.
+fn notes(info: WorldInfo) -> Vec<String> {
+    let all = info.upgrade_notes.into_iter();
+    all.filter(|n| n.contains("Known by")).collect()
 }
 
 fn at(id: i64) -> String {
@@ -258,6 +267,32 @@ fn an_edge_that_becomes_a_link_loses_the_audiences_the_dm_had_given_it() {
 }
 
 #[test]
+fn the_upgrade_tells_the_dm_how_many_links_lost_a_known_by_list_of_their_own() {
+    const ONE: &str = "1 link had its own Known by list. It comes from a secret, so it now follows the secret's list.";
+    const TWO: &str = "2 links had their own Known by lists. They come from secrets, so they now follow the secrets' lists.";
+    for (limited, expected) in [(0, vec![]), (1, vec![ONE]), (2, vec![TWO])] {
+        let w = old(17);
+        let text = format!("{} guards {}.", at(w.guard), at(w.mill));
+        add_secret(&w.path, w.duke, 0, &text, &[w.silas]);
+        let links = [w.guard, w.mill].map(|n| w.mention_edge(n));
+        for &link in &links[..limited] {
+            // Two Audiences on one link are still one list.
+            w.audience(link, w.ysra);
+            w.audience(link, w.silas);
+        }
+        // An Edge that keeps its list is not counted.
+        let kept = add_edge(&w.path, w.duke, w.ysra, "loves", false);
+        w.audience(kept, w.ysra);
+
+        assert_eq!(notes(open_world(&w.path).unwrap()), expected);
+
+        let none: Vec<String> = Vec::new();
+        assert_eq!(notes(open_world(&w.path).unwrap()), none, "opening again");
+        assert_eq!(w.run_the_step_again(), none, "running the step again");
+    }
+}
+
+#[test]
 fn the_step_changes_nothing_but_the_links_and_an_upgraded_link_works_as_a_new_one() {
     let w = old(17);
     add_secret(
@@ -393,6 +428,15 @@ fn new_upgraded_and_frozen_worlds_have_the_same_shape() {
                 r#"Integer(1)|Text("secret_id")"#,
                 r#"Integer(2)|Text("edge_id")"#
             ]
+        );
+        assert_eq!(
+            rows(
+                &conn,
+                "SELECT name FROM pragma_index_info('secret_edges_edge_id')"
+            ),
+            [r#"Text("edge_id")"#],
+            "the index by Edge, {}",
+            path.display()
         );
         let (a, b) = (add_node(path, "A"), add_node(path, "B"));
         let edge = add_edge(path, a, b, "knows", false);

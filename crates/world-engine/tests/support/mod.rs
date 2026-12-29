@@ -336,7 +336,8 @@ const STEP_18_SECRET_EDGES: &str =
          secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
          edge_id INTEGER NOT NULL REFERENCES edges(id) ON DELETE CASCADE,
          PRIMARY KEY (secret_id, edge_id)
-     );";
+     );
+     CREATE INDEX secret_edges_edge_id ON secret_edges(edge_id);";
 
 /// The schema versions a frozen World can be built at.
 pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=18;

@@ -300,6 +300,34 @@ fn retyping_a_mention_within_one_group_keeps_who_knows_the_link() {
 }
 
 #[test]
+fn a_reversed_link_whose_secret_goes_in_the_same_save_is_undone_exactly() {
+    let reversed = || {
+        let w = world();
+        let link = w.link(w.duke, w.guard);
+        reverse_edge(&w.path, link).unwrap();
+        clear_undo_history(&w.path);
+        (w, link)
+    };
+
+    let (w, link) = reversed();
+    check(
+        w,
+        |w| w.write(w.duke, &format!("Seen with {}.", w.at(w.guard)), vec![]),
+        |w| assert_public(&w.path, link),
+    );
+
+    let (w, link) = reversed();
+    check(
+        w,
+        |w| {
+            let text = format!("He is the brother of {}.", w.at(w.guard));
+            w.write(w.duke, "", vec![secret(text, &[w.duke])]);
+        },
+        |w| assert_known_by(&w.path, link, &[w.duke]),
+    );
+}
+
+#[test]
 fn each_change_of_the_list_is_its_own_step() {
     let w = world();
     let link = w.link(w.duke, w.mill);
