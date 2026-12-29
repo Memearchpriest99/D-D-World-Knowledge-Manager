@@ -2,6 +2,7 @@
 // undo and redo, the removal warning, and the count in the delete confirmation. A whole Node can be secret too (ticket 04):
 // its card says who knows the Node, and that list goes and comes back with the Secret Label. Public text that mentions such a
 // Node is warned about and saved (ticket 05). A mention in a secret makes a secret link, which follows the secret (ticket 06).
+// A Node that holds a secret says so on the card, the Nodes list and the canvas, and can be filtered by it (ticket 08).
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
 import { addLabel, readCanvas, selectNode } from "./helpers";
 import type { Page } from "@playwright/test";
@@ -261,4 +262,104 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   await expect(mentionRow(page)).toHaveCount(1);
   await expect(card).not.toContainText("Known by");
   await expect.poll(async () => (await mentionLabel(page)) !== null).toBe(true);
+});
+
+const HAS_SECRETS_SOURCE = { type: "source", description: "src/secrets.ts" };
+
+/** The "Has secrets" badge of the open card. */
+function cardBadge(page: Page) {
+  return page.locator("#index-card").getByText("Has secrets", { exact: true });
+}
+
+/** The "Has secrets" badges in the Nodes list. */
+function listBadges(page: Page) {
+  return page.locator("[data-node-item]").getByText("Has secrets", { exact: true });
+}
+
+function secretsFilter(page: Page) {
+  return page.getByRole("checkbox", { name: "Only Nodes with secrets", exact: true });
+}
+
+/** What the canvas writes for each Node, in alphabetical order. */
+async function canvasLabels(page: Page, kind: "graph" | "tree" = "graph"): Promise<string[]> {
+  return ((await readCanvas(page, kind))?.nodes ?? []).map((n) => n.label).sort();
+}
+
+/** Market with one saved secret. The seeded World has four Nodes and no other secret. */
+async function marketWithASecret(app: AppSession) {
+  const page = app.page;
+  await openSeededWorld(app);
+  await openSecrets(page, "Market");
+  await expect(cardBadge(page)).toHaveCount(0);
+  await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
+  await secret(page, 1).fill("It sells stolen goods.");
+  await expect(cardBadge(page)).toBeVisible();
+}
+
+test("a Node with a secret has a badge and a filter finds it, until the last secret goes, and Undo brings it back", { annotation: HAS_SECRETS_SOURCE }, async ({ app }) => {
+  const page = app.page;
+  const items = page.locator("[data-node-item]");
+  await marketWithASecret(app);
+  await expect(listBadges(page)).toHaveCount(1);
+  await expect(items.filter({ has: page.getByText("Has secrets", { exact: true }) })).toContainText("Market");
+  await selectNode(page, "Aldric");
+  await expect(cardBadge(page)).toHaveCount(0);
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour", "Market (has secrets)"]);
+
+  // The canvas keeps its focus, which holds no secret here.
+  await secretsFilter(page).check();
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("Market");
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Market (has secrets)"]);
+  await secretsFilter(page).uncheck();
+  await expect(items).toHaveCount(4);
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour", "Market (has secrets)"]);
+
+  await openSecrets(page, "Market");
+  await secretsFilter(page).check();
+  await section(page).getByRole("button", { name: "Remove Secret 1", exact: true }).click();
+  await page.getByRole("alertdialog", { name: "Confirm secret removal" }).getByRole("button", { name: "Yes, Remove Secret" }).click();
+  await expect(cardBadge(page)).toHaveCount(0);
+  await expect(items).toHaveCount(0);
+  await expect(page.getByText("No Nodes with DM Secrets.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No Nodes in this view hold DM Secrets.", { exact: true })).toBeVisible();
+  await expect.poll(() => canvasLabels(page)).toEqual(["Market"]);
+
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(cardBadge(page)).toBeVisible();
+  await expect(listBadges(page)).toHaveCount(1);
+  await expect.poll(() => canvasLabels(page)).toEqual(["Market (has secrets)"]);
+});
+
+test("View as shows no has secrets badge and no filter, and lists every Node", { annotation: HAS_SECRETS_SOURCE }, async ({ app }) => {
+  const page = app.page;
+  await marketWithASecret(app);
+  await selectNode(page, "Aldric");
+  await secretsFilter(page).check();
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Market (has secrets)"]);
+  const viewAs = page.getByRole("group", { name: "View as", exact: true });
+  const audience = viewAs.getByRole("combobox", { name: /^View as/ });
+
+  // The Cult knows `rules`, so it sees Harbour once the filter no longer applies.
+  await audience.selectOption({ label: "Cult of the Seven" });
+  await expect(secretsFilter(page)).toHaveCount(0);
+  await expect(page.locator("[data-node-item]")).toHaveCount(4);
+  await expect(listBadges(page)).toHaveCount(0);
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour", "Market"]);
+  // While ghosting, the engine is asked for no Audience, but this is still not the DM's view.
+  await viewAs.getByRole("radio", { name: /^Ghosted/ }).check();
+  await selectNode(page, "Market");
+  await expect(cardBadge(page)).toHaveCount(0);
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Market"]);
+  await page.getByRole("radio", { name: "Tree", exact: true }).click();
+  const outline = page.getByRole("tree", { name: "Tree outline" }).locator(".outline-title");
+  await expect.poll(() => canvasLabels(page, "tree")).toEqual(["Market"]);
+  await expect(outline).toHaveText(["Market"]);
+
+  // Back in the DM's view the badges return, and so does the filter.
+  await audience.selectOption("");
+  await expect(secretsFilter(page)).toBeChecked();
+  await expect(cardBadge(page)).toBeVisible();
+  await expect.poll(() => canvasLabels(page, "tree")).toEqual(["Market (has secrets)"]);
+  await expect(outline).toHaveText(["Market (has secrets)"]);
 });

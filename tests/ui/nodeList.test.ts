@@ -213,3 +213,60 @@ test("a query is trimmed before results are matched to it", () => {
   );
   assert.deepEqual(ids(view.rows), [11]);
 });
+
+// ---- the has secrets filter (secrets-and-knowers ticket 08) ----
+
+// Search results do not say whether a Node holds secrets, so the filter reads it from the World's Nodes.
+const withSecrets = [{ ...eldermarch, secrets: [] }, { ...khazan, secrets: [{ id: 1 }] }, { ...quillwick, secrets: [{ id: 2 }] }];
+
+function filtered(partial: Partial<NodeListInput>) {
+  return nodeListView(input({ nodes: withSecrets, secretsOnly: true, ...partial }));
+}
+
+test("the has secrets filter shows only Nodes with secrets, joins the Label chip, and clears", () => {
+  assert.deepEqual(ids(filtered({}).rows), [11, 12]);
+  assert.deepEqual(ids(filtered({ labelId: TOWN.id }).rows), [12]);
+  assert.deepEqual(ids(filtered({ secretsOnly: false }).rows), [10, 11, 12]);
+});
+
+test("the has secrets filter narrows title results and meaning results", () => {
+  const byTitle = filtered({ query: "a", titleSearch: { query: "a", labelId: null, hits: all } });
+  assert.deepEqual(ids(byTitle.rows), [11, 12]);
+  assert.deepEqual(byTitle.notices, []);
+  const byMeaning = filtered({
+    mode: "meaning",
+    query: "salt",
+    labelId: PLANET.id,
+    meaningSearch: { query: "salt", result: meaning({}, all) },
+  });
+  assert.deepEqual(ids(byMeaning.rows), [11]);
+});
+
+test("the has secrets filter says so when nothing matches, in the list and in a search", () => {
+  const nodes = [{ ...eldermarch, secrets: [] }];
+  assert.equal(filtered({ nodes }).emptyMessage, "No Nodes with DM Secrets.");
+  assert.equal(filtered({ nodes, labelId: TOWN.id }).emptyMessage, "No Nodes with this Label and DM Secrets.");
+  const none = "No Nodes with DM Secrets match.";
+  const titleSearch = { query: "eld", labelId: null, hits: [eldermarch] };
+  assert.equal(filtered({ nodes, query: "eld", titleSearch }).emptyMessage, none);
+  const meaningSearch = { query: "eld", result: meaning({}, [eldermarch]) };
+  assert.equal(filtered({ nodes, mode: "meaning", query: "eld", meaningSearch }).emptyMessage, none);
+  // Nothing is said while the engine has not answered.
+  assert.equal(filtered({ nodes, query: "eld" }).emptyMessage, null);
+});
+
+test("the has secrets filter says that a search may be cut short when the engine hit its limit", () => {
+  // The engine returns at most 20 title matches (crates/world-engine/src/search.rs SEARCH_LIMIT) and does not know the filter.
+  const hits: ListNode[] = Array.from({ length: 20 }, (_, i) => ({ id: 200 + i, title: `Lamp ${i}`, hook: "", labels: [] }));
+  const search = (n: number, secretsOnly: boolean) =>
+    filtered({ secretsOnly, query: "lamp", titleSearch: { query: "lamp", labelId: null, hits: hits.slice(0, n) } }).notices;
+  const cut = search(20, true);
+  assert.deepEqual(cut.map((n) => n.kind), ["truncated"]);
+  assert.match(cut[0].text, /at most 20 matches.*secrets filter/);
+  assert.deepEqual(search(19, true), []);
+  assert.deepEqual(search(20, false), []);
+
+  const byMeaning = filtered({ mode: "meaning", query: "lantern", meaningSearch: { query: "lantern", result: meaning({}, TEN_HITS) } });
+  assert.deepEqual(byMeaning.notices.map((n) => n.kind), ["truncated"]);
+  assert.match(byMeaning.notices[0].text, /at most 10 matches.*secrets filter/);
+});
