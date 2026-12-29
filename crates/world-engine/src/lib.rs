@@ -773,7 +773,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             14 => calendar::upgrade_14_to_15(&tx, path)?,
             15 => audiences::upgrade_15_to_16(&tx, path)?,
             16 => notes.extend(secrets::upgrade_16_to_17(&tx, path)?),
-            17 => secrets::upgrade_17_to_18(&tx, path)?,
+            17 => notes.extend(secrets::upgrade_17_to_18(&tx, path)?),
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1315,7 +1315,7 @@ pub fn update_node(
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
     write_world(path, group, |tx| {
         let old_title = title_of(tx, path, id)?;
-        let previous = mentions::mentioned_nodes(tx, path, id)?;
+        let before = mentions::mentions_of(tx, path, id)?;
         tx.execute(
             "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3 WHERE id = ?4",
             params![content.title, content.hook, traits_json, id],
@@ -1325,7 +1325,7 @@ pub fn update_node(
         if old_title != content.title {
             mentions::show_new_title(tx, path, id, &content.title)?;
         }
-        mentions::reconcile(tx, path, id, &previous)?;
+        mentions::reconcile(tx, path, id, &before)?;
         let node = load_node(tx, path, id)?;
         Ok((node, format!("Edit Node {}", content.title)))
     })
