@@ -421,7 +421,7 @@ export function EgoGraph({
       setHover(null);
       // The action bar goes with its Edge.
       setSelectedEdge((edge) => (edge && cy.getElementById(`e${edge.id}`).hasClass("folded") ? null : edge));
-    }, loaded.data.nodes.map((n) => n.node.id));
+    });
 
     const applyZoomClass = () => {
       if (labelsOn) return;

@@ -23,10 +23,8 @@ export function attachCollapse(
   focusId: number | null,
   containerOf: ReadonlyMap<number, number | null>,
   onFold: () => void,
-  // Every loaded Node id, when the canvas draws fewer (the secrets filter, ticket 08): containment reads the whole answer.
-  loadedIds?: number[],
 ): CollapseHandle {
-  const tree = containmentTree(loadedIds ?? cy.nodes().map((n) => Number(n.id())), containerOf);
+  const tree = containmentTree(cy.nodes().map((n) => Number(n.id())), containerOf);
   const edges = cy.edges().map((e) => ({ id: e.data("edgeId") as number, source: Number(e.source().id()), target: Number(e.target().id()) }));
   let fittedZoom = cy.zoom();
   let level = 0;
