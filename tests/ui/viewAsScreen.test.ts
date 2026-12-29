@@ -219,6 +219,14 @@ test("the Tree outline marks a secret Node", () => {
   assert.equal(treeModel.outlineRows([treeItem(false)], new Set())[0].title, "The Cult");
 });
 
+test("Tree mode's canvas label and outline mark a Node with secrets for the DM alone (ticket 08)", () => {
+  const item = treeItem(false, { node: { id: 5, title: "The Cult", secret: false, secrets: [{ id: 12 }] }, mismatch: true });
+  assert.equal(treeModel.treeLabel(item, new Set([5]), null), "The Cult (has secrets) (!)");
+  assert.equal(treeModel.treeLabel(item, new Set([5]), aldric.id), "The Cult (!)");
+  assert.equal(treeModel.outlineRows([item], new Set(), null)[0].title, "The Cult (has secrets)");
+  assert.equal(treeModel.outlineRows([item], new Set(), aldric.id)[0].title, "The Cult");
+});
+
 test("Tree mode says that the Audience does not know a hidden focus, not that it contains nothing", () => {
   const note = "Aldric does not know this Node.";
   assert.equal(treeModel.treeNote([], 5, note), note);
