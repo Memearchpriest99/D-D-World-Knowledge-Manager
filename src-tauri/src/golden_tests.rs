@@ -169,6 +169,7 @@ fn a_historical_event_matches_the_golden_fixture() {
         s.world.clone(),
         session,
         Some("The Salt Accord".to_string()),
+        false,
     )
     .unwrap();
     check("historical_event", &s, event);

@@ -117,7 +117,7 @@ fn a_child_node_serialises_to_the_golden_fixture() {
 fn a_historical_event_serialises_to_the_golden_fixture() {
     let (dir, path) = sample();
     let session = id_of(&path, "Session 1");
-    let event = create_historical_event(&path, session, Some("The Salt Accord")).unwrap();
+    let event = create_historical_event(&path, session, Some("The Salt Accord"), false).unwrap();
     check("historical_event", &dir, event);
 }
 

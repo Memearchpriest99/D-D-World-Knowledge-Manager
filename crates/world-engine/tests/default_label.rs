@@ -67,7 +67,7 @@ fn a_node_made_from_an_accepted_session_proposal_keeps_a_non_empty_label_set() {
     let session_log = label_id(&path, "Session Log");
     set_node_labels(&path, session, &[session_log]).unwrap();
 
-    let made = create_historical_event(&path, session, None).unwrap();
+    let made = create_historical_event(&path, session, None, false).unwrap();
 
     let event = get_node(&path, made.node.id).unwrap();
     assert!(!event.labels.is_empty(), "a Node must never have no Label");

@@ -85,7 +85,7 @@ fn dismissed_pair(w: &World) -> String {
 fn converting_a_session_makes_a_historical_event_with_its_title_hook_and_edges() {
     let w = world();
 
-    let made = create_historical_event(&w.path, w.session, None).unwrap();
+    let made = create_historical_event(&w.path, w.session, None, false).unwrap();
 
     assert_eq!(made.node.title, "The Night of Ash");
     assert_eq!(made.node.hook, "The party fled the burning gate.");
@@ -124,7 +124,8 @@ fn converting_a_session_makes_a_historical_event_with_its_title_hook_and_edges()
 fn a_custom_title_replaces_the_session_title() {
     let w = world();
 
-    let made = create_historical_event(&w.path, w.session, Some("The Fall of Harasia")).unwrap();
+    let made =
+        create_historical_event(&w.path, w.session, Some("The Fall of Harasia"), false).unwrap();
 
     assert_eq!(made.node.title, "The Fall of Harasia");
 }
@@ -133,7 +134,7 @@ fn a_custom_title_replaces_the_session_title() {
 fn converting_is_one_undo_step_and_undo_and_redo_bring_the_event_and_its_edges_back() {
     let w = world();
     let before_nodes = list_nodes(&w.path).unwrap().len();
-    let made = create_historical_event(&w.path, w.session, None).unwrap();
+    let made = create_historical_event(&w.path, w.session, None, false).unwrap();
     let event = made.node.id;
     let edge_count = made.edges.len();
     assert_eq!(
@@ -175,7 +176,7 @@ fn the_convert_proposal_disappears_once_the_event_exists_and_returns_when_undone
     let w = world();
     assert!(convert_offered(&w));
 
-    create_historical_event(&w.path, w.session, None).unwrap();
+    create_historical_event(&w.path, w.session, None, false).unwrap();
     assert!(
         !convert_offered(&w),
         "the log already has its Historical Event"
@@ -188,14 +189,14 @@ fn the_convert_proposal_disappears_once_the_event_exists_and_returns_when_undone
 #[test]
 fn a_session_log_converts_once_and_only_session_logs_convert() {
     let w = world();
-    create_historical_event(&w.path, w.session, None).unwrap();
+    create_historical_event(&w.path, w.session, None, false).unwrap();
 
-    let again = create_historical_event(&w.path, w.session, None).unwrap_err();
+    let again = create_historical_event(&w.path, w.session, None, false).unwrap_err();
     assert!(
         matches!(again, EngineError::AlreadyConverted(id) if id == w.session),
         "got {again:?}"
     );
-    let not_log = create_historical_event(&w.path, w.a, None).unwrap_err();
+    let not_log = create_historical_event(&w.path, w.a, None, false).unwrap_err();
     assert!(
         matches!(not_log, EngineError::NotSessionLog(id) if id == w.a),
         "got {not_log:?}"
@@ -295,12 +296,12 @@ fn set_recorded_in_predicate(w: &World, predicate: &str) {
 #[test]
 fn a_recorded_in_edge_in_other_case_still_hides_convert_and_blocks_a_second_conversion() {
     let w = world();
-    create_historical_event(&w.path, w.session, None).unwrap();
+    create_historical_event(&w.path, w.session, None, false).unwrap();
     set_recorded_in_predicate(&w, "Recorded In");
 
     assert!(!convert_offered(&w), "Convert stays hidden");
     assert!(matches!(
-        create_historical_event(&w.path, w.session, None),
+        create_historical_event(&w.path, w.session, None, false),
         Err(EngineError::AlreadyConverted(_))
     ));
 }
@@ -312,5 +313,5 @@ fn a_hand_made_recorded_in_edge_from_a_node_without_the_event_label_does_not_hid
     world_engine::create_edge(&w.path, plain, w.session, "recorded in", false).unwrap();
 
     assert!(convert_offered(&w));
-    assert!(create_historical_event(&w.path, w.session, None).is_ok());
+    assert!(create_historical_event(&w.path, w.session, None, false).is_ok());
 }
