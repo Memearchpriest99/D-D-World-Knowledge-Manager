@@ -134,6 +134,12 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             reason,
         });
     }
+    for reason in &world.unknown_knowers {
+        problems.push(Problem {
+            question: None,
+            reason: reason.clone(),
+        });
+    }
     let mut questions = Vec::new();
     let repeated = world.repeated_ids();
     for (place, question) in world.questions.iter().enumerate() {

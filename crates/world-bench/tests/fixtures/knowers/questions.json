@@ -1,0 +1,5 @@
+[
+  { "id": "q001", "type": "secret", "secrets": true,
+    "question": "What is Duke Corvin hiding?",
+    "facts": [["changeling"]], "cite": ["corvin"] }
+]
