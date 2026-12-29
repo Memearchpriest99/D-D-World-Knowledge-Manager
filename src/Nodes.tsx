@@ -45,14 +45,19 @@ import {
 import { DM_EVERYTHING, type ViewAs } from "./viewAs";
 import type { AudienceNode } from "./audiences";
 import {
+  HAS_SECRETS,
   addSecretRow,
+  badgedIds,
   editSecretText,
   forgetMissingSecrets,
+  holdsSecrets,
   mergeSavedSecrets,
   removeSecretRow,
   secretContent,
   secretRows,
+  secretsFilterOn,
   setSecretKnowers,
+  showsHasSecrets,
   type SecretData,
   type SecretRow,
 } from "./secrets";
@@ -109,6 +114,8 @@ export function Nodes({
   const [labels, setLabels] = useState<LabelData[]>([]);
   // The Label chip that filters the list, or null for all Nodes.
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
+  // The has secrets filter (ticket 08): only Nodes with a saved DM Secret are listed and drawn. Off during View as.
+  const [secretsOnly, setSecretsOnly] = useState(false);
   // The one search field: its text, its mode, the Include DM Secrets switch (meaning mode only) and the last results.
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<SearchMode>("title");
@@ -192,20 +199,10 @@ export function Nodes({
     setMeaningSearch(null);
   }
 
-  // What the list shows: the Node list, or the results of the search, both narrowed by the Label chip.
-  const view = nodeListView({
-    nodes: allNodes,
-    labelId: filterLabelId,
-    query,
-    mode,
-    titleSearch,
-    meaningSearch,
-  });
-
   // A jump opens the Node's card, clearing the Label filter so the Node is listed.
   useEffect(() => {
     if (jump) {
-      setFilterLabelId(null);
+      revealNode(jump.nodeId);
       setSelectedId(jump.nodeId);
     }
   }, [jump]);
@@ -231,7 +228,20 @@ export function Nodes({
   const [viewAs, setViewAs] = useState<ViewAs>(DM_EVERYTHING);
   useEffect(() => {
     setViewAs(DM_EVERYTHING);
+    setSecretsOnly(false);
   }, [worldPath]);
+  // What the list shows: the Node list, or the results of the search, both narrowed by the Label chip and the secrets filter.
+  const view = nodeListView({
+    nodes: allNodes,
+    labelId: filterLabelId,
+    secretsOnly: secretsFilterOn(secretsOnly, viewAs),
+    query,
+    mode,
+    titleSearch,
+    meaningSearch,
+  });
+  // The badge of each Node that holds a secret: none during View as.
+  const badged = badgedIds(allNodes, viewAs);
   // The focus, when the Audience does not know it, is named instead of drawn (ADR 0034). Null when it is shown.
   const hiddenFocus =
     selected !== null && viewAs !== null && hiddenFromView(selected, viewAs)
@@ -245,9 +255,17 @@ export function Nodes({
     setChildOpen(false);
   }, [selectedId, selectedVisible]);
 
+  // A Node that is listed after a jump, an open card or a new child: the Label chip goes, and so does the secrets filter
+  // when the Node holds no secret. A Node not loaded yet (a new child) holds none.
+  function revealNode(id: number) {
+    setFilterLabelId(null);
+    const target = allNodes.find((n) => n.id === id);
+    if (!target || !holdsSecrets(target)) setSecretsOnly(false);
+  }
+
   // A jump to a Node's card: clears the Label filter so the Node is listed, then scrolls to the card.
   function openCard(id: number) {
-    setFilterLabelId(null);
+    revealNode(id);
     setSelectedId(id);
     setTimeout(() => document.getElementById("index-card")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), 0);
   }
@@ -255,8 +273,8 @@ export function Nodes({
   // The child is listed and selected; the canvas re-centres on it through its focus Node.
   function childCreated(child: NodeData) {
     setChildOpen(false);
-    // A Label filter could hide the new child, so it is cleared. The lists reload with the revision.
-    setFilterLabelId(null);
+    // A Label filter or the secrets filter could hide the new child, so they are cleared. The lists reload with the revision.
+    revealNode(child.id);
     setSelectedId(child.id);
   }
 
@@ -363,6 +381,7 @@ export function Nodes({
                 <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
                   {n.title}
                 </button>
+                {badged.has(n.id) && <span className="chip chip-has-secrets">{HAS_SECRETS}</span>}
                 {n.stub && <VocabHint term="Stub" className="chip chip-stub">Stub</VocabHint>}
                 {n.labels.map((l) => (
                   <span key={l.id} className="chip">
@@ -390,6 +409,8 @@ export function Nodes({
           viewAs={viewAs}
           onViewAs={setViewAs}
           hiddenFocus={hiddenFocus}
+          secretsOnly={secretsOnly}
+          onSecretsOnly={setSecretsOnly}
         />
       </main>
       <section className="pane pane-card" aria-label="Index card">
@@ -579,6 +600,7 @@ function NodeCard({
       {/* The card is headed by the Node's own title, live as the DM types. */}
       <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
       {node.secret && <span className="chip chip-secret-node">Secret</span>}
+      {showsHasSecrets(node, viewAs) && <span className="chip chip-has-secrets">{HAS_SECRETS}</span>}
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <label>

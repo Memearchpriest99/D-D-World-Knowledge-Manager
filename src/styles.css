@@ -641,6 +641,11 @@ body.pane-dragging .pane {
   color: var(--content);
 }
 
+.chip-has-secrets {
+  border-style: double;
+  color: var(--content);
+}
+
 .secret-node {
   border-top: 1px dashed var(--content);
   padding-top: 0.5rem;

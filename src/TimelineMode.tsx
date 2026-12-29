@@ -279,7 +279,7 @@ export function TimelineMode({
   // A secret Node's title carries its marker on the Timeline too (ADR 0034).
   const titleOf = (id: number) => {
     const node = nodeById.get(id);
-    return node ? canvasTitle(node) : "";
+    return node ? canvasTitle(node, viewAs) : "";
   };
 
   return (
@@ -339,8 +339,8 @@ export function TimelineMode({
             {tray.map((node) => (
               <li key={node.id}>
                 <ItemButton
-                  title={canvasTitle(node)}
-                  label={canvasTitle(node)}
+                  title={canvasTitle(node, viewAs)}
+                  label={canvasTitle(node, viewAs)}
                   onOpen={() => onOpenCard(node.id)}
                   onRecentre={() => onRecentre(node.id)}
                 />
