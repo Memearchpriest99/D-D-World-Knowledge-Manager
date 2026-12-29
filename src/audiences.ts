@@ -1,5 +1,6 @@
 // Audiences on Edges (ADR 0028, ticket 01). Pure: no DOM, no Tauri. The engine decides who knows an Edge; this module
 // reads the engine's batch into a lookup, words the badge, and works out the picker's choices.
+import { secretKnownBySummary } from "./secrets.ts";
 
 /** A Node named as an Audience, as the engine returns it. Only the fields the picker needs. */
 export interface AudienceNode {
@@ -37,11 +38,7 @@ export function edgeKnownBy(
   audiences: AudienceNode[],
 ): { badge: string | null; knowers: string | null; editable: boolean } {
   if (!edge.secret) return { badge: knownByBadge(audiences), knowers: null, editable: true };
-  const knowers =
-    audiences.length === 0
-      ? "Known by nobody in the World. Only you know this."
-      : `Known by ${audiences.map((a) => a.title).join(", ")}.`;
-  return { badge: "Known by its secret", knowers, editable: false };
+  return { badge: "Known by its secret", knowers: secretKnownBySummary(audiences), editable: false };
 }
 
 /** The sentence under the picker: who knows the Edge, or that everyone does. */
