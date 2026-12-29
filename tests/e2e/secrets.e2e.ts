@@ -4,7 +4,7 @@
 // Node is warned about and saved (ticket 05). A mention in a secret makes a secret link, which follows the secret (ticket 06).
 // A Node that holds a secret says so on the card, the Nodes list and the canvas, and can be filtered by it (ticket 08).
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
-import { addLabel, readCanvas, selectNode } from "./helpers";
+import { addLabel, readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/CardSecrets.tsx" };
@@ -248,6 +248,9 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   const viewAs = page.getByRole("group", { name: "View as", exact: true });
   const audience = viewAs.getByRole("combobox", { name: /^View as/ });
   const card = page.locator("#index-card");
+  const bar = page.getByRole("region", { name: "Selected Edge" });
+  await tapEdge(page, "mentioned");
+  await expect(bar.locator(".audience-badge")).toHaveText("[Known by its secret]");
 
   // The Cult knows `rules` and nothing of the secret: the link is all that it is left out of.
   await audience.selectOption({ label: "Cult of the Seven" });
@@ -261,7 +264,20 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   await expect(viewAs.getByRole("button", { name: "1 hidden" })).toBeVisible();
   await expect(mentionRow(page)).toHaveCount(1);
   await expect(card).not.toContainText("Known by");
-  await expect.poll(async () => (await mentionLabel(page)) !== null).toBe(true);
+  // The bar of a tapped Edge names it and what can be changed, and not that it follows a secret.
+  await tapEdge(page, "mentioned");
+  await expect(bar).toContainText("is mentioned");
+  await expect(bar).not.toContainText("Known by");
+  await viewAs.getByRole("radio", { name: /^Ghosted/ }).check();
+  await expect(bar).toHaveCount(0);
+  await tapEdge(page, "mentioned");
+  await expect(bar).toContainText("is mentioned");
+  await expect(bar).not.toContainText("Known by");
+  // Nor who knows an ordinary Edge: `rules` is the Cult's, and ghosting still draws it.
+  await selectNode(page, "Aldric");
+  await tapEdge(page, "rules");
+  await expect(bar).toContainText("rules");
+  await expect(bar).not.toContainText("Known by");
 });
 
 const HAS_SECRETS_SOURCE = { type: "source", description: "src/secrets.ts" };
