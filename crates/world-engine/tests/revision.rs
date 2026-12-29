@@ -1322,6 +1322,7 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "secrets",
         "secret_knowers",
         "node_knowers",
+        "secret_edges",
     ]
     .iter()
     .map(|table| {

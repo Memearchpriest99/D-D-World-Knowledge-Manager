@@ -3,6 +3,7 @@
   "containment": false,
   "id": 8,
   "predicate": "serves",
+  "secret": false,
   "source": 5,
   "target": 1,
   "time_state": "past"

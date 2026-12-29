@@ -5,6 +5,7 @@
       "containment": false,
       "id": 11,
       "predicate": "involved in",
+      "secret": false,
       "source": 3,
       "target": 8,
       "time_state": "current"
@@ -14,6 +15,7 @@
       "containment": false,
       "id": 12,
       "predicate": "recorded in",
+      "secret": false,
       "source": 8,
       "target": 6,
       "time_state": "current"

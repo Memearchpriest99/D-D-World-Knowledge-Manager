@@ -100,15 +100,17 @@ fn untouched(path: &Path) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn a_new_world_is_written_at_version_seventeen_with_the_secret_tables_and_no_text_column() {
+fn a_new_world_is_written_at_the_current_schema_with_the_secret_tables_and_no_text_column() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("fresh.world");
 
     let info = create_world(&path, "Eldermarch").unwrap();
 
-    assert_eq!(CURRENT_SCHEMA_VERSION, 17);
-    assert_eq!(info.schema_version, 17);
-    assert_eq!(meta(&path, "schema_version"), "17");
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(
+        meta(&path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     let made: Vec<String> = columns(&path)
         .into_iter()
         .filter(|c| c.starts_with("secrets.") || c.starts_with("secret_knowers."))
@@ -149,8 +151,11 @@ fn each_nodes_text_becomes_one_secret_exactly_as_stored_that_nobody_knows() {
 
     let info = open_world(&path).unwrap();
 
-    assert_eq!(info.schema_version, 17);
-    assert_eq!(meta(&path, "schema_version"), "17");
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(
+        meta(&path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     for (&node, &text) in nodes.iter().zip(&texts) {
         let stored = stored_secrets(&path, node);
         assert_eq!(stored.len(), 1, "one secret for {text:?}: {stored:?}");
@@ -233,7 +238,10 @@ fn restoring_a_checkpoint_from_before_the_upgrade_upgrades_it_again() {
 
     restore_checkpoint(&path, &checkpoint, RestoreChats::KeepCurrent).unwrap();
 
-    assert_eq!(meta(&path, "schema_version"), "17");
+    assert_eq!(
+        meta(&path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     assert_eq!(
         get_node(&path, duke).unwrap().secrets[0].text,
         "He is a changeling."
@@ -262,7 +270,10 @@ fn running_the_step_twice_changes_nothing() {
             [],
         )
         .unwrap();
-    assert_eq!(open_world(&path).unwrap().schema_version, 17);
+    assert_eq!(
+        open_world(&path).unwrap().schema_version,
+        CURRENT_SCHEMA_VERSION
+    );
     assert_eq!(content(&path), upgraded, "running the step again");
     assert_eq!(columns(&path), shape);
 }
@@ -304,8 +315,10 @@ fn an_upgraded_world_has_the_tables_columns_keys_and_indexes_of_a_new_one() {
 }
 
 #[test]
-fn a_frozen_version_seventeen_world_has_the_same_tables_and_columns_as_a_new_world() {
+fn a_frozen_version_seventeen_world_upgrades_to_the_same_tables_and_columns_as_a_new_world() {
+    // The fixture is the version 17 file as it was left on disk. Upgrading it must reach the same shape as a new World.
     let (dir, path) = frozen(17);
+    open_world(&path).unwrap();
     let new_path = dir.path().join("new.world");
     create_world(&new_path, "Eldermarch").unwrap();
 
@@ -337,7 +350,10 @@ fn the_step_leaves_the_rest_of_the_world_alone_and_the_file_sound() {
         .unwrap();
     let before = untouched(&path);
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 17);
+    assert_eq!(
+        open_world(&path).unwrap().schema_version,
+        CURRENT_SCHEMA_VERSION
+    );
 
     assert_eq!(untouched(&path), before);
     assert_sound(&path);
@@ -356,7 +372,10 @@ fn older_worlds_go_all_the_way_up_with_their_text() {
 
         let info = open_world(&path).unwrap();
 
-        assert_eq!(info.schema_version, 17, "from version {version}");
+        assert_eq!(
+            info.schema_version, CURRENT_SCHEMA_VERSION,
+            "from version {version}"
+        );
         let stored = stored_secrets(&path, duke);
         assert_eq!(stored.len(), 1, "from version {version}");
         assert_eq!(stored[0].text, text, "from version {version}");
@@ -419,7 +438,10 @@ fn the_upgrade_leaves_every_vector_fresh() {
             .unwrap();
     }
 
-    assert_eq!(open_world(&path).unwrap().schema_version, 17);
+    assert_eq!(
+        open_world(&path).unwrap().schema_version,
+        CURRENT_SCHEMA_VERSION
+    );
 
     assert_eq!(stale_embeddings(&path, "model").unwrap(), []);
 }

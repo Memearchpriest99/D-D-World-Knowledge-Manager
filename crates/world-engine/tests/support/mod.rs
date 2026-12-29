@@ -21,6 +21,9 @@ pub mod timing;
 /// One-transaction seeding of the large graphs the query tests read.
 pub mod bulk;
 
+/// The World of the secret link tests, and who knows an Edge.
+pub mod links;
+
 /// The name a frozen World is given (versions 2 and later store a name in `meta`).
 pub const FROZEN_NAME: &str = "Eldermarch";
 
@@ -277,7 +280,6 @@ const STEP_16_EDGE_AUDIENCES: &str = "CREATE TABLE edge_audiences (
 /// Schema version 17 (ADR 0034, secrets-and-knowers): each secret in a row of its own, who knows it, and who knows a
 /// secret Node (ticket 04).
 /// The rows are moved by `move_secrets_v17`, which then drops the old text column.
-/// Until this version ships, later tickets of the set extend this step in place.
 const STEP_17_SECRETS: &str = "CREATE TABLE secrets (
          id INTEGER PRIMARY KEY,
          node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -326,10 +328,20 @@ fn move_secrets_v17(conn: &Connection) {
         .unwrap();
 }
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=17;
+/// Schema version 18 (ADR 0034, secrets-and-knowers ticket 06): the flag that marks a secret link, and which secrets make
+/// it. No rows are written: a frozen World gets its mention Edges after it is built.
+const STEP_18_SECRET_EDGES: &str =
+    "ALTER TABLE edges ADD COLUMN secret INTEGER NOT NULL DEFAULT 0 CHECK (secret IN (0, 1));
+     CREATE TABLE secret_edges (
+         secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
+         edge_id INTEGER NOT NULL REFERENCES edges(id) ON DELETE CASCADE,
+         PRIMARY KEY (secret_id, edge_id)
+     );";
 
-/// Builds a World file at `version` (1 to 17) in `dir`, named `<stem>.world`, and returns its path.
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=18;
+
+/// Builds a World file at `version` (1 to 18) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -397,6 +409,7 @@ fn apply_step(conn: &Connection, to: u32) {
             move_secrets_v17(conn);
             seed_secret_label_v17(conn);
         }
+        18 => conn.execute_batch(STEP_18_SECRET_EDGES).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }

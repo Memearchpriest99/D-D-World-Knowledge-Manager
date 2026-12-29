@@ -5,10 +5,11 @@
 use tempfile::tempdir;
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, delete_node_refusal,
-    edge_audiences_of_node, hidden_in_view, list_dated, list_labels, repeat_occurrences_in_range,
-    save_calendar, set_edge_audiences, set_node_dates, set_node_labels, set_node_repeat,
-    update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
-    EdgeFilter, EngineError, NodeContent, Repeat, SecretContent,
+    edge_audiences_of_node, edges_of_node, hidden_in_view, list_dated, list_labels,
+    repeat_occurrences_in_range, save_calendar, set_edge_audiences, set_node_dates,
+    set_node_labels, set_node_repeat, update_node, AiPredicateSuggestion, CalendarDate,
+    CalendarPreset, DateEntry, DatePrecision, EdgeFilter, EngineError, NodeContent, Repeat,
+    SecretContent,
 };
 
 /// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
@@ -186,6 +187,47 @@ fn a_secret_serialises_under_camel_case_names_with_its_knowers_as_id_and_title()
     );
     assert_eq!(secret["nodeId"], duke);
     assert_keys(&secret["knowers"][0], &["id", "title"], "a knower");
+}
+
+#[test]
+fn an_edge_says_whether_it_is_secret_and_keeps_its_other_names() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("wire.world");
+    create_world(&path, "Wire").unwrap();
+    let guard = create_node(&path, "Boar Guard").unwrap().id;
+    let duke = create_node(&path, "Duke Perrin").unwrap().id;
+    let content = NodeContent {
+        title: "Duke Perrin".to_string(),
+        secrets: vec![SecretContent {
+            text: format!("He reports to @[Boar Guard](node:{guard})."),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    update_node(&path, duke, content, None).unwrap();
+
+    // One of a Node's Edges, as the card lists it: an Edge's own keys are snake_case.
+    let listed = serde_json::to_value(&edges_of_node(&path, duke).unwrap()[0]).unwrap();
+    assert_keys(
+        &listed,
+        &[
+            "id",
+            "source",
+            "target",
+            "predicate",
+            "time_state",
+            "certainty",
+            "containment",
+            "secret",
+            "direction",
+            "other_id",
+            "other_title",
+        ],
+        "an Edge of a Node",
+    );
+    assert_eq!(listed["secret"], true);
+    let own = create_edge(&path, guard, duke, "guards", false).unwrap();
+    assert_eq!(serde_json::to_value(&own).unwrap()["secret"], false);
 }
 
 #[test]
