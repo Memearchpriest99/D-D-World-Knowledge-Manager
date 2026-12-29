@@ -26,10 +26,13 @@ use world_engine::{
 type Seeded<T> = Result<T, String>;
 
 const USAGE: &str =
-    "usage: seed_world <out.world> <hierarchy|small|large|frozen> [--recent <recent-worlds.json>]";
+    "usage: seed_world <out.world> <hierarchy|small|large|frozen|frozen-secrets> [--recent <recent-worlds.json>]";
 
 /// The schema version the `frozen` scenario is built at. Below 7, so opening it leaves a `.pre-v7.bak` copy.
 const FROZEN_VERSION: u32 = 6;
+
+/// The schema version the `frozen-secrets` scenario is built at: the last one with a single secrets text per Node.
+const FROZEN_SECRETS_VERSION: u32 = 16;
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -71,12 +74,16 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "audiences-tree" => Some(audiences_tree(&out)?),
         "summary" => Some(summary(&out)?),
         "frozen" => {
-            frozen(&out)?;
+            frozen(&out, FROZEN_VERSION)?;
+            None
+        }
+        "frozen-secrets" => {
+            frozen_secrets(&out)?;
             None
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, calendar-eras, audiences, audiences-tree, summary or frozen"
+                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, calendar-eras, audiences, audiences-tree, summary, frozen or frozen-secrets"
             ))
         }
     };
@@ -88,9 +95,9 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
     Ok(out)
 }
 
-/// A World as schema 6 left it: the file a previous version wrote. Opening it upgrades it, takes a
-/// Checkpoint and leaves `<name>.pre-v7.bak` beside it.
-fn frozen(out: &Path) -> Seeded<()> {
+/// A World as an old schema version left it: the file a previous version wrote. Opening it upgrades it and takes a
+/// Checkpoint. One from below version 7 also leaves `<name>.pre-v7.bak` beside it.
+fn frozen(out: &Path, version: u32) -> Seeded<()> {
     let dir = out
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -99,7 +106,7 @@ fn frozen(out: &Path) -> Seeded<()> {
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or("the output needs a file name")?;
-    let built = support::frozen_world(dir, stem, FROZEN_VERSION);
+    let built = support::frozen_world(dir, stem, version);
     if built != out {
         return Err(format!(
             "expected the frozen World at {}, built {}",
@@ -108,6 +115,50 @@ fn frozen(out: &Path) -> Seeded<()> {
         ));
     }
     Ok(())
+}
+
+/// A World from before secrets had knowers (ADR 0034), written as that version stored it, with no engine call. The
+/// Duke's one secrets text names two Nodes, so he has two mention Edges: the DM gave the first a Known by list, and
+/// renamed the second (a rename clears the mention flag). The DM's own Label `secret` is on the Drowned Hand, in a Tier.
+fn frozen_secrets(out: &Path) -> Seeded<()> {
+    frozen(out, FROZEN_SECRETS_VERSION)?;
+    let node = |title: &str, label: i64| {
+        let id = support::add_node(out, title);
+        support::label_node(out, id, label);
+        id
+    };
+    let person = support::label_id(out, "Person");
+    let duke = node("Duke Perrin", person);
+    let ysra = node("Lady Ysra", person);
+    node("Silas Quint", person);
+    let guard = node("Boar Guard", support::label_id(out, "Faction"));
+    let mill = node("Old Mill", support::label_id(out, "Dungeon/POI"));
+    let own = support::add_label(out, "secret");
+    node("The Drowned Hand", own);
+
+    let link = support::add_edge(out, duke, guard, "is mentioned", false);
+    support::add_edge(out, duke, mill, "secretly owns", false);
+    let text =
+        format!("He pays the @[Boar Guard](node:{guard}) and owns the @[Old Mill](node:{mill}).");
+    let conn = support::open(out);
+    let write = |sql: &str, values: &[&dyn rusqlite::ToSql]| {
+        conn.execute(sql, values)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    write(
+        "UPDATE nodes SET secrets = ?1 WHERE id = ?2",
+        &[&text, &duke],
+    )?;
+    write("UPDATE edges SET from_mention = 1 WHERE id = ?1", &[&link])?;
+    write(
+        "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
+        &[&link, &ysra],
+    )?;
+    write(
+        "INSERT INTO tier_labels (label_id, tier_id) SELECT ?1, id FROM tiers WHERE name = 'City'",
+        &[&own],
+    )
 }
 
 fn ok<T>(result: Result<T, EngineError>) -> Seeded<T> {

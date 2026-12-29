@@ -17,6 +17,8 @@ export const SCENARIOS = {
   summary: { worldName: "Summary World" },
   // Frozen by the seed tool at an old schema (schema-guard: frozen): opening it upgrades it. Named after the frozen builder's World.
   frozen: { worldName: "Eldermarch" },
+  // Frozen just before secrets had knowers (ADR 0034): a secrets text with two mentions, and the DM's own Label "secret".
+  "frozen-secrets": { worldName: "Eldermarch" },
 } as const;
 
 export type Scenario = keyof typeof SCENARIOS;
