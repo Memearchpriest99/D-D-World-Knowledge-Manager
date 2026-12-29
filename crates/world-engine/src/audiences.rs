@@ -2,7 +2,7 @@
 //! none is known to everyone. The relation is `edge_audiences` (schema 16). Writes go through the shared write path
 //! (ADR 0020), so undo, redo and Checkpoints carry them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection, Transaction};
@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// One Edge that has Audiences, and the Nodes that know it. Edges with no Audience are not listed: they are
-/// known to everyone.
+/// known to everyone. A secret link is always listed, with an empty list when nobody knows it (ADR 0034).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EdgeAudiences {
@@ -26,14 +26,17 @@ pub struct EdgeAudiences {
 
 /// Replaces the Audiences of an Edge with exactly these Nodes, so add, remove and clear are one call. An empty list
 /// makes the Edge known to everyone again. Duplicate ids are stored once. Returns the Audience Nodes, lowest id
-/// first. Nothing changes if the Edge or any Node is missing.
+/// first. Nothing changes if the Edge or any Node is missing, or if the Edge is a secret link, which follows its secret.
 pub fn set_edge_audiences(
     path: &Path,
     edge_id: i64,
     audience_ids: &[i64],
 ) -> Result<Vec<Node>, EngineError> {
     write_world(path, None, |tx| {
-        let predicate = predicate_of(tx, path, edge_id)?;
+        let (predicate, secret) = predicate_and_secret_of(tx, path, edge_id)?;
+        if secret {
+            return Err(EngineError::SecretEdge(edge_id));
+        }
         let ids: Vec<i64> = audience_ids
             .iter()
             .copied()
@@ -124,33 +127,59 @@ fn audience_node(tx: &Transaction, path: &Path, title: &str) -> Result<i64, Engi
     }
 }
 
-/// Every Edge touching a Node that has Audiences, with those Audience Nodes. One call serves the whole Edges list,
-/// so the badges need no request per Edge. Lowest Edge id first.
+/// Every Edge touching a Node that has Audiences, with those Audience Nodes. A secret link touching the Node is listed
+/// too, with the Nodes that know its secrets, or an empty list when nobody does (ADR 0034). One call serves the whole
+/// Edges list, so the badges need no request per Edge. Lowest Edge id first.
 pub fn edge_audiences_of_node(
     path: &Path,
     node_id: i64,
 ) -> Result<Vec<EdgeAudiences>, EngineError> {
     let conn = connect(path)?;
     require_node(&conn, path, node_id)?;
-    let pairs: Vec<(i64, i64)> = {
+    let mut by_edge: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+    {
         let mut stmt = conn
             .prepare(
                 "SELECT a.edge_id, a.node_id
                  FROM edge_audiences a
                  JOIN edges e ON e.id = a.edge_id
-                 WHERE e.source = ?1 OR e.target = ?1
-                 ORDER BY a.edge_id, a.node_id",
+                 WHERE e.source = ?1 OR e.target = ?1",
             )
             .map_err(|e| classify(path, e))?;
         let rows = stmt
             .query_map(params![node_id], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|e| classify(path, e))?;
-        rows.collect::<rusqlite::Result<Vec<(i64, i64)>>>()
-            .map_err(|e| classify(path, e))?
-    };
-    let node_ids: Vec<i64> = pairs
-        .iter()
-        .map(|&(_, n)| n)
+        for row in rows {
+            let (edge_id, audience): (i64, i64) = row.map_err(|e| classify(path, e))?;
+            by_edge.entry(edge_id).or_default().insert(audience);
+        }
+    }
+    {
+        // Every secret link, with the knowers of its secrets. A link nobody knows gets a NULL knower and an empty list.
+        let mut stmt = conn
+            .prepare(
+                "SELECT e.id, k.node_id
+                 FROM edges e
+                 LEFT JOIN secret_edges se ON se.edge_id = e.id
+                 LEFT JOIN secret_knowers k ON k.secret_id = se.secret_id
+                 WHERE e.secret = 1 AND (e.source = ?1 OR e.target = ?1)",
+            )
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![node_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (edge_id, knower) = row.map_err(|e| classify(path, e))?;
+            let entry = by_edge.entry(edge_id).or_default();
+            entry.extend(knower);
+        }
+    }
+    let node_ids: Vec<i64> = by_edge
+        .values()
+        .flatten()
+        .copied()
         .collect::<BTreeSet<i64>>()
         .into_iter()
         .collect();
@@ -158,21 +187,21 @@ pub fn edge_audiences_of_node(
         .into_iter()
         .map(|n| (n.id, n))
         .collect();
-    let mut out: Vec<EdgeAudiences> = Vec::new();
-    for (edge_id, audience_id) in pairs {
-        let node = loaded
-            .get(&audience_id)
-            .cloned()
-            .ok_or(EngineError::NodeNotFound(audience_id))?;
-        match out.last_mut() {
-            Some(last) if last.edge_id == edge_id => last.audiences.push(node),
-            _ => out.push(EdgeAudiences {
-                edge_id,
-                audiences: vec![node],
-            }),
-        }
-    }
-    Ok(out)
+    by_edge
+        .into_iter()
+        .map(|(edge_id, audience_ids)| {
+            let audiences = audience_ids
+                .into_iter()
+                .map(|id| {
+                    loaded
+                        .get(&id)
+                        .cloned()
+                        .ok_or(EngineError::NodeNotFound(id))
+                })
+                .collect::<Result<Vec<Node>, EngineError>>()?;
+            Ok(EdgeAudiences { edge_id, audiences })
+        })
+        .collect()
 }
 
 /// Schema version 16 (ADR 0028, ticket 01): the Edge-to-Audience relation. Idempotent.
@@ -238,11 +267,16 @@ pub(crate) fn refuse_sole_audience(
     })
 }
 
-fn predicate_of(tx: &Connection, path: &Path, edge_id: i64) -> Result<String, EngineError> {
+/// The Predicate of an Edge, and whether it is a secret link.
+fn predicate_and_secret_of(
+    tx: &Connection,
+    path: &Path,
+    edge_id: i64,
+) -> Result<(String, bool), EngineError> {
     tx.query_row(
-        "SELECT predicate FROM edges WHERE id = ?1",
+        "SELECT predicate, secret FROM edges WHERE id = ?1",
         params![edge_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .map_err(|e| match e {
         rusqlite::Error::QueryReturnedNoRows => EngineError::EdgeNotFound(edge_id),

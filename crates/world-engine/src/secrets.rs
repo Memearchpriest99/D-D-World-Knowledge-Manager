@@ -12,6 +12,7 @@ use rusqlite::types::Value;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
+use crate::mentions::{mentioned_ids, parse_traits};
 use crate::{classify, connect, load_node, require_node, EngineError, Node, SECRET_LABEL};
 
 /// Ids per query, the same chunk size `load_nodes` uses.
@@ -75,6 +76,104 @@ pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<Vec<Stri
     tx.execute_batch("ALTER TABLE nodes DROP COLUMN secrets;")
         .map_err(|e| classify(path, e))?;
     Ok(notes)
+}
+
+/// Schema version 18 (ADR 0034, secrets-and-knowers ticket 06): the secret flag of an Edge, and the secrets that make a
+/// link secret. A mention Edge the DM has not renamed (`from_mention`) whose target a secret of its source names, and
+/// whose hook and traits do not, becomes a secret link: its Audiences are dropped and one `secret_edges` row is written
+/// for each secret that names the target. Idempotent: the column and table are added only when missing, and the rows are
+/// written with `INSERT OR IGNORE`, so a second run changes nothing the DM did since.
+pub(crate) fn upgrade_17_to_18(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    let has_flag: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('edges') WHERE name = 'secret'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    if has_flag == 0 {
+        tx.execute_batch(
+            "ALTER TABLE edges ADD COLUMN secret INTEGER NOT NULL DEFAULT 0 CHECK (secret IN (0, 1));",
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS secret_edges (
+             secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
+             edge_id INTEGER NOT NULL REFERENCES edges(id) ON DELETE CASCADE,
+             PRIMARY KEY (secret_id, edge_id)
+         );",
+    )
+    .map_err(|e| classify(path, e))?;
+    let mentions: Vec<(i64, i64, i64, String, String)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT e.id, e.source, e.target, n.hook, n.traits
+                 FROM edges e JOIN nodes n ON n.id = e.source
+                 WHERE e.from_mention = 1 ORDER BY e.id",
+            )
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(|e| classify(path, e))?
+    };
+    for (edge_id, source, target, hook, traits_json) in mentions {
+        let traits = parse_traits(&traits_json, path)?;
+        let public = mentioned_ids(&hook).contains(&target)
+            || traits.iter().any(|t| mentioned_ids(t).contains(&target));
+        if public {
+            continue;
+        }
+        let naming: Vec<i64> = {
+            let mut stmt = tx
+                .prepare("SELECT id, text FROM secrets WHERE node_id = ?1 ORDER BY position, id")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map(params![source], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| classify(path, e))?;
+            let mut found = Vec::new();
+            for row in rows {
+                let (secret_id, text) = row.map_err(|e| classify(path, e))?;
+                if mentioned_ids(&text).contains(&target) {
+                    found.push(secret_id);
+                }
+            }
+            found
+        };
+        if naming.is_empty() {
+            continue;
+        }
+        tx.execute(
+            "UPDATE edges SET secret = 1 WHERE id = ?1",
+            params![edge_id],
+        )
+        .map_err(|e| classify(path, e))?;
+        for secret_id in naming {
+            tx.execute(
+                "INSERT OR IGNORE INTO secret_edges (secret_id, edge_id) VALUES (?1, ?2)",
+                params![secret_id, edge_id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        tx.execute(
+            "DELETE FROM edge_audiences WHERE edge_id = ?1",
+            params![edge_id],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    Ok(())
 }
 
 /// Adds the built-in Secret Label (ADR 0034). A custom Label of that name (ignoring case) is taken over with its id

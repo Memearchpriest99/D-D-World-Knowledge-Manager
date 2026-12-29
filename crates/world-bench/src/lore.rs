@@ -107,10 +107,16 @@ pub(crate) fn lore_entries(
                         }
                     }
                 }
-                let known = if known.is_empty() {
-                    String::new()
-                } else {
+                // A secret link has an audiences entry even when nobody knows it, so an empty entry is nobody, not everyone.
+                let secret_nobody = audiences
+                    .iter()
+                    .any(|a| a.edge_id == edge.edge_id && a.audiences.is_empty());
+                let known = if !known.is_empty() {
                     format!(" (known only to {})", known.join(", "))
+                } else if secret_nobody {
+                    " (known to nobody)".to_string()
+                } else {
+                    String::new()
                 };
                 text.push_str(&format!("- {from} {} {to}{notes}{known}\n", edge.predicate));
             }

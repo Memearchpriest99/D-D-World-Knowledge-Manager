@@ -112,7 +112,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 17;
+pub const CURRENT_SCHEMA_VERSION: u32 = 18;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -244,6 +244,8 @@ pub enum EngineError {
     NodeNeedsLabel,
     /// A Known by list is set on a Node without the Secret Label. Nothing is saved.
     NotSecret(i64),
+    /// An Audience is set on a secret link, which follows its secret. Nothing is saved (ADR 0034).
+    SecretEdge(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
     /// A Time State word that is neither `current` nor `past`.
@@ -344,6 +346,7 @@ impl EngineError {
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::NotSecret(_) => "NotSecret",
+            EngineError::SecretEdge(_) => "SecretEdge",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
             EngineError::UnknownCertainty(_) => "UnknownCertainty",
@@ -455,6 +458,10 @@ impl fmt::Display for EngineError {
             EngineError::NotSecret(id) => write!(
                 f,
                 "Node {id} needs the Secret Label before it can have a Known by list. Nothing was saved."
+            ),
+            EngineError::SecretEdge(id) => write!(
+                f,
+                "Edge {id} is a secret link, so it follows its secret. Change who knows it in the secret's Known by list. Nothing was saved."
             ),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::UnknownTimeState(word) => {
@@ -766,6 +773,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             14 => calendar::upgrade_14_to_15(&tx, path)?,
             15 => audiences::upgrade_15_to_16(&tx, path)?,
             16 => notes.extend(secrets::upgrade_16_to_17(&tx, path)?),
+            17 => secrets::upgrade_17_to_18(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1902,6 +1910,8 @@ pub struct Edge {
     pub time_state: TimeState,
     pub certainty: Certainty,
     pub containment: bool,
+    /// True when the Edge comes from a secret and follows it: who knows it is the knowers of those secrets (ADR 0034).
+    pub secret: bool,
 }
 
 impl Edge {
@@ -2138,7 +2148,7 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
     let mut stmt = conn
         .prepare(
             "SELECT e.id, e.source, e.target, e.predicate, e.time_state, e.certainty, e.containment,
-                    n.id, n.title
+                    e.secret, n.id, n.title
              FROM edges e
              JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
              WHERE e.source = ?1 OR e.target = ?1
@@ -2155,8 +2165,8 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
                 } else {
                     EdgeDirection::Incoming
                 },
-                other_id: row.get(7)?,
-                other_title: row.get(8)?,
+                other_id: row.get(8)?,
+                other_title: row.get(9)?,
             })
         })
         .map_err(|e| classify(path, e))?;
@@ -2166,7 +2176,7 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
 
 pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
     match conn.query_row(
-        "SELECT id, source, target, predicate, time_state, certainty, containment
+        "SELECT id, source, target, predicate, time_state, certainty, containment, secret
          FROM edges WHERE id = ?1",
         params![id],
         edge_from_row,
@@ -2177,7 +2187,7 @@ pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge,
     }
 }
 
-/// Reads the first seven columns of an Edge row. The CHECK constraints in the
+/// Reads the first eight columns of an Edge row. The CHECK constraints in the
 /// schema guarantee the enum text is one of the known values.
 pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
     let time_text: String = row.get(4)?;
@@ -2212,5 +2222,6 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
         time_state,
         certainty,
         containment: row.get(6)?,
+        secret: row.get(7)?,
     })
 }

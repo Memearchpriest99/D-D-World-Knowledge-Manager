@@ -239,8 +239,9 @@ impl LoreContext {
 
 /// The context for these Nodes, in the order given: title, Labels, hook, traits, the DM Secrets only when
 /// `include_secrets`, and up to CONTEXT_EDGES_PER_NODE of each Node's 1-hop Edges. Mentions read as the
-/// title they show. With secrets off a secret Node is no entry, and no Edge that touches one is listed; both
-/// are left out before the per-Node limit, and the Labels of every end are read in one query (ADR 0034).
+/// title they show. With secrets off a secret Node is no entry, and no Edge that touches one or is a secret link is
+/// listed; all are left out before the per-Node limit, and the Labels of every end are read in one query (ADR 0034).
+/// With secrets on a secret link is listed as a plain Edge, with no knowers.
 pub fn lore_context(
     world: &Path,
     ids: &[i64],
@@ -268,6 +269,7 @@ pub fn lore_context(
         let edges = edges
             .into_iter()
             .filter(|e| !hidden.contains(&e.other_id))
+            .filter(|e| include_secrets || !e.edge.secret)
             .take(CONTEXT_EDGES_PER_NODE)
             .map(|e| ContextEdge {
                 edge_id: e.edge.id,
