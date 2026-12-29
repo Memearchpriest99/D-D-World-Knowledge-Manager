@@ -130,6 +130,6 @@
       "specs": ["as-of.e2e.ts", "timeline.e2e.ts", "view-as.e2e.ts"] },
     { "why": "Audiences: Known by and View as (ADR 0028).",
       "paths": ["src/KnownByPicker.tsx", "src/ViewAsPicker.tsx", "src/audiences.ts", "src/soleAudience.ts", "src/viewAs.ts", "crates/world-engine/src/audiences.rs", "tests/e2e/known-by.e2e.ts", "tests/e2e/view-as.e2e.ts"],
-      "specs": ["known-by.e2e.ts", "view-as.e2e.ts", "edges.e2e.ts", "secrets.e2e.ts"] }
+      "specs": ["known-by.e2e.ts", "view-as.e2e.ts", "edges.e2e.ts", "secrets.e2e.ts", "proposals.e2e.ts"] }
   ]
 }

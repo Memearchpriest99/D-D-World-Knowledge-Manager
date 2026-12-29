@@ -71,8 +71,8 @@ pub use conversations::{
 mod audiences;
 mod secrets;
 pub use audiences::{
-    accept_session_edge, delete_node_refusal, edge_audiences_of_node, set_edge_audiences,
-    DeleteNodeRefusal, EdgeAudiences,
+    accept_session_edge, accept_session_edge_known_by, delete_node_refusal, edge_audiences_of_node,
+    set_edge_audiences, DeleteNodeRefusal, EdgeAudiences,
 };
 pub use secrets::{
     node_known_by_count, secret_node_ids, secret_node_titles, secret_texts, set_node_knowers,
@@ -246,6 +246,9 @@ pub enum EngineError {
     NotSecret(i64),
     /// An Audience is set on a secret link, which follows its secret. Nothing is saved (ADR 0034).
     SecretEdge(i64),
+    /// A suggested Edge has a Secret Node at one end and no Audience was chosen, so it would be public by accident.
+    /// Carries the secret end's id. Nothing is saved (ADR 0034).
+    AudienceNeeded(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
     /// A Time State word that is neither `current` nor `past`.
@@ -347,6 +350,7 @@ impl EngineError {
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::NotSecret(_) => "NotSecret",
             EngineError::SecretEdge(_) => "SecretEdge",
+            EngineError::AudienceNeeded(_) => "AudienceNeeded",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
             EngineError::UnknownCertainty(_) => "UnknownCertainty",
@@ -458,6 +462,10 @@ impl fmt::Display for EngineError {
             EngineError::NotSecret(id) => write!(
                 f,
                 "Node {id} needs the Secret Label before it can have a Known by list. Nothing was saved."
+            ),
+            EngineError::AudienceNeeded(id) => write!(
+                f,
+                "Node {id} is secret, so this Edge would be public by accident. Pick who knows it, or tick Known by everyone. Nothing was saved."
             ),
             EngineError::SecretEdge(id) => write!(
                 f,

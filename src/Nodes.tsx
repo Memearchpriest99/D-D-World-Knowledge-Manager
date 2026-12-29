@@ -611,7 +611,12 @@ function NodeCard({
       )}
       {nudge && <p role="note">More than 5 traits. Consider splitting this card; it was saved anyway.</p>}
       {proposalsShown(node.is_session_log, viewAs) && (
-        <SessionProposalsSection node={node} worldPath={worldPath} onOpenNode={onOpenNode} />
+        <SessionProposalsSection
+          node={node}
+          nodes={[node, ...others]}
+          worldPath={worldPath}
+          onOpenNode={onOpenNode}
+        />
       )}
       <Edges
         node={node}
