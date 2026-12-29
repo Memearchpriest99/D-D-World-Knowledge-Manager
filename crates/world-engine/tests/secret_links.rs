@@ -355,8 +355,7 @@ fn public_text_that_named_the_other_end_all_along_does_not_open_a_link_without_a
 }
 
 #[test]
-fn a_secret_beside_older_public_text_takes_the_link_only_once_that_text_goes(
-) {
+fn a_secret_beside_older_public_text_takes_the_link_only_once_that_text_goes() {
     let w = cards();
     let hook = format!("Serves {}.", w.at(w.duke));
     w.write(w.guard, &hook, vec![]);
