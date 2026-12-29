@@ -117,8 +117,9 @@ pub fn set_node_text(
     })
 }
 
-/// Where a Node's text names each Node: the Nodes its hook or traits name, and, for each Node that only its secrets
-/// name, the ids of the secrets that name it. Only Nodes that exist and are not the Node itself are counted.
+/// Where a Node's text names each Node: the Nodes its hook or traits name (`public`), and, for each Node that its secrets
+/// name (`secret`, whether or not public text names it too), the ids of the secrets that name it. Only Nodes that exist
+/// and are not the Node itself are counted.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Mentions {
     pub(crate) public: BTreeSet<i64>,
@@ -245,8 +246,9 @@ pub(super) fn reconcile(
 /// secret Edge with no rows that touches `source`. A secret Edge whose rows belong to another Node is left alone.
 /// For a mention Edge and for one with rows, public text decides: the other end in public text makes it public, and
 /// otherwise its rows are the secrets of `source` that name it. A secret Edge with no rows is public only when public text
-/// names the other end newly in this save, so public text that named it all along does not open it. Only what differs is
-/// written.
+/// names the other end newly in this save. Otherwise it stays secret: with the secrets of `source` that name the other end
+/// as its rows when no public text names it, and with no rows when public text names it (named before this save too), so
+/// a save that changes nothing adds no rows. Only what differs is written.
 fn settle_owned_edges(
     tx: &Transaction,
     path: &Path,
@@ -326,8 +328,9 @@ fn settle_owned_edges(
         } else if public_now && !before.public.contains(&other) {
             (false, Vec::new())
         } else {
-            // Without rows the link stays secret: it follows a name in a secret, or nobody.
-            (true, names)
+            // Without rows the link stays secret. Public text that named the other end before this save adds no rows,
+            // so the link is not reopened by a save that changes nothing; otherwise the rows are the names in secrets.
+            (true, if public_now { Vec::new() } else { names })
         };
         if wanted_secret != secret {
             tx.execute(

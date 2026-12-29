@@ -355,6 +355,42 @@ fn public_text_that_named_the_other_end_all_along_does_not_open_a_link_without_a
 }
 
 #[test]
+fn a_secret_beside_older_public_text_takes_the_link_only_once_that_text_goes() {
+    let w = cards();
+    let hook = format!("Serves {}.", w.at(w.duke));
+    w.write(w.guard, &hook, vec![]);
+    let link = w.duke_reports(&[w.silas]);
+    reverse_edge(&w.path, link).unwrap();
+    w.write(w.duke, "", vec![]);
+    let row_count = || {
+        let sql = format!("SELECT secret_id FROM secret_edges WHERE edge_id = {link}");
+        rows(&open(&w.path), &sql).len()
+    };
+    let assert_left_alone = || {
+        assert_known_by(&w.path, link, &[]);
+        assert_eq!(row_count(), 0, "the link has no secret");
+    };
+    assert_left_alone();
+
+    let text = format!("Spies on {}.", w.at(w.duke));
+    w.write(w.guard, &hook, vec![secret(text, &[w.ysra])]);
+    assert_left_alone();
+
+    let content = NodeContent {
+        title: "Wolf Guard".into(),
+        hook: hook.clone(),
+        secrets: as_list(&w.path, w.guard),
+        ..Default::default()
+    };
+    update_node(&w.path, w.guard, content, None).unwrap();
+    assert_left_alone();
+
+    w.write(w.guard, "", as_list(&w.path, w.guard));
+    assert_known_by(&w.path, link, &[w.ysra]);
+    assert_eq!(row_count(), 1);
+}
+
+#[test]
 fn two_nodes_whose_secrets_name_each_other_have_a_link_each_that_follows_its_own_secret() {
     let w = cards();
     let from_duke = w.duke_reports(&[w.silas]);
