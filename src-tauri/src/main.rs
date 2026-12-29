@@ -594,6 +594,28 @@ fn accept_session_edge(
     Ok(edge)
 }
 
+/// Accepts a session Proposal's new Edge with the Nodes the DM chose who know it, or everyone (ADR 0034).
+#[tauri::command]
+fn accept_session_edge_known_by(
+    world_path: String,
+    source: i64,
+    target: i64,
+    predicate: String,
+    audience_ids: Vec<i64>,
+    everyone: bool,
+) -> Result<Edge, String> {
+    let edge = world_engine::accept_session_edge_known_by(
+        Path::new(&world_path),
+        source,
+        target,
+        &predicate,
+        &audience_ids,
+        everyone,
+    )
+    .map_err(to_message)?;
+    Ok(edge)
+}
+
 #[tauri::command]
 fn rename_edge(world_path: String, id: i64, predicate: String) -> Result<Edge, String> {
     let edge =
@@ -951,11 +973,13 @@ fn create_historical_event(
     world_path: String,
     session_node_id: i64,
     title: Option<String>,
+    secret: bool,
 ) -> Result<HistoricalEvent, String> {
     let event = world_engine::create_historical_event(
         Path::new(&world_path),
         session_node_id,
         title.as_deref(),
+        secret,
     )
     .map_err(to_message)?;
     Ok(event)
@@ -1038,6 +1062,7 @@ fn main() {
             list_nodes_with_label,
             create_edge,
             accept_session_edge,
+            accept_session_edge_known_by,
             create_child_node,
             rename_edge,
             set_edge_containment,

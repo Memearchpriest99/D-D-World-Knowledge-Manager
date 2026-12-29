@@ -64,12 +64,21 @@ pub fn set_edge_audiences(
     })
 }
 
+/// Who knows a suggested Edge, as the call names it.
+enum Knowers<'a> {
+    /// The Node titled this, or nobody when None (`accept_session_edge`).
+    Titled(Option<String>),
+    /// These Nodes. With none, `everyone` makes the Edge known to everyone (`accept_session_edge_known_by`).
+    Chosen { ids: &'a [i64], everyone: bool },
+}
+
 /// Accepts a session Proposal's new Edge with an optional Audience (ticket 03, ADR 0028). The Edge is made as
 /// `create_edge` makes it (current, canon, not containment). The Audience is the Node whose title matches
 /// `audience` (case ignored); when no Node has that title, a Stub with that title is created to be it. When more
 /// than one Node has the title, nothing is saved and the refusal names the candidates, so the DM picks by renaming
-/// or merging them. A missing or blank Audience makes a plain Edge. All of it is one write, so one undo removes the
-/// Edge and any Stub it created.
+/// or merging them. A missing or blank Audience makes a plain Edge, unless one end is a Secret Node: then nothing is
+/// saved and the refusal is `AudienceNeeded` (ADR 0034). All of it is one write, so one undo removes the Edge and
+/// any Stub it created.
 pub fn accept_session_edge(
     path: &Path,
     source: i64,
@@ -77,23 +86,76 @@ pub fn accept_session_edge(
     predicate: &str,
     audience: Option<&str>,
 ) -> Result<Edge, EngineError> {
-    let predicate = validate_predicate(predicate)?;
-    if source == target {
-        return Err(EngineError::SelfLoop);
-    }
     let audience = match audience.map(str::trim).filter(|a| !a.is_empty()) {
         Some(title) => Some(validate_title(title)?),
         None => None,
     };
+    accept_suggested_edge(path, source, target, predicate, Knowers::Titled(audience))
+}
+
+/// Accepts a session Proposal's new Edge with the Nodes the DM chose as its Audience (ADR 0034). Duplicate ids are
+/// stored once. Chosen Nodes win over `everyone`; with none chosen, `everyone` makes the Edge known to everyone, and
+/// without it an end that is a Secret Node is refused with `AudienceNeeded`, naming that Node. One undo step.
+pub fn accept_session_edge_known_by(
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+    audience_ids: &[i64],
+    everyone: bool,
+) -> Result<Edge, EngineError> {
+    accept_suggested_edge(
+        path,
+        source,
+        target,
+        predicate,
+        Knowers::Chosen {
+            ids: audience_ids,
+            everyone,
+        },
+    )
+}
+
+/// The one write behind both accept calls. Nothing is saved when it is refused.
+fn accept_suggested_edge(
+    path: &Path,
+    source: i64,
+    target: i64,
+    predicate: &str,
+    knowers: Knowers,
+) -> Result<Edge, EngineError> {
+    let predicate = validate_predicate(predicate)?;
+    if source == target {
+        return Err(EngineError::SelfLoop);
+    }
+    let everyone = matches!(knowers, Knowers::Chosen { everyone: true, .. });
+    let named = match &knowers {
+        Knowers::Titled(title) => title.is_some(),
+        Knowers::Chosen { ids, .. } => !ids.is_empty(),
+    };
     write_world(path, None, |tx| {
         require_node(tx, path, source)?;
         require_node(tx, path, target)?;
-        let audience_id = match &audience {
-            Some(title) => Some(audience_node(tx, path, title)?),
-            None => None,
-        };
+        let mut ids: Vec<i64> = Vec::new();
+        match &knowers {
+            Knowers::Titled(Some(title)) => ids.push(audience_node(tx, path, title)?),
+            Knowers::Titled(None) => {}
+            Knowers::Chosen { ids: chosen, .. } => {
+                let unique: BTreeSet<i64> = chosen.iter().copied().collect();
+                for &id in &unique {
+                    require_node(tx, path, id)?;
+                }
+                ids.extend(unique);
+            }
+        }
+        if !named && !everyone {
+            let secret = crate::secrets::secret_ids_of(tx, path, &[source, target])?;
+            if let Some(&end) = [source, target].iter().find(|id| secret.contains(*id)) {
+                return Err(EngineError::AudienceNeeded(end));
+            }
+        }
         let edge = insert_edge(tx, path, source, target, &predicate, false)?;
-        if let Some(id) = audience_id {
+        for id in ids {
             tx.execute(
                 "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
                 params![edge.id, id],

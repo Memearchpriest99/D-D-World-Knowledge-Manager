@@ -569,7 +569,7 @@ fn a_fifty_bullet_session_log_on_the_large_world_is_complete_and_converts_within
     assert!(warm <= budget(WARM_BUDGET), "warm proposals took {warm:?}");
 
     let start = Instant::now();
-    let event = create_historical_event(&path, session, None).unwrap();
+    let event = create_historical_event(&path, session, None, false).unwrap();
     let convert = start.elapsed();
     assert_eq!(
         event.edges.len(),

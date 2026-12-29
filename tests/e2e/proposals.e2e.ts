@@ -1,5 +1,5 @@
 import { test, expect, openSeededWorld } from "./harness";
-import { selectNode } from "./helpers";
+import { addLabel, selectNode } from "./helpers";
 
 const SOURCE = { type: "source", description: "src/SessionProposals.tsx" };
 
@@ -145,5 +145,98 @@ test.describe("Session Log proposals: Mark All Past and Convert", () => {
     await selectNode(page, "Session 12");
     await expect(page.getByRole("group", { name: "Convert This Session into a Historical Event" })).toHaveCount(0);
     await expect(page.locator("[data-node-item]").getByRole("button", { name: "Voyage to the Far Isles", exact: true })).toBeVisible();
+  });
+});
+
+// Something secret in the log (ADR 0034, secrets-and-knowers ticket 07). The seeded World has no Edge between Lord Mire and
+// The Far Isles, which Session 12 names together, and no Known by list.
+test.describe("Session Log proposals with secret Nodes", () => {
+  test("an Edge to a secret Node waits until the DM chooses who knows it", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    const pair = "Lord Mire → The Far Isles";
+    const accept = page.getByRole("button", { name: `Accept new Edge ${pair}`, exact: true });
+    const row = page.locator("li.proposal-row").filter({ has: accept });
+    const knownBy = row.getByRole("group", { name: "Known by", exact: true });
+    const line = knownBy.locator("p.known-by-summary");
+    const aldric = row.getByRole("checkbox", { name: `King Aldric knows ${pair}`, exact: true });
+    const everyone = row.getByRole("checkbox", { name: "Known by everyone", exact: true });
+    const warning = page.getByRole("note", { name: "Secret Nodes named in this Session Log", exact: true });
+
+    await selectNode(page, "Session 12");
+    await expect(accept).toBeVisible();
+    await expect(knownBy).toHaveCount(0);
+    await expect(everyone).toHaveCount(0);
+    await expect(warning).toHaveCount(0);
+
+    await selectNode(page, "The Far Isles");
+    await addLabel(page, "Secret");
+    await selectNode(page, "Session 12");
+    await expect(warning).toContainText("This text names a secret Node: The Far Isles.");
+    await row.getByLabel("Predicate", { exact: true }).fill("sails to");
+    await expect(line).toContainText("The link would otherwise be public.");
+    await expect(accept).toBeDisabled();
+
+    // The model's suggestion for the same two Nodes waits for the same choice.
+    await page.getByRole("button", { name: "Suggest with AI" }).click();
+    const acceptAi = row.getByRole("button", { name: "Accept AI-suggested Edge: Lord Mire fake predicate The Far Isles" });
+    await expect(acceptAi).toBeDisabled();
+
+    await everyone.click();
+    await expect(line).toHaveText("Known to everyone.");
+    await expect(accept).toBeEnabled();
+    await expect(acceptAi).toBeEnabled();
+    await everyone.click();
+    await expect(accept).toBeDisabled();
+    await aldric.click();
+    await expect(accept).toBeEnabled();
+    await aldric.click();
+    await expect(accept).toBeDisabled();
+    await expect(acceptAi).toBeDisabled();
+
+    await aldric.click();
+    await expect(line).toHaveText("Known by King Aldric.");
+    await accept.click();
+    await expect(page.getByRole("status").filter({ hasText: "Edge created: Lord Mire sails to The Far Isles" })).toBeVisible();
+    await selectNode(page, "Lord Mire");
+    const edge = page.locator("#index-card .edge-row", { hasText: "sails to" });
+    await expect(edge.locator(".audience-badge")).toHaveText("[Known by King Aldric]");
+  });
+
+  test("a secret Session Log converts to a secret Event unless the switch is turned off", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Session 12");
+    const card = page.getByRole("group", { name: "Convert This Session into a Historical Event" });
+    const keepSecret = card.getByRole("switch", { name: "Keep this Event secret", exact: true });
+    const convert = async (title: string) => {
+      await card.getByLabel("Title", { exact: true }).fill(title);
+      await card.getByRole("button", { name: "Convert", exact: true }).click();
+      await page.getByRole("button", { name: `Open Historical Event ${title}`, exact: true }).click();
+      await expect(page.locator("#index-card .card-heading")).toHaveText(title);
+    };
+    const chip = page.locator("#index-card .chip-secret-node");
+    const known = page.getByRole("region", { name: "Who knows this Node", exact: true });
+    await expect(card).toBeVisible();
+    await expect(keepSecret).toHaveCount(0);
+
+    await addLabel(page, "Secret");
+    await known.getByRole("checkbox", { name: "King Aldric knows this Node", exact: true }).click();
+    await expect(known.locator("p.known-by-summary")).toHaveText("Known by King Aldric.");
+    await expect(keepSecret).toBeChecked();
+    await expect(card).toContainText("On: only those who know this Session Log know the Event. Off: the Event is public.");
+    await convert("The Hidden Voyage");
+    await expect(chip).toHaveText("Secret");
+    await expect(known.locator("p.known-by-summary")).toHaveText("Known by King Aldric.");
+
+    // One Undo takes the Event back, so the log can be converted again, this time in public.
+    await page.getByRole("button", { name: /^Undo/ }).click();
+    await selectNode(page, "Session 12");
+    await expect(keepSecret).toBeChecked();
+    await keepSecret.click();
+    await expect(keepSecret).not.toBeChecked();
+    await convert("The Known Voyage");
+    await expect(chip).toHaveCount(0);
+    await expect(known).toHaveCount(0);
   });
 });

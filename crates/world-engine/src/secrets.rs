@@ -541,39 +541,58 @@ pub fn set_node_knowers(
         if !has_secret_label(tx, path, node_id)? {
             return Err(EngineError::NotSecret(node_id));
         }
-        let mut wanted = knower_ids.to_vec();
-        wanted.sort_unstable();
-        wanted.dedup();
-        for &knower in &wanted {
-            require_node(tx, path, knower)?;
-        }
-        let current: Vec<i64> = {
-            let mut stmt = tx
-                .prepare("SELECT knower_id FROM node_knowers WHERE node_id = ?1")
-                .map_err(|e| classify(path, e))?;
-            let rows = stmt
-                .query_map(params![node_id], |row| row.get(0))
-                .map_err(|e| classify(path, e))?;
-            rows.collect::<rusqlite::Result<_>>()
-                .map_err(|e| classify(path, e))?
-        };
-        for knower in current.iter().filter(|k| !wanted.contains(k)) {
-            tx.execute(
-                "DELETE FROM node_knowers WHERE node_id = ?1 AND knower_id = ?2",
-                params![node_id, knower],
-            )
-            .map_err(|e| classify(path, e))?;
-        }
-        for knower in wanted.iter().filter(|k| !current.contains(k)) {
-            tx.execute(
-                "INSERT INTO node_knowers (node_id, knower_id) VALUES (?1, ?2)",
-                params![node_id, knower],
-            )
-            .map_err(|e| classify(path, e))?;
-        }
+        write_node_knowers(tx, path, node_id, knower_ids)?;
         let node = load_node(tx, path, node_id)?;
         Ok((node, format!("Set who knows {title}")))
     })
+}
+
+/// Makes the Known by list of a Node exactly these Nodes, inside the caller's write. Every knower must be a Node.
+/// Only the rows that differ are changed, so undo replays the change exactly.
+pub(crate) fn write_node_knowers(
+    tx: &Transaction,
+    path: &Path,
+    node_id: i64,
+    knower_ids: &[i64],
+) -> Result<(), EngineError> {
+    let mut wanted = knower_ids.to_vec();
+    wanted.sort_unstable();
+    wanted.dedup();
+    for &knower in &wanted {
+        require_node(tx, path, knower)?;
+    }
+    let current = knower_ids_of(tx, path, node_id)?;
+    for knower in current.iter().filter(|k| !wanted.contains(k)) {
+        tx.execute(
+            "DELETE FROM node_knowers WHERE node_id = ?1 AND knower_id = ?2",
+            params![node_id, knower],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    for knower in wanted.iter().filter(|k| !current.contains(k)) {
+        tx.execute(
+            "INSERT INTO node_knowers (node_id, knower_id) VALUES (?1, ?2)",
+            params![node_id, knower],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    Ok(())
+}
+
+/// The ids of the Nodes that know a Node, lowest first. Empty means nobody.
+pub(crate) fn knower_ids_of(
+    conn: &Connection,
+    path: &Path,
+    node_id: i64,
+) -> Result<Vec<i64>, EngineError> {
+    let mut stmt = conn
+        .prepare("SELECT knower_id FROM node_knowers WHERE node_id = ?1 ORDER BY knower_id")
+        .map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![node_id], |row| row.get(0))
+        .map_err(|e| classify(path, e))?;
+    rows.collect::<rusqlite::Result<Vec<i64>>>()
+        .map_err(|e| classify(path, e))
 }
 
 /// Removes the Known by list of a Node that lost the Secret Label. Called in the same write as the label change.

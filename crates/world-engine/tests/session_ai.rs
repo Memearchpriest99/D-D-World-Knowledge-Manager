@@ -314,3 +314,29 @@ fn accepting_without_an_audience_is_a_plain_edge_and_one_undo_removes_the_edge_w
         .all(|n| n.title != "Ashen Cult"));
     assert!(get_edge(&w.path, blank.id).is_ok());
 }
+
+/// Accepting by title has no way to say "everyone", so a Secret Node needs a named Audience here (ADR 0034, secrets
+/// ticket 07). `accept_session_edge_known_by` is the call that can say it (`secret_proposals.rs`).
+#[test]
+fn accepting_an_edge_to_a_secret_node_without_an_audience_is_refused_and_a_named_one_is_enough() {
+    let (w, _) = world();
+    set_node_labels(&w.path, w.a, &[label_id(&w.path, "Secret")]).unwrap();
+    let before = world_revision(&w.path).unwrap();
+
+    for (source, target) in [(w.a, w.b), (w.b, w.a)] {
+        for audience in [None, Some("   ")] {
+            let refused = accept_session_edge(&w.path, source, target, "conquered", audience);
+            let error = refused.expect_err("the Edge would be public by accident");
+            assert_eq!(error.kind(), "AudienceNeeded", "{error}");
+        }
+    }
+    assert_eq!(world_revision(&w.path).unwrap(), before);
+
+    let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", Some("Kazan")).unwrap();
+    let known = edge_audiences_of_node(&w.path, w.a).unwrap();
+    let mine = known.iter().find(|e| e.edge_id == edge.id).unwrap();
+    assert_eq!(
+        mine.audiences.iter().map(|n| n.id).collect::<Vec<_>>(),
+        vec![w.c]
+    );
+}
