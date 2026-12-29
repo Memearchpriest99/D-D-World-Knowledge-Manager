@@ -68,6 +68,8 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 - **Taking the `Secret` Label off a Node deletes its Known by list.** Undo brings both back.
 - **Deleting a secret does not remove it from older Checkpoints,** and the confirmation says so.
 - **Session Logs.** The local model may see the title of a `Secret` Node that a Session Log names, and that Node's Edges, but no secret text and no Known by list. A suggested Edge to a `Secret` Node starts with that Node's knowers. If it has none, the DM must choose who knows it before accepting.
+- **View as is a planning aid, not a screen for players** (DM, 2026-12-29). It hides secret Nodes, links and secrets on the canvas and the card. The Nodes list, the title search and the mention list always show everything.
+- **An Event made from a `Secret` Session Log** (DM, 2026-12-29) is secret too, with the log's knowers, unless the DM turns off the switch shown with the conversion. The switch starts on.
 
 ## Upgrade
 
