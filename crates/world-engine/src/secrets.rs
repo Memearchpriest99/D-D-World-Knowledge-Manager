@@ -83,7 +83,7 @@ pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<Vec<Stri
 /// whose hook and traits do not, becomes a secret link: its Audiences are dropped and one `secret_edges` row is written
 /// for each secret that names the target. Idempotent: the column and table are added only when missing, and the rows are
 /// written with `INSERT OR IGNORE`, so a second run changes nothing the DM did since.
-pub(crate) fn upgrade_17_to_18(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+pub(crate) fn upgrade_17_to_18(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineError> {
     let has_flag: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM pragma_table_info('edges') WHERE name = 'secret'",
@@ -102,7 +102,8 @@ pub(crate) fn upgrade_17_to_18(tx: &Transaction, path: &Path) -> Result<(), Engi
              secret_id INTEGER NOT NULL REFERENCES secrets(id) ON DELETE CASCADE,
              edge_id INTEGER NOT NULL REFERENCES edges(id) ON DELETE CASCADE,
              PRIMARY KEY (secret_id, edge_id)
-         );",
+         );
+         CREATE INDEX IF NOT EXISTS secret_edges_edge_id ON secret_edges(edge_id);",
     )
     .map_err(|e| classify(path, e))?;
     let mentions: Vec<(i64, i64, i64, String, String)> = {
@@ -127,6 +128,7 @@ pub(crate) fn upgrade_17_to_18(tx: &Transaction, path: &Path) -> Result<(), Engi
         rows.collect::<rusqlite::Result<_>>()
             .map_err(|e| classify(path, e))?
     };
+    let mut dropped = 0_usize;
     for (edge_id, source, target, hook, traits_json) in mentions {
         let traits = parse_traits(&traits_json, path)?;
         let public = mentioned_ids(&hook).contains(&target)
@@ -167,13 +169,27 @@ pub(crate) fn upgrade_17_to_18(tx: &Transaction, path: &Path) -> Result<(), Engi
             )
             .map_err(|e| classify(path, e))?;
         }
+        let had: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM edge_audiences WHERE edge_id = ?1",
+                params![edge_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| classify(path, e))?;
+        if had > 0 {
+            dropped += 1;
+        }
         tx.execute(
             "DELETE FROM edge_audiences WHERE edge_id = ?1",
             params![edge_id],
         )
         .map_err(|e| classify(path, e))?;
     }
-    Ok(())
+    Ok(match dropped {
+        0 => Vec::new(),
+        1 => vec!["1 link had its own Known by list. It comes from a secret, so it now follows the secret's list.".to_string()],
+        n => vec![format!("{n} links had their own Known by lists. They come from secrets, so they now follow the secrets' lists.")],
+    })
 }
 
 /// Adds the built-in Secret Label (ADR 0034). A custom Label of that name (ignoring case) is taken over with its id

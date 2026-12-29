@@ -126,6 +126,9 @@ pub struct ContextEdge {
     pub other_title: String,
     pub past: bool,
     pub rumor: bool,
+    /// True for a secret link. It is printed as a plain Edge: `to_text` never reads this field, so no knower or flag
+    /// reaches the prompt (ADR 0034).
+    pub secret: bool,
 }
 
 /// One retrieved Node as the model reads it.
@@ -279,6 +282,7 @@ pub fn lore_context(
                 other_title: e.other_title,
                 past: e.edge.time_state == TimeState::Past,
                 rumor: e.edge.certainty == Certainty::Rumor,
+                secret: e.edge.secret,
             })
             .collect();
         let secrets: Vec<String> = if include_secrets {

@@ -524,6 +524,9 @@ export function TreeMode({
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
+        <li>
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
+        </li>
       </ul>
       <div className="graph-stage tree-stage">
         <div className="tree-bands" aria-hidden="true">

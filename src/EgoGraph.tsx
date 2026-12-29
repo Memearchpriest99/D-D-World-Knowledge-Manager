@@ -606,6 +606,9 @@ export function EgoGraph({
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
+        <li>
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
+        </li>
         <li>Click a Node to re-centre</li>
       </ul>
       <div className="graph-stage">
