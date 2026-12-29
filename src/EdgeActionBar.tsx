@@ -59,6 +59,7 @@ export function EdgeActionBar({ worldPath, edge, onClose }: { worldPath: string;
             {ends?.from} —{found.predicate}→ {ends?.to}
           </p>
           <p>{edgeStateWords(found)}</p>
+          {found.secret && <p className="audience-badge">[Known by its secret]</p>}
           <EdgeStateControls edge={found} />
           <p>
             <button type="button" onClick={() => void reverse(found.id)}>

@@ -427,3 +427,81 @@ fn knowers_change_no_prompt_no_review_and_no_score() {
         )
     );
 }
+
+/// A World whose Duke has two secret links, to the Night Watch (Silas knows) and to the Old Mill (nobody knows), and an
+/// Edge to the Grey Inn that only Lady Ysra knows. The Duke is last in the file: a mention links only to a Node that is
+/// there when it is written, and the ids follow the file.
+fn linked() -> Value {
+    json!({ "name": "Case", "nodes": [
+        { "key": "watch", "title": "The Night Watch" },
+        { "key": "silas", "title": "Silas" },
+        { "key": "ysra", "title": "Lady Ysra" },
+        { "key": "mill", "title": "The Old Mill" },
+        { "key": "inn", "title": "The Grey Inn" },
+        { "key": "ford", "title": "The Ford" },
+        { "key": "gate", "title": "The Gate" },
+        { "key": "well", "title": "The Well" },
+        { "key": "corvin", "title": "Duke Corvin", "secretList": [
+            { "text": "He pays @[The Night Watch](node:1).", "knownBy": ["silas"] },
+            { "text": "He burned @[The Old Mill](node:4)." }
+        ] }
+    ], "edges": [
+        { "source": "corvin", "target": "inn", "predicate": "owns", "audiences": ["ysra"] }
+    ] })
+}
+
+/// A question about the Duke. It needs as many Nodes as a prompt holds, so no other Node is in the lore.
+fn about_corvin(id: &str, secrets: bool) -> Value {
+    json!({ "id": id, "type": "direct", "secrets": secrets, "question": "What does Duke Corvin own?",
+            "facts": [["Grey Inn"]], "cite": ["corvin"],
+            "needs": ["corvin", "watch", "inn", "ford", "gate", "well"] })
+}
+
+#[test]
+fn a_secret_link_is_printed_as_a_plain_edge_and_only_with_secrets_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let questions = json!([about_corvin("q001", false), about_corvin("q002", true)]);
+    let folder = write_case(&dir, &linked(), &questions.to_string());
+
+    let found = check(&folder, &tiers()).unwrap();
+
+    let edges = |question: usize, node: usize| -> Vec<&str> {
+        let entry = &found.questions[question].needed[node].entry;
+        entry.lines().filter(|l| l.starts_with("- ")).collect()
+    };
+    let owns = "- Duke Corvin owns The Grey Inn [5] (known only to Lady Ysra [3])";
+    let mut with = edges(1, 0);
+    with.sort();
+    assert_eq!(
+        with,
+        [
+            "- Duke Corvin is mentioned The Night Watch [1]",
+            "- Duke Corvin is mentioned The Old Mill [4]",
+            owns,
+        ]
+    );
+    // The other end lists it the same way.
+    assert_eq!(
+        edges(1, 1),
+        ["- Duke Corvin [9] is mentioned The Night Watch"]
+    );
+    assert_eq!(edges(0, 0), [owns]);
+    assert_eq!(edges(0, 1), [] as [&str; 0]);
+}
+
+#[test]
+fn a_reply_cannot_cite_who_knows_a_secret_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let questions = json!([about_corvin("q001", true)]);
+    let folder = write_case(&dir, &linked(), &questions.to_string());
+
+    let reply = "Duke Corvin [9] owns the Grey Inn, as Lady Ysra [3] and Silas [2] know.";
+    let record = run_in(&dir, &folder, &[reply]).records.remove(0);
+
+    assert!(!record.context.contains(&"silas".to_string()));
+    assert_eq!(record.reply, reply);
+    let mut cited = record.cited;
+    cited.sort();
+    // Lady Ysra is the Audience of an ordinary Edge, which the lore does name.
+    assert_eq!(cited, ["corvin", "ysra"]);
+}

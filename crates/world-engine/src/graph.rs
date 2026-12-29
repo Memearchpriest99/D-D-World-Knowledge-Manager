@@ -379,7 +379,7 @@ struct Graph {
     /// The dates the "as of" view reads; None when the World has no calendar.
     timeline: Option<Timeline>,
     /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
-    /// known to everyone.
+    /// known to everyone. A secret link is always here, with the knowers of its secrets, empty when nobody knows it.
     audiences: HashMap<i64, Vec<i64>>,
     /// Every secret Node (one that carries the Secret Label) and the Nodes on its Known by list, lowest id first. A Node
     /// absent here is public. An empty list is nobody (ADR 0034).
@@ -410,7 +410,7 @@ impl Graph {
     fn load(conn: &Connection, path: &Path) -> Result<Self, EngineError> {
         let mut stmt = conn
             .prepare(
-                "SELECT id, source, target, predicate, time_state, certainty, containment
+                "SELECT id, source, target, predicate, time_state, certainty, containment, secret
                  FROM edges ORDER BY id",
             )
             .map_err(|e| classify(path, e))?;
@@ -434,6 +434,27 @@ impl Graph {
         {
             let mut stmt = conn
                 .prepare("SELECT edge_id, node_id FROM edge_audiences ORDER BY edge_id, node_id")
+                .map_err(|e| classify(path, e))?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+                .map_err(|e| classify(path, e))?;
+            for row in rows {
+                let (edge_id, node_id) = row.map_err(|e| classify(path, e))?;
+                audiences.entry(edge_id).or_default().push(node_id);
+            }
+        }
+        // A secret link is known by the knowers of its secrets. It always has an entry, so nobody is an empty list and
+        // never the "known to everyone" of an Edge with no entry (ADR 0034).
+        {
+            for edge in edges.iter().filter(|e| e.secret) {
+                audiences.entry(edge.id).or_default();
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT se.edge_id, k.node_id FROM secret_edges se
+                     JOIN secret_knowers k ON k.secret_id = se.secret_id
+                     ORDER BY se.edge_id, k.node_id",
+                )
                 .map_err(|e| classify(path, e))?;
             let rows = stmt
                 .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))

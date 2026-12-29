@@ -60,6 +60,7 @@ interface TreeEdge {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   containment: boolean;
+  secret: boolean;
 }
 
 interface TreeView {
@@ -522,6 +523,9 @@ export function TreeMode({
         </li>
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
+        </li>
+        <li>
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
         </li>
       </ul>
       <div className="graph-stage tree-stage">

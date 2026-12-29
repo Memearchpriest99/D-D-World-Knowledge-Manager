@@ -56,6 +56,7 @@ interface GraphEdge {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   containment: boolean;
+  secret: boolean;
 }
 
 // Where the engine places a Node: its first container under the canvas's filter (ADR 0015).
@@ -604,6 +605,9 @@ export function EgoGraph({
         </li>
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
+        </li>
+        <li>
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
         </li>
         <li>Click a Node to re-centre</li>
       </ul>

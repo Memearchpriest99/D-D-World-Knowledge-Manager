@@ -1,5 +1,6 @@
 // Audiences on Edges (ADR 0028, ticket 01). Pure: no DOM, no Tauri. The engine decides who knows an Edge; this module
 // reads the engine's batch into a lookup, words the badge, and works out the picker's choices.
+import { secretKnownBySummary } from "./secrets.ts";
 
 /** A Node named as an Audience, as the engine returns it. Only the fields the picker needs. */
 export interface AudienceNode {
@@ -26,6 +27,18 @@ export function knownByBadge(audiences: AudienceNode[]): string | null {
   if (audiences.length === 0) return null;
   if (audiences.length === 1) return `Known by ${audiences[0].title}`;
   return `Known by ${audiences.length} Nodes`;
+}
+
+/**
+ * What the Edges list says about who knows an Edge (ADR 0034). A secret link has its secret's badge and its knowers as
+ * text, with nobody to pick, and an empty list is nobody, never everyone. An ordinary Edge keeps its badge and its picker.
+ */
+export function edgeKnownBy(
+  edge: { secret: boolean },
+  audiences: AudienceNode[],
+): { badge: string | null; knowers: string | null; editable: boolean } {
+  if (!edge.secret) return { badge: knownByBadge(audiences), knowers: null, editable: true };
+  return { badge: "Known by its secret", knowers: secretKnownBySummary(audiences), editable: false };
 }
 
 /** The sentence under the picker: who knows the Edge, or that everyone does. */

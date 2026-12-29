@@ -7,6 +7,7 @@
     "other_id": 2,
     "other_title": "Vell",
     "predicate": "is mentioned",
+    "secret": false,
     "source": 2,
     "target": 1,
     "time_state": "current"
@@ -19,6 +20,7 @@
     "other_id": 2,
     "other_title": "Vell",
     "predicate": "within",
+    "secret": false,
     "source": 2,
     "target": 1,
     "time_state": "current"
@@ -31,6 +33,7 @@
     "other_id": 2,
     "other_title": "Vell",
     "predicate": "trades with",
+    "secret": false,
     "source": 1,
     "target": 2,
     "time_state": "current"
@@ -43,6 +46,7 @@
     "other_id": 5,
     "other_title": "Ilse Varr",
     "predicate": "serves",
+    "secret": false,
     "source": 5,
     "target": 1,
     "time_state": "past"
@@ -55,6 +59,7 @@
     "other_id": 5,
     "other_title": "Ilse Varr",
     "predicate": "is rumoured to be a spy",
+    "secret": false,
     "source": 5,
     "target": 1,
     "time_state": "current"

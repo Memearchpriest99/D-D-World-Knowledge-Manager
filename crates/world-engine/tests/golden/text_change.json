@@ -5,6 +5,7 @@
       "containment": false,
       "id": 11,
       "predicate": "is mentioned",
+      "secret": false,
       "source": 2,
       "target": 3,
       "time_state": "current"
@@ -16,6 +17,7 @@
       "containment": false,
       "id": 11,
       "predicate": "is mentioned",
+      "secret": false,
       "source": 2,
       "target": 3,
       "time_state": "current"

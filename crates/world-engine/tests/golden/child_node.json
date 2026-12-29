@@ -4,6 +4,7 @@
     "containment": true,
     "id": 11,
     "predicate": "within",
+    "secret": false,
     "source": 8,
     "target": 3,
     "time_state": "current"

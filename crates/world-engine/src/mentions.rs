@@ -6,14 +6,13 @@
 //! Edge per mentioned Node, and removes a mention Edge only while its Predicate is still the
 //! default. Renaming a predicate clears the mention flag, which makes the Edge permanent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::secrets;
 use super::{classify, edge_from_row, load_node, write_world, Edge, EngineError, Node, HOOK_LIMIT};
 
 /// Reads a Node's trait bullets. A damaged list is an error, never silently emptied.
@@ -96,13 +95,13 @@ pub fn set_node_text(
             }
         }
         let traits_json = serde_json::to_string(&traits).map_err(io::Error::other)?;
-        let previous = mentioned_nodes(tx, path, node_id)?;
+        let before = mentions_of(tx, path, node_id)?;
         tx.execute(
             "UPDATE nodes SET hook = ?1, traits = ?2 WHERE id = ?3",
             params![hook, traits_json, node_id],
         )
         .map_err(|e| classify(path, e))?;
-        let (created, removed) = reconcile(tx, path, node_id, &previous)?;
+        let (created, removed) = reconcile(tx, path, node_id, &before)?;
         let mention_edges = mention_edges_of(tx, path, node_id)?;
         let node = load_node(tx, path, node_id)?;
         let step = format!("Edit Node {}", node.title);
@@ -118,34 +117,75 @@ pub fn set_node_text(
     })
 }
 
-/// The existing Nodes, other than `source`, that its saved text mentions.
-pub(super) fn mentioned_nodes(
+/// Where a Node's text names each Node: the Nodes its hook or traits name (`public`), and, for each Node that its secrets
+/// name (`secret`, whether or not public text names it too), the ids of the secrets that name it. Only Nodes that exist
+/// and are not the Node itself are counted.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Mentions {
+    pub(crate) public: BTreeSet<i64>,
+    pub(crate) secret: BTreeMap<i64, Vec<i64>>,
+}
+
+/// Where the Node's text names each Node now (see `Mentions`). A save reads it before it writes, so reconcile can tell
+/// a mention that is new in public text from one that was there all along.
+pub(crate) fn mentions_of(
     tx: &Transaction,
     path: &Path,
     source: i64,
-) -> Result<BTreeSet<i64>, EngineError> {
-    let mut found = BTreeSet::new();
-    for text in texts_of(tx, path, source)? {
-        for mention in scan(&text) {
-            if mention.id != source && node_exists(tx, path, mention.id)? {
-                found.insert(mention.id);
+) -> Result<Mentions, EngineError> {
+    let (hook, traits_json): (String, String) = tx
+        .query_row(
+            "SELECT hook, traits FROM nodes WHERE id = ?1",
+            params![source],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| classify(path, e))?;
+    let traits = parse_traits(&traits_json, path)?;
+    let mut public = BTreeSet::new();
+    for text in std::iter::once(&hook).chain(&traits) {
+        for id in mentioned_ids(text) {
+            if id != source && node_exists(tx, path, id)? {
+                public.insert(id);
             }
         }
     }
-    Ok(found)
+    let secret_rows: Vec<(i64, String)> = {
+        let mut stmt = tx
+            .prepare("SELECT id, text FROM secrets WHERE node_id = ?1 ORDER BY position, id")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![source], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(|e| classify(path, e))?
+    };
+    let mut secret: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for (secret_id, text) in secret_rows {
+        for id in mentioned_ids(&text) {
+            if id != source && node_exists(tx, path, id)? {
+                secret.entry(id).or_default().push(secret_id);
+            }
+        }
+    }
+    Ok(Mentions { public, secret })
 }
 
-/// Brings the mention Edges from `source` in line with the mentions in its current text.
-/// `previous` is what the text mentioned before this save: an Edge is created only for a mention
-/// not in it, so a mention Edge the DM deleted by hand stays deleted while its mention is unchanged.
-/// Returns the Edges created and the ids of the Edges removed.
+/// Brings the mention Edges from `source` in line with the mentions in its current text (ADR 0034). `before` is what the
+/// text named before this save: an Edge is created only for a mention not in it, so a mention Edge the DM deleted by hand
+/// stays deleted while its mention is unchanged. Returns the Edges created and the ids of the Edges removed.
 pub(super) fn reconcile(
     tx: &Transaction,
     path: &Path,
     source: i64,
-    previous: &BTreeSet<i64>,
+    before: &Mentions,
 ) -> Result<(Vec<Edge>, Vec<i64>), EngineError> {
-    let wanted = mentioned_nodes(tx, path, source)?;
+    let found = mentions_of(tx, path, source)?;
+    let wanted: BTreeSet<i64> = found
+        .public
+        .iter()
+        .chain(found.secret.keys())
+        .copied()
+        .collect();
 
     let mut mention_edges: Vec<(i64, i64, String)> = Vec::new();
     {
@@ -172,9 +212,9 @@ pub(super) fn reconcile(
         }
     }
 
-    let mut created = Vec::new();
-    for target in wanted {
-        if previous.contains(&target) {
+    let mut created_ids = Vec::new();
+    for &target in &wanted {
+        if before.public.contains(&target) || before.secret.contains_key(&target) {
             continue;
         }
         let existing: i64 = tx
@@ -190,11 +230,143 @@ pub(super) fn reconcile(
                 params![source, target, MENTION_PREDICATE],
             )
             .map_err(|e| classify(path, e))?;
-            let id = tx.last_insert_rowid();
-            created.push(edge_by_id(tx, path, id)?);
+            created_ids.push(tx.last_insert_rowid());
         }
     }
+    settle_owned_edges(tx, path, source, &found, before)?;
+    let created = created_ids
+        .into_iter()
+        .map(|id| edge_by_id(tx, path, id))
+        .collect::<Result<Vec<Edge>, EngineError>>()?;
     Ok((created, removed))
+}
+
+/// Sets each Edge that `source` owns to what its texts say (ADR 0034). An Edge is owned by `source` when it is a mention
+/// Edge from `source`, or a secret Edge that touches `source` and whose secrets (its rows) all belong to `source`, or a
+/// secret Edge with no rows that touches `source`. A secret Edge whose rows belong to another Node is left alone.
+/// For a mention Edge and for one with rows, public text decides: the other end in public text makes it public, and
+/// otherwise its rows are the secrets of `source` that name it. A secret Edge with no rows is public only when public text
+/// names the other end newly in this save. Otherwise it stays secret: with the secrets of `source` that name the other end
+/// as its rows when no public text names it, and with no rows when public text names it (named before this save too), so
+/// a save that changes nothing adds no rows. Only what differs is written.
+fn settle_owned_edges(
+    tx: &Transaction,
+    path: &Path,
+    source: i64,
+    found: &Mentions,
+    before: &Mentions,
+) -> Result<(), EngineError> {
+    let candidates: Vec<(i64, i64, i64, bool, bool)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT id, source, target, from_mention, secret FROM edges
+                 WHERE (source = ?1 OR target = ?1)
+                   AND (secret = 1 OR (source = ?1 AND from_mention = 1))
+                 ORDER BY id",
+            )
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![source], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(|e| classify(path, e))?
+    };
+    // Who holds the secrets of each secret Edge that touches `source`, read in one query: (holder, secret id) per row.
+    let mut rows_of: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
+    {
+        let mut stmt = tx
+            .prepare(
+                "SELECT se.edge_id, s.node_id, se.secret_id FROM secret_edges se
+                 JOIN secrets s ON s.id = se.secret_id
+                 JOIN edges e ON e.id = se.edge_id
+                 WHERE e.secret = 1 AND (e.source = ?1 OR e.target = ?1)",
+            )
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![source], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (edge_id, holder, secret_id) = row.map_err(|e| classify(path, e))?;
+            rows_of
+                .entry(edge_id)
+                .or_default()
+                .push((holder, secret_id));
+        }
+    }
+    for (edge_id, from, to, from_mention, secret) in candidates {
+        let rows = rows_of.remove(&edge_id).unwrap_or_default();
+        let mention_edge = from_mention && from == source;
+        let owned =
+            mention_edge || rows.is_empty() || rows.iter().all(|&(holder, _)| holder == source);
+        if !owned {
+            continue;
+        }
+        let other = if from == source { to } else { from };
+        let public_now = found.public.contains(&other);
+        let names: Vec<i64> = found.secret.get(&other).cloned().unwrap_or_default();
+        let public_decides = mention_edge || !rows.is_empty();
+        let (wanted_secret, wanted_rows) = if public_decides {
+            if public_now {
+                (false, Vec::new())
+            } else {
+                (true, names)
+            }
+        } else if public_now && !before.public.contains(&other) {
+            (false, Vec::new())
+        } else {
+            // Without rows the link stays secret. Public text that named the other end before this save adds no rows,
+            // so the link is not reopened by a save that changes nothing; otherwise the rows are the names in secrets.
+            (true, if public_now { Vec::new() } else { names })
+        };
+        if wanted_secret != secret {
+            tx.execute(
+                "UPDATE edges SET secret = ?2 WHERE id = ?1",
+                params![edge_id, wanted_secret],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        if wanted_secret {
+            tx.execute(
+                "DELETE FROM edge_audiences WHERE edge_id = ?1",
+                params![edge_id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        let current: Vec<i64> = rows
+            .iter()
+            .filter(|&&(holder, _)| holder == source)
+            .map(|&(_, secret_id)| secret_id)
+            .collect();
+        for secret_id in current.iter().filter(|id| !wanted_rows.contains(id)) {
+            tx.execute(
+                "DELETE FROM secret_edges WHERE secret_id = ?1 AND edge_id = ?2",
+                params![secret_id, edge_id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        for secret_id in wanted_rows.iter().filter(|id| !current.contains(id)) {
+            tx.execute(
+                "INSERT INTO secret_edges (secret_id, edge_id) VALUES (?1, ?2)",
+                params![secret_id, edge_id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+    }
+    Ok(())
 }
 
 /// Rewrites every mention of `id` in other Nodes' text so it shows `new_title`.
@@ -362,22 +534,6 @@ fn rewrite_mentions_of(
     Ok(())
 }
 
-/// The hook, each secret and each trait of a Node, in that order.
-fn texts_of(tx: &Transaction, path: &Path, id: i64) -> Result<Vec<String>, EngineError> {
-    let (hook, traits_json): (String, String) = tx
-        .query_row(
-            "SELECT hook, traits FROM nodes WHERE id = ?1",
-            params![id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .map_err(|e| classify(path, e))?;
-    let traits: Vec<String> = parse_traits(&traits_json, path)?;
-    let mut texts = vec![hook];
-    texts.extend(secrets::texts_of(tx, path, id)?);
-    texts.extend(traits);
-    Ok(texts)
-}
-
 fn node_exists(tx: &Transaction, path: &Path, id: i64) -> Result<bool, EngineError> {
     let found: i64 = tx
         .query_row(
@@ -391,7 +547,7 @@ fn node_exists(tx: &Transaction, path: &Path, id: i64) -> Result<bool, EngineErr
 
 fn edge_by_id(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
     conn.query_row(
-        "SELECT id, source, target, predicate, time_state, certainty, containment
+        "SELECT id, source, target, predicate, time_state, certainty, containment, secret
          FROM edges WHERE id = ?1",
         params![id],
         edge_from_row,
@@ -403,7 +559,7 @@ fn edge_by_id(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineErr
 fn mention_edges_of(conn: &Connection, path: &Path, source: i64) -> Result<Vec<Edge>, EngineError> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, source, target, predicate, time_state, certainty, containment
+            "SELECT id, source, target, predicate, time_state, certainty, containment, secret
              FROM edges WHERE source = ?1 AND from_mention = 1 ORDER BY id",
         )
         .map_err(|e| classify(path, e))?;

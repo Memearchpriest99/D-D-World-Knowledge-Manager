@@ -1,6 +1,6 @@
 {
   "name": "Golden World",
   "path": "<WORLD_DIR>\\golden.world",
-  "schema_version": 17,
+  "schema_version": 18,
   "upgrade_notes": []
 }
