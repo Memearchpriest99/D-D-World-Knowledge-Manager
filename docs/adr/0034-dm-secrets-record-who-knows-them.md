@@ -91,3 +91,5 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 - An Era's secret (ADR 0026) has no knowers. It is left out of every "what does X know" answer.
 - When an Audience learned something is not recorded, as in ADR 0028.
 - With secrets off, a question that names a `Secret` Node gets the ordinary "I don't have that in your world". Whether it should say that something was left out is not decided.
+- An earlier chat answer is sent again with the conversation even when it rested on something that became secret later: a link that was public then, a World Rule, or a Node that was since renamed or deleted. A new chat avoids this.
+- A secret link that nobody knows can be taken over by a secret at its other end. Its knowers then see the name the DM gave the link, and a public mention at the first end makes no public link while that lasts.
