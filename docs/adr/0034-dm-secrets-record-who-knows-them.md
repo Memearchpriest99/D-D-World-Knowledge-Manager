@@ -68,7 +68,7 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 - **Public text may name a `Secret` Node.** The app warns and does not block. The title can then reach the model with secrets off, because it is part of the DM's public text.
 - **Taking the `Secret` Label off a Node deletes its Known by list.** Undo brings both back.
 - **Deleting a secret does not remove it from older Checkpoints,** and the confirmation says so.
-- **Session Logs.** The local model may see the title of a `Secret` Node that a Session Log names, and that Node's Edges, but no secret text and no Known by list. A suggested Edge to a `Secret` Node starts with that Node's knowers. If it has none, the DM must choose who knows it before accepting.
+- **Session Logs.** The local model may see the title of a `Secret` Node that a Session Log names, and the current Edges of every Node the log names, with a secret Edge that the DM renamed or reversed among them, but no secret text and no Known by list. A suggested Edge to a `Secret` Node starts with that Node's knowers. If it has none, the DM must choose who knows it before accepting.
 - Built: the engine refuses such a suggestion (`AudienceNeeded`) until the DM chooses an Audience or Known by everyone.
 - **View as is a planning aid, not a screen for players** (DM, 2026-12-29). It hides secret Nodes, links and secrets on the canvas and the card. The Nodes list, the title search and the mention list always show everything.
 - **An Event made from a `Secret` Session Log** (DM, 2026-12-29) is secret too, with the log's knowers, unless the DM turns off the switch shown with the conversion. The switch starts on and is shown only for a log with the Label.
@@ -78,7 +78,7 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 - Schema 17 stores each secret as a row of its own, with its knowers, and drops the old text column. Each Node's text becomes one secret with no knowers. Nothing is split or guessed.
 - Schema 18 adds the secret flag on Edges, and the rows that say which secrets make a link secret.
 - A World that already has a custom Label named `Secret` keeps it on its Nodes, and it becomes the built-in one, as with `World Rules` (ADR 0027). Those Nodes become secret, so the DM is told how many.
-- A mention Edge that came only from a secret becomes a secret Edge, unless the DM renamed it. Its own Known by list is dropped, with a notice, because the Edge now follows the secret's list. The Checkpoint keeps that list. A renamed one stays as it was, because the DM may have meant it to be public.
+- A mention Edge that came only from a secret becomes a secret Edge, unless the DM renamed or reversed it. Its own Known by list is dropped, with a notice, because the Edge now follows the secret's list. The Checkpoint keeps that list. A renamed or reversed one stays as it was, so it may still be public: the DM may have meant it to be, and the file does not say that it came from a mention.
 
 ## Consequences
 
