@@ -12,7 +12,7 @@ import { CardSection } from "./CardSection";
 import { VocabHint } from "./VocabHint";
 import { useCalendar } from "./useCalendar";
 import { edgeDatesById, type EdgeDates } from "./edgeDates";
-import { audiencesById, knownByBadge, type AudienceNode, type EdgeAudiences } from "./audiences";
+import { audiencesById, edgeKnownBy, type AudienceNode, type EdgeAudiences } from "./audiences";
 import { KnownByPicker } from "./KnownByPicker";
 import { cardEdgesInView, edgeKnownByShown, noEdgesText, showsKnownBy, visibleNodeIds } from "./secretNodes";
 import type { ViewAs } from "./viewAs";
@@ -25,6 +25,8 @@ export interface EdgeData {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   containment: boolean;
+  /** True for a secret link, which follows its secret and has no picker (ADR 0034). */
+  secret: boolean;
   direction: "outgoing" | "incoming";
   other_id: number;
   other_title: string;
@@ -242,6 +244,7 @@ function EdgeRow({
   const outgoing = edge.direction === "outgoing";
   const from = outgoing ? ownTitle : edge.other_title;
   const to = outgoing ? edge.other_title : ownTitle;
+  const known = edgeKnownBy(edge, audiences);
 
   return (
     <li className={blocked || blockedByDelete ? "edge-row blocked-by-calendar" : "edge-row"}>
@@ -251,7 +254,8 @@ function EdgeRow({
       </span>
       {blocked && <span> [Blocks calendar edit]</span>}
       {blockedByDelete && <span> [Blocks delete]</span>}
-      {knownBy && knownByBadge(audiences) && <span className="audience-badge"> [{knownByBadge(audiences)}]</span>}
+      {knownBy && known.badge && <span className="audience-badge"> [{known.badge}]</span>}
+      {knownBy && known.knowers && <span> {known.knowers}</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}
       <label>
         <input
@@ -266,7 +270,9 @@ function EdgeRow({
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
       <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
-      {knownBy && <KnownByPicker subject={`edge ${edge.id}`} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />}{" "}
+      {knownBy && known.editable && (
+        <KnownByPicker subject={`edge ${edge.id}`} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />
+      )}{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
         value={draft}

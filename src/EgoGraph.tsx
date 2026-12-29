@@ -56,6 +56,7 @@ interface GraphEdge {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   containment: boolean;
+  secret: boolean;
 }
 
 // Where the engine places a Node: its first container under the canvas's filter (ADR 0015).

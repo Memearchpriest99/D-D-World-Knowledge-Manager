@@ -5,6 +5,8 @@
 export interface EdgeStateFields {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
+  /** True for a secret link, which follows its secret (ADR 0034). Absent reads as an ordinary Edge. */
+  secret?: boolean;
 }
 
 const TIME_WORDS = { current: "Current", past: "Past" } as const;
@@ -15,19 +17,21 @@ export function edgeStateWords(edge: EdgeStateFields): string {
   return `${TIME_WORDS[edge.time_state]} · ${CERTAINTY_WORDS[edge.certainty]}`;
 }
 
-// The Cytoscape classes that ghost the Edge: "past" and "rumor". Current canon Edges have none.
+// The Cytoscape classes that ghost the Edge: "past", "rumor" and "secret". Current canon Edges have none.
 export function edgeClasses(edge: EdgeStateFields): string[] {
   const classes: string[] = [];
   if (edge.time_state === "past") classes.push("past");
   if (edge.certainty === "rumor") classes.push("rumor");
+  if (edge.secret) classes.push("secret");
   return classes;
 }
 
-// The Predicate with its text cues: "(past)" for a past Edge and "?" for a rumor.
+// The Predicate with its text cues: "(secret)" for a secret link, "(past)" for a past Edge and "?" for a rumor.
 export function edgeLabel(predicate: string, edge: EdgeStateFields): string {
+  const secret = edge.secret ? " (secret)" : "";
   const past = edge.time_state === "past" ? " (past)" : "";
   const rumor = edge.certainty === "rumor" ? " ?" : "";
-  return `${predicate}${past}${rumor}`;
+  return `${predicate}${secret}${past}${rumor}`;
 }
 
 // The two ends of an Edge in reading order, from its direction relative to the Node the bar was opened

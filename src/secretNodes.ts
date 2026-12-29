@@ -64,10 +64,10 @@ export function visibleNodeIds(nodes: Pick<SecretNodeLike, "id" | "secret" | "kn
 }
 
 /** The Edges a card draws for an Audience: only those whose other end the Audience sees (an Edge to a Node not in the
- * list is left out), and none whose own Known by list leaves it out. An Edge with no list (or an empty one) is for
- * everyone. With no Audience (the DM) every Edge is drawn. While the lists are unread (null) an Audience sees none.
- * Filtering here changes what is drawn, never what is saved. */
-export function cardEdgesInView<T extends { id: number; other_id: number }>(
+ * list is left out). An ordinary Edge with no list (or an empty one) is for everyone. A secret link is drawn only for an
+ * Audience on its list, and an empty or missing list is nobody (ADR 0034). With no Audience (the DM) every Edge is drawn.
+ * While the lists are unread (null) an Audience sees none. Filtering here changes what is drawn, never what is saved. */
+export function cardEdgesInView<T extends { id: number; other_id: number; secret: boolean }>(
   edges: T[],
   audiences: Map<number, AudienceNode[]> | null,
   visible: Set<number>,
@@ -78,6 +78,7 @@ export function cardEdgesInView<T extends { id: number; other_id: number }>(
   return edges.filter((e) => {
     if (!visible.has(e.other_id)) return false;
     const list = audiences.get(e.id) ?? [];
+    if (e.secret) return list.some((k) => k.id === viewer);
     return list.length === 0 || list.some((k) => k.id === viewer);
   });
 }

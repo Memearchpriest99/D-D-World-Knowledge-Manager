@@ -60,6 +60,7 @@ interface TreeEdge {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   containment: boolean;
+  secret: boolean;
 }
 
 interface TreeView {

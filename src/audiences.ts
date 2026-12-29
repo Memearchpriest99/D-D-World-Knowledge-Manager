@@ -28,6 +28,22 @@ export function knownByBadge(audiences: AudienceNode[]): string | null {
   return `Known by ${audiences.length} Nodes`;
 }
 
+/**
+ * What the Edges list says about who knows an Edge (ADR 0034). A secret link has its secret's badge and its knowers as
+ * text, with nobody to pick, and an empty list is nobody, never everyone. An ordinary Edge keeps its badge and its picker.
+ */
+export function edgeKnownBy(
+  edge: { secret: boolean },
+  audiences: AudienceNode[],
+): { badge: string | null; knowers: string | null; editable: boolean } {
+  if (!edge.secret) return { badge: knownByBadge(audiences), knowers: null, editable: true };
+  const knowers =
+    audiences.length === 0
+      ? "Known by nobody in the World. Only you know this."
+      : `Known by ${audiences.map((a) => a.title).join(", ")}.`;
+  return { badge: "Known by its secret", knowers, editable: false };
+}
+
 /** The sentence under the picker: who knows the Edge, or that everyone does. */
 export function knownBySummary(audiences: AudienceNode[]): string {
   if (audiences.length === 0) return "Known to everyone. Pick Nodes to limit who knows it.";

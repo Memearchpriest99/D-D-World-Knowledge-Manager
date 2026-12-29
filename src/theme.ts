@@ -82,6 +82,8 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     // Past Edges: dashed and desaturated. Rumors: dotted, with a "?" in the label.
     { selector: "edge.past", style: { "line-style": "dashed", "line-color": muted, "target-arrow-color": muted, color: muted } },
     { selector: "edge.rumor", style: { "line-style": "dotted" } },
+    // Secret links: a fine dash, with "(secret)" in the label (edgeState.ts) so the mark is not colour alone.
+    { selector: "edge.secret", style: { "line-style": "dashed", "line-dash-pattern": [2, 4] } },
     // The selected Edge takes the accent colour, so the action bar's Edge is easy to find.
     { selector: "edge:selected", style: { width: 3, "line-color": accent, "target-arrow-color": accent } },
     { selector: "node.far", style: { opacity: 0.35 } },
