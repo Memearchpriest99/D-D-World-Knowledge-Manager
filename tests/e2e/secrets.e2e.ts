@@ -282,7 +282,7 @@ function secretsFilter(page: Page) {
 
 /** What the canvas writes for each Node, in alphabetical order. */
 async function canvasLabels(page: Page, kind: "graph" | "tree" = "graph"): Promise<string[]> {
-  return ((await readCanvas(page, kind))?.nodes ?? []).map((n) => n.label).sort();
+  return ((await readCanvas(page, kind))?.nodes ?? []).map((n) => n.label ?? "").sort();
 }
 
 /** Market with one saved secret. The seeded World has four Nodes and no other secret. */
