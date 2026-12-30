@@ -6,7 +6,7 @@ import { test, expect, openSeededWorld, type AppSession } from "./harness";
 import { readCanvas, selectNode } from "./helpers";
 import type { Box, Point, ProbeCanvas } from "./lib/geometry";
 
-const SOURCE = { type: "source", description: "src/styles.css (.pane-canvas), src/EgoGraph.tsx, src/TreeMode.tsx" };
+const SOURCE = { type: "source", description: "src/styles.css (.pane-canvas), src/EgoGraph.tsx, src/TreeMode.tsx, src/canvasPlacement.ts" };
 
 type Mode = "graph" | "tree";
 interface Size {
@@ -37,6 +37,8 @@ async function atSize(page: Page, size: Size, steps: () => Promise<void>): Promi
 const pane = (page: Page) => page.getByRole("main", { name: "Canvas" });
 const heading = (page: Page) => pane(page).getByRole("heading", { name: "Neighbourhood" });
 const stage = (page: Page) => pane(page).locator(".graph-stage");
+/** The last thing in the pane: the canvas, or the Outline below it in Tree mode. */
+const lastContent = (page: Page, mode: Mode) => (mode === "graph" ? stage(page) : pane(page).getByRole("region", { name: "Outline" }));
 
 /** Opens the World in a mode with a drawn canvas: Khazan and its four neighbours, or every containment Node. Called at the tested
  * size, since the drawing is fitted to the canvas when it is made and not again when the window changes. */
@@ -85,7 +87,7 @@ async function placeOf(target: Locator) {
 /** A point over the legend, else over the controls or the Outline heading, that is in the window now. */
 async function pointOverControls(page: Page): Promise<Point> {
   const point = await pane(page).evaluate((el) => {
-    for (const part of el.querySelectorAll(".graph-legend, [aria-label='Canvas controls'], .graph-toolbar, .tree-outline-section h3")) {
+    for (const part of el.querySelectorAll(".graph-legend, [aria-label='Canvas controls'], .timeline-toolbar, .graph-toolbar, .tree-outline-section h3")) {
       const r = part.getBoundingClientRect();
       const [top, bottom] = [Math.max(r.top, 0), Math.min(r.bottom, innerHeight)];
       const at = { x: (r.left + r.right) / 2, y: (top + bottom) / 2 };
@@ -115,6 +117,35 @@ async function wheelIntoView(page: Page, name: string, target: Locator, over: ()
   expect(hidden(), `the wheel brings all of it into view: ${where}`).toBe(false);
 }
 
+/** The bottom of the pane's room for content: its own bottom edge less its padding. */
+const roomBottom = (page: Page) =>
+  pane(page).evaluate((el) => el.getBoundingClientRect().bottom - parseFloat(getComputedStyle(el).paddingBottom));
+
+/** Turns the wheel over the legend and controls until the pane stops, then checks that the last thing in it ends where
+ * the pane's bottom padding starts. */
+async function expectPaddingBelow(page: Page, last: Locator): Promise<void> {
+  for (let before = NaN, now = (await placeOf(last)).bottom; now !== before; ) {
+    before = now;
+    const { x, y } = await pointOverControls(page);
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(0, 100);
+    await atRest(page);
+    now = (await placeOf(last)).bottom;
+  }
+  const gap = (await placeOf(last)).bottom - (await roomBottom(page));
+  expect(Math.abs(gap), `scrolled to its end, the pane shows its bottom padding (off by ${gap.toFixed(1)} px)`).toBeLessThanOrEqual(1);
+}
+
+/** Sideways the pane never moves. */
+async function expectNoSidewaysScroll(page: Page): Promise<void> {
+  const { left } = await placeOf(heading(page));
+  const { x, y } = await pointOverControls(page);
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(300, 0);
+  await atRest(page);
+  expect((await placeOf(heading(page))).left, "the pane does not scroll sideways").toBeCloseTo(left, 0);
+}
+
 /** Where the middle of a canvas element is on the page, read without scrolling, or null when it is out of view. */
 async function visiblePoint(page: Page, box: Box): Promise<Point | null> {
   return stage(page).evaluate(
@@ -128,8 +159,8 @@ async function visiblePoint(page: Page, box: Box): Promise<Point | null> {
   );
 }
 
-/** Clicks a canvas element where it is drawn, with no scrolling. */
-async function clickDrawn(page: Page, mode: Mode, name: string, find: (canvas: ProbeCanvas) => Box | undefined): Promise<void> {
+/** Clicks a canvas element where it is drawn, with no scrolling, and returns where that was. */
+async function clickDrawn(page: Page, mode: Mode, name: string, find: (canvas: ProbeCanvas) => Box | undefined): Promise<Point> {
   await expect.poll(async () => (await readCanvas(page, mode))?.animating ?? true).toBe(false);
   await atRest(page);
   const box = find((await readCanvas(page, mode))!);
@@ -137,6 +168,7 @@ async function clickDrawn(page: Page, mode: Mode, name: string, find: (canvas: P
   const at = await visiblePoint(page, box);
   if (!at) throw new Error(`${name} is drawn outside the window, so a person could not click it.`);
   await page.mouse.click(at.x, at.y);
+  return at;
 }
 
 const nodeBox = (title: string) => (canvas: ProbeCanvas) => canvas.nodes.find((n) => n.title === title)?.box;
@@ -174,15 +206,9 @@ test.describe("the Canvas pane when its content does not fit", () => {
             return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
           });
         }
+        await expectPaddingBelow(page, lastContent(page, mode));
         await wheelIntoView(page, "the heading", heading(page), over);
-
-        // Sideways it never moves.
-        const { left } = await placeOf(heading(page));
-        const { x, y } = await over();
-        await page.mouse.move(x, y);
-        await page.mouse.wheel(300, 0);
-        await atRest(page);
-        expect((await placeOf(heading(page))).left, "the pane does not scroll sideways").toBeCloseTo(left, 0);
+        await expectNoSidewaysScroll(page);
       });
     });
   }
@@ -222,28 +248,68 @@ test.describe("the Canvas pane when its content does not fit", () => {
   }
 });
 
+const edgeBar = (page: Page) => page.getByRole("region", { name: "Selected Edge" });
+
+/** Clicks an Edge and waits for its bar, which pushes the canvas down and does not resize it. The pointer stays where it
+ * clicked. Returns that point. */
+async function openEdgeBar(page: Page, mode: Mode, ends: readonly [string, string]): Promise<Point> {
+  const place = async () => (await stage(page).boundingBox())!;
+  await atRest(page);
+  const closed = await place();
+  const at = await clickDrawn(page, mode, `the Edge ${ends.join(" to ")}`, edgeBox(ends));
+  for (const title of ends) await expect(edgeBar(page)).toContainText(title);
+  await expect(edgeBar(page).getByRole("button", { name: "Reverse direction" })).toBeVisible();
+  await atRest(page);
+  const opened = await place();
+  expect(opened.y - closed.y, "the bar pushes the canvas down").toBeGreaterThan(20);
+  expect(opened.height, "the canvas keeps its size").toBeCloseTo(closed.height, 0);
+  return at;
+}
+
+/** The place on the drawing under a page point, in the drawing's own units, and where a place is on the page. */
+async function drawingAt(page: Page, mode: Mode) {
+  const { zoom, pan } = (await readCanvas(page, mode))!;
+  const box = (await stage(page).locator(".graph-canvas").boundingBox())!;
+  return {
+    zoom,
+    under: (p: Point): Point => ({ x: (p.x - box.x - pan.x) / zoom, y: (p.y - box.y - pan.y) / zoom }),
+    onPage: (d: Point): Point => ({ x: d.x * zoom + pan.x + box.x, y: d.y * zoom + pan.y + box.y }),
+  };
+}
+
+test.describe("the Canvas pane in Timeline mode", () => {
+  test.use({ scenario: "calendar-eras" });
+
+  test(`the wheel over the controls reaches everything at ${SMALL.width}x${SMALL.height}`, { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await atSize(page, SMALL, async () => {
+      await openSeededWorld(app);
+      await page.getByRole("radio", { name: "Timeline", exact: true }).click();
+      const timeline = pane(page).getByRole("region", { name: "Timeline", exact: true });
+      const axis = timeline.locator(".timeline-scroll");
+      await expect(axis).toBeVisible();
+      await atRest(page);
+      await wheelIntoView(page, "the axis", axis, () => pointOverControls(page));
+      await expectPaddingBelow(page, timeline);
+      await wheelIntoView(page, "the heading", heading(page), () => pointOverControls(page));
+      await expectNoSidewaysScroll(page);
+    });
+  });
+});
+
 test.describe("the Edge bar above a canvas at its smallest height", () => {
   // Sizes at which the canvas is at its smallest and is in the window both with and without the bar: opening the bar
   // then moves the canvas and neither resizes nor scrolls it.
-  for (const { mode, size, first, second, node } of [
-    { mode: "tree", size: { width: 1920, height: 800 }, first: ["Northmarch", "Eldermarch"], second: ["Khazan", "Northmarch"], node: "Khazan" },
-    { mode: "graph", size: { width: 1920, height: 520 }, first: ["Khazan", "Ashford"], second: ["Khazan", "Lord Mire"], node: "Northmarch" },
+  for (const { mode, size, first, second, node, low } of [
+    { mode: "tree", size: { width: 1920, height: 800 }, first: ["Northmarch", "Eldermarch"], second: ["Khazan", "Northmarch"], node: "Khazan", low: ["Lord Mire", "Ashford"] },
+    { mode: "graph", size: { width: 1920, height: 520 }, first: ["Khazan", "Ashford"], second: ["Khazan", "Lord Mire"], node: "Northmarch", low: ["Khazan", "Ashford"] },
   ] as const) {
     test(`clicks still land on what is under the pointer after it opens and closes in ${mode} mode`, { annotation: SOURCE }, async ({ app }) => {
       const page = app.page;
       await atSize(page, size, async () => {
         await openMode(app, mode);
-        const bar = page.getByRole("region", { name: "Selected Edge" });
-        const place = async () => (await stage(page).boundingBox())!;
-        await atRest(page);
-        const closed = await place();
-        await clickDrawn(page, mode, `the Edge ${first.join(" to ")}`, edgeBox(first));
-        for (const title of first) await expect(bar).toContainText(title);
-        await expect(bar.getByRole("button", { name: "Reverse direction" })).toBeVisible();
-        await atRest(page);
-        const opened = await place();
-        expect(opened.y - closed.y, "the bar pushes the canvas down").toBeGreaterThan(20);
-        expect(opened.height, "the canvas keeps its size").toBeCloseTo(closed.height, 0);
+        const bar = edgeBar(page);
+        await openEdgeBar(page, mode, first);
 
         await clickDrawn(page, mode, `the Edge ${second.join(" to ")}`, edgeBox(second));
         for (const title of second) await expect(bar, "the click selects the Edge under the pointer").toContainText(title);
@@ -253,6 +319,36 @@ test.describe("the Edge bar above a canvas at its smallest height", () => {
         await expect(bar).toBeHidden();
         await clickDrawn(page, mode, node, nodeBox(node));
         await expectSelected(page, node);
+      });
+    });
+
+    // `low` is an Edge far enough down that the pointer is still over the canvas after the bar has pushed it down.
+    test(`the first wheel step after it opens zooms around the pointer in ${mode} mode`, { annotation: SOURCE }, async ({ app }) => {
+      const page = app.page;
+      await atSize(page, size, async () => {
+        await openMode(app, mode);
+        await atRest(page);
+        // Cytoscape measures the wheel on its first four steps and barely zooms on them. Small steps in and out take it
+        // past that and leave the zoom as it was, so the step under test is a large one.
+        const box = (await stage(page).boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        for (const step of [3, -3, 3, -3, 3, -3]) await page.mouse.wheel(0, step);
+
+        const pointer = await openEdgeBar(page, mode, low);
+        const overCanvas = await stage(page).evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), pointer);
+        expect(overCanvas, "the pointer is still over the canvas").toBe(true);
+
+        // No mouse move before it: a move would tell the canvas where it now is.
+        const before = await drawingAt(page, mode);
+        const held = before.under(pointer);
+        await page.mouse.wheel(0, -100);
+        await atRest(page);
+        const after = await drawingAt(page, mode);
+        // Zooming in this far around a place one bar height off would move the drawing by half that height or more.
+        expect(after.zoom / before.zoom, "the step zooms in by a good half").toBeGreaterThan(1.5);
+        const now = after.onPage(held);
+        const off = Math.hypot(now.x - pointer.x, now.y - pointer.y);
+        expect(off, "how far (px) what was under the pointer moved from it").toBeLessThan(3);
       });
     });
   }
@@ -273,17 +369,11 @@ test.describe("the Canvas pane when everything fits", () => {
         expect((await placeOf(heading(page))).top, "the wheel does not move the pane").toBeCloseTo(top, 0);
 
         const room = await pane(page).evaluate((el) => {
-          const style = getComputedStyle(el);
-          return {
-            extra: el.scrollHeight - el.clientHeight,
-            // The canvas pane's width without a scrollbar, and the bottom of the room for its content.
-            scrollbar: (el as HTMLElement).offsetWidth - el.clientWidth,
-            bottom: el.getBoundingClientRect().bottom - parseFloat(style.paddingBottom),
-          };
+          return { extra: el.scrollHeight - el.clientHeight, scrollbar: (el as HTMLElement).offsetWidth - el.clientWidth };
         });
-        expect(room, "no scrollbar and nothing below the pane").toMatchObject({ extra: 0, scrollbar: 0 });
-        const last = mode === "graph" ? stage(page) : pane(page).getByRole("region", { name: "Outline" });
-        expect((await placeOf(last)).bottom, "the content ends at the bottom of the pane").toBeCloseTo(room.bottom, 0);
+        expect(room, "no scrollbar and nothing below the pane").toEqual({ extra: 0, scrollbar: 0 });
+        const { bottom } = await placeOf(lastContent(page, mode));
+        expect(bottom, "the content ends at the bottom of the pane").toBeCloseTo(await roomBottom(page), 0);
         expect((await stage(page).boundingBox())!.height, "the canvas takes the spare height").toBeGreaterThan(400);
       });
     });
