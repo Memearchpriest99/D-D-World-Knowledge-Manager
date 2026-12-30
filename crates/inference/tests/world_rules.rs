@@ -3,7 +3,9 @@
 //! tier's when none is loaded).
 mod support;
 
-use inference::{pinned_rules, suggest_session_proposals, Scripted, SESSION_PROPOSAL_KIND};
+use inference::{
+    pinned_rules_without_secret_texts, suggest_session_proposals, Scripted, SESSION_PROPOSAL_KIND,
+};
 use serde_json::json;
 use support::{gpu, rtx, Rig};
 use world_engine::{
@@ -66,7 +68,7 @@ fn the_session_prompt_opens_with_the_pinned_rules_before_the_session_instruction
     rig.fake.push_reply(Scripted::Reply(
         json!({ "edges": [], "flips": [] }).to_string(),
     ));
-    let rules = pinned_rules(&ai, &path).unwrap();
+    let rules = pinned_rules_without_secret_texts(&ai, &path).unwrap();
 
     suggest_session_proposals(&ai, &path, session).unwrap();
 

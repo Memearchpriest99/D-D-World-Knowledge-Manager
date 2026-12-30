@@ -1,16 +1,18 @@
-//! The World Rules pinned before a session proposal are the whole rules (ADR 0034, amendment of 2026-12-30): one that is a
-//! secret Node is pinned like any other, with its secrets, and nobody is told who knows it.
+//! The World Rules pinned before a session proposal (ADR 0034, amendment of 2026-12-30): one that is a secret Node is pinned
+//! like any other, with its title, hook and traits. No secret text of a World Rule or an Era is sent, because that prompt
+//! has little space, and nobody is told who knows a rule.
 mod support;
 
-use inference::{suggest_session_proposals, SESSION_PROPOSAL_KIND};
+use inference::{pinned_rules, suggest_session_proposals, SESSION_PROPOSAL_KIND};
 use support::{rtx, Rig};
 use world_engine::{
-    create_node, create_world, list_labels, set_node_knowers, set_node_labels, set_node_text,
-    update_node, NodeContent, SecretContent, TextField,
+    calendar_preset, create_node, create_world, list_labels, save_calendar, save_eras,
+    set_node_knowers, set_node_labels, set_node_text, update_node, CalendarPreset, EraInput,
+    NodeContent, NotationKind, SecretContent, TextField,
 };
 
 #[test]
-fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_with_its_secret() {
+fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_and_sends_no_secret_text() {
     let rig = Rig::new(vec![rtx(7131)]);
     let path = rig.dir.path().join("rules.world");
     create_world(&path, "Eldermarch").unwrap();
@@ -29,16 +31,27 @@ fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_with_its_secret() {
     let content = NodeContent {
         title: "The Gods are dead".into(),
         hook: "No prayer has been answered since the Sundering.".into(),
+        traits: vec!["Temples stand empty".into()],
         secrets: vec![SecretContent {
             id: None,
             text: "The Archon killed them.".into(),
             knower_ids: vec![knower],
         }],
-        ..Default::default()
     };
     update_node(&path, hidden, content, None).unwrap();
     set_node_knowers(&path, hidden, &[knower]).unwrap();
     node("No spellcasting", &["World Rules"]);
+    save_calendar(&path, calendar_preset(CalendarPreset::Blank)).unwrap();
+    let era = EraInput {
+        name: "Age of Ash".into(),
+        start: None,
+        epoch: None,
+        primary: NotationKind::After,
+        hook: None,
+        secret: true,
+        dm_secret: Some("A comet caused it.".into()),
+    };
+    save_eras(&path, vec![era]).unwrap();
     let a = node("Harasia", &["City"]);
     let b = node("The Sapphire Empire", &["Kingdom"]);
     let session = node("Session 1", &["Session Log"]);
@@ -61,9 +74,14 @@ fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_with_its_secret() {
         "No spellcasting",
         "The Gods are dead",
         "the Sundering",
-        "The Archon killed them.",
+        "Temples stand empty",
     ] {
         assert!(sent.contains(rule), "the prompt lacks {rule:?}: {sent}");
     }
-    assert!(!sent.contains("Zorvath"), "a knower is named: {sent}");
+    for left_out in ["Archon", "comet", "Zorvath"] {
+        assert!(!sent.contains(left_out), "{left_out:?} is sent: {sent}");
+    }
+    // The assistant and the World Rules status read the same rules with their secrets.
+    let whole = pinned_rules(&ai, &path).unwrap().text;
+    assert!(whole.contains("The Archon killed them."), "{whole}");
 }
