@@ -14,8 +14,9 @@ use inference::{Ai, Cancel, FakeBackend, Gpu, Priority};
 use tempfile::TempDir;
 use world_engine::{
     create_edge, create_node, create_world, list_labels, parse_model_tiers, save_conversation,
-    set_edge_audiences, set_node_knowers, set_node_labels, stale_embeddings, store_embedding,
-    update_node, ConversationKind, ConversationRecord, ModelTiers, NodeContent, SecretContent,
+    set_edge_audiences, set_node_known_by, set_node_labels, stale_embeddings, store_embedding,
+    update_node, ConversationKind, ConversationRecord, KnownByContent, KnownByScope, ModelTiers,
+    NodeContent, SecretContent,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -80,8 +81,8 @@ fn rig_on(gpu: Gpu) -> Rig {
         Some("It meets beneath Stonemere."),
     );
     rig.knower = rig.node(KNOWER, "", None);
-    rig.set_labels(rig.cult, &["Faction", "Secret"]);
-    set_node_knowers(&rig.world, rig.cult, &[rig.knower]).unwrap();
+    rig.set_labels(rig.cult, &["Faction"]);
+    rig.hide(rig.cult);
     rig.edge(rig.duke, rig.cult, "bankrolls");
     rig
 }
@@ -91,6 +92,16 @@ fn rig() -> Rig {
 }
 
 impl Rig {
+    /// Makes a Node one that only the knower knows, and hides.
+    fn hide(&self, node: i64) {
+        let hidden = KnownByContent {
+            scope: KnownByScope::Some,
+            being_hidden: true,
+            knower_ids: vec![self.knower],
+        };
+        set_node_known_by(&self.world, node, hidden).unwrap();
+    }
+
     fn node(&self, title: &str, hook: &str, secret: Option<&str>) -> i64 {
         let id = create_node(&self.world, title).unwrap().id;
         let content = NodeContent {
@@ -287,8 +298,8 @@ fn no_known_by_list_of_a_node_a_secret_or_an_edge_is_sent() {
     let owns = rig.edge(rig.duke, mill, "owns");
     set_edge_audiences(&rig.world, owns, &[rig.knower]).unwrap();
     let rule = rig.node("No spellcasting", "Magic is not cast.", None);
-    rig.set_labels(rule, &["World Rules", "Secret"]);
-    set_node_knowers(&rig.world, rule, &[rig.knower]).unwrap();
+    rig.set_labels(rule, &["World Rules"]);
+    rig.hide(rule);
     rig.index();
 
     let context = lore_context(&rig.world, &[rig.duke, rig.cult]).unwrap();
@@ -312,7 +323,7 @@ fn no_known_by_list_of_a_node_a_secret_or_an_edge_is_sent() {
 #[test]
 fn a_world_rule_that_is_a_secret_node_is_pinned_with_its_secret_and_can_be_cited() {
     let rig = rig();
-    rig.set_labels(rig.cult, &["World Rules", "Secret"]);
+    rig.set_labels(rig.cult, &["World Rules"]);
     let rule = rig.node("No spellcasting", "Magic is not cast.", None);
     rig.set_labels(rule, &["World Rules"]);
     rig.index();

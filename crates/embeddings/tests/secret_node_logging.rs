@@ -6,8 +6,8 @@ use diagnostics::{install_global, LogConfig, Logger};
 use embeddings::{ask, save_chat, search, shared_embedding_model, ChatTurn, Conversation};
 use inference::{Ai, Cancel, FakeBackend, Priority};
 use world_engine::{
-    create_edge, create_node, create_world, list_labels, parse_model_tiers, set_node_knowers,
-    set_node_labels, stale_embeddings, store_embedding, update_node, NodeContent, SecretContent,
+    create_edge, create_node, create_world, parse_model_tiers, set_node_known_by, stale_embeddings,
+    store_embedding, update_node, KnownByContent, KnownByScope, NodeContent, SecretContent,
 };
 
 #[test]
@@ -30,10 +30,12 @@ fn a_secret_node_is_logged_by_id_and_count_only() {
         ..Default::default()
     };
     update_node(&world, cult, content, None).unwrap();
-    let labels = list_labels(&world).unwrap();
-    let secret = labels.iter().find(|l| l.name == "Secret").unwrap().id;
-    set_node_labels(&world, cult, &[secret]).unwrap();
-    set_node_knowers(&world, cult, &[knower]).unwrap();
+    let hidden = KnownByContent {
+        scope: KnownByScope::Some,
+        being_hidden: true,
+        knower_ids: vec![knower],
+    };
+    set_node_known_by(&world, cult, hidden).unwrap();
     create_edge(&world, duke, cult, "bankrolls", false).unwrap();
 
     let tiers = parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();

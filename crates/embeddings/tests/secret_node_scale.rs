@@ -23,16 +23,11 @@ fn the_context_of_a_hub_with_thousands_of_secret_neighbours_stays_within_budget(
     let mut spokes = Vec::new();
     for i in 0..SECRET_SPOKES {
         tx.execute(
-            "INSERT INTO nodes (title) VALUES (?1)",
+            "INSERT INTO nodes (title, known_by_scope) VALUES (?1, 'nobody')",
             params![format!("Spoke {i}")],
         )
         .unwrap();
         let spoke = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO node_labels (node_id, label_id) SELECT ?1, id FROM labels WHERE name = 'Secret'",
-            params![spoke],
-        )
-        .unwrap();
         tx.execute(
             "INSERT INTO edges (source, target, predicate) VALUES (?1, ?2, 'knows')",
             params![hub, spoke],

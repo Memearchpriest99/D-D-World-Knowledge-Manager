@@ -7,8 +7,8 @@ use inference::{pinned_rules, suggest_session_proposals, SESSION_PROPOSAL_KIND};
 use support::{rtx, Rig};
 use world_engine::{
     calendar_preset, create_node, create_world, list_labels, save_calendar, save_eras,
-    set_node_knowers, set_node_labels, set_node_text, update_node, CalendarPreset, EraInput,
-    NodeContent, NotationKind, SecretContent, TextField,
+    set_node_known_by, set_node_labels, set_node_text, update_node, CalendarPreset, EraInput,
+    KnownByContent, KnownByScope, NodeContent, NotationKind, SecretContent, TextField,
 };
 
 #[test]
@@ -26,7 +26,7 @@ fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_and_sends_no_secret_
         set_node_labels(&path, id, &ids).unwrap();
         id
     };
-    let hidden = node("The Gods are dead", &["World Rules", "Secret"]);
+    let hidden = node("The Gods are dead", &["World Rules"]);
     let knower = node("Zorvath Kreel", &["Person"]);
     let content = NodeContent {
         title: "The Gods are dead".into(),
@@ -39,7 +39,12 @@ fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_and_sends_no_secret_
         }],
     };
     update_node(&path, hidden, content, None).unwrap();
-    set_node_knowers(&path, hidden, &[knower]).unwrap();
+    let hidden_by = KnownByContent {
+        scope: KnownByScope::Some,
+        being_hidden: true,
+        knower_ids: vec![knower],
+    };
+    set_node_known_by(&path, hidden, hidden_by).unwrap();
     node("No spellcasting", &["World Rules"]);
     save_calendar(&path, calendar_preset(CalendarPreset::Blank)).unwrap();
     let era = EraInput {
