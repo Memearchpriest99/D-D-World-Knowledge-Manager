@@ -127,3 +127,11 @@ export function withBeingHidden(content: KnownByContent, on: boolean): KnownByCo
 export function isComplete(content: KnownByContent): boolean {
   return content.scope !== "some" || content.knowerIds.length > 0;
 }
+
+/** Whether two Known by values say the same: scope, being-hidden switch and the same knower ids. A knower's title is not a change. */
+export function sameKnownBy(a: KnownBy, b: KnownBy): boolean {
+  if (a.scope !== b.scope || a.beingHidden !== b.beingHidden) return false;
+  const ida = a.knowers.map((k) => k.id).sort((x, y) => x - y);
+  const idb = b.knowers.map((k) => k.id).sort((x, y) => x - y);
+  return ida.length === idb.length && ida.every((id, i) => id === idb[i]);
+}

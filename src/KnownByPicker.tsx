@@ -14,6 +14,7 @@ import {
   knownBySentence,
   PICK_SOMEONE,
   SCOPES,
+  sameKnownBy,
   scopeName,
   scopeWords,
   withBeingHidden,
@@ -122,7 +123,12 @@ export function KnownByField({
   const [query, setQuery] = useState("");
   // The choice the DM has made and that is not yet on screen as saved. It is dropped when the saved Known by reloads.
   const [draft, setDraft] = useState<KnownByContent | null>(null);
-  useEffect(() => setDraft(null), [knownBy]);
+  // A reload with the same Known by keeps the unsaved choice; a different one drops it.
+  const saved = useRef(knownBy);
+  useEffect(() => {
+    if (!sameKnownBy(saved.current, knownBy)) setDraft(null);
+    saved.current = knownBy;
+  }, [knownBy]);
   const shown = draft ?? contentOf(knownBy);
   const complete = isComplete(shown);
   const choices = pickerChoices(nodes, shown.knowerIds, query);
@@ -140,7 +146,7 @@ export function KnownByField({
     );
     observer.observe(list.current);
     return () => observer.disconnect();
-  }, [waiting]);
+  }, [waiting, shown.scope === "some"]);
 
   async function change(next: KnownByContent) {
     setDraft(next);
