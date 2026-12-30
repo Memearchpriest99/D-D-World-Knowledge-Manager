@@ -148,59 +148,93 @@ test.describe("Session Log proposals: Mark All Past and Convert", () => {
   });
 });
 
-// Nodes that are not Public in the log (ADR 0034, secrets-and-knowers ticket 07, known-by ticket 06). The seeded World has no Edge between Lord Mire and
+// Nodes that are not Public in the log (ADR 0034, secrets-and-knowers ticket 07, known-by tickets 06 and 09). The seeded World has no Edge between Lord Mire and
 // The Far Isles, which Session 12 names together, and no Known by list.
 test.describe("Session Log proposals with Nodes that are not Public", () => {
-  test("an Edge to a Node that is not Public waits until the DM chooses who knows it", { annotation: SOURCE }, async ({ app }) => {
+  test("an Edge to a Node that is not Public starts with those who know both, and is accepted as the row shows it", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     const pair = "Lord Mire → The Far Isles";
     const accept = page.getByRole("button", { name: `Accept new Edge ${pair}`, exact: true });
     const row = page.locator("li.proposal-row").filter({ has: accept });
+    const acceptAi = row.getByRole("button", { name: "Accept AI-suggested Edge: Lord Mire fake predicate The Far Isles" });
     const knownBy = row.getByRole("group", { name: "Known by", exact: true });
     const line = knownBy.locator("p.known-by-summary");
-    const aldric = row.getByRole("checkbox", { name: `King Aldric knows ${pair}`, exact: true });
-    const everyone = row.getByRole("checkbox", { name: "Known by everyone", exact: true });
-    const warning = page.getByRole("note", { name: "Secret Nodes named in this Session Log", exact: true });
+    const scope = (words: string) => knownBy.getByRole("radio", { name: `${words}, ${pair}`, exact: true });
+    const aldric = knownBy.getByRole("checkbox", { name: `King Aldric knows ${pair}`, exact: true });
+    const hiding = knownBy.getByRole("checkbox", { name: `They are hiding it, ${pair}`, exact: true });
+    const predicate = row.getByLabel("Predicate", { exact: true });
+    const warning = page.getByRole("note", { name: "Nodes that are not Public, named in this Session Log", exact: true });
+    const edgeOf = (words: string) => page.locator("#index-card .edge-row", { hasText: words }).locator(".audience-badge");
+    const isles = nodeKnownBy(page);
 
+    // Both ends are Public: everyone knows the Edge, and the DM sees that before accepting.
     await selectNode(page, "Session 12");
-    await expect(accept).toBeVisible();
-    await expect(knownBy).toHaveCount(0);
-    await expect(everyone).toHaveCount(0);
+    await expect(scope("Everyone")).toBeChecked();
+    await expect(line).toHaveText("Known to everyone.");
+    await expect(aldric).toHaveCount(0);
     await expect(warning).toHaveCount(0);
 
+    // The Far Isles is King Aldric's secret, and Lord Mire is Public. Nothing has to be chosen.
+    await selectNode(page, "The Far Isles");
+    await isles.scope("Only these").click();
+    await isles.knower("King Aldric").click();
+    await isles.hiding.click();
+    await expect(isles.summary).toHaveText("Known by King Aldric. They are hiding it.");
+    await selectNode(page, "Session 12");
+    await expect(warning).toContainText("This text names a Node that is not Public: The Far Isles.");
+    await expect(line).toHaveText("Known by King Aldric. They are hiding it.");
+    await expect(scope("Only these")).toBeChecked();
+    await expect(aldric).toBeChecked();
+    await expect(hiding).toBeChecked();
+    await predicate.fill("sails to");
+    await accept.click();
+    await expect(page.getByRole("status").filter({ hasText: "Edge created: Lord Mire sails to The Far Isles" })).toBeVisible();
+    await selectNode(page, "Lord Mire");
+    await expect(edgeOf("sails to")).toHaveText("[Secret]");
+
+    // One Undo takes the Edge back with who knows it, and the row starts again from the two ends.
+    await page.getByRole("button", { name: /^Undo/ }).click();
+    await expect(page.locator("#index-card .edge-row", { hasText: "sails to" })).toHaveCount(0);
+    await selectNode(page, "Session 12");
+    await expect(line).toHaveText("Known by King Aldric. They are hiding it.");
+
+    // The DM changes it. Only a choice that names nobody yet holds the two Accept buttons back.
+    await page.getByRole("button", { name: "Suggest with AI" }).click();
+    await predicate.fill("sails to");
+    await expect(accept).toBeEnabled();
+    await expect(acceptAi).toBeEnabled();
+    await aldric.click();
+    await expect(line).toHaveText("Pick at least one Node. Nothing is saved until you do.");
+    await expect(accept).toBeDisabled();
+    await expect(acceptAi).toBeDisabled();
+    await aldric.click();
+    await hiding.click();
+    await expect(hiding).not.toBeChecked();
+    await expect(line).toHaveText("Known by King Aldric.");
+    await expect(accept).toBeEnabled();
+    await acceptAi.click();
+    await expect(page.getByRole("status").filter({ hasText: "Edge created: Lord Mire fake predicate The Far Isles" })).toBeVisible();
+    await selectNode(page, "Lord Mire");
+    await expect(edgeOf("fake predicate")).toHaveText("[Little known]");
+  });
+
+  test("an Edge to a Node nobody knows starts as known to nobody and is accepted without a choice", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
     await selectNode(page, "The Far Isles");
     await makeUnknown(page);
     await selectNode(page, "Session 12");
-    await expect(warning).toContainText("This text names a Node that is not Public: The Far Isles.");
+    const accept = page.getByRole("button", { name: "Accept new Edge Lord Mire → The Far Isles", exact: true });
+    const row = page.locator("li.proposal-row").filter({ has: accept });
+    await expect(row.locator("p.known-by-summary")).toHaveText("Known by nobody in the World. Only you know this.");
     await row.getByLabel("Predicate", { exact: true }).fill("sails to");
-    await expect(line).toContainText("The link would otherwise be public.");
-    await expect(accept).toBeDisabled();
-
-    // The model's suggestion for the same two Nodes waits for the same choice.
-    await page.getByRole("button", { name: "Suggest with AI" }).click();
-    const acceptAi = row.getByRole("button", { name: "Accept AI-suggested Edge: Lord Mire fake predicate The Far Isles" });
-    await expect(acceptAi).toBeDisabled();
-
-    await everyone.click();
-    await expect(line).toHaveText("Known to everyone.");
     await expect(accept).toBeEnabled();
-    await expect(acceptAi).toBeEnabled();
-    await everyone.click();
-    await expect(accept).toBeDisabled();
-    await aldric.click();
-    await expect(accept).toBeEnabled();
-    await aldric.click();
-    await expect(accept).toBeDisabled();
-    await expect(acceptAi).toBeDisabled();
-
-    await aldric.click();
-    await expect(line).toHaveText("Known by King Aldric.");
     await accept.click();
     await expect(page.getByRole("status").filter({ hasText: "Edge created: Lord Mire sails to The Far Isles" })).toBeVisible();
     await selectNode(page, "Lord Mire");
     const edge = page.locator("#index-card .edge-row", { hasText: "sails to" });
-    await expect(edge.locator(".audience-badge")).toHaveText("[Little known]");
+    await expect(edge.locator(".audience-badge")).toHaveText("[Unknown]");
   });
 
   test("a Session Log that is not Public gives its Known by to the Event unless the switch is turned off", { annotation: SOURCE }, async ({ app }) => {
