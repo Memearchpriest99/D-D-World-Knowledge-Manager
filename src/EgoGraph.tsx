@@ -365,7 +365,7 @@ export function EgoGraph({
     // loop below adds room while a label still touches a Node, a Node title or another label.
     const hopOf = new Map(drawn.nodes.map((n) => [n.node.id, n.hops]));
     const longest = longestPredicateByRing(
-      drawn.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e) })),
+      drawn.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e, viewAs) })),
     );
     const outermost = maxHop(drawn);
     let spacing = viewSpacing(Object.values(longest));
@@ -631,7 +631,7 @@ export function EgoGraph({
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
         <li>
-          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
         </li>
         <li>Click a Node to re-centre</li>
       </ul>
@@ -674,9 +674,9 @@ function ringOf(hopOf: Map<number, number>, edge: GraphEdge): number {
   return Math.max(hopOf.get(edge.source) ?? 0, hopOf.get(edge.target) ?? 0);
 }
 
-function labelText(e: GraphEdge): string {
-  // Past and rumored Edges carry text cues in the label: "(past)" and "?".
-  return edgeLabel(e.predicate, e);
+function labelText(e: GraphEdge, viewer: ViewAs): string {
+  // Past and rumored Edges carry text cues in the label: "(past)" and "?". The DM also sees a level in brackets.
+  return edgeLabel(e.predicate, e, viewer);
 }
 
 // True when no Edge label touches a Node body, a Node title or another label, measured as rendered on the
@@ -719,15 +719,15 @@ function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | nu
       predicate: e.predicate,
       edgeId: e.id,
       // Wrapped onto as many lines as the text needs, never cut; Cytoscape breaks on the newlines.
-      label: layoutPredicate(labelText(e)).lines.join("\n"),
+      label: layoutPredicate(labelText(e, viewAs)).lines.join("\n"),
       // Only a Predicate past the wrap guard is cut; its full text is shown on hover.
-      cut: layoutPredicate(labelText(e)).cut,
-      full: labelText(e),
+      cut: layoutPredicate(labelText(e, viewAs)).cut,
+      full: labelText(e, viewAs),
     },
     classes: [
       far.has(e.source) || far.has(e.target) ? "far" : "",
       ghostClass(ghost, e.id, "edges"),
-      ...edgeClasses(e),
+      ...edgeClasses(e, viewAs),
       labelsOn ? "" : "hide-label",
     ]
       .filter(Boolean)

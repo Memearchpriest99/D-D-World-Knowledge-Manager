@@ -1068,6 +1068,18 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "set_edge_known_by",
+            kind: Writes,
+            run: |f| {
+                let hidden_by_a = world_engine::KnownByContent {
+                    scope: world_engine::KnownByScope::Some,
+                    being_hidden: true,
+                    knower_ids: vec![f.a],
+                };
+                world_engine::set_edge_known_by(&f.path, f.edge, hidden_by_a).unwrap();
+            },
+        },
+        Command {
             name: "set_node_knowers",
             kind: Writes,
             run: |f| {
@@ -1095,6 +1107,13 @@ fn commands() -> Vec<Command> {
                     false,
                 )
                 .unwrap();
+            },
+        },
+        Command {
+            name: "edge_known_by_of_node",
+            kind: Reads,
+            run: |f| {
+                world_engine::edge_known_by_of_node(&f.path, f.a).unwrap();
             },
         },
         Command {
@@ -1170,7 +1189,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 19] = [
+const ENGINE_SOURCES: [&str; 20] = [
     include_str!("../src/audiences.rs"),
     include_str!("../src/calendar.rs"),
     include_str!("../src/dates.rs"),
@@ -1184,6 +1203,7 @@ const ENGINE_SOURCES: [&str; 19] = [
     include_str!("../src/edge_states.rs"),
     include_str!("../src/lib.rs"),
     include_str!("../src/graph.rs"),
+    include_str!("../src/known_by.rs"),
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
     include_str!("../src/secrets.rs"),

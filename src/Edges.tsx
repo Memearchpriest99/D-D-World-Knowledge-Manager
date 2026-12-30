@@ -7,13 +7,15 @@ import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeStateWords } from "./edgeState";
+import type { KnownByLevel } from "./knownBy";
 import { EdgeDateFields } from "./EdgeDateFields";
 import { CardSection } from "./CardSection";
 import { VocabHint } from "./VocabHint";
 import { useCalendar } from "./useCalendar";
 import { edgeDatesById, type EdgeDates } from "./edgeDates";
-import { audiencesById, edgeKnownBy, type AudienceNode, type EdgeAudiences } from "./audiences";
-import { KnownByPicker } from "./KnownByPicker";
+import { edgeKnownBy, type AudienceNode } from "./audiences";
+import { KnownByField } from "./KnownByPicker";
+import { knownById, type EdgeKnownBy, type KnownBy, type KnownByContent } from "./knownBy";
 import { cardEdgesInView, edgeKnownByShown, noEdgesText, showsKnownBy, visibleNodeIds } from "./secretNodes";
 import type { ViewAs } from "./viewAs";
 
@@ -31,6 +33,8 @@ export interface EdgeData {
   containment: boolean;
   /** True for a secret link, which follows its secret and has no picker (ADR 0034). */
   secret: boolean;
+  /** How widely the Edge is known (ADR 0034). Null during View as, where the engine does not say. */
+  level: KnownByLevel | null;
   direction: "outgoing" | "incoming";
   other_id: number;
   other_title: string;
@@ -86,23 +90,23 @@ export function Edges({
     };
   }, [worldPath, node.id, revision, hasCalendar]);
   const datesByEdge = useMemo(() => edgeDatesById(datesList), [datesList]);
-  // The Edges and the Audiences of every Edge in this list, read together (ADR 0028) and set together. The Audiences are
-  // null until read, and stay null if their read fails: an Audience then sees no Edge rather than an unchecked one.
-  const [audienceList, setAudienceList] = useState<EdgeAudiences[] | null>(null);
+  // The Edges and the Known by of every Edge in this list, read together (ADR 0034) and set together. The Known by values
+  // are null until read, and stay null if their read fails: an Audience then sees no Edge rather than an unchecked one.
+  const [knownList, setKnownList] = useState<EdgeKnownBy[] | null>(null);
   useEffect(() => {
     let current = true;
-    const audiences = invoke<EdgeAudiences[]>("edge_audiences_of_node", { worldPath, nodeId: node.id }).then(
+    const knownBy = invoke<EdgeKnownBy[]>("edge_known_by_of_node", { worldPath, nodeId: node.id }).then(
       (found) => found,
       (e) => {
         if (current) setError(String(e));
         return null;
       },
     );
-    Promise.all([invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id }), audiences])
-      .then(([found, audienceFound]) => {
+    Promise.all([invoke<EdgeData[]>("node_edges", { worldPath, nodeId: node.id }), knownBy])
+      .then(([found, knownFound]) => {
         if (!current) return;
         setEdges(found);
-        setAudienceList(audienceFound);
+        setKnownList(knownFound);
       })
       .catch((e) => {
         if (current) setError(String(e));
@@ -111,11 +115,11 @@ export function Edges({
       current = false;
     };
   }, [worldPath, node.id, revision]);
-  // Null while the lists are unread or their read failed, so nothing reads as "known to everyone".
-  const audienceByEdge = useMemo(() => (audienceList === null ? null : audiencesById(audienceList)), [audienceList]);
+  // Null while the values are unread or their read failed, so nothing reads as "known to everyone".
+  const knownByEdge = useMemo(() => (knownList === null ? null : knownById(knownList)), [knownList]);
   // What the card draws: during View as no Edge to a Node the Audience does not see, and none it is left out of (ADR 0034).
   const knownBy = showsKnownBy(viewAs);
-  const shownEdges = cardEdgesInView(edges, audienceByEdge, visibleNodeIds(others, viewAs), viewAs);
+  const shownEdges = cardEdgesInView(edges, knownByEdge, visibleNodeIds(others, viewAs), viewAs);
   const emptyText = noEdgesText(edges.length, shownEdges.length);
 
   // Runs a write. Returns whether it succeeded; the reload comes from the revision moving.
@@ -161,11 +165,11 @@ export function Edges({
             onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
             blocked={blockedEdges.has(e.id)}
             blockedByDelete={audienceEdges.has(e.id)}
-            audiences={audienceByEdge?.get(e.id) ?? []}
-            knownBy={edgeKnownByShown(viewAs, audienceByEdge)}
+            known={knownByEdge?.get(e.id) ?? null}
+            knownBy={edgeKnownByShown(viewAs, knownByEdge)}
             nodes={others}
             pickerWaits={index >= PICKERS_AT_ONCE}
-            onSaveAudiences={(ids) => run("set_edge_audiences", { edgeId: e.id, audienceIds: ids })}
+            onSaveKnownBy={(content) => run("set_edge_known_by", { edgeId: e.id, knownBy: content })}
           />
         ))}
       </ul>
@@ -221,11 +225,11 @@ function EdgeRow({
   onContainmentChange,
   blocked,
   blockedByDelete,
-  audiences,
+  known,
   knownBy,
   nodes,
   pickerWaits,
-  onSaveAudiences,
+  onSaveKnownBy,
 }: {
   edge: EdgeData;
   worldPath: string;
@@ -239,20 +243,20 @@ function EdgeRow({
   blocked: boolean;
   // True when a refused Node delete would leave this Edge with no Audience (ADR 0028).
   blockedByDelete: boolean;
-  // Who knows this Edge (ADR 0028); none means everyone.
-  audiences: AudienceNode[];
-  // False during View as: no audience badge and no Known by picker, so no list of who knows an Edge is drawn.
+  // Who knows this Edge (ADR 0034), or null until read.
+  known: KnownBy | null;
+  // False during View as: no level badge and no Known by field, so no list of who knows an Edge is drawn.
   knownBy: boolean;
   nodes: AudienceNode[];
-  // True when the picker's checkboxes may wait until the row is near the screen.
+  // True when the field's checkboxes may wait until the row is near the screen.
   pickerWaits: boolean;
-  onSaveAudiences: (audienceIds: number[]) => Promise<boolean>;
+  onSaveKnownBy: (content: KnownByContent) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(edge.predicate);
   const outgoing = edge.direction === "outgoing";
   const from = outgoing ? ownTitle : edge.other_title;
   const to = outgoing ? edge.other_title : ownTitle;
-  const known = edgeKnownBy(edge, audiences);
+  const view = known && knownBy ? edgeKnownBy(edge, known) : null;
 
   return (
     <li className={blocked || blockedByDelete ? "edge-row blocked-by-calendar" : "edge-row"}>
@@ -262,8 +266,8 @@ function EdgeRow({
       </span>
       {blocked && <span> [Blocks calendar edit]</span>}
       {blockedByDelete && <span> [Blocks delete]</span>}
-      {knownBy && known.badge && <span className="audience-badge"> [{known.badge}]</span>}
-      {knownBy && known.knowers && <span> {known.knowers}</span>}
+      {view?.badge && <span className="audience-badge"> [{view.badge}]</span>}
+      {view?.knowers && <span> {view.knowers}</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}
       <label>
         <input
@@ -278,12 +282,12 @@ function EdgeRow({
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
       <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
-      {knownBy && known.editable && (
-        <KnownByPicker
+      {known && view?.editable && (
+        <KnownByField
           subject={`edge ${edge.id}`}
           nodes={nodes}
-          audiences={audiences}
-          onSave={onSaveAudiences}
+          knownBy={known}
+          onSave={onSaveKnownBy}
           waits={pickerWaits}
         />
       )}{" "}

@@ -129,10 +129,10 @@ function elementsFor(
           edgeId: e.id,
           source: String(e.source),
           target: String(e.target),
-          label: layoutPredicate(edgeLabel(e.predicate, e)).lines.join("\n"),
+          label: layoutPredicate(edgeLabel(e.predicate, e, viewer)).lines.join("\n"),
           containment: e.containment,
         },
-        classes: [ghostClass(ghost, e.id, "edges"), ...edgeClasses(e), labelsOn ? "" : "hide-label"].filter(Boolean).join(" "),
+        classes: [ghostClass(ghost, e.id, "edges"), ...edgeClasses(e, viewer), labelsOn ? "" : "hide-label"].filter(Boolean).join(" "),
       };
     });
   return [...nodes, ...edges];
@@ -551,7 +551,7 @@ export function TreeMode({
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
         <li>
-          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
         </li>
       </ul>
       <div className="graph-stage tree-stage">

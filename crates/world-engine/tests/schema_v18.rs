@@ -99,7 +99,7 @@ impl Old {
             )
             .unwrap();
         let info = open_world(&self.path).unwrap();
-        assert_eq!(info.schema_version, 18);
+        assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
         notes(info)
     }
 }
@@ -124,15 +124,17 @@ fn stored_links(path: &Path) -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
-fn a_new_world_is_written_at_version_eighteen_with_the_secret_link_tables() {
+fn a_new_world_has_the_secret_link_tables() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("fresh.world");
 
     let info = create_world(&path, "Eldermarch").unwrap();
 
-    assert_eq!(CURRENT_SCHEMA_VERSION, 18);
-    assert_eq!(info.schema_version, 18);
-    assert_eq!(meta(&path, "schema_version"), "18");
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(
+        meta(&path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     let made: Vec<String> = columns(&path)
         .into_iter()
         .filter(|c| c.starts_with("secret_edges.") || c.starts_with("edges.secret "))
@@ -157,8 +159,11 @@ fn a_mention_edge_from_a_secret_alone_becomes_a_link_known_by_who_knows_the_secr
 
     let info = open_world(&w.path).unwrap();
 
-    assert_eq!(info.schema_version, 18);
-    assert_eq!(meta(&w.path, "schema_version"), "18");
+    assert_eq!(info.schema_version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(
+        meta(&w.path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     assert_known_by(&w.path, edges[0], &[w.silas]);
     assert_known_by(&w.path, edges[1], &[w.silas]);
     assert_known_by(&w.path, edges[2], &[]);
@@ -370,7 +375,10 @@ fn restoring_a_version_seventeen_checkpoint_makes_its_links_secret_again() {
 
     restore_checkpoint(&w.path, &checkpoint, RestoreChats::KeepCurrent).unwrap();
 
-    assert_eq!(meta(&w.path, "schema_version"), "18");
+    assert_eq!(
+        meta(&w.path, "schema_version"),
+        CURRENT_SCHEMA_VERSION.to_string()
+    );
     assert_eq!(get_node(&w.path, w.duke).unwrap().secrets[0].text, text);
     assert_known_by(&w.path, edge, &[w.silas]);
 }
@@ -387,7 +395,11 @@ fn older_worlds_go_all_the_way_up_to_links_nobody_knows() {
         );
         let (link, public) = (w.mention_edge(w.guard), w.mention_edge(w.mill));
 
-        assert_eq!(open_world(&w.path).unwrap().schema_version, 18, "{version}");
+        assert_eq!(
+            open_world(&w.path).unwrap().schema_version,
+            CURRENT_SCHEMA_VERSION,
+            "{version}"
+        );
 
         assert_known_by(&w.path, link, &[]);
         assert_public(&w.path, public);
@@ -402,7 +414,9 @@ fn new_upgraded_and_frozen_worlds_have_the_same_shape() {
     let dir = tempdir().unwrap();
     let fresh = dir.path().join("fresh.world");
     create_world(&fresh, "Eldermarch").unwrap();
+    // The version 18 file as it was left on disk: later steps must bring it to the shape of a new World.
     let frozen = frozen_world(dir.path(), "frozen", 18);
+    open_world(&frozen).unwrap();
 
     for path in [&w.path, &frozen] {
         assert_eq!(columns(path), columns(&fresh), "{}", path.display());

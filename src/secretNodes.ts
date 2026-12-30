@@ -5,6 +5,7 @@
 import type { AudienceNode } from "./audiences";
 import type { ViewAs } from "./viewAs";
 import { HAS_SECRETS, holdsSecrets } from "./secrets.ts";
+import { knownTo, type KnownBy } from "./knownBy.ts";
 
 export const SECRET_NODE_NOTE = "Hidden from everyone except those who know it.";
 
@@ -48,8 +49,8 @@ export function showsKnownBy(viewer: ViewAs): boolean {
 
 /** Whether an Edge's badge and Known by picker are drawn: only for the DM, and only once its Audience lists are read, so
  * a click never saves over a list that was not read. */
-export function edgeKnownByShown(viewer: ViewAs, audiences: Map<number, AudienceNode[]> | null): boolean {
-  return viewer === null && audiences !== null;
+export function edgeKnownByShown(viewer: ViewAs, known: Map<number, KnownBy> | null): boolean {
+  return viewer === null && known !== null;
 }
 
 /** What a card says when it draws no Edge: nothing at all when it draws some; "No Edges yet." when there are none; and
@@ -70,22 +71,21 @@ export function visibleNodeIds(nodes: Pick<SecretNodeLike, "id" | "secret" | "kn
 }
 
 /** The Edges a card draws for an Audience: only those whose other end the Audience sees (an Edge to a Node not in the
- * list is left out). An ordinary Edge with no list (or an empty one) is for everyone. A secret link is drawn only for an
- * Audience on its list, and an empty or missing list is nobody (ADR 0034). With no Audience (the DM) every Edge is drawn.
- * While the lists are unread (null) an Audience sees none. Filtering here changes what is drawn, never what is saved. */
-export function cardEdgesInView<T extends { id: number; other_id: number; secret: boolean }>(
+ * list is left out), and only those the Audience knows (ADR 0034). An Edge missing from the Known by map is left out for
+ * an Audience, never taken as known to everyone. With no Audience (the DM) every Edge is drawn. While the Known by values
+ * are unread (null) an Audience sees none. Filtering here changes what is drawn, never what is saved. */
+export function cardEdgesInView<T extends { id: number; other_id: number }>(
   edges: T[],
-  audiences: Map<number, AudienceNode[]> | null,
+  known: Map<number, KnownBy> | null,
   visible: Set<number>,
   viewer: ViewAs,
 ): T[] {
   if (viewer === null) return edges;
-  if (audiences === null) return [];
+  if (known === null) return [];
   return edges.filter((e) => {
     if (!visible.has(e.other_id)) return false;
-    const list = audiences.get(e.id) ?? [];
-    if (e.secret) return list.some((k) => k.id === viewer);
-    return list.length === 0 || list.some((k) => k.id === viewer);
+    const value = known.get(e.id);
+    return value !== undefined && knownTo(value, viewer);
   });
 }
 

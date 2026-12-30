@@ -1,12 +1,12 @@
 //! Secret links (ADR 0034, secrets-and-knowers ticket 06): the World the link tests share, and who knows an Edge as the
-//! engine's two answers give it: the list behind the Edge's badge, and what View as hides.
+//! engine's answers give it: its Known by, the older list of Audiences, and what View as hides.
 use std::path::{Path, PathBuf};
 
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_node, create_world, edge_audiences_of_node, edges_of_node, get_edge, get_node,
-    hidden_in_view, list_nodes, update_node, Edge, EdgeDirection, EdgeFilter, NodeContent,
-    SecretContent,
+    create_node, create_world, edge_audiences_of_node, edge_known_by_of_node, edges_of_node,
+    get_edge, get_node, hidden_in_view, list_nodes, update_node, Edge, EdgeDirection, EdgeFilter,
+    KnownBy, KnownByLevel, KnownByScope, NodeContent, SecretContent,
 };
 
 /// Duke Perrin holds the secrets. The Boar Guard and the Old Mill are what they name. Silas Quint and Lady Ysra are who
@@ -69,8 +69,8 @@ pub fn viewers(path: &Path, edge: i64) -> Vec<i64> {
     nodes.iter().map(|n| n.id).filter(|&id| sees(id)).collect()
 }
 
-/// Who knows this Edge as its badge is told, read from the Edges of either end. None is an Edge with no entry, which the
-/// UI takes as known to everyone.
+/// Who knows this Edge by the older list of Audiences, read from the Edges of either end. None is an Edge with no entry,
+/// which is one known to everyone.
 pub fn listed(path: &Path, edge: i64) -> Option<Vec<i64>> {
     let ends = get_edge(path, edge).unwrap();
     let from = |node: i64| {
@@ -85,6 +85,24 @@ pub fn listed(path: &Path, edge: i64) -> Option<Vec<i64>> {
     found
 }
 
+/// The Known by of an Edge, read from the Edges of either end. Every Edge has an entry, whatever its level.
+#[track_caller]
+pub fn known_by(path: &Path, edge: i64) -> KnownBy {
+    let ends = get_edge(path, edge).unwrap();
+    let from = |node: i64| {
+        edge_known_by_of_node(path, node)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.edge_id == edge)
+            .expect("every Edge of a Node is listed")
+            .known_by
+    };
+    let found = from(ends.source);
+    assert_eq!(found, from(ends.target), "both ends say the same");
+    assert_eq!(Some(found.level), ends.level, "the Edge has the same level");
+    found
+}
+
 /// The Edge is secret and exactly these Nodes know it. An empty list is nobody. Neither end may be a secret Node.
 #[track_caller]
 pub fn assert_known_by(path: &Path, edge: i64, knowers: &[i64]) {
@@ -92,8 +110,17 @@ pub fn assert_known_by(path: &Path, edge: i64, knowers: &[i64]) {
     assert_eq!(
         listed(path, edge).as_deref(),
         Some(knowers),
-        "who the link's badge lists; a link nobody knows has an empty entry, not none"
+        "who the older list names; a link nobody knows has an empty entry, not none"
     );
+    let known = known_by(path, edge);
+    let ids: Vec<i64> = known.knowers.iter().map(|k| k.id).collect();
+    assert_eq!(ids, knowers, "who its Known by names");
+    let expected = if knowers.is_empty() {
+        (KnownByScope::Nobody, false, KnownByLevel::Unknown)
+    } else {
+        (KnownByScope::Some, true, KnownByLevel::Secret)
+    };
+    assert_eq!((known.scope, known.being_hidden, known.level), expected);
 }
 
 /// The Edge is known to everyone.
@@ -101,7 +128,13 @@ pub fn assert_known_by(path: &Path, edge: i64, knowers: &[i64]) {
 pub fn assert_public(path: &Path, edge: i64) {
     let everyone: Vec<i64> = list_nodes(path).unwrap().iter().map(|n| n.id).collect();
     assert_eq!(viewers(path, edge), everyone, "who sees the Edge");
-    assert_eq!(listed(path, edge), None, "who its badge lists");
+    assert_eq!(listed(path, edge), None, "who the older list names");
+    let known = known_by(path, edge);
+    assert_eq!(
+        (known.scope, known.being_hidden, known.level),
+        (KnownByScope::Everyone, false, KnownByLevel::Public)
+    );
+    assert_eq!(known.knowers, []);
 }
 
 impl Cards {

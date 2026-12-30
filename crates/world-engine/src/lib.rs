@@ -69,6 +69,11 @@ pub use conversations::{
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
 mod audiences;
+mod known_by;
+pub use known_by::{
+    edge_known_by_of_node, set_edge_known_by, EdgeKnownBy, KnownBy, KnownByContent, KnownByLevel,
+    KnownByScope,
+};
 mod secrets;
 pub use audiences::{
     accept_session_edge, accept_session_edge_known_by, delete_node_refusal, edge_audiences_of_node,
@@ -112,7 +117,7 @@ use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 18;
+pub const CURRENT_SCHEMA_VERSION: u32 = 19;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -246,6 +251,8 @@ pub enum EngineError {
     NotSecret(i64),
     /// An Audience is set on a secret link, which follows its secret. Nothing is saved (ADR 0034).
     SecretEdge(i64),
+    /// Known by is set to Only these with nobody picked. Nothing is saved (ADR 0034, known-by ticket 01).
+    NoKnowers,
     /// A suggested Edge has a Secret Node at one end and no Audience was chosen, so it would be public by accident.
     /// Carries the secret end's id. Nothing is saved (ADR 0034).
     AudienceNeeded(i64),
@@ -350,6 +357,7 @@ impl EngineError {
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::NotSecret(_) => "NotSecret",
             EngineError::SecretEdge(_) => "SecretEdge",
+            EngineError::NoKnowers => "NoKnowers",
             EngineError::AudienceNeeded(_) => "AudienceNeeded",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
@@ -470,6 +478,10 @@ impl fmt::Display for EngineError {
             EngineError::SecretEdge(id) => write!(
                 f,
                 "Edge {id} is a secret link, so it follows its secret. Change who knows it in the secret's Known by list. Nothing was saved."
+            ),
+            EngineError::NoKnowers => write!(
+                f,
+                "Only these needs at least one Node. Pick who knows it, or choose Nobody. Nothing was saved."
             ),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::UnknownTimeState(word) => {
@@ -782,6 +794,7 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             15 => audiences::upgrade_15_to_16(&tx, path)?,
             16 => notes.extend(secrets::upgrade_16_to_17(&tx, path)?),
             17 => notes.extend(secrets::upgrade_17_to_18(&tx, path)?),
+            18 => known_by::upgrade_18_to_19(&tx, path)?,
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -1920,6 +1933,9 @@ pub struct Edge {
     pub containment: bool,
     /// True when the Edge comes from a secret and follows it: who knows it is the knowers of those secrets (ADR 0034).
     pub secret: bool,
+    /// How widely the Edge is known (ADR 0034). None in a View as, where it would tell the Audience who else knows
+    /// the Edge; the DM always has it.
+    pub level: Option<KnownByLevel>,
 }
 
 impl Edge {
@@ -2155,12 +2171,15 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
     require_node(&conn, path, node_id)?;
     let mut stmt = conn
         .prepare(
-            "SELECT e.id, e.source, e.target, e.predicate, e.time_state, e.certainty, e.containment,
-                    e.secret, n.id, n.title
-             FROM edges e
-             JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
-             WHERE e.source = ?1 OR e.target = ?1
-             ORDER BY e.id",
+            &format!(
+                "SELECT e.id, e.source, e.target, e.predicate, e.time_state, e.certainty, e.containment,
+                        e.secret{}, n.id, n.title
+                 FROM edges e
+                 JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
+                 WHERE e.source = ?1 OR e.target = ?1
+                 ORDER BY e.id",
+                known_by::known_by_columns("e")
+            ),
         )
         .map_err(|e| classify(path, e))?;
     let rows = stmt
@@ -2173,8 +2192,8 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
                 } else {
                     EdgeDirection::Incoming
                 },
-                other_id: row.get(8)?,
-                other_title: row.get(9)?,
+                other_id: row.get(11)?,
+                other_title: row.get(12)?,
             })
         })
         .map_err(|e| classify(path, e))?;
@@ -2184,8 +2203,11 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
 
 pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
     match conn.query_row(
-        "SELECT id, source, target, predicate, time_state, certainty, containment, secret
-         FROM edges WHERE id = ?1",
+        &format!(
+            "SELECT id, source, target, predicate, time_state, certainty, containment, secret{}
+             FROM edges WHERE id = ?1",
+            known_by::known_by_columns("edges")
+        ),
         params![id],
         edge_from_row,
     ) {
@@ -2195,8 +2217,8 @@ pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge,
     }
 }
 
-/// Reads the first eight columns of an Edge row. The CHECK constraints in the
-/// schema guarantee the enum text is one of the known values.
+/// Reads the first eight columns of an Edge row, then the Known by columns (`known_by::known_by_columns`). The CHECK
+/// constraints in the schema guarantee the enum text is one of the known values.
 pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
     let time_text: String = row.get(4)?;
     let certainty_text: String = row.get(5)?;
@@ -2222,6 +2244,13 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
             ))
         }
     };
+    let secret: bool = row.get(7)?;
+    let scope_text: String = row.get(8)?;
+    let scope = known_by::scope_from_text(&scope_text).ok_or_else(|| {
+        rusqlite::Error::InvalidColumnType(8, scope_text, rusqlite::types::Type::Text)
+    })?;
+    let being_hidden: bool = row.get(9)?;
+    let secret_knowers: i64 = row.get(10)?;
     Ok(Edge {
         id: row.get(0)?,
         source: row.get(1)?,
@@ -2230,6 +2259,12 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
         time_state,
         certainty,
         containment: row.get(6)?,
-        secret: row.get(7)?,
+        secret,
+        level: Some(known_by::edge_level(
+            secret,
+            scope,
+            being_hidden,
+            secret_knowers,
+        )),
     })
 }
