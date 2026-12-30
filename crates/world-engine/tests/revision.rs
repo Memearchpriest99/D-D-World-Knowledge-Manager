@@ -1068,6 +1068,18 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "set_edge_known_by",
+            kind: Writes,
+            run: |f| {
+                let hidden_by_a = world_engine::KnownByContent {
+                    scope: world_engine::KnownByScope::Some,
+                    being_hidden: true,
+                    knower_ids: vec![f.a],
+                };
+                world_engine::set_edge_known_by(&f.path, f.edge, hidden_by_a).unwrap();
+            },
+        },
+        Command {
             name: "set_node_knowers",
             kind: Writes,
             run: |f| {
@@ -1095,6 +1107,13 @@ fn commands() -> Vec<Command> {
                     false,
                 )
                 .unwrap();
+            },
+        },
+        Command {
+            name: "edge_known_by_of_node",
+            kind: Reads,
+            run: |f| {
+                world_engine::edge_known_by_of_node(&f.path, f.a).unwrap();
             },
         },
         Command {

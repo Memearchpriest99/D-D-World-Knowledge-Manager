@@ -339,10 +339,17 @@ const STEP_18_SECRET_EDGES: &str =
      );
      CREATE INDEX secret_edges_edge_id ON secret_edges(edge_id);";
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=18;
+/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by ticket 01): who knows an Edge and whether they are
+/// hiding it, as stored values. No rows are written: a frozen World gets its Edges after it is built. The later known-by
+/// tickets extend this step for secrets and Nodes while the version is unreleased.
+const STEP_19_KNOWN_BY: &str = "ALTER TABLE edges ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
+         CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
+     ALTER TABLE edges ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));";
 
-/// Builds a World file at `version` (1 to 18) in `dir`, named `<stem>.world`, and returns its path.
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=19;
+
+/// Builds a World file at `version` (1 to 19) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -411,6 +418,7 @@ fn apply_step(conn: &Connection, to: u32) {
             seed_secret_label_v17(conn);
         }
         18 => conn.execute_batch(STEP_18_SECRET_EDGES).unwrap(),
+        19 => conn.execute_batch(STEP_19_KNOWN_BY).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }

@@ -3,6 +3,7 @@
     "certainty": "canon",
     "containment": true,
     "id": 11,
+    "level": "public",
     "predicate": "within",
     "secret": false,
     "source": 8,

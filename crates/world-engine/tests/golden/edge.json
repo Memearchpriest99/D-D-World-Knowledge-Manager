@@ -2,6 +2,7 @@
   "certainty": "rumor",
   "containment": false,
   "id": 8,
+  "level": "public",
   "predicate": "serves",
   "secret": false,
   "source": 5,

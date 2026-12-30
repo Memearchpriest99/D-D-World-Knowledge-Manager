@@ -67,6 +67,7 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         "hierarchy" => Some(hierarchy(&out)?),
         "small" => Some(small(&out)?),
         "large" => Some(large(&out)?),
+        "large-known-by" => Some(large_known_by(&out)?),
         "rules" => Some(rules(&out)?),
         "calendar" => Some(calendar(&out)?),
         "calendar-eras" => Some(calendar_eras(&out)?),
@@ -83,7 +84,7 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
         }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, rules, calendar, calendar-eras, audiences, audiences-tree, summary, frozen or frozen-secrets"
+                "unknown scenario `{other}`; use hierarchy, small, large, large-known-by, rules, calendar, calendar-eras, audiences, audiences-tree, summary, frozen or frozen-secrets"
             ))
         }
     };
@@ -480,5 +481,19 @@ fn large(out: &Path) -> Seeded<WorldInfo> {
         let citizen = node(p, &format!("Citizen {i:03}"), &["Person"])?;
         edge(p, citizen, hub, "knows", false)?;
     }
+    Ok(info)
+}
+
+/// The `large` World with every Edge of the Hub known only by Citizen 001, so each of its 599 Known by fields is Only
+/// these and lists Nodes to pick. Written to the file in one go: 599 engine writes would take most of a minute.
+fn large_known_by(out: &Path) -> Seeded<WorldInfo> {
+    let info = large(out)?;
+    support::open(out)
+        .execute_batch(
+            "INSERT INTO edge_audiences (edge_id, node_id)
+             SELECT e.id, n.id FROM edges e, nodes n WHERE n.title = 'Citizen 001';
+             UPDATE edges SET known_by_scope = 'some';",
+        )
+        .map_err(|e| e.to_string())?;
     Ok(info)
 }
