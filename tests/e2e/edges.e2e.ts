@@ -1,5 +1,5 @@
 import { test, expect, openSeededWorld } from "./harness";
-import { readCanvas, selectNode } from "./helpers";
+import { readCanvas, selectNode, tapEdge } from "./helpers";
 
 const SOURCE = { type: "source", description: "src/EgoGraph.tsx" };
 
@@ -32,13 +32,7 @@ test.describe("filters, Time State and the Edge action bar", () => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "King Aldric");
-    await expect.poll(async () => (await readCanvas(page, "graph"))?.edges.length ?? 0).toBeGreaterThan(0);
-    const canvas = await readCanvas(page, "graph");
-    const funds = canvas!.edges.find((e) => e.label.includes("funds"))!;
-    const surface = await page.locator(".graph-canvas").first().boundingBox();
-    const x = surface!.x + (funds.box.x1 + funds.box.x2) / 2;
-    const y = surface!.y + (funds.box.y1 + funds.box.y2) / 2;
-    await page.mouse.click(x, y);
+    await tapEdge(page, "funds");
     const bar = page.getByRole("region", { name: "Selected Edge" });
     await expect(bar).toBeVisible();
     await expect(bar).toContainText("funds");
@@ -58,8 +52,7 @@ test.describe("Certainty on the Edge bar", () => {
     const canvas = await readCanvas(page, "graph");
     const funds = canvas!.edges.find((e) => e.label.includes("funds"))!;
     expect(funds.classes).not.toContain("rumor");
-    const surface = await page.locator(".graph-canvas").first().boundingBox();
-    await page.mouse.click(surface!.x + (funds.box.x1 + funds.box.x2) / 2, surface!.y + (funds.box.y1 + funds.box.y2) / 2);
+    await tapEdge(page, "funds");
 
     const bar = page.getByRole("region", { name: "Selected Edge" });
     await expect(bar).toBeVisible();

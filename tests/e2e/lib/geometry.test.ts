@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { overlaps, inside, labelProblems, segmentCrossesBox, contains } from "./geometry.ts";
+import { overlaps, inside, labelProblems, segmentCrossesBox, contains, pointProblem } from "./geometry.ts";
 
 const box = (x1: number, y1: number, x2: number, y2: number) => ({ x1, y1, x2, y2 });
 const viewport = { width: 800, height: 600 };
@@ -48,4 +48,20 @@ test("contains and segmentCrossesBox", () => {
   assert.equal(contains(box(0, 0, 100, 100), box(90, 10, 110, 20)), false);
   assert.equal(segmentCrossesBox({ x: 0, y: 50 }, { x: 100, y: 50 }, box(40, 40, 60, 60)), true);
   assert.equal(segmentCrossesBox({ x: 0, y: 0 }, { x: 100, y: 0 }, box(40, 40, 60, 60)), false);
+});
+
+test("a mouse point outside the window is reported with where it is and the window's size", () => {
+  const window = { width: 1028, height: 749 };
+  const none = { x: 0, y: 0 };
+  assert.equal(pointProblem({ x: 500, y: 700 }, none, window, null), null);
+  assert.match(pointProblem({ x: 500, y: 806 }, none, window, null)!, /\(500, 806\) is outside the 1028 x 749 window/);
+  assert.match(pointProblem({ x: 500, y: 749 }, none, window, null)!, /outside/);
+  assert.match(pointProblem({ x: -1, y: 10 }, none, window, null)!, /outside/);
+});
+
+test("a drag that ends outside the window is reported, and so is a covered point", () => {
+  const window = { width: 1028, height: 749 };
+  assert.match(pointProblem({ x: 500, y: 720 }, { x: 60, y: 40 }, window, null)!, /\(560, 760\) is outside/);
+  assert.equal(pointProblem({ x: 500, y: 720 }, { x: 60, y: -40 }, window, null), null);
+  assert.match(pointProblem({ x: 500, y: 700 }, { x: 0, y: 0 }, window, "<div>")!, /covered by <div>/);
 });

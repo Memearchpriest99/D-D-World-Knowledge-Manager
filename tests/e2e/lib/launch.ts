@@ -14,3 +14,12 @@ export function runsOnHiddenDesktop(platform: string, env: Env): boolean {
 export function startedThroughLauncher(platform: string, env: Env): boolean {
   return platform !== "win32" || Boolean(env.E2E_HIDDEN_DESKTOP || env.E2E_SHOW_WINDOW || env.CI);
 }
+
+/** The page size E2E_WINDOW asks for ("1028x749", what a CI runner's small screen leaves the app), or null when it is
+ * unset: the app then keeps the size of its own window. */
+export function requestedWindowSize(env: Env): { width: number; height: number } | null {
+  if (!env.E2E_WINDOW) return null;
+  const size = /^([1-9]\d*)x([1-9]\d*)$/.exec(env.E2E_WINDOW);
+  if (!size) throw new Error(`E2E_WINDOW is "${env.E2E_WINDOW}"; it must be a width and a height in pixels, such as 1028x749.`);
+  return { width: Number(size[1]), height: Number(size[2]) };
+}

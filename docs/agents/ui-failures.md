@@ -31,3 +31,4 @@ Steps 1, 6 and 7 run the e2e suite or `scripts/check.sh`, so only the orchestrat
 
 - e2e runs are never seen: `npm run e2e` runs the suite on a separate Windows desktop that is never displayed (`scripts/lib/hidden-desktop.ps1`). The app windows live there, at full rendering speed, and never show on screen, in the taskbar or take focus. Look at a failure through the failure bundle's screenshots, not by watching.
 - `E2E_SHOW_WINDOW=1` runs the suite on the user's desktop. Use it only when the user asks to watch a run.
+- `E2E_WINDOW=1028x749 npm run e2e` runs the suite at the page size it has on a CI runner, still on the hidden desktop. Use it when a test fails only on CI.

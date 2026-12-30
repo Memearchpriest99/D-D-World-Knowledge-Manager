@@ -16,6 +16,7 @@ import path from "node:path";
 import { SCENARIOS, type Scenario } from "./scenarios";
 import { APP_EXE, DEBUG_PORT, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
 import { runFolderFor, slugFor, type FailureRecord } from "./lib/bundle";
+import { requestedWindowSize } from "./lib/launch";
 import { launchPlan, type LaunchKind } from "./lib/relaunch";
 import { teardownProblems, type Allowed } from "./lib/teardown";
 
@@ -226,6 +227,9 @@ async function startApp(
     await waitForDebugPort(port, child, logPath);
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 30_000 });
     page = await firstAppPage(browser);
+    // Lays the page out at that size inside the app's window, which stays where and as large as it is.
+    const size = requestedWindowSize(process.env);
+    if (size) await page.setViewportSize(size);
     context = page.context();
     page.on("console", (m) => consoleLines.push(`[${m.type()}] ${m.text()}`));
     page.on("pageerror", (e) => consoleLines.push(`[pageerror] ${e.message}`));

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, openSeededWorld } from "./harness";
-import { readCanvas, selectNode } from "./helpers";
+import { pointOnCanvas, readCanvas, selectNode } from "./helpers";
 import { labelProblems } from "./lib/geometry";
 
 const SOURCE = { type: "source", description: "src/EgoGraph.tsx" };
@@ -109,12 +109,15 @@ test.describe("graph mode", () => {
     const moved = before.nodes.find((n) => !n.classes.includes("focus"))!;
     const connected = before.edges.filter((e) => e.source === moved.id || e.target === moved.id);
     expect(connected.length).toBeGreaterThan(0);
-    const surface = (await page.locator(".graph-canvas").first().boundingBox())!;
-    const x = surface.x + (moved.box.x1 + moved.box.x2) / 2;
-    const y = surface.y + (moved.box.y1 + moved.box.y2) / 2;
+    // Dragged towards the middle of the canvas, so the drag ends on the canvas at any window size.
+    const drag = {
+      x: (moved.box.x1 + moved.box.x2) / 2 < before.width / 2 ? 60 : -60,
+      y: (moved.box.y1 + moved.box.y2) / 2 < before.height / 2 ? 40 : -40,
+    };
+    const { x, y } = await pointOnCanvas(page, "graph", (c) => c.nodes.find((n) => n.id === moved.id)?.box, drag);
     await page.mouse.move(x, y);
     await page.mouse.down();
-    await page.mouse.move(x + 60, y + 40, { steps: 10 });
+    await page.mouse.move(x + drag.x, y + drag.y, { steps: 10 });
     await page.mouse.up();
     await expect
       .poll(async () => {
@@ -136,9 +139,7 @@ test.describe("graph mode", () => {
     await expect.poll(async () => (await readCanvas(page, "graph"))?.animating ?? true).toBe(false);
     const canvas = (await readCanvas(page, "graph"))!;
     const neighbour = canvas.nodes.find((n) => !n.classes.includes("focus"))!;
-    const surface = (await page.locator(".graph-canvas").first().boundingBox())!;
-    const x = surface.x + (neighbour.box.x1 + neighbour.box.x2) / 2;
-    const y = surface.y + (neighbour.box.y1 + neighbour.box.y2) / 2;
+    const { x, y } = await pointOnCanvas(page, "graph", (c) => c.nodes.find((n) => n.id === neighbour.id)?.box);
     await page.mouse.move(x - 5, y - 5);
     await page.mouse.move(x, y, { steps: 4 });
     await expect(page.getByRole("tooltip")).toContainText(neighbour.title);

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { SCENARIOS } from "./scenarios";
 import { APP_EXE, SEED_DIR, SEED_EXE, SNAPSHOT_DIR } from "./paths";
-import { startedThroughLauncher } from "./lib/launch";
+import { requestedWindowSize, startedThroughLauncher } from "./lib/launch";
 
 function textOf(file: string): string | null {
   return existsSync(file) ? readFileSync(file, "utf8") : null;
@@ -18,6 +18,8 @@ export default async function globalSetup(): Promise<void> {
   if (!startedThroughLauncher(process.platform, process.env)) {
     throw new Error("Run the e2e suite with npm run e2e, which keeps its windows off screen. To watch a run, set E2E_SHOW_WINDOW=1.");
   }
+  const size = requestedWindowSize(process.env);
+  if (size) console.log(`e2e: the page is ${size.width} x ${size.height} in every test (E2E_WINDOW)`);
   if (!existsSync(APP_EXE)) {
     throw new Error(`The app is not built: ${APP_EXE} is missing. Run npm run e2e:build.`);
   }

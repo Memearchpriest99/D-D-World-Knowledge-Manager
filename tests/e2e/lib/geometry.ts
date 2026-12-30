@@ -58,6 +58,24 @@ export function contains(outer: Box, inner: Box): boolean {
   return inner.x1 >= outer.x1 && inner.y1 >= outer.y1 && inner.x2 <= outer.x2 && inner.y2 <= outer.y2;
 }
 
+/**
+ * Why a mouse step at a page point would miss, or null when it would not: the point, or where the pointer goes from it,
+ * is outside the window, or another element (`covered`, null when none) lies over the point.
+ */
+export function pointProblem(
+  point: Point,
+  reach: Point,
+  window: { width: number; height: number },
+  covered: string | null,
+): string | null {
+  for (const p of [point, { x: point.x + reach.x, y: point.y + reach.y }]) {
+    if (p.x < 0 || p.y < 0 || p.x >= window.width || p.y >= window.height) {
+      return `the point (${Math.round(p.x)}, ${Math.round(p.y)}) is outside the ${window.width} x ${window.height} window, even after scrolling to it`;
+    }
+  }
+  return covered === null ? null : `the point (${Math.round(point.x)}, ${Math.round(point.y)}) is covered by ${covered}`;
+}
+
 /** True when the straight segment from p to q passes through the box (Liang-Barsky clipping). */
 export function segmentCrossesBox(p: Point, q: Point, box: Box): boolean {
   const dx = q.x - p.x;
