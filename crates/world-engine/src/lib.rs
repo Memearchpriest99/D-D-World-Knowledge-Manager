@@ -103,8 +103,8 @@ pub use eras::{
 };
 mod world_rules;
 pub use world_rules::{
-    estimate_tokens, pinned_context, pinned_context_without_secret_texts, PinnedContext,
-    PinnedRule, WORLD_RULES_LABEL,
+    estimate_tokens, known_by_words, knowers_named, pinned_context, pinned_context_without_secret_texts,
+    PinnedContext, PinnedRule, WORLD_RULES_LABEL,
 };
 mod session_ai;
 pub use session_ai::{
