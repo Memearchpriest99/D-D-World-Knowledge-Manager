@@ -18,7 +18,7 @@ The DM is the app's only user, so hiding lore from the DM, or from the AI that a
 - **One search index per Node,** over its full text (this ends the two embeddings of ADR 0012).
 - **The agent says that something is a secret when asked.** It does not have to point it out otherwise.
 - **"What does X know" is still limited to what X knows.** That is about a correct answer, not about hiding. The rule that such an answer never shows who else knows also stays.
-- **View as stays,** as a planning aid.
+- **View as stays,** as a planning aid. It leaves out what the chosen Audience does not know, and shows the level of the Nodes and Edges that remain, because only the DM uses the app. It never shows who else knows them.
 - **One "Known by" field** on Edges, secrets and Nodes: Everyone, Only these, or Nobody, with the "being hidden" switch for Only these. It replaces the empty list, which meant everyone on an Edge and nobody on a secret. An Edge can now be Unknown.
 - **The `Secret` Label is no longer built in.** A Node's own Known by field does its job, because the name would be wrong for a Node that is Unknown or Little known. The app shows a badge for the level.
 - "DM Secret" is renamed "Secret".

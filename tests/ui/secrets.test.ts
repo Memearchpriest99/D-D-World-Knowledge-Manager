@@ -89,14 +89,31 @@ test("a choice changes one row alone, with its knowers named lowest id first", (
   assert.deepEqual([shown.scope, shown.beingHidden, shown.knowers], ["everyone", false, []]);
 });
 
-test("the level stays the engine's: a choice keeps the saved one until a save answers", () => {
-  // The card never works the level out, so the badge follows the save and not the click.
+test("the level of a saved secret stays the engine's: a choice keeps the saved one until a save answers", () => {
+  // The badge follows the save and not the click.
   const chosen = setKnownBy([debts], "15", hidden(4));
   assert.equal(chosen[0].knownBy.level, "unknown");
 
   const merged = mergeSavedSecrets(chosen, chosen, [saved(15, 0, "He owes the guard.")]);
   assert.deepEqual(merged, [row("15", 15, "He owes the guard.")]);
   assert.equal(merged[0].knownBy.level, "secret");
+});
+
+test("a row the engine does not hold shows the level chosen for it, since no save answers", () => {
+  const blank = addSecretRow([changeling], 1);
+  const chosen = (content: KnownByContent) => setKnownBy(blank, "new-1", content)[1].knownBy;
+  assert.deepEqual(chosen({ scope: "everyone", beingHidden: false, knowerIds: [] }), everyone);
+  assert.deepEqual(chosen({ scope: "some", beingHidden: false, knowerIds: [4] }), only(silas));
+  assert.deepEqual(chosen(hidden(4)), hiddenBy(silas));
+  assert.deepEqual(chosen(toNobody), nobody);
+  // Also a row that a save took the id from, because its text was cleared.
+  assert.deepEqual(setKnownBy([row("12", null, "", only(silas))], "12", hidden(4)), [row("12", null, "", hiddenBy(silas))]);
+});
+
+test("the level of a new row is the engine's once its text is saved", () => {
+  const typed = editSecretText(setKnownBy(addSecretRow([], 1), "new-1", hidden(4)), "new-1", "He lies.");
+  const answer = { ...hiddenBy(silas), level: "littleKnown" } as const;
+  assert.deepEqual(mergeSavedSecrets(typed, typed, [saved(16, 0, "He lies.", answer)]), [row("new-1", 16, "He lies.", answer)]);
 });
 
 test("a choice made while a save runs is kept, and the answer to the older one does not undo it", () => {
@@ -286,12 +303,18 @@ test("U+FEFF is text, as the engine counts it, so its row is sent and keeps the 
 const holder = { id: 3, secrets: [saved(12, 0, "He is a changeling.", nobody)] };
 const plain = { id: 5, secrets: [] };
 
-test("a Node has the badge while it holds a saved secret, and the Secret Label alone does not give it", () => {
+test("a Node has the badge while it holds a saved secret, and its level alone does not give it", () => {
   assert.equal(secretsModule.HAS_SECRETS, "Has secrets");
   assert.equal(secretsModule.showsHasSecrets(holder, null), true);
   assert.equal(secretsModule.showsHasSecrets(plain, null), false);
-  const labelledSecret = { ...plain, secret: true };
-  assert.equal(secretsModule.showsHasSecrets(labelledSecret, null), false);
+  const secretNode = { ...plain, known_by: hiddenBy(silas) };
+  assert.equal(secretsModule.showsHasSecrets(secretNode, null), false);
+});
+
+test("the badge, the filter and the legend say that they are about a secret text on the card, not about the level", () => {
+  assert.equal(secretsModule.HAS_SECRETS_NOTE, "This card holds a secret text. The badge does not say who knows the Node.");
+  assert.equal(secretsModule.SECRETS_FILTER_LABEL, "Only Nodes with a secret text on the card");
+  assert.equal(secretsModule.HAS_SECRETS_LEGEND, "\"has secrets\" in brackets: the card holds a secret text");
 });
 
 test("View as shows no badge, not even to an Audience that knows the secret or is Node 0", () => {
@@ -330,7 +353,7 @@ test("the filtered canvas keeps the focus, the Nodes with secrets, and the Edges
 });
 
 test("the filtered canvas says so when no Node it draws holds a secret", () => {
-  const text = "No Nodes in this view hold DM Secrets.";
+  const text = "No Node in this view holds a secret text.";
   assert.equal(secretsModule.secretsFilterNote([]), text);
   assert.equal(secretsModule.secretsFilterNote([{ node: plain }]), text);
   assert.equal(secretsModule.secretsFilterNote([{ node: plain }, { node: holder }]), null);

@@ -23,19 +23,22 @@ const some = (beingHidden: boolean): KnownBy => ({
   level: beingHidden ? "secret" : "littleKnown",
 });
 
-test("a secret link has the badge of its secret and names its knowers, with nothing to edit", () => {
-  // As before: that the secret is being hidden is said on the secret, not here.
+test("a secret link has its level as a badge, as every Edge does, and names its knowers, with nothing to edit", () => {
   assert.deepEqual(edgeKnownBy(link, some(true), names), {
-    badge: "Known by its secret",
+    badge: "Secret",
     knowers: "Known by Silas Quint, Lady Ysra.",
     editable: false,
     source,
   });
 });
 
+test("a secret link known to some who do not hide it is Little known", () => {
+  assert.equal(edgeKnownBy(link, some(false), names).badge, "Little known");
+});
+
 test("a secret link nobody knows says nobody, never everyone", () => {
   assert.deepEqual(edgeKnownBy(link, nobody, names), {
-    badge: "Known by its secret",
+    badge: "Unknown",
     knowers: "Known by nobody in the World. Only you know this.",
     editable: false,
     source,
@@ -44,7 +47,7 @@ test("a secret link nobody knows says nobody, never everyone", () => {
 
 test("a secret link everyone knows says so, and still has nothing to edit", () => {
   assert.deepEqual(edgeKnownBy(link, everyone, names), {
-    badge: "Known by its secret",
+    badge: null,
     knowers: "Known to everyone.",
     editable: false,
     source,
@@ -70,4 +73,5 @@ test("an ordinary Edge has its level as a badge, none when it is Public, and its
 test("the badge is the engine's level, not one worked out from the scope and the switch", () => {
   assert.equal(edgeKnownBy(road, { ...some(true), level: "littleKnown" }).badge, "Little known");
   assert.equal(edgeKnownBy(road, { ...everyone, level: "unknown" }).badge, "Unknown");
+  assert.equal(edgeKnownBy(link, { ...some(true), level: "littleKnown" }, names).badge, "Little known");
 });

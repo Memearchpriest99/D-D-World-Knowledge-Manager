@@ -172,7 +172,7 @@ test.describe("Session Log proposals with Nodes that are not Public", () => {
     await selectNode(page, "The Far Isles");
     await makeUnknown(page);
     await selectNode(page, "Session 12");
-    await expect(warning).toContainText("This text names a secret Node: The Far Isles.");
+    await expect(warning).toContainText("This text names a Node that is not Public: The Far Isles.");
     await row.getByLabel("Predicate", { exact: true }).fill("sails to");
     await expect(line).toContainText("The link would otherwise be public.");
     await expect(accept).toBeDisabled();

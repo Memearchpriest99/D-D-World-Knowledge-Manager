@@ -247,6 +247,64 @@ pub(crate) fn write_known_by(
     Ok((known, format!("Set who knows {predicate}")))
 }
 
+/// The ids of the Edges that only Node `?1` knows, and that stay when it is deleted.
+const SOLE_EDGES: &str =
+    "SELECT e.id FROM edges e JOIN edge_audiences k ON k.edge_id = e.id AND k.node_id = ?1
+     WHERE e.secret = 0 AND e.known_by_scope = 'some' AND e.source <> ?1 AND e.target <> ?1
+       AND NOT EXISTS (SELECT 1 FROM edge_audiences o WHERE o.edge_id = e.id AND o.node_id <> ?1)";
+
+/// The ids of the secrets that only Node `?1` knows, and that stay when it is deleted.
+const SOLE_SECRETS: &str = "SELECT s.id FROM secrets s JOIN secret_knowers k ON k.secret_id = s.id AND k.node_id = ?1
+     WHERE s.known_by_scope = 'some' AND s.node_id <> ?1
+       AND NOT EXISTS (SELECT 1 FROM secret_knowers o WHERE o.secret_id = s.id AND o.node_id <> ?1)";
+
+/// The ids of the Nodes that only Node `?1` knows, and that stay when it is deleted.
+const SOLE_NODES: &str =
+    "SELECT n.id FROM nodes n JOIN node_knowers k ON k.node_id = n.id AND k.knower_id = ?1
+     WHERE n.known_by_scope = 'some' AND n.id <> ?1
+       AND NOT EXISTS (SELECT 1 FROM node_knowers o WHERE o.node_id = n.id AND o.knower_id <> ?1)";
+
+/// How many facts only this Node knows and would be known to nobody once it is deleted.
+pub fn facts_left_to_nobody(path: &Path, node_id: i64) -> Result<usize, EngineError> {
+    let conn = connect(path)?;
+    require_node(&conn, path, node_id)?;
+    let mut total = 0;
+    for sql in [SOLE_EDGES, SOLE_SECRETS, SOLE_NODES] {
+        let count: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM ({sql})"),
+                params![node_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| classify(path, e))?;
+        total += count as usize;
+    }
+    Ok(total)
+}
+
+/// Sets every fact that only this Node knows to Nobody and clears its being-hidden flag, inside the write that
+/// deletes the Node. Nothing is widened to Everyone. The knower rows go with the Node by cascade.
+pub(crate) fn leave_to_nobody(
+    tx: &Transaction,
+    path: &Path,
+    node_id: i64,
+) -> Result<(), EngineError> {
+    for (table, sql) in [
+        ("edges", SOLE_EDGES),
+        ("secrets", SOLE_SECRETS),
+        ("nodes", SOLE_NODES),
+    ] {
+        tx.execute(
+            &format!(
+                "UPDATE {table} SET known_by_scope = 'nobody', being_hidden = 0 WHERE id IN ({sql})"
+            ),
+            params![node_id],
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    Ok(())
+}
+
 /// The Known by of every Edge that touches a Node, whatever its level, lowest Edge id first. One call serves the whole
 /// Edges list. A secret link has no Known by of its own: it takes the one its secrets give (see `secret_link_known_by`).
 pub fn edge_known_by_of_node(path: &Path, node_id: i64) -> Result<Vec<EdgeKnownBy>, EngineError> {

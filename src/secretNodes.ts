@@ -4,7 +4,7 @@
 // is not said is hidden too, never taken as public. Filtering here changes what is drawn, never what is saved.
 import type { ViewAs } from "./viewAs";
 import { HAS_SECRETS, holdsSecrets } from "./secrets.ts";
-import { isPublic, knownTo, type KnownBy } from "./knownBy.ts";
+import { isPublic, knownTo, levelBadge, type KnownBy } from "./knownBy.ts";
 
 /** The part of a Node these rules read. */
 export interface SecretNodeLike {
@@ -14,15 +14,24 @@ export interface SecretNodeLike {
 }
 
 /**
- * A Node's title on the DM's canvas: a Node that is not Public says so in words (one mark for all three levels, until
- * known-by ticket 07), and a Node with a DM Secret says "has secrets" (ticket 08). Both marks can show together. For an
- * Audience (View as) and where no viewer is named the title is drawn alone: the canvas never says who knows a Node.
+ * A Node's title on the DM's canvas: a Node that is not Public says its level in words, and a Node with a DM Secret says
+ * "has secrets" (ticket 08). Both marks can show together. For an Audience (View as) and where no viewer is named the
+ * title is drawn alone: the canvas never says who knows a Node.
  */
 export function canvasTitle(node: { title: string; known_by: KnownBy | null; secrets?: readonly unknown[] }, viewer?: ViewAs): string {
   if (viewer !== null) return node.title;
-  const marks = [isPublic(node.known_by) ? "" : "secret", holdsSecrets(node) ? HAS_SECRETS : ""].filter((m) => m !== "");
+  const level = levelBadge(node.known_by?.level ?? null);
+  const marks = [level ?? "", holdsSecrets(node) ? HAS_SECRETS : ""].filter((m) => m !== "");
   return marks.length === 0 ? node.title : `${node.title} (${marks.map((m) => m.toLowerCase()).join(", ")})`;
 }
+
+/** The canvas class of a Node that is not Public, for the DM alone. One style for the three levels: the words tell them apart. */
+export function levelClass(node: { known_by: KnownBy | null }, viewer?: ViewAs): string {
+  return viewer === null && levelBadge(node.known_by?.level ?? null) !== null ? "not-public" : "";
+}
+
+/** The legend line of the dotted outline on a canvas. */
+export const NODE_LEVEL_LEGEND = "Dotted outline, with the level in brackets: a Node not known to everyone";
 
 /** Whether the Audience does not see this Node: it does not know it, or the engine did not say who does (null). */
 export function hiddenFromView(node: Pick<SecretNodeLike, "known_by">, viewer: number): boolean {
@@ -133,7 +142,7 @@ export function mentionedNodeIds(text: string): number[] {
 
 /** The warning under a public text (a hook or the traits) that names a Node that is not Public (ADR 0034). It names the
  * Node by its title today, and it is not shown during View as or on a card that is not Public, where none of its text is
- * public. It blocks nothing: the text saves as written, and the title then reaches the assistant. */
+ * public. It blocks nothing: the text saves as written. */
 export function publicMentionWarning(
   text: string,
   card: { known_by: KnownBy | null },
@@ -147,7 +156,7 @@ export function publicMentionWarning(
     .map((n) => n.title);
   if (titles.length === 0) return null;
   if (titles.length === 1) {
-    return `This text names a secret Node: ${titles[0]}. The assistant can read the title even while DM Secrets are off.`;
+    return `This text names a Node that is not Public: ${titles[0]}. Everyone who knows this text then knows the name.`;
   }
-  return `This text names secret Nodes: ${titles.join(", ")}. The assistant can read their titles even while DM Secrets are off.`;
+  return `This text names Nodes that are not Public: ${titles.join(", ")}. Everyone who knows this text then knows the names.`;
 }

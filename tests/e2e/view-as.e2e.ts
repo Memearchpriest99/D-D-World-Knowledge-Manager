@@ -8,6 +8,8 @@ import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/ViewAsPicker.tsx" };
 
+const NODE_LEGEND = "Dotted outline, with the level in brackets: a Node not known to everyone";
+
 test.use({ scenario: "audiences" });
 
 function viewAs(page: Page) {
@@ -114,14 +116,27 @@ test.describe("View as in Tree mode", () => {
     await page.getByRole("radio", { name: "Tree", exact: true }).click();
     await page.getByRole("radio", { name: "All", exact: true }).click();
 
-    const drawn = async (title: string) => (await readCanvas(page, "tree"))?.nodes.find((n) => n.title === title)?.label;
-    await expect.poll(() => drawn("Market")).toBe("Market (secret)");
-    expect(await drawn("Aldric")).toBe("Aldric");
+    const node = async (title: string) => (await readCanvas(page, "tree"))?.nodes.find((n) => n.title === title);
+    await expect.poll(async () => (await node("Market"))?.label).toBe("Market (unknown)");
+    expect((await node("Market"))?.classes).toContain("not-public");
+    expect((await node("Aldric"))?.label).toBe("Aldric");
+    expect((await node("Aldric"))?.classes).not.toContain("not-public");
     const outline = page.getByRole("tree", { name: "Tree outline" });
-    await expect(outline.locator(".outline-title", { hasText: "Market" })).toHaveText("Market (secret)");
+    await expect(outline.locator(".outline-title", { hasText: "Market" })).toHaveText("Market (unknown)");
     await page.getByRole("button", { name: /unplaced Node/ }).click();
     const unplaced = page.getByRole("region", { name: "Unplaced Nodes" });
-    await expect(unplaced.getByRole("button", { name: "Cult of the Seven (secret)", exact: true })).toBeVisible();
+    await expect(unplaced.getByRole("button", { name: "Cult of the Seven (unknown)", exact: true })).toBeVisible();
+
+    // The legend explains both marks to the DM, and says nothing of levels to an Audience.
+    const legend = page.getByRole("list", { name: "Legend" });
+    await expect(legend).toContainText(NODE_LEGEND);
+    await expect(legend).toContainText("Fine dashes, with the level in brackets: not known to everyone");
+    await viewAsSelect(page).selectOption({ label: "Aldric" });
+    await expect(legend).toBeVisible();
+    await expect(legend).not.toContainText("in brackets");
+    await viewAs(page).getByRole("radio", { name: /^Ghosted/ }).check();
+    await expect.poll(async () => (await node("Market"))?.label).toBe("Market");
+    expect((await node("Market"))?.classes).not.toContain("not-public");
   });
 });
 
@@ -326,8 +341,20 @@ test.describe("View as on the Timeline", () => {
     }
     await page.getByRole("radiogroup", { name: "View mode", exact: true }).getByRole("radio", { name: "Timeline", exact: true }).click();
     const timeline = page.getByRole("region", { name: "Timeline", exact: true });
-    // The DM sees both, marked.
-    await expect(timeline.getByRole("button", { name: "2 Nodes: Coronation, Herald (secret)", exact: true })).toBeVisible();
+    // The DM sees both, marked with the level in words and in style, on the axis and in the tray.
+    const stack = timeline.getByRole("button", { name: "2 Nodes: Coronation, Herald (unknown)", exact: true });
+    const legend = timeline.getByRole("list", { name: "Legend" });
+    await expect(timeline.getByRole("button", { name: "Siege (unknown)", exact: true })).toHaveCSS("border-top-style", "dotted");
+    await stack.click();
+    const stacked = timeline.getByRole("list", { name: "Stacked Nodes" });
+    await expect(stacked.getByRole("button", { name: "Herald (unknown)", exact: true })).toHaveCSS("border-top-style", "dotted");
+    await expect(stacked.getByRole("button", { name: "Coronation", exact: true })).not.toHaveCSS("border-top-style", "dotted");
+    await stack.click();
+    const tray = timeline.getByRole("button", { name: "Unplaced (1)", exact: true });
+    await tray.click();
+    await expect(timeline.getByRole("button", { name: "Unsung Feast (unknown)", exact: true })).toHaveCSS("border-top-style", "dotted");
+    await tray.click();
+    await expect(legend).toContainText(NODE_LEGEND);
     // The Siege began 20 years before the Coronation, so the DM's axis starts there and an Audience's does not. At era
     // zoom 20 years are about 36 px.
     const axisWidth = () => timeline.locator(".timeline-axis").evaluate((el) => (el as HTMLElement).offsetWidth);
@@ -340,6 +367,7 @@ test.describe("View as on the Timeline", () => {
       await viewAsSelect(page).selectOption({ label: "Aldric" });
       await expect(timeline.getByRole("button", { name: "Coronation", exact: true })).toBeVisible();
       await expect(timeline.getByRole("button", { name: /Herald|Siege/ })).toHaveCount(0);
+      await expect(legend).toHaveCount(0);
       await expect.poll(axisWidth, "the axis begins at the first Event the Audience knows").toBeLessThan(dmWidth - 20);
       await expect(timeline.getByRole("button", { name: "Unplaced (0)", exact: true })).toBeVisible();
       await viewAsSelect(page).selectOption({ label: "DM (everything)" });
