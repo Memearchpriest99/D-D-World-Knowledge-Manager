@@ -1,6 +1,5 @@
 // Pins the warning under a public text that mentions a Node that is not Public (ADR 0034, secrets-and-knowers ticket 05,
-// known-by ticket 06). Known-by ticket 07 rewords it. The title
-// then reaches the model with DM Secrets off, because it is in the DM's public text. The card warns and blocks nothing.
+// known-by tickets 06 and 07): everyone who knows the text then knows the name. The card warns and blocks nothing.
 // Where the card draws it, and that the text is saved as before, is in tests/e2e/secrets.e2e.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -24,7 +23,7 @@ const nodes = [market, relic, cult];
 const card = { known_by: everyone };
 
 const CULT_WARNING =
-  "This text names a secret Node: The Cult. The assistant can read the title even while DM Secrets are off.";
+  "This text names a Node that is not Public: The Cult. Everyone who knows this text then knows the name.";
 
 /** The warning the DM sees under `text` on a public card. */
 function warning(text: string): string | null {
@@ -39,7 +38,7 @@ function mentionToken(id: number, title: string): string {
 const toCult = mentionToken(cult.id, cult.title);
 const toRelic = mentionToken(relic.id, relic.title);
 
-test("public text that mentions a secret Node names it in the warning", () => {
+test("public text that mentions a Node that is not Public names it in the warning", () => {
   assert.equal(warning(`He serves ${toCult} at night.`), CULT_WARNING);
 });
 
@@ -49,14 +48,14 @@ test("it names a Node at every level but Public", () => {
   }
 });
 
-test("several secret Nodes are named once each, in the order the text mentions them", () => {
+test("several Nodes that are not Public are named once each, in the order the text mentions them", () => {
   assert.equal(
     warning(`${toCult} holds ${toRelic}.\nNobody else knows ${toCult}.`),
-    "This text names secret Nodes: The Cult, The Relic. The assistant can read their titles even while DM Secrets are off.",
+    "This text names Nodes that are not Public: The Cult, The Relic. Everyone who knows this text then knows the names.",
   );
 });
 
-test("there is no warning without a mention of a secret Node", () => {
+test("there is no warning without a mention of a Node that is not Public", () => {
   assert.equal(warning(""), null);
   assert.equal(warning(`He trades at ${mentionToken(market.id, market.title)}.`), null);
   // A title typed as plain text is not a mention, so the app cannot tell.

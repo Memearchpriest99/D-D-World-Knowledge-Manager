@@ -2,7 +2,9 @@
 // results of each search, plus the empty message and the notices that apply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as nodeList from "../../src/nodeList.ts";
 import { MEANING_LIMIT, keepLabelFilter, nodeListView, type ListNode, type NodeListInput } from "../../src/nodeList.ts";
+import type { KnownBy, KnownByLevel } from "../../src/knownBy.ts";
 import type { LoreSearchResult } from "../../src/loreIndex.ts";
 
 const TOWN = { id: 1, name: "Town" };
@@ -229,9 +231,10 @@ test("the has secrets filter narrows title results and meaning results", () => {
 
 test("the has secrets filter says so when nothing matches, in the list and in a search", () => {
   const nodes = [{ ...eldermarch, secrets: [] }];
-  assert.equal(filtered({ nodes }).emptyMessage, "No Nodes with DM Secrets.");
-  assert.equal(filtered({ nodes, labelId: TOWN.id }).emptyMessage, "No Nodes with this Label and DM Secrets.");
-  const none = "No Nodes with DM Secrets match.";
+  // The words are about a secret text on the card, not about the level of the Node.
+  assert.equal(filtered({ nodes }).emptyMessage, "No Nodes with a secret text.");
+  assert.equal(filtered({ nodes, labelId: TOWN.id }).emptyMessage, "No Nodes with this Label and a secret text.");
+  const none = "No Nodes with a secret text match.";
   const titleSearch = { query: "eld", labelId: null, hits: [eldermarch] };
   assert.equal(filtered({ nodes, query: "eld", titleSearch }).emptyMessage, none);
   const meaningSearch = { query: "eld", result: meaning({}, [eldermarch]) };
@@ -247,11 +250,134 @@ test("the has secrets filter says that a search may be cut short when the engine
     filtered({ secretsOnly, query: "lamp", titleSearch: { query: "lamp", labelId: null, hits: hits.slice(0, n) } }).notices;
   const cut = search(20, true);
   assert.deepEqual(cut.map((n) => n.kind), ["truncated"]);
-  assert.match(cut[0].text, /at most 20 matches.*secrets filter/);
+  assert.match(cut[0].text, /at most 20 matches.*the secret text filter only applies/);
   assert.deepEqual(search(19, true), []);
   assert.deepEqual(search(20, false), []);
 
   const byMeaning = filtered({ mode: "meaning", query: "lantern", meaningSearch: { query: "lantern", result: meaning({}, TEN_HITS) } });
   assert.deepEqual(byMeaning.notices.map((n) => n.kind), ["truncated"]);
-  assert.match(byMeaning.notices[0].text, /at most 10 matches.*secrets filter/);
+  assert.match(byMeaning.notices[0].text, /at most 10 matches.*the secret text filter only applies/);
+});
+
+// ---- the level filter (known-by ticket 07) ----
+
+const levelOf = (level: KnownByLevel): KnownBy => ({
+  scope: level === "public" ? "everyone" : level === "unknown" ? "nobody" : "some",
+  beingHidden: level === "secret",
+  knowers: level === "littleKnown" || level === "secret" ? [{ id: 10, title: "Eldermarch" }] : [],
+  level,
+});
+const cult: ListNode = { id: 13, title: "The Cult", hook: "", labels: [TOWN] };
+const everyLevel = [eldermarch, khazan, quillwick, cult];
+// Quillwick and the Cult hold a secret text. A search result says neither that nor the level.
+const levelled: ListNode[] = [
+  { ...eldermarch, known_by: levelOf("public"), secrets: [] },
+  { ...khazan, known_by: levelOf("littleKnown"), secrets: [] },
+  { ...quillwick, known_by: levelOf("secret"), secrets: [{ id: 2 }] },
+  { ...cult, known_by: levelOf("unknown"), secrets: [{ id: 3 }] },
+];
+
+function atLevel(level: KnownByLevel | null, partial: Partial<NodeListInput> = {}) {
+  return nodeListView(input({ nodes: levelled, level, ...partial }));
+}
+
+test("the level filter lists the Nodes of one level, for each of the four, and clears", () => {
+  assert.deepEqual(ids(atLevel("public").rows), [10]);
+  assert.deepEqual(ids(atLevel("littleKnown").rows), [11]);
+  assert.deepEqual(ids(atLevel("secret").rows), [12]);
+  assert.deepEqual(ids(atLevel("unknown").rows), [13]);
+  assert.deepEqual(ids(atLevel(null).rows), [10, 11, 12, 13]);
+});
+
+test("a Node whose level is not said is at no level, not even Public", () => {
+  const nodes = [{ ...eldermarch, known_by: null }, khazan];
+  for (const level of ["public", "littleKnown", "secret", "unknown"] as const) assert.deepEqual(atLevel(level, { nodes }).rows, []);
+});
+
+test("the level filter joins the Label chip and the secret text filter: a Node has to pass each one", () => {
+  assert.deepEqual(ids(atLevel("unknown", { labelId: TOWN.id }).rows), [13]);
+  assert.deepEqual(ids(atLevel("littleKnown", { labelId: TOWN.id }).rows), []);
+  assert.deepEqual(ids(atLevel("secret", { secretsOnly: true }).rows), [12]);
+  assert.deepEqual(ids(atLevel("public", { secretsOnly: true }).rows), []);
+  assert.deepEqual(ids(atLevel("secret", { secretsOnly: true, labelId: PLANET.id }).rows), []);
+});
+
+test("the level filter narrows title results and meaning results, whose level is read from the World's Nodes", () => {
+  const titleSearch = { query: "a", labelId: null, hits: everyLevel };
+  assert.deepEqual(ids(atLevel("littleKnown", { query: "a", titleSearch }).rows), [11]);
+  const meaningSearch = { query: "a", result: meaning({}, everyLevel) };
+  assert.deepEqual(ids(atLevel("unknown", { mode: "meaning", query: "a", meaningSearch }).rows), [13]);
+  assert.deepEqual(ids(atLevel("unknown", { mode: "meaning", query: "a", meaningSearch, secretsOnly: true, labelId: TOWN.id }).rows), [13]);
+});
+
+test("an empty list names the level and every other filter that is on", () => {
+  const nodes = [levelled[0]];
+  assert.equal(atLevel("unknown", { nodes }).emptyMessage, "No Nodes with the level Unknown.");
+  assert.equal(atLevel("littleKnown", { nodes, labelId: TOWN.id }).emptyMessage, "No Nodes with this Label and the level Little known.");
+  assert.equal(atLevel("public", { nodes, secretsOnly: true }).emptyMessage, "No Nodes with the level Public and a secret text.");
+  assert.equal(
+    atLevel("secret", { nodes, secretsOnly: true, labelId: TOWN.id }).emptyMessage,
+    "No Nodes with this Label, the level Secret and a secret text.",
+  );
+});
+
+test("a search that the level filter empties says so, and one with no match at all says what it did before", () => {
+  const titleSearch = { query: "eld", labelId: null, hits: [eldermarch] };
+  assert.equal(atLevel("secret", { query: "eld", titleSearch }).emptyMessage, "No Nodes with the level Secret match.");
+  assert.equal(
+    atLevel("secret", { query: "eld", titleSearch, secretsOnly: true }).emptyMessage,
+    "No Nodes with the level Secret and a secret text match.",
+  );
+  const meaningSearch = { query: "eld", result: meaning({}, [eldermarch]) };
+  assert.equal(atLevel("secret", { mode: "meaning", query: "eld", meaningSearch }).emptyMessage, "No Nodes with the level Secret match.");
+
+  const noHits = { query: "zzz", labelId: null, hits: [] };
+  assert.equal(atLevel("secret", { query: "zzz", titleSearch: noHits }).emptyMessage, "No Nodes match.");
+  const nothing = { query: "zzz", result: meaning({}) };
+  assert.equal(atLevel("secret", { mode: "meaning", query: "zzz", meaningSearch: nothing }).emptyMessage, "Nothing in this World matches.");
+  // Nothing is said while the engine has not answered.
+  assert.equal(atLevel("secret", { query: "eld" }).emptyMessage, null);
+});
+
+test("a search cut short names each filter that only saw what the engine returned", () => {
+  const hits: ListNode[] = Array.from({ length: 20 }, (_, i) => ({ id: 200 + i, title: `Lamp ${i}`, hook: "", labels: [TOWN] }));
+  const byTitle = (n: number, partial: Partial<NodeListInput>) =>
+    atLevel("secret", { query: "lamp", titleSearch: { query: "lamp", labelId: partial.labelId ?? null, hits: hits.slice(0, n) }, ...partial })
+      .notices.map((notice) => notice.text);
+  // The engine applies the Label chip to a title search itself, so it is never named there.
+  assert.deepEqual(byTitle(20, { labelId: TOWN.id }), [
+    "Title search returns at most 20 matches, and the level filter only applies to those. Other matches may be missing.",
+  ]);
+  assert.deepEqual(byTitle(20, { secretsOnly: true }), [
+    "Title search returns at most 20 matches, and the level and secret text filters only apply to those. Other matches may be missing.",
+  ]);
+  assert.deepEqual(byTitle(19, {}), []);
+
+  const meaningSearch = { query: "lantern", result: meaning({}, TEN_HITS) };
+  const byMeaning = (level: KnownByLevel | null, partial: Partial<NodeListInput>) =>
+    atLevel(level, { mode: "meaning", query: "lantern", meaningSearch, ...partial }).notices.map((notice) => notice.text);
+  assert.deepEqual(byMeaning("secret", {}), [
+    "Search by meaning returns at most 10 matches, and the level filter only applies to those. Other matches may be missing.",
+  ]);
+  assert.deepEqual(byMeaning("secret", { labelId: TOWN.id, secretsOnly: true }), [
+    "Search by meaning returns at most 10 matches, and the Label, level and secret text filters only apply to those. Other matches may be missing.",
+  ]);
+  assert.deepEqual(byMeaning(null, { labelId: TOWN.id }), [
+    "Search by meaning returns at most 10 matches, and the Label filter only applies to those. Other matches may be missing.",
+  ]);
+});
+
+test("the level filter applies in the DM's view alone, and is on again when View as ends", () => {
+  assert.equal(nodeList.levelFilterFor("secret", null), "secret");
+  assert.equal(nodeList.levelFilterFor(null, null), null);
+  for (const viewer of [10, 0]) assert.equal(nodeList.levelFilterFor("secret", viewer), null);
+});
+
+test("opening a Node's card keeps the level filter only when the Node is at that level", () => {
+  assert.equal(nodeList.keepLevelFilter("secret", levelled[2]), "secret");
+  assert.equal(nodeList.keepLevelFilter("secret", levelled[0]), null);
+  assert.equal(nodeList.keepLevelFilter("public", { known_by: null }), null);
+  // A new child is not loaded yet, so its level is not known.
+  assert.equal(nodeList.keepLevelFilter("public", undefined), null);
+  assert.equal(nodeList.keepLevelFilter(null, levelled[0]), null);
 });

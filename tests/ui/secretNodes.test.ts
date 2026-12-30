@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import type { AudienceNode } from "../../src/audiences.ts";
 import { isPublic, type KnownBy } from "../../src/knownBy.ts";
+import * as secretNodes from "../../src/secretNodes.ts";
 import {
   canvasTitle,
   hiddenFocusText,
@@ -27,12 +28,40 @@ const guild = { id: 7, title: "The Guild", known_by: only(silas) };
 
 // ---- the marker --------------------------------------------------------------------------------
 
-test("the canvas marks a Node at any level but Public for the DM, and a public Node has its title alone", () => {
-  // One marker for the three levels until known-by ticket 07 names each.
+test("the canvas says the level of a Node that is not Public in words, and a public Node has its title alone", () => {
   assert.equal(canvasTitle(cult, null), "The Cult (secret)");
-  assert.equal(canvasTitle(relic, null), "The Relic (secret)");
-  assert.equal(canvasTitle(guild, null), "The Guild (secret)");
+  assert.equal(canvasTitle(relic, null), "The Relic (unknown)");
+  assert.equal(canvasTitle(guild, null), "The Guild (little known)");
   assert.equal(canvasTitle(market, null), "Market");
+});
+
+test("the mark is the engine's level, not one worked out from the scope and the switch", () => {
+  assert.equal(canvasTitle({ ...cult, known_by: { ...hiddenBy(silas), level: "littleKnown" } }, null), "The Cult (little known)");
+});
+
+test("a Node has a style of its own exactly when it has a level in words, and only for the DM", () => {
+  for (const node of [cult, relic, guild]) {
+    assert.equal(secretNodes.levelClass(node, null), "not-public");
+    for (const viewer of [silas.id, aldric.id, 0, undefined]) assert.equal(secretNodes.levelClass(node, viewer), "");
+  }
+  assert.equal(secretNodes.levelClass(market, null), "");
+  for (const viewer of [silas.id, 0]) assert.equal(secretNodes.levelClass({ known_by: null }, viewer), "");
+});
+
+test("the legend explains the style and the words", () => {
+  assert.equal(secretNodes.NODE_LEVEL_LEGEND, "Dotted outline, with the level in brackets: a Node not known to everyone");
+});
+
+test("the canvas style of a Node that is not Public is a dotted outline, which a ghosted or blocked Node replaces", () => {
+  // theme.ts reads its colours from the page, so its rules are read from the source. In Cytoscape the last rule wins.
+  const theme = readFileSync(new URL("../../src/theme.ts", import.meta.url), "utf8");
+  const body = /selector: "node\.not-public",\s*style: \{([^}]*)\}/.exec(theme)?.[1];
+  assert.ok(body, "theme.ts has a rule for node.not-public");
+  assert.match(body, /"border-style": "dotted"/);
+  assert.doesNotMatch(body, /color/, "its colour is the ordinary one");
+  const at = (name: string) => theme.indexOf(`selector: "node.${name}"`);
+  assert.ok(at("focus") < at("not-public"), "after the focus, or the focus would hide it");
+  for (const later of ["as-of-ghost", "blocked"]) assert.ok(at("not-public") < at(later), `before ${later}`);
 });
 
 test("the canvas marks no Node for an Audience, whatever its level, and none where no viewer is named", () => {
@@ -49,10 +78,11 @@ test("a Node is public only at that level, and one whose level is not said is no
   for (const known of [nobody, only(silas), hiddenBy(silas), null]) assert.equal(isPublic(known), false);
 });
 
-test("the canvas title says which marks a Node has: secret, has secrets, or both (ticket 08)", () => {
+test("the canvas title says which marks a Node has: its level, has secrets, or both (ticket 08)", () => {
   const secrets = [{ id: 12 }];
   assert.equal(canvasTitle({ ...market, secrets }, null), "Market (has secrets)");
   assert.equal(canvasTitle({ ...cult, secrets }, null), "The Cult (secret, has secrets)");
+  assert.equal(canvasTitle({ ...guild, secrets }, null), "The Guild (little known, has secrets)");
   assert.equal(canvasTitle({ ...cult, secrets: [] }, null), "The Cult (secret)");
 });
 

@@ -55,6 +55,10 @@ test("each level has its name, and only a level that is not Public has a badge",
   assert.equal(levelBadge(null), null, "a level the engine does not say is not shown");
 });
 
+test("the levels are listed from the widest known to the least, for the filter of the Nodes list", () => {
+  assert.deepEqual([...knownByModule.LEVELS], ["public", "littleKnown", "secret", "unknown"]);
+});
+
 test("the sentence says who knows it, and that they are hiding it", () => {
   assert.equal(knownBySentence(everyone), "Known to everyone.");
   assert.equal(knownBySentence(littleKnown), "Known by The Cult, Market.");
@@ -99,17 +103,16 @@ test("the names of the secrets behind each Edge come from the same batch", () =>
 
 // ---- the badge of an Edge ----------------------------------------------------------------------
 
-test("an Edge's badge is its level, a secret link's names its secret, and View as shows neither", () => {
-  assert.equal(edgeBadge({ secret: false, level: "public" }, null), null);
-  assert.equal(edgeBadge({ secret: false, level: "littleKnown" }, null), "Little known");
-  assert.equal(edgeBadge({ secret: false, level: "secret" }, null), "Secret");
-  assert.equal(edgeBadge({ secret: false, level: "unknown" }, null), "Unknown");
-  for (const level of ["secret", "unknown"] as const) {
-    assert.equal(edgeBadge({ secret: true, level }, null), "Known by its secret");
-  }
-  for (const viewer of [cult.id, 0]) {
-    assert.equal(edgeBadge({ secret: false, level: "secret" }, viewer), null);
-    assert.equal(edgeBadge({ secret: true, level: "secret" }, viewer), null);
+test("an Edge's badge is its level, a secret link's too, and View as shows none", () => {
+  // The Edge bar passes the whole Edge. Whether it is a secret link makes no difference to its badge.
+  for (const secret of [false, true]) {
+    const edge = (level: KnownBy["level"] | null) => ({ secret, level });
+    assert.equal(edgeBadge(edge("public"), null), null);
+    assert.equal(edgeBadge(edge("littleKnown"), null), "Little known");
+    assert.equal(edgeBadge(edge("secret"), null), "Secret");
+    assert.equal(edgeBadge(edge("unknown"), null), "Unknown");
+    assert.equal(edgeBadge(edge(null), null), null);
+    for (const viewer of [cult.id, 0]) assert.equal(edgeBadge(edge("secret"), viewer), null);
   }
 });
 
@@ -199,22 +202,29 @@ function argumentCounts(text: string, name: string): number[] {
   return counts;
 }
 
-test("each canvas says who is looking when it words and styles an Edge, so View as never draws a level", () => {
+test("each canvas says who is looking when it words and styles an Edge or a Node, so View as never draws a level", () => {
   // The engine leaves the level out of an Audience's answer, but Ghosted draws the DM's answer.
   const src = new URL("../../src/", import.meta.url);
-  const callers = { edgeLabel: new Set<string>(), edgeClasses: new Set<string>() };
+  const edgeCanvases = ["EgoGraph.tsx", "TreeMode.tsx"];
+  // The Timeline draws Nodes and no Edges.
+  const nodeCanvases = ["EgoGraph.tsx", "TimelineMode.tsx", "TreeMode.tsx"];
+  const rules = [
+    { name: "edgeLabel", wanted: 3, canvases: edgeCanvases },
+    { name: "edgeClasses", wanted: 2, canvases: edgeCanvases },
+    { name: "canvasTitle", wanted: 2, canvases: nodeCanvases },
+    { name: "levelClass", wanted: 2, canvases: nodeCanvases },
+  ];
+  const callers = new Map(rules.map((rule) => [rule.name, new Set<string>()]));
   for (const file of readdirSync(src).filter((name) => name.endsWith(".tsx"))) {
     const text = readFileSync(new URL(file, src), "utf8").replace(/^\s*\/\/.*$/gm, "");
-    for (const [name, wanted] of [["edgeLabel", 3], ["edgeClasses", 2]] as const) {
+    for (const { name, wanted } of rules) {
       for (const count of argumentCounts(text, name)) {
-        callers[name].add(file);
+        callers.get(name)?.add(file);
         assert.equal(count, wanted, `${file}: ${name} names the viewer`);
       }
     }
   }
-  for (const [name, files] of Object.entries(callers)) {
-    assert.deepEqual([...files].sort(), ["EgoGraph.tsx", "TreeMode.tsx"], name);
-  }
+  for (const { name, canvases } of rules) assert.deepEqual([...(callers.get(name) ?? [])].sort(), canvases, name);
 });
 
 test("the argument scan counts the arguments of a call and skips a definition", () => {
