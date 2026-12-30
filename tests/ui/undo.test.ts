@@ -10,6 +10,7 @@ import {
   textGroupKey,
   type ShortcutEvent,
 } from "../../src/undo.ts";
+import type { KnownBy } from "../../src/knownBy.ts";
 import type { SecretRow } from "../../src/secrets.ts";
 
 const plain: ShortcutEvent = {
@@ -85,9 +86,11 @@ test("an autosave that changes several fields, or none, has no group key", () =>
 });
 
 const silas = { id: 4, title: "Silas Quint" };
-const changeling: SecretRow = { key: "12", id: 12, text: "She is a changeling.", knowers: [silas] };
-const debts: SecretRow = { key: "15", id: 15, text: "She owes the guard.", knowers: [] };
-const fresh: SecretRow = { key: "new-1", id: null, text: "", knowers: [] };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const bySilas: KnownBy = { scope: "some", beingHidden: true, knowers: [silas], level: "secret" };
+const changeling: SecretRow = { key: "12", id: 12, text: "She is a changeling.", knownBy: bySilas };
+const debts: SecretRow = { key: "15", id: 15, text: "She owes the guard.", knownBy: nobody };
+const fresh: SecretRow = { key: "new-1", id: null, text: "", knownBy: nobody };
 const told = { ...card, secrets: [changeling, debts] };
 
 /** The group of an autosave that turns these secrets into those. */
@@ -123,14 +126,23 @@ test("a blank new row and a new id are not changes, so they do not split another
 });
 
 test("a new row holding only U+0085 is blank, as the engine counts it, so it is no change", () => {
-  const nel: SecretRow = { key: "new-2", id: null, text: "\u0085", knowers: [] };
+  const nel: SecretRow = { key: "new-2", id: null, text: "\u0085", knownBy: nobody };
   assert.equal(autosaveGroup(3, told, { ...told, hook: "A silver smith", secrets: [...told.secrets, nel] }), "node:3:hook");
 });
 
 test("removing a secret, or changing who knows it, is a step of its own", () => {
   assert.equal(secretsGroup([changeling, debts], [debts]), undefined);
-  assert.equal(secretsGroup([changeling], [{ ...changeling, knowers: [] }]), undefined);
-  assert.equal(secretsGroup([changeling], [{ ...changeling, text: "She lies.", knowers: [] }]), undefined);
+  assert.equal(secretsGroup([changeling], [{ ...changeling, knownBy: nobody }]), undefined);
+  assert.equal(secretsGroup([changeling], [{ ...changeling, text: "She lies.", knownBy: nobody }]), undefined);
+  // The same knowers, no longer hiding it, and nobody against everyone: neither changes the list of knowers.
+  assert.equal(secretsGroup([changeling], [{ ...changeling, text: "She lies.", knownBy: { ...bySilas, beingHidden: false } }]), undefined);
+  assert.equal(secretsGroup([debts], [{ ...debts, text: "She lies.", knownBy: { ...nobody, scope: "everyone" } }]), undefined);
+});
+
+test("a level the engine answered with is no change of the DM's, so typing goes on in its group", () => {
+  const answered = { ...changeling, knownBy: { ...bySilas, level: "littleKnown" as const } };
+  assert.equal(secretsGroup([answered], [{ ...changeling, text: "She lies." }]), "node:3:secret:12");
+  assert.equal(autosaveGroup(3, { ...card, secrets: [answered] }, { ...card, hook: "x", secrets: [changeling] }), "node:3:hook");
 });
 
 test("a save that changes two secrets, or a secret and another field, has no group", () => {

@@ -3,12 +3,14 @@
 // its card says who knows the Node, and that list goes and comes back with the Secret Label. Public text that mentions such a
 // Node is warned about and saved (ticket 05). A mention in a secret makes a secret link, which follows the secret (ticket 06).
 // A Node that holds a secret says so on the card, the Nodes list and the canvas, and can be filtered by it (ticket 08).
+// Each secret is known to everyone, to some or to nobody (known-by ticket 04), and its link says the same level.
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
 import { addLabel, readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/CardSecrets.tsx" };
 const NOBODY = "Known by nobody in the World. Only you know this.";
+const PICK_SOMEONE = "Pick at least one Node. Nothing is saved until you do.";
 
 test.use({ scenario: "audiences" });
 
@@ -20,8 +22,22 @@ function secret(page: Page, n: number) {
   return section(page).getByRole("textbox", { name: `Secret ${n}`, exact: true });
 }
 
+/** The parts of one secret's Known by field, and the level its row shows. */
+function known(page: Page, n: number) {
+  const row = section(page).locator("li.secret-row").nth(n - 1);
+  const group = row.getByRole("group", { name: "Known by", exact: true });
+  return {
+    badge: row.locator(".audience-badge"),
+    summary: group.locator("p.known-by-summary"),
+    scope: (words: string) => group.getByRole("radio", { name: `${words}, secret ${n}`, exact: true }),
+    hiding: group.getByRole("checkbox", { name: `They are hiding it, secret ${n}`, exact: true }),
+    knower: (title: string) => group.getByRole("checkbox", { name: `${title} knows secret ${n}`, exact: true }),
+    knowers: group.getByRole("checkbox", { name: / knows secret \d+$/ }),
+  };
+}
+
 function summary(page: Page, n: number) {
-  return section(page).getByRole("group", { name: "Known by", exact: true }).nth(n - 1).locator("p.known-by-summary");
+  return known(page, n).summary;
 }
 
 async function openSecrets(page: Page, title: string) {
@@ -45,7 +61,8 @@ async function aldricWithTwoSecrets(app: AppSession) {
   await expect(secret(page, 2)).toHaveValue("He gambles.");
   await expect(summary(page, 1)).toHaveText(NOBODY);
 
-  await section(page).getByRole("checkbox", { name: "Market knows secret 1", exact: true }).click();
+  await known(page, 1).scope("Only these").click();
+  await known(page, 1).knower("Market").click();
   await expect(summary(page, 1)).toHaveText("Known by Market.");
 }
 
@@ -54,7 +71,7 @@ test("each secret says who knows it, and a knower is undone and redone", { annot
   await aldricWithTwoSecrets(app);
   await expect(summary(page, 2)).toHaveText(NOBODY);
   // The Node itself may know its secret.
-  await expect(section(page).getByRole("checkbox", { name: "Aldric knows secret 1", exact: true })).toBeVisible();
+  await expect(known(page, 1).knower("Aldric")).toBeVisible();
 
   await page.getByRole("button", { name: /^Undo/ }).click();
   await expect(summary(page, 1)).toHaveText(NOBODY);
@@ -201,7 +218,7 @@ async function pickHarbour(page: Page) {
   await page.getByRole("listbox", { name: "Mention suggestions" }).getByRole("button", { name: "Harbour", exact: true }).click();
 }
 
-/** Market's secret names Harbour, and Aldric knows it. The seeded World has no Edge between Market and Harbour. */
+/** Market's secret names Harbour, and Aldric knows it and hides it. The seeded World has no Edge between Market and Harbour. */
 async function marketNamesHarbour(app: AppSession) {
   const page = app.page;
   await openSeededWorld(app);
@@ -211,9 +228,143 @@ async function marketNamesHarbour(app: AppSession) {
   await pickHarbour(page);
   await expect(secret(page, 1)).toHaveValue(/node:\d+/);
   await expect(mentionRow(page)).toContainText("Known by nobody in the World.");
-  await section(page).getByRole("checkbox", { name: "Aldric knows secret 1", exact: true }).click();
+  await known(page, 1).scope("Only these").click();
+  await known(page, 1).knower("Aldric").click();
   await expect(summary(page, 1)).toHaveText("Known by Aldric.");
+  await known(page, 1).hiding.click();
+  await expect(summary(page, 1)).toHaveText("Known by Aldric. They are hiding it.");
 }
+
+/** The classes the canvas gives that Edge, or null when it is not drawn. */
+async function mentionClasses(page: Page): Promise<string[] | null> {
+  const edge = (await readCanvas(page, "graph"))?.edges.find((e) => /is\s+mentioned/.test(e.label));
+  return edge ? edge.classes : null;
+}
+
+test("a secret goes through every level, and its row, its link and the canvas say each one", { annotation: SOURCE }, async ({ app }) => {
+  let page = app.page;
+  await openSeededWorld(app);
+  await openSecrets(page, "Market");
+  await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
+  await secret(page, 1).fill("It is run from @Harb");
+  await pickHarbour(page);
+  await expect(secret(page, 1)).toHaveValue(/node:\d+/);
+  const field = known(page, 1);
+  const row = mentionRow(page);
+
+  // A new secret is known to nobody.
+  await expect(field.scope("Nobody")).toBeChecked();
+  await expect(field.summary).toHaveText(NOBODY);
+  await expect(field.badge).toHaveText("[Unknown]");
+  await expect(field.hiding).toHaveCount(0);
+  await expect(field.knowers).toHaveCount(0);
+  await expect(row).toContainText(NOBODY);
+  await expect.poll(() => mentionLabel(page)).toBe("is mentioned (unknown)");
+
+  await field.scope("Only these").click();
+  await expect(field.summary).toHaveText(PICK_SOMEONE);
+  await expect(field.badge).toHaveText("[Unknown]");
+  await field.knower("Aldric").click();
+  await expect(field.summary).toHaveText("Known by Aldric.");
+  await expect(field.hiding).not.toBeChecked();
+  await expect(field.badge).toHaveText("[Little known]");
+  await expect(row).toContainText("Known by Aldric.");
+  await expect.poll(() => mentionLabel(page)).toBe("is mentioned (little known)");
+
+  await field.hiding.click();
+  await expect(field.summary).toHaveText("Known by Aldric. They are hiding it.");
+  await expect(field.badge).toHaveText("[Secret]");
+  await expect.poll(() => mentionLabel(page)).toBe("is mentioned (secret)");
+
+  await field.scope("Everyone").click();
+  await expect(field.summary).toHaveText("Known to everyone.");
+  await expect(field.badge).toHaveCount(0);
+  await expect(field.knowers).toHaveCount(0);
+  await expect(row).toContainText("Known to everyone.");
+  await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
+  // It still follows its secret, so there is nothing to change on the Edge.
+  await expect(row.locator(".audience-badge")).toHaveText("[Known by its secret]");
+  await expect(row.getByRole("group", { name: "Known by", exact: true })).toHaveCount(0);
+
+  // One Undo takes back one choice.
+  await page.getByRole("button", { name: "Undo: Edit Node Market", exact: true }).click();
+  await expect(field.badge).toHaveText("[Secret]");
+  await expect(field.hiding).toBeChecked();
+  await page.getByRole("button", { name: "Undo: Edit Node Market", exact: true }).click();
+  await expect(field.badge).toHaveText("[Little known]");
+  await page.getByRole("button", { name: "Redo: Edit Node Market", exact: true }).click();
+  await expect(field.badge).toHaveText("[Secret]");
+
+  await app.relaunch();
+  page = app.page;
+  await openSeededWorld(app);
+  await openSecrets(page, "Market");
+  await expect(known(page, 1).badge).toHaveText("[Secret]");
+  await expect(known(page, 1).summary).toHaveText("Known by Aldric. They are hiding it.");
+});
+
+test("a choice made right after typing, and each of two quick ones, is a step of its own", { annotation: { type: "source", description: "src/Nodes.tsx" } }, async ({ app }) => {
+  const page = app.page;
+  await openSeededWorld(app);
+  await openSecrets(page, "Market");
+  await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
+  await secret(page, 1).fill("It sells stolen goods.");
+  await expect(known(page, 1).badge).toHaveText("[Unknown]");
+  await selectNode(page, "Aldric");
+  await openSecrets(page, "Market");
+  const field = known(page, 1);
+  const undo = page.getByRole("button", { name: "Undo: Edit Node Market", exact: true });
+
+  // Nothing here waits for a save.
+  await secret(page, 1).fill("It sells poison.");
+  await field.scope("Only these").click();
+  await field.knower("Aldric").click();
+  await field.hiding.click();
+  await expect(field.badge).toHaveText("[Secret]");
+
+  await undo.click();
+  await expect(field.badge).toHaveText("[Little known]");
+  await expect(field.summary).toHaveText("Known by Aldric.");
+  await undo.click();
+  await expect(field.badge).toHaveText("[Unknown]");
+  await expect(secret(page, 1)).toHaveValue("It sells poison.");
+  await undo.click();
+  await expect(secret(page, 1)).toHaveValue("It sells stolen goods.");
+  await expect(field.badge).toHaveText("[Unknown]");
+});
+
+test("a choice that is not saved yet outlives a save of the card, and one on a blank secret is kept for its text", { annotation: SOURCE }, async ({ app }) => {
+  const page = app.page;
+  await aldricWithTwoSecrets(app);
+  await known(page, 2).scope("Only these").click();
+  await expect(summary(page, 2)).toHaveText(PICK_SOMEONE);
+
+  // The badge of the other secret changes only once the save has answered.
+  await known(page, 1).hiding.click();
+  await expect(known(page, 1).badge).toHaveText("[Secret]");
+  await expect(known(page, 2).scope("Only these")).toBeChecked();
+  await expect(summary(page, 2)).toHaveText(PICK_SOMEONE);
+  await expect(known(page, 2).badge).toHaveText("[Unknown]");
+  await secret(page, 2).fill("He gambles badly.");
+  await known(page, 2).knower("Market").click();
+  await expect(known(page, 2).badge).toHaveText("[Little known]");
+
+  await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
+  await known(page, 3).scope("Everyone").click();
+  await expect(known(page, 3).scope("Everyone")).toBeChecked();
+  await secret(page, 3).fill("He limps.");
+  await expect(known(page, 3).badge).toHaveCount(0);
+  await selectNode(page, "Market");
+  await openSecrets(page, "Aldric");
+  await expect(secret(page, 2)).toHaveValue("He gambles badly.");
+  await expect(secret(page, 3)).toHaveValue("He limps.");
+  await expect(summary(page, 3)).toHaveText("Known to everyone.");
+  await expect(known(page, 1).badge).toHaveText("[Secret]");
+  await expect(known(page, 2).badge).toHaveText("[Little known]");
+});
+
+/** Where the field would be, a secret link's row says which secret sets its Known by. */
+const FROM_MARKET = 'Its Known by comes from its secret: secret 1 on "Market".';
 
 const EDGES_SOURCE = { type: "source", description: "src/Edges.tsx" };
 
@@ -226,7 +377,12 @@ test("a mention in a secret makes a link known by its secret, and a public menti
 
   await expect(badge).toHaveText("[Known by its secret]");
   await expect(row).toContainText("Known by Aldric.");
+  await expect(row).toContainText(FROM_MARKET);
   await expect(picker).toHaveCount(0);
+  // The other end's card names Market too, since the secret is not on that card.
+  await selectNode(page, "Harbour");
+  await expect(row).toContainText(FROM_MARKET);
+  await selectNode(page, "Market");
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned (secret)");
 
   await page.getByLabel("Hook", { exact: true }).fill("Close to @Harb");
@@ -264,12 +420,18 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   await expect(viewAs.getByRole("button", { name: "1 hidden" })).toBeVisible();
   await expect(mentionRow(page)).toHaveCount(1);
   await expect(card).not.toContainText("Known by");
+  await expect(mentionRow(page)).not.toContainText("secret");
+  // Nothing on the canvas says that it comes from a secret, in words or in its style.
+  await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
+  expect(await mentionClasses(page)).not.toContain("secret");
   // The bar of a tapped Edge names it and what can be changed, and not that it follows a secret.
   await tapEdge(page, "mentioned");
   await expect(bar).toContainText("is mentioned");
   await expect(bar).not.toContainText("Known by");
   await viewAs.getByRole("radio", { name: /^Ghosted/ }).check();
   await expect(bar).toHaveCount(0);
+  await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
+  expect(await mentionClasses(page)).not.toContain("secret");
   await tapEdge(page, "mentioned");
   await expect(bar).toContainText("is mentioned");
   await expect(bar).not.toContainText("Known by");
@@ -278,6 +440,31 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   await tapEdge(page, "rules");
   await expect(bar).toContainText("rules");
   await expect(bar).not.toContainText("Known by");
+});
+
+test("View as shows a secret that everyone knows, with its link, and no level", { annotation: SOURCE }, async ({ app }) => {
+  const page = app.page;
+  await marketNamesHarbour(app);
+  await known(page, 1).scope("Everyone").click();
+  await expect(known(page, 1).badge).toHaveCount(0);
+  const add = section(page).getByRole("button", { name: "Add Secret", exact: true });
+  await add.click();
+  await secret(page, 2).fill("It sells stolen goods.");
+  await expect(known(page, 2).badge).toHaveText("[Unknown]");
+  await selectNode(page, "Aldric");
+  await openSecrets(page, "Market");
+
+  await page
+    .getByRole("group", { name: "View as", exact: true })
+    .getByRole("combobox", { name: /^View as/ })
+    .selectOption({ label: "Cult of the Seven" });
+
+  await expect(add).toHaveCount(0);
+  await expect(secret(page, 1)).toHaveValue(/^It is run from/);
+  await expect(secret(page, 2)).toHaveCount(0);
+  await expect(section(page).locator(".audience-badge")).toHaveCount(0);
+  await expect(mentionRow(page)).toHaveCount(1);
+  await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
 });
 
 const HAS_SECRETS_SOURCE = { type: "source", description: "src/secrets.ts" };

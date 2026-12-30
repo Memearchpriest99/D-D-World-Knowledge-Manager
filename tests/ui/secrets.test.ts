@@ -1,8 +1,10 @@
 // Pins the DM Secrets list of the index card (ADR 0034, secrets-and-knowers ticket 02): the edits, what is sent to the
-// engine, how a saved or reloaded list merges into the rows on screen, and the wordings. Also
-// the "has secrets" badge and filter (ticket 08).
+// engine, how a saved or reloaded list merges into the rows on screen, and the wordings. Each secret has a Known by of its
+// own (amendment of 2026-12-30, known-by ticket 04). Also the "has secrets" badge and filter (ticket 08).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { AudienceNode } from "../../src/audiences.ts";
+import type { KnownBy, KnownByContent } from "../../src/knownBy.ts";
 import * as secretsModule from "../../src/secrets.ts";
 import {
   addSecretRow,
@@ -17,7 +19,6 @@ import {
   secretContent,
   secretKnownBySummary,
   secretRows,
-  setSecretKnowers,
   type SecretData,
   type SecretRow,
 } from "../../src/secrets.ts";
@@ -25,19 +26,28 @@ import {
 const silas = { id: 4, title: "Silas Quint" };
 const ysra = { id: 9, title: "Lady Ysra" };
 
-function saved(id: number, position: number, text: string, knowers = [silas]): SecretData {
-  return { id, nodeId: 3, position, text, knowers };
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const only = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: false, knowers, level: "littleKnown" });
+const hiddenBy = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: true, knowers, level: "secret" });
+
+/** What is sent for a secret nobody knows, and for one these Nodes are hiding. */
+const toNobody: KnownByContent = { scope: "nobody", beingHidden: false, knowerIds: [] };
+const hidden = (...knowerIds: number[]): KnownByContent => ({ scope: "some", beingHidden: true, knowerIds });
+
+function saved(id: number, position: number, text: string, knownBy = hiddenBy(silas)): SecretData {
+  return { id, nodeId: 3, position, text, knownBy };
 }
 
-function row(key: string, id: number | null, text: string, knowers = [silas]): SecretRow {
-  return { key, id, text, knowers };
+function row(key: string, id: number | null, text: string, knownBy = hiddenBy(silas)): SecretRow {
+  return { key, id, text, knownBy };
 }
 
 const changeling = row("12", 12, "He is a changeling.");
-const debts = row("15", 15, "He owes the guard.", []);
+const debts = row("15", 15, "He owes the guard.", nobody);
 
 test("the card opens with a row for each saved secret, keyed by its id", () => {
-  assert.deepEqual(secretRows([saved(12, 0, "He is a changeling."), saved(15, 1, "He owes the guard.", [])]), [
+  assert.deepEqual(secretRows([saved(12, 0, "He is a changeling."), saved(15, 1, "He owes the guard.", nobody)]), [
     changeling,
     debts,
   ]);
@@ -48,37 +58,88 @@ test("the card opens with a row for each saved secret, keyed by its id", () => {
 
 test("a new row is blank, last, known by nobody, and keyed by its number", () => {
   const rows = addSecretRow([changeling], 1);
-  assert.deepEqual(rows, [changeling, row("new-1", null, "", [])]);
+  assert.deepEqual(rows, [changeling, row("new-1", null, "", nobody)]);
   assert.equal(addSecretRow(rows, 2)[2].key, "new-2");
 });
 
-test("text and knowers change in one row alone, and the old list is untouched", () => {
+test("text changes in one row alone, and the old list is untouched", () => {
   const rows = [changeling, debts];
   assert.deepEqual(editSecretText(rows, "15", "He owes no one."), [
     changeling,
     { ...debts, text: "He owes no one." },
   ]);
-  assert.deepEqual(setSecretKnowers(rows, "15", [4, 9], [ysra, silas]), [changeling, { ...debts, knowers: [silas, ysra] }]);
-  assert.deepEqual(setSecretKnowers(rows, "12", [], [ysra, silas]), [{ ...changeling, knowers: [] }, debts]);
   assert.deepEqual(removeSecretRow(rows, "12"), [debts]);
   assert.deepEqual(rows, [changeling, debts]);
 });
 
+// ---- who knows a secret ----
+
+const setKnownBy = (rows: SecretRow[], key: string, content: KnownByContent) =>
+  secretsModule.setSecretKnownBy(rows, key, content, [ysra, silas]);
+
+test("a choice changes one row alone, with its knowers named lowest id first", () => {
+  const rows = [changeling, debts];
+  const [first, second] = setKnownBy(rows, "15", hidden(9, 4));
+  assert.equal(first, changeling);
+  assert.equal(second.text, debts.text);
+  assert.deepEqual([second.knownBy.scope, second.knownBy.beingHidden], ["some", true]);
+  assert.deepEqual(second.knownBy.knowers, [silas, ysra]);
+  assert.deepEqual(rows, [changeling, row("15", 15, "He owes the guard.", nobody)], "the old list is untouched");
+
+  const shown = setKnownBy(rows, "12", { scope: "everyone", beingHidden: false, knowerIds: [] })[0].knownBy;
+  assert.deepEqual([shown.scope, shown.beingHidden, shown.knowers], ["everyone", false, []]);
+});
+
+test("the level stays the engine's: a choice keeps the saved one until a save answers", () => {
+  // The card never works the level out, so the badge follows the save and not the click.
+  const chosen = setKnownBy([debts], "15", hidden(4));
+  assert.equal(chosen[0].knownBy.level, "unknown");
+
+  const merged = mergeSavedSecrets(chosen, chosen, [saved(15, 0, "He owes the guard.")]);
+  assert.deepEqual(merged, [row("15", 15, "He owes the guard.")]);
+  assert.equal(merged[0].knownBy.level, "secret");
+});
+
+test("a choice made while a save runs is kept, and the answer to the older one does not undo it", () => {
+  const sent = [debts];
+  const now = setKnownBy(sent, "15", { scope: "everyone", beingHidden: false, knowerIds: [] });
+
+  const merged = mergeSavedSecrets(now, sent, [saved(15, 0, "He owes the guard.", nobody)]);
+
+  assert.equal(merged[0].knownBy.scope, "everyone");
+  assert.deepEqual(secretContent(merged)[0].knownBy, { scope: "everyone", beingHidden: false, knowerIds: [] });
+});
+
+test("a new row keeps the choice made before it has any text, and sends it with the text", () => {
+  const blank = setKnownBy(addSecretRow([], 1), "new-1", hidden(4));
+  assert.deepEqual(secretContent(blank), [], "a blank row is not sent");
+  assert.deepEqual(mergeSavedSecrets(blank, blank, []), blank, "and a save meanwhile changes nothing in it");
+  assert.deepEqual(secretContent(editSecretText(blank, "new-1", "He lies.")), [{ id: null, text: "He lies.", knownBy: hidden(4) }]);
+});
+
+test("a cleared secret keeps its choice, whichever it is, for the text typed next", () => {
+  for (const knownBy of [everyone, only(silas), nobody]) {
+    const sent = [row("12", 12, "", knownBy)];
+    assert.deepEqual(mergeSavedSecrets(sent, sent, []), [row("12", null, "", knownBy)]);
+    assert.deepEqual(forgetMissingSecrets([row("12", 12, "He lies.", knownBy)], []), [row("12", null, "He lies.", knownBy)]);
+  }
+});
+
 // ---- what is sent ----
 
-test("the engine is sent each secret's id, exact text and knower ids, in order", () => {
-  const spaced = { ...changeling, text: " He is a changeling.\n", knowers: [silas, ysra] };
+test("the engine is sent each secret's id, exact text and Known by, in order", () => {
+  const spaced = { ...changeling, text: " He is a changeling.\n", knownBy: hiddenBy(silas, ysra) };
   assert.deepEqual(secretContent([debts, spaced, row("new-1", null, "He is cursed.")]), [
-    { id: 15, text: "He owes the guard.", knowerIds: [] },
-    { id: 12, text: " He is a changeling.\n", knowerIds: [4, 9] },
-    { id: null, text: "He is cursed.", knowerIds: [4] },
+    { id: 15, text: "He owes the guard.", knownBy: toNobody },
+    { id: 12, text: " He is a changeling.\n", knownBy: hidden(4, 9) },
+    { id: null, text: "He is cursed.", knownBy: hidden(4) },
   ]);
 });
 
 test("a blank row is not sent, so a new one saves nothing and a cleared secret is deleted", () => {
   const cleared = { ...changeling, text: " \n " };
   assert.deepEqual(secretContent([cleared, debts, row("new-1", null, "")]), [
-    { id: 15, text: "He owes the guard.", knowerIds: [] },
+    { id: 15, text: "He owes the guard.", knownBy: toNobody },
   ]);
 });
 
@@ -98,13 +159,13 @@ test("new rows take their ids from the save and keep their keys, so focus stays"
 
 test("text typed and knowers picked while a save runs are kept, and the next save changes that secret", () => {
   const sent = [row("new-1", null, "He")];
-  const now = [row("new-1", null, "He is cursed. ", [silas, ysra])];
+  const now = [row("new-1", null, "He is cursed. ", hiddenBy(silas, ysra))];
 
   const merged = mergeSavedSecrets(now, sent, [saved(16, 0, "He")]);
 
-  assert.deepEqual(merged, [row("new-1", 16, "He is cursed. ", [silas, ysra])]);
+  assert.deepEqual(merged, [row("new-1", 16, "He is cursed. ", hiddenBy(silas, ysra))]);
   // With the id, the next save updates the secret. Without it, the engine would store a second one.
-  assert.deepEqual(secretContent(merged), [{ id: 16, text: "He is cursed. ", knowerIds: [4, 9] }]);
+  assert.deepEqual(secretContent(merged), [{ id: 16, text: "He is cursed. ", knownBy: hidden(4, 9) }]);
 });
 
 test("a row added while a save runs waits for the next one, and a row removed meanwhile does not come back", () => {
@@ -117,7 +178,7 @@ test("a row added while a save runs waits for the next one, and a row removed me
 
 test("a secret cleared by a save loses its id, so typing in it again makes a new one with its knowers", () => {
   const sent = [{ ...changeling, text: "" }, debts];
-  const result = [saved(15, 0, "He owes the guard.", [])];
+  const result = [saved(15, 0, "He owes the guard.", nobody)];
 
   assert.deepEqual(mergeSavedSecrets(sent, sent, result), [row("12", null, ""), debts]);
 
@@ -125,24 +186,24 @@ test("a secret cleared by a save loses its id, so typing in it again makes a new
   assert.deepEqual(secretContent(mergeSavedSecrets(typedMeanwhile, sent, result))[0], {
     id: null,
     text: "He is cursed.",
-    knowerIds: [4],
+    knownBy: hidden(4),
   });
 });
 
 // ---- a reload (undo, redo, a renamed knower) ----
 
 test("a reload shows the engine's text and knowers in the rows already on screen", () => {
-  const shown = [changeling, row("new-1", 16, "He is cursed.", [])];
+  const shown = [changeling, row("new-1", 16, "He is cursed.", nobody)];
   const renamed = { id: 4, title: "Silas the Grey" };
 
-  assert.deepEqual(secretRows([saved(16, 0, "He is cursed no more.", []), saved(12, 1, "He lies.", [renamed])], shown), [
-    row("new-1", 16, "He is cursed no more.", []),
-    row("12", 12, "He lies.", [renamed]),
+  assert.deepEqual(secretRows([saved(16, 0, "He is cursed no more.", nobody), saved(12, 1, "He lies.", hiddenBy(renamed))], shown), [
+    row("new-1", 16, "He is cursed no more.", nobody),
+    row("12", 12, "He lies.", hiddenBy(renamed)),
   ]);
 });
 
 test("a reload drops a secret that is gone, brings one back, and keeps a blank new row", () => {
-  const blank = row("new-1", null, "", []);
+  const blank = row("new-1", null, "", nobody);
   assert.deepEqual(secretRows([saved(12, 0, "He is a changeling.")], [debts, blank]), [changeling, blank]);
 });
 
@@ -176,30 +237,30 @@ test("the delete confirmation counts the Known by entries that go with the Node"
 
 test("an id the engine no longer holds is forgotten, so the next save inserts the row again with its text and knowers", () => {
   // An Undo removed the secret 16 that the card still shows with its id.
-  const shown = [changeling, row("new-1", 16, "He is cursed.", [silas, ysra])];
+  const shown = [changeling, row("new-1", 16, "He is cursed.", hiddenBy(silas, ysra))];
   const forgotten = forgetMissingSecrets(shown, [saved(12, 0, "He is a changeling.")]);
 
-  assert.deepEqual(forgotten, [changeling, row("new-1", null, "He is cursed.", [silas, ysra])]);
+  assert.deepEqual(forgotten, [changeling, row("new-1", null, "He is cursed.", hiddenBy(silas, ysra))]);
   assert.deepEqual(secretContent(forgotten), [
-    { id: 12, text: "He is a changeling.", knowerIds: [4] },
-    { id: null, text: "He is cursed.", knowerIds: [4, 9] },
+    { id: 12, text: "He is a changeling.", knownBy: hidden(4) },
+    { id: null, text: "He is cursed.", knownBy: hidden(4, 9) },
   ]);
 });
 
 test("forgetting ids is right when the Node is older than the last save: nothing is duplicated or lost", () => {
   // The card saved secret 20 a moment ago, but the Node it was given predates that save.
-  const shown = [row("new-1", 20, "He is cursed.", [silas])];
+  const shown = [row("new-1", 20, "He is cursed.")];
   const forgotten = forgetMissingSecrets(shown, []);
 
   const sent = secretContent(forgotten);
-  assert.deepEqual(sent, [{ id: null, text: "He is cursed.", knowerIds: [4] }]);
+  assert.deepEqual(sent, [{ id: null, text: "He is cursed.", knownBy: hidden(4) }]);
   const ids = sent.map((e) => e.id).filter((id) => id !== null);
   assert.deepEqual(ids, [], "no id names a secret the engine may have removed");
 });
 
 test("a row whose secret the Node still holds keeps its id", () => {
   const shown = [changeling, debts];
-  assert.deepEqual(forgetMissingSecrets(shown, [saved(12, 0, "He is a changeling."), saved(15, 1, "He owes the guard.", [])]), shown);
+  assert.deepEqual(forgetMissingSecrets(shown, [saved(12, 0, "He is a changeling."), saved(15, 1, "He owes the guard.", nobody)]), shown);
 });
 
 test("a no-break space, a line break or a space is blank, as the engine counts it", () => {
@@ -211,7 +272,7 @@ test("a no-break space, a line break or a space is blank, as the engine counts i
 test("U+0085 is blank, as the engine counts it, so its row is not sent and does not take an id", () => {
   assert.equal(isBlank("\u0085"), true);
   const sent = [row("new-1", null, "\u0085"), row("new-2", null, "He gambles.")];
-  assert.deepEqual(secretContent(sent), [{ id: null, text: "He gambles.", knowerIds: [4] }]);
+  assert.deepEqual(secretContent(sent), [{ id: null, text: "He gambles.", knownBy: hidden(4) }]);
   assert.deepEqual(mergeSavedSecrets(sent, sent, [saved(17, 0, "He gambles.")]), [
     row("new-1", null, "\u0085"),
     row("new-2", 17, "He gambles."),
@@ -229,7 +290,7 @@ test("U+FEFF is text, as the engine counts it, so its row is sent and keeps the 
 
 // ---- the "has secrets" badge and filter (ticket 08) ----
 
-const holder = { id: 3, secrets: [saved(12, 0, "He is a changeling.", [])] };
+const holder = { id: 3, secrets: [saved(12, 0, "He is a changeling.", nobody)] };
 const plain = { id: 5, secrets: [] };
 
 test("a Node has the badge while it holds a saved secret, and the Secret Label alone does not give it", () => {

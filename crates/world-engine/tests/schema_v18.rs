@@ -313,10 +313,13 @@ fn the_step_changes_nothing_but_the_links_and_an_upgraded_link_works_as_a_new_on
         let conn = open(path);
         let mut found: Vec<_> = content(path)
             .into_iter()
-            .filter(|(table, _)| table != "edges" && table != "secret_edges")
+            .filter(|(table, _)| !["edges", "secret_edges", "secrets"].contains(&table.as_str()))
             .collect();
         let sql = "SELECT id, source, target, predicate, containment, from_mention, time_state, certainty FROM edges";
         found.push(("edges".into(), rows(&conn, sql)));
+        // Version 19 adds columns to a secret; what version 17 stored of it stays.
+        let sql = "SELECT id, node_id, position, text FROM secrets";
+        found.push(("secrets".into(), rows(&conn, sql)));
         found
     };
     let before = rest(&w.path);

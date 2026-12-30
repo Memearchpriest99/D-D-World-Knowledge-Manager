@@ -96,7 +96,8 @@ fn secrets_in(world: &Path) -> Vec<NodeSecrets> {
         .filter(|n| !n.secrets.is_empty())
         .map(|n| {
             let secrets = n.secrets.into_iter().map(|s| {
-                let knowers = s.knowers.into_iter().map(|k| k.title).collect();
+                let known_by = s.known_by.expect("the DM reads who knows a secret");
+                let knowers = known_by.knowers.into_iter().map(|k| k.title).collect();
                 (s.text, knowers)
             });
             (n.title, secrets.collect())

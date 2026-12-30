@@ -2,16 +2,17 @@
 // stored; this module holds the rows on screen, works out what a save sends, and merges what a save returns into the
 // rows the DM is still typing in.
 
-import type { AudienceNode } from "./audiences";
-import type { ViewAs } from "./viewAs";
+import type { AudienceNode } from "./audiences.ts";
+import { contentOf, sameKnownBy, type KnownBy, type KnownByContent } from "./knownBy.ts";
+import type { ViewAs } from "./viewAs.ts";
 
-/** One secret as the engine returns it: its id, its position, its text and the Nodes that know it. */
+/** One secret as the engine returns it: its id, its position, its text and who knows it (ADR 0034). */
 export interface SecretData {
   id: number;
   nodeId: number;
   position: number;
   text: string;
-  knowers: AudienceNode[];
+  knownBy: KnownBy;
 }
 
 /**
@@ -23,15 +24,18 @@ export interface SecretRow {
   key: string;
   id: number | null;
   text: string;
-  knowers: AudienceNode[];
+  knownBy: KnownBy;
 }
 
-/** One entry of the list a save sends: `knowerIds` are Node ids, and the engine trims the text it stores. */
+/** One entry of the list a save sends: its Known by is the choice, and the engine trims the text it stores. */
 export interface SecretEntry {
   id: number | null;
   text: string;
-  knowerIds: number[];
+  knownBy: KnownByContent;
 }
+
+/** The Known by of a new secret: nobody knows it until the DM widens it. */
+const NEW_KNOWN_BY: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
 
 export const REMOVE_SECRET_WARNING = "Older Checkpoints keep this text.";
 
@@ -69,7 +73,7 @@ export function secretRows(saved: SecretData[], shown: SecretRow[] = []): Secret
       key: onScreen?.key ?? String(s.id),
       id: s.id,
       text: s.text,
-      knowers: s.knowers,
+      knownBy: s.knownBy,
     };
   });
   const kept = shown.filter(
@@ -80,7 +84,7 @@ export function secretRows(saved: SecretData[], shown: SecretRow[] = []): Secret
 
 /** A blank row, last, known by nobody. `n` numbers the key, so each new row has its own. */
 export function addSecretRow(rows: SecretRow[], n: number): SecretRow[] {
-  return [...rows, { key: `new-${n}`, id: null, text: "", knowers: [] }];
+  return [...rows, { key: `new-${n}`, id: null, text: "", knownBy: NEW_KNOWN_BY }];
 }
 
 /** The rows with one row's text changed. */
@@ -88,17 +92,25 @@ export function editSecretText(rows: SecretRow[], key: string, text: string): Se
   return rows.map((r) => (r.key === key ? { ...r, text } : r));
 }
 
-/** The rows with one row's knowers set to these Node ids, in the order of the candidate Nodes' ids. */
-export function setSecretKnowers(
+/**
+ * The rows with one row's Known by set to this choice. The knowers are named from `nodes`, lowest id first. The level
+ * stays what the row had: only the engine says a level, when a save answers. Other rows are the same objects.
+ */
+export function setSecretKnownBy(
   rows: SecretRow[],
   key: string,
-  ids: number[],
+  content: KnownByContent,
   nodes: AudienceNode[],
 ): SecretRow[] {
-  const knowers = nodes
-    .filter((n) => ids.includes(n.id))
-    .sort((a, b) => a.id - b.id);
-  return rows.map((r) => (r.key === key ? { ...r, knowers } : r));
+  const some = content.scope === "some";
+  const knowers = some
+    ? nodes.filter((n) => content.knowerIds.includes(n.id)).sort((a, b) => a.id - b.id)
+    : [];
+  return rows.map((r) =>
+    r.key === key
+      ? { ...r, knownBy: { scope: content.scope, beingHidden: some && content.beingHidden, knowers, level: r.knownBy.level } }
+      : r,
+  );
 }
 
 /** The rows without the one with this key. */
@@ -113,7 +125,7 @@ export function removeSecretRow(rows: SecretRow[], key: string): SecretRow[] {
 export function secretContent(rows: SecretRow[]): SecretEntry[] {
   return rows
     .filter((r) => !isBlank(r.text))
-    .map((r) => ({ id: r.id, text: r.text, knowerIds: r.knowers.map((k) => k.id) }));
+    .map((r) => ({ id: r.id, text: r.text, knownBy: contentOf(r.knownBy) }));
 }
 
 /**
@@ -123,18 +135,23 @@ export function secretContent(rows: SecretRow[]): SecretEntry[] {
  * has no id. A row not sent is left as it is. The text and knowers on screen are kept as typed.
  */
 export function mergeSavedSecrets(now: SecretRow[], sent: SecretRow[], saved: SecretData[]): SecretRow[] {
-  const idByKey = new Map<string, number>();
+  const idByKey = new Map<string, SecretData>();
   sent
     .filter((r) => !isBlank(r.text))
     .forEach((r, i) => {
       const s = saved[i];
-      if (s) idByKey.set(r.key, s.id);
+      if (s) idByKey.set(r.key, s);
     });
-  const sentKeys = new Set(sent.map((r) => r.key));
+  const sentByKey = new Map(sent.map((r) => [r.key, r]));
   return now.map((r) => {
-    const id = idByKey.get(r.key);
-    if (id !== undefined) return { ...r, id };
-    if (sentKeys.has(r.key)) return { ...r, id: null };
+    const s = idByKey.get(r.key);
+    if (s !== undefined) {
+      // The engine's Known by (with its level) replaces the row's only when the row still has the choice that was sent.
+      const sentRow = sentByKey.get(r.key);
+      const unchanged = sentRow !== undefined && sameKnownBy(r.knownBy, sentRow.knownBy);
+      return { ...r, id: s.id, knownBy: unchanged ? s.knownBy : r.knownBy };
+    }
+    if (sentByKey.has(r.key)) return { ...r, id: null };
     return r;
   });
 }

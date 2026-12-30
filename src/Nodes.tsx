@@ -10,6 +10,7 @@ import { VocabHint } from "./VocabHint";
 import { ChildCreator } from "./ChildCreator";
 import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
+import type { KnownByContent } from "./knownBy";
 import { useWorldRevision } from "./WorldRevision";
 import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
@@ -56,7 +57,7 @@ import {
   secretContent,
   secretRows,
   secretsFilterOn,
-  setSecretKnowers,
+  setSecretKnownBy,
   showsHasSecrets,
   type SecretData,
   type SecretRow,
@@ -491,21 +492,29 @@ function NodeCard({
 
   // Saves run one after another. A flush that starts during an autosave waits for it, then saves what is still unsaved.
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
-  function persist(): Promise<void> {
-    const next = saveQueue.current.then(savePending);
-    saveQueue.current = next;
+  // Queues one job behind the saves already running, and returns its result.
+  function queued<T>(job: () => Promise<T>): Promise<T> {
+    const next = saveQueue.current.then(job);
+    saveQueue.current = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   }
+  function persist(): Promise<void> {
+    return queued(savePending).then(() => undefined);
+  }
 
-  async function savePending() {
+  // Saves the card. Returns whether the engine accepted it (true also when there is nothing to save).
+  async function savePending(): Promise<boolean> {
     const current = latest.current;
-    if (gone.current || current.key === accepted.current.key) return;
+    if (gone.current || current.key === accepted.current.key) return true;
     setStatus("Saving…");
     try {
       // Typing in one field then pausing is one undo step: the group key names the field that changed.
       const group = autosaveGroup(node.id, accepted.current.text, current.text) ?? null;
       const sent = current.text.secrets;
-      const saved = await mutate<NodeData>("update_node", { id: node.id, content: toContent(current.text), group });
+      const saved = await mutate<NodeData>("save_card", { id: node.id, content: toContent(current.text), group });
       // The engine now holds the sent secrets with their ids. Record that here, before the next queued save starts,
       // so it updates those secrets rather than making them again. Rows typed while the save ran get their ids too.
       const acceptedText = { ...current.text, secrets: mergeSavedSecrets(sent, sent, saved.secrets) };
@@ -518,10 +527,34 @@ function NodeCard({
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
+      return true;
     } catch (e) {
       setStatus("");
       setError(String(e));
+      return false;
     }
+  }
+
+  // One secret's Known by is a step of its own, also right after typing and after another quick choice. The typing is
+  // saved first, then the choice is applied and saved, all in one queued job. A refused choice puts the row's old
+  // Known by back, so it does not block the saves after it.
+  function saveKnownBy(rowKey: string, content: KnownByContent): Promise<boolean> {
+    return queued(async () => {
+      if (!(await savePending())) return false;
+      const previous = latest.current.text.secrets.find((r) => r.key === rowKey)?.knownBy;
+      if (previous === undefined) return true;
+      const candidates = [node, ...others];
+      const applied = setSecretKnownBy(latest.current.text.secrets, rowKey, content, candidates);
+      const appliedText = { ...latest.current.text, secrets: applied };
+      latest.current = { text: appliedText, key: textKey(appliedText) };
+      setSecrets((rows) => setSecretKnownBy(rows, rowKey, content, candidates));
+      if (await savePending()) return true;
+      const back = (rows: SecretRow[]) => rows.map((r) => (r.key === rowKey ? { ...r, knownBy: previous } : r));
+      const restored = { ...latest.current.text, secrets: back(latest.current.text.secrets) };
+      latest.current = { text: restored, key: textKey(restored) };
+      setSecrets(back);
+      return false;
+    });
   }
 
   // Autosave: once typing pauses, save the card.
@@ -659,7 +692,7 @@ function NodeCard({
         // The Node itself is offered too: a Node may know its own secret.
         candidates={[node, ...others]}
         onText={(rowKey, value) => setSecrets((rows) => editSecretText(rows, rowKey, value))}
-        onKnowers={(rowKey, ids) => setSecrets((rows) => setSecretKnowers(rows, rowKey, ids, [node, ...others]))}
+        onKnownBy={saveKnownBy}
         onAdd={() => {
           const n = ++newSecrets.current;
           setSecrets((rows) => addSecretRow(rows, n));
@@ -701,7 +734,7 @@ function textKey(text: CardText): string {
   return JSON.stringify({ title: text.title, hook: text.hook, traits: text.traits, secrets: secretContent(text.secrets) });
 }
 
-// The content update_node takes: traits as a list, and the whole list of secrets.
+// The content save_card takes: the title, the hook, traits as a list, and the whole list of secrets with their Known by.
 function toContent(text: CardText) {
   return {
     title: text.title,

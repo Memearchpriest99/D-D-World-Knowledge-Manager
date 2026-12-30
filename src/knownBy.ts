@@ -22,10 +22,14 @@ export interface KnownByContent {
   knowerIds: number[];
 }
 
-/** The Known by of one Edge, as the engine returns it in one batch for a Node's Edges. */
+/**
+ * The Known by of one Edge, as the engine returns it in one batch for a Node's Edges. `secrets` names the secrets a
+ * secret link comes from, as `secret 2 on "Duke Perrin"`; it is empty for an ordinary Edge.
+ */
 export interface EdgeKnownBy {
   edgeId: number;
   knownBy: KnownBy;
+  secrets: string[];
 }
 
 /** The three choices of the field, in the order they are shown. */
@@ -84,6 +88,11 @@ export function knownTo(knownBy: KnownBy, viewer: number): boolean {
 /** The Known by of each Edge, keyed by Edge id. An Edge absent from the batch is not in the map. */
 export function knownById(list: EdgeKnownBy[]): Map<number, KnownBy> {
   return new Map(list.map((entry) => [entry.edgeId, entry.knownBy]));
+}
+
+/** The names of the secrets behind each Edge, keyed like `knownById`. */
+export function secretsById(list: EdgeKnownBy[]): Map<number, string[]> {
+  return new Map(list.map((entry) => [entry.edgeId, entry.secrets]));
 }
 
 /**

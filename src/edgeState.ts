@@ -7,7 +7,7 @@ import type { ViewAs } from "./viewAs.ts";
 export interface EdgeStateFields {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
-  /** True for a secret link, which follows its secret (ADR 0034). Absent reads as an ordinary Edge. */
+  /** True for a secret link, which takes its level from its secrets (ADR 0034). Absent reads as an ordinary Edge. */
   secret?: boolean;
   /** How widely the Edge is known, as the engine says it. Null, or absent, when the engine does not say (View as). */
   level?: KnownByLevel | null;
@@ -24,26 +24,25 @@ export function edgeStateWords(edge: EdgeStateFields): string {
   return `${TIME_WORDS[edge.time_state]} · ${CERTAINTY_WORDS[edge.certainty]}`;
 }
 
-// The Cytoscape classes that ghost the Edge: "past", "rumor", "secret", and the level that is not Public. Current canon
-// Edges have none. The level is drawn only for the DM (viewer null), never during View as or with no viewer named.
+// The Cytoscape classes that ghost the Edge: "past", "rumor", and the level that is not Public. Current canon Edges have
+// none. A secret link is marked by its level like any Edge. The level is drawn only for the DM (viewer null): during View
+// as the engine sends no level, so an Audience cannot tell a link is hidden from it.
 export function edgeClasses(edge: EdgeStateFields, viewer?: ViewAs): string[] {
   const classes: string[] = [];
   if (edge.time_state === "past") classes.push("past");
   if (edge.certainty === "rumor") classes.push("rumor");
-  if (edge.secret) classes.push("secret");
-  else if (viewer === null && edge.level) {
+  if (viewer === null && edge.level) {
     const levelClass = LEVEL_CLASS[edge.level];
     if (levelClass) classes.push(levelClass);
   }
   return classes;
 }
 
-// The Predicate with its text cues: "(secret)" for a secret link, the level in brackets for the DM when it is not Public,
-// "(past)" for a past Edge and "?" for a rumor.
+// The Predicate with its text cues: the level in brackets for the DM when it is not Public, "(past)" for a past Edge and
+// "?" for a rumor. Like the class, the level is never given during View as.
 export function edgeLabel(predicate: string, edge: EdgeStateFields, viewer?: ViewAs): string {
   let mark = "";
-  if (edge.secret) mark = " (secret)";
-  else if (viewer === null && edge.level && edge.level !== "public") mark = ` (${levelWords(edge.level).toLowerCase()})`;
+  if (viewer === null && edge.level && edge.level !== "public") mark = ` (${levelWords(edge.level).toLowerCase()})`;
   const past = edge.time_state === "past" ? " (past)" : "";
   const rumor = edge.certainty === "rumor" ? " ?" : "";
   return `${predicate}${mark}${past}${rumor}`;

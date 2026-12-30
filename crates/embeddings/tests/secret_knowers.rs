@@ -66,7 +66,8 @@ fn every_secret_text_reaches_the_model_and_no_known_by_list_does() {
             ..Default::default()
         };
         let saved = update_node(&world, id, content, None).unwrap();
-        assert_eq!(saved.secrets[1].knowers[0].title, KNOWER);
+        let known_by = saved.secrets[1].known_by.as_ref().unwrap();
+        assert_eq!(known_by.knowers[0].title, KNOWER);
     }
 
     let tiers = parse_model_tiers(include_str!("../../../data/ai/model-tiers.json")).unwrap();

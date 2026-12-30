@@ -38,8 +38,8 @@ export function nodesInView<T extends Pick<SecretNodeLike, "secret" | "knowers">
 }
 
 /** The secrets of a card an Audience knows. The card keeps every row; only the drawn rows are filtered. */
-export function secretsInView<T extends { knowers: AudienceNode[] }>(rows: T[], viewer: ViewAs): T[] {
-  return viewer === null ? rows : rows.filter((r) => r.knowers.some((k) => k.id === viewer));
+export function secretsInView<T extends { knownBy: KnownBy }>(rows: T[], viewer: ViewAs): T[] {
+  return viewer === null ? rows : rows.filter((r) => knownTo(r.knownBy, viewer));
 }
 
 /** Whether a Known by list is drawn. It never is during View as, so no list of who knows what is shown to an Audience. */

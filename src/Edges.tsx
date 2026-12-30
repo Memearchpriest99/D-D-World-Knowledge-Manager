@@ -15,7 +15,7 @@ import { useCalendar } from "./useCalendar";
 import { edgeDatesById, type EdgeDates } from "./edgeDates";
 import { edgeKnownBy, type AudienceNode } from "./audiences";
 import { KnownByField } from "./KnownByPicker";
-import { knownById, type EdgeKnownBy, type KnownBy, type KnownByContent } from "./knownBy";
+import { knownById, secretsById, type EdgeKnownBy, type KnownBy, type KnownByContent } from "./knownBy";
 import { cardEdgesInView, edgeKnownByShown, noEdgesText, showsKnownBy, visibleNodeIds } from "./secretNodes";
 import type { ViewAs } from "./viewAs";
 
@@ -117,6 +117,8 @@ export function Edges({
   }, [worldPath, node.id, revision]);
   // Null while the values are unread or their read failed, so nothing reads as "known to everyone".
   const knownByEdge = useMemo(() => (knownList === null ? null : knownById(knownList)), [knownList]);
+  // The secrets each secret link comes from, read in the same batch (ADR 0034).
+  const secretsByEdge = useMemo(() => (knownList === null ? null : secretsById(knownList)), [knownList]);
   // What the card draws: during View as no Edge to a Node the Audience does not see, and none it is left out of (ADR 0034).
   const knownBy = showsKnownBy(viewAs);
   const shownEdges = cardEdgesInView(edges, knownByEdge, visibleNodeIds(others, viewAs), viewAs);
@@ -166,6 +168,7 @@ export function Edges({
             blocked={blockedEdges.has(e.id)}
             blockedByDelete={audienceEdges.has(e.id)}
             known={knownByEdge?.get(e.id) ?? null}
+            secrets={secretsByEdge?.get(e.id) ?? []}
             knownBy={edgeKnownByShown(viewAs, knownByEdge)}
             nodes={others}
             pickerWaits={index >= PICKERS_AT_ONCE}
@@ -226,6 +229,7 @@ function EdgeRow({
   blocked,
   blockedByDelete,
   known,
+  secrets,
   knownBy,
   nodes,
   pickerWaits,
@@ -245,6 +249,8 @@ function EdgeRow({
   blockedByDelete: boolean;
   // Who knows this Edge (ADR 0034), or null until read.
   known: KnownBy | null;
+  // The secrets a secret link comes from, named by the engine. Empty for an ordinary Edge.
+  secrets: string[];
   // False during View as: no level badge and no Known by field, so no list of who knows an Edge is drawn.
   knownBy: boolean;
   nodes: AudienceNode[];
@@ -256,7 +262,7 @@ function EdgeRow({
   const outgoing = edge.direction === "outgoing";
   const from = outgoing ? ownTitle : edge.other_title;
   const to = outgoing ? edge.other_title : ownTitle;
-  const view = known && knownBy ? edgeKnownBy(edge, known) : null;
+  const view = known && knownBy ? edgeKnownBy(edge, known, secrets) : null;
 
   return (
     <li className={blocked || blockedByDelete ? "edge-row blocked-by-calendar" : "edge-row"}>
@@ -282,6 +288,7 @@ function EdgeRow({
       <span>{edgeStateWords(edge)}</span>{" "}
       <EdgeStateControls edge={edge} />{" "}
       <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
+      {view?.source && <span> {view.source}</span>}{" "}
       {known && view?.editable && (
         <KnownByField
           subject={`edge ${edge.id}`}

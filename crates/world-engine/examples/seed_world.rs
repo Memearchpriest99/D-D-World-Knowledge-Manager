@@ -16,11 +16,12 @@ mod support;
 
 use world_engine::{
     calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
-    get_node, list_labels, record_recent_world, save_calendar, save_conversation, save_eras,
-    set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates,
-    set_node_labels, set_node_text, update_node, CalendarDate, CalendarInput, CalendarPreset,
-    Certainty, ConversationKind, ConversationRecord, DateEntry, DatePrecision, EngineError,
-    EraInput, NodeContent, NotationKind, SecretContent, TextField, TimeState, WorldInfo,
+    get_node, list_labels, record_recent_world, save_calendar, save_card, save_conversation,
+    save_eras, set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state,
+    set_node_dates, set_node_labels, set_node_text, CalendarDate, CalendarInput, CalendarPreset,
+    CardContent, Certainty, ConversationKind, ConversationRecord, DateEntry, DatePrecision,
+    EngineError, EraInput, KnownByContent, NotationKind, SecretEntry, TextField, TimeState,
+    WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
@@ -189,23 +190,30 @@ fn node(path: &Path, title: &str, labels: &[&str]) -> Seeded<i64> {
 
 /// Gives a Node its hook and trait bullets (the card's text).
 fn describe(path: &Path, id: i64, title: &str, hook: &str, traits: &[&str]) -> Seeded<()> {
-    // The Node's secrets are kept as they are: the list is the whole truth, so it is sent back unchanged.
+    // The Node's secrets are kept as they are, Known by included: the list is the whole truth, so it is sent back unchanged.
     let secrets = ok(get_node(path, id))?
         .secrets
         .into_iter()
-        .map(|s| SecretContent {
-            id: Some(s.id),
-            text: s.text,
-            knower_ids: s.knowers.into_iter().map(|k| k.id).collect(),
+        .map(|s| {
+            let known = s.known_by.expect("the DM reads who knows a secret");
+            SecretEntry {
+                id: Some(s.id),
+                text: s.text,
+                known_by: KnownByContent {
+                    scope: known.scope,
+                    being_hidden: known.being_hidden,
+                    knower_ids: known.knowers.into_iter().map(|k| k.id).collect(),
+                },
+            }
         })
         .collect();
-    let content = NodeContent {
+    let content = CardContent {
         title: title.to_string(),
         hook: hook.to_string(),
         traits: traits.iter().map(|t| t.to_string()).collect(),
         secrets,
     };
-    ok(update_node(path, id, content, None)).map(|_| ())
+    ok(save_card(path, id, content, None)).map(|_| ())
 }
 
 /// An Edge from source to target. A containment Edge reads "source located in target".

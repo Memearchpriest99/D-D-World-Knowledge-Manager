@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import type { KnownBy } from "../../src/knownBy.ts";
 import {
   canvasTitle,
   hiddenFocusText,
@@ -13,6 +14,7 @@ import {
   showsKnownBy,
 } from "../../src/secretNodes.ts";
 
+const nobodyKnows: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
 const aldric = { id: 1, title: "Aldric" };
 const silas = { id: 4, title: "Silas Quint" };
 const market = { id: 2, title: "Market", secret: false, knowers: [] };
@@ -63,7 +65,8 @@ test("viewing as the secret Node itself hides it unless it is listed", () => {
 test("the DM's view hides no Node, no secret and no Edge", () => {
   const all = [market, cult, relic];
   assert.deepEqual(nodesInView(all, null), all);
-  assert.deepEqual(secretsInView([{ text: "a", knowers: [] }], null), [{ text: "a", knowers: [] }]);
+  const lie = { text: "a", knownBy: nobodyKnows };
+  assert.deepEqual(secretsInView([lie], null), [lie]);
   assert.equal(showsKnownBy(null), true);
 });
 
@@ -73,14 +76,28 @@ test("the Timeline's Nodes under View as leave out the secret ones the Audience 
   assert.deepEqual(nodesInView(all, aldric.id), [market]);
 });
 
-test("the card under View as shows only the secrets the Audience knows, and one with an empty list never", () => {
-  const known = { key: "12", id: 12, text: "He gambles.", knowers: [silas] };
-  const nobody = { key: "15", id: 15, text: "He is a changeling.", knowers: [] };
-  const rows = [nobody, known];
-  assert.deepEqual(secretsInView(rows, silas.id), [known]);
-  assert.deepEqual(secretsInView(rows, aldric.id), []);
+test("the card under View as shows only the secrets the Audience knows", () => {
+  const some = (beingHidden: boolean): KnownBy => ({
+    scope: "some",
+    beingHidden,
+    knowers: [silas],
+    level: beingHidden ? "secret" : "littleKnown",
+  });
+  const nobody = { key: "15", id: 15, text: "He is a changeling.", knownBy: nobodyKnows };
+  const hidden = { key: "12", id: 12, text: "He gambles.", knownBy: some(true) };
+  const told = { key: "13", id: 13, text: "He limps.", knownBy: some(false) };
+  const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+  const open = { key: "14", id: 14, text: "He is a duke.", knownBy: everyone };
+  const rows = [nobody, hidden, told, open];
+  assert.deepEqual(secretsInView(rows, silas.id), [hidden, told, open]);
+  for (const viewer of [aldric.id, 0]) assert.deepEqual(secretsInView(rows, viewer), [open]);
   // The card still holds every row, since a save sends the whole list and the engine deletes what is not in it.
-  assert.deepEqual(rows, [nobody, known]);
+  assert.deepEqual(rows, [nobody, hidden, told, open]);
+});
+
+test("a secret for only these with nobody left in the list is shown to no Audience", () => {
+  const left: KnownBy = { scope: "some", beingHidden: false, knowers: [], level: "littleKnown" };
+  for (const viewer of [aldric.id, silas.id, 0]) assert.deepEqual(secretsInView([{ knownBy: left }], viewer), []);
 });
 
 test("no Known by list is shown during View as, not even to an Audience that is Node 0", () => {

@@ -176,6 +176,7 @@ test.describe("View as and what is secret", () => {
     await box(1).fill("He is a changeling.");
     await add.click();
     await box(2).fill("He gambles.");
+    await secrets.getByRole("radio", { name: "Only these, secret 2", exact: true }).click();
     await secrets.getByRole("checkbox", { name: "Market knows secret 2", exact: true }).click();
     await selectNode(page, "Market");
     await selectNode(page, "Aldric");

@@ -221,7 +221,8 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_
         (0, "He is a changeling.".to_string()),
     ] {
         conn.execute(
-            "INSERT INTO secrets (node_id, position, text) VALUES (?1, ?2, ?3)",
+            "INSERT INTO secrets (node_id, position, text, known_by_scope, being_hidden)
+             VALUES (?1, ?2, ?3, 'some', 1)",
             rusqlite::params![duke, position, text],
         )
         .expect("the World stores secrets in rows");
@@ -252,7 +253,12 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_
         .map(|s| SecretContent {
             id: Some(s.id),
             text: s.text,
-            knower_ids: s.knowers.iter().map(|k| k.id).collect(),
+            knower_ids: s
+                .known_by
+                .into_iter()
+                .flat_map(|known| known.knowers)
+                .map(|k| k.id)
+                .collect(),
         })
         .collect();
     let blank_first = NodeContent {

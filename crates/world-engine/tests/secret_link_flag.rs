@@ -148,7 +148,7 @@ fn a_secret_link_refuses_an_audience_of_its_own_and_nothing_changes() {
         for audience in [vec![w.ysra], vec![w.silas], vec![]] {
             let refused = set_edge_audiences(&w.path, link, &audience).unwrap_err();
             assert!(
-                matches!(refused, EngineError::SecretEdge(id) if id == link),
+                matches!(refused, EngineError::SecretEdge { edge_id, .. } if edge_id == link),
                 "{refused:?}"
             );
             assert_eq!(refused.kind(), "SecretEdge");

@@ -81,7 +81,7 @@ pub use audiences::{
 };
 pub use secrets::{
     node_known_by_count, secret_node_ids, secret_node_titles, secret_texts, set_node_knowers,
-    AudienceNode, Secret, SecretContent,
+    AudienceNode, CardContent, Secret, SecretContent, SecretEntry,
 };
 mod calendar;
 pub use calendar::{
@@ -249,8 +249,12 @@ pub enum EngineError {
     NodeNeedsLabel,
     /// A Known by list is set on a Node without the Secret Label. Nothing is saved.
     NotSecret(i64),
-    /// An Audience is set on a secret link, which follows its secret. Nothing is saved (ADR 0034).
-    SecretEdge(i64),
+    /// A Known by is set on a secret link, which follows its secrets. `secrets` names them, never their text. Nothing is
+    /// saved (ADR 0034, known-by ticket 04).
+    SecretEdge {
+        edge_id: i64,
+        secrets: Vec<String>,
+    },
     /// Known by is set to Only these with nobody picked. Nothing is saved (ADR 0034, known-by ticket 01).
     NoKnowers,
     /// A suggested Edge has a Secret Node at one end and no Audience was chosen, so it would be public by accident.
@@ -356,7 +360,7 @@ impl EngineError {
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::NotSecret(_) => "NotSecret",
-            EngineError::SecretEdge(_) => "SecretEdge",
+            EngineError::SecretEdge { .. } => "SecretEdge",
             EngineError::NoKnowers => "NoKnowers",
             EngineError::AudienceNeeded(_) => "AudienceNeeded",
             EngineError::InvalidPredicate => "InvalidPredicate",
@@ -475,10 +479,21 @@ impl fmt::Display for EngineError {
                 f,
                 "Node {id} is secret, so this Edge would be public by accident. Pick who knows it, or tick Known by everyone. Nothing was saved."
             ),
-            EngineError::SecretEdge(id) => write!(
-                f,
-                "Edge {id} is a secret link, so it follows its secret. Change who knows it in the secret's Known by list. Nothing was saved."
-            ),
+            EngineError::SecretEdge { edge_id, secrets } => match secrets.as_slice() {
+                [] => write!(
+                    f,
+                    "Edge {edge_id} is a secret link, so it follows its secret, and no secret names it now. Delete it, or name its Node in a text again. Nothing was saved."
+                ),
+                [one] => write!(
+                    f,
+                    "Edge {edge_id} is a secret link, so it follows its secret: {one}. Change who knows it there. Nothing was saved."
+                ),
+                many => write!(
+                    f,
+                    "Edge {edge_id} is a secret link, so it follows its secrets: {}. Change who knows it there. Nothing was saved.",
+                    many.join(", ")
+                ),
+            },
             EngineError::NoKnowers => write!(
                 f,
                 "Only these needs at least one Node. Pick who knows it, or choose Nobody. Nothing was saved."
@@ -1299,10 +1314,14 @@ pub fn hook_length(text: &str) -> HookLength {
     }
 }
 
-/// Trims the content and enforces the hard rules. Blank traits are dropped.
-fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
-    let title = validate_title(&content.title)?;
-    let hook = content.hook.trim().to_string();
+/// Trims the card's text and enforces the hard rules. Blank traits are dropped.
+fn normalize_text(
+    title: &str,
+    hook: &str,
+    traits: &[String],
+) -> Result<(String, String, Vec<String>), EngineError> {
+    let title = validate_title(title)?;
+    let hook = hook.trim().to_string();
     // A mention counts as the title it shows, not as its stored token.
     let length = mentions::visible_text(&hook).chars().count();
     if length > HOOK_LIMIT {
@@ -1311,34 +1330,100 @@ fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
             limit: HOOK_LIMIT,
         });
     }
-    Ok(NodeContent {
-        title,
-        hook,
-        traits: content
-            .traits
-            .iter()
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .collect(),
-        secrets: content.secrets,
-    })
+    let traits = traits
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    Ok((title, hook, traits))
 }
 
-/// Replaces every editable field of a Node. Returns the saved Node. Edits that pass the same
-/// group key within a short pause are one undo step.
+/// The Known by a secret of the older list gets (`update_node`): nobody when the list names no knower, otherwise its
+/// knowers, hiding it. The older list cannot say anything else, so it overwrites whatever the secret had.
+fn legacy_known_by(knower_ids: &[i64]) -> KnownByContent {
+    if knower_ids.is_empty() {
+        KnownByContent {
+            scope: KnownByScope::Nobody,
+            being_hidden: false,
+            knower_ids: Vec::new(),
+        }
+    } else {
+        KnownByContent {
+            scope: KnownByScope::Some,
+            being_hidden: true,
+            knower_ids: knower_ids.to_vec(),
+        }
+    }
+}
+
+/// Replaces every editable field of a Node, with its secrets in the older list form (see `legacy_known_by`). Returns the
+/// saved Node. Edits that pass the same group key within a short pause are one undo step.
 pub fn update_node(
     path: &Path,
     id: i64,
     content: NodeContent,
     group: Option<&str>,
 ) -> Result<Node, EngineError> {
-    let content = normalize(content)?;
+    let (title, hook, traits) = normalize_text(&content.title, &content.hook, &content.traits)?;
+    let secrets = content
+        .secrets
+        .into_iter()
+        .map(|s| SecretEntry {
+            known_by: legacy_known_by(&s.knower_ids),
+            id: s.id,
+            text: s.text,
+        })
+        .collect();
+    write_card(
+        path,
+        id,
+        CardContent {
+            title,
+            hook,
+            traits,
+            secrets,
+        },
+        group,
+    )
+}
+
+/// Saves a Node's whole card as the UI sends it: its title, hook, traits, and every secret with its Known by (ADR 0034).
+/// Nothing is saved when a check fails, and a save that changes nothing records no Undo step.
+pub fn save_card(
+    path: &Path,
+    id: i64,
+    content: CardContent,
+    group: Option<&str>,
+) -> Result<Node, EngineError> {
+    let (title, hook, traits) = normalize_text(&content.title, &content.hook, &content.traits)?;
+    write_card(
+        path,
+        id,
+        CardContent {
+            title,
+            hook,
+            traits,
+            secrets: content.secrets,
+        },
+        group,
+    )
+}
+
+/// The one write behind `save_card` and `update_node`. The content is already trimmed and checked.
+fn write_card(
+    path: &Path,
+    id: i64,
+    content: CardContent,
+    group: Option<&str>,
+) -> Result<Node, EngineError> {
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
     write_world(path, group, |tx| {
         let old_title = title_of(tx, path, id)?;
         let before = mentions::mentions_of(tx, path, id)?;
+        // Only a changed card is written, so a save that changes nothing leaves no journal entry.
         tx.execute(
-            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3 WHERE id = ?4",
+            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3
+             WHERE id = ?4 AND (title <> ?1 OR hook <> ?2 OR traits <> ?3)",
             params![content.title, content.hook, traits_json, id],
         )
         .map_err(|e| classify(path, e))?;
@@ -2250,7 +2335,7 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
         rusqlite::Error::InvalidColumnType(8, scope_text, rusqlite::types::Type::Text)
     })?;
     let being_hidden: bool = row.get(9)?;
-    let secret_knowers: i64 = row.get(10)?;
+    let link_level: String = row.get(10)?;
     Ok(Edge {
         id: row.get(0)?,
         source: row.get(1)?,
@@ -2264,7 +2349,7 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
             secret,
             scope,
             being_hidden,
-            secret_knowers,
+            &link_level,
         )),
     })
 }

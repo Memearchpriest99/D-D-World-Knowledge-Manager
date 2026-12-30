@@ -59,6 +59,8 @@ pub struct KnownByContent {
 pub struct EdgeKnownBy {
     pub edge_id: i64,
     pub known_by: KnownBy,
+    /// The secrets behind a secret link, named as the refusal names them. Empty for an ordinary Edge.
+    pub secrets: Vec<String>,
 }
 
 /// The level a stored (not secret) Known by has.
@@ -71,24 +73,43 @@ pub(crate) fn level_of(scope: KnownByScope, being_hidden: bool) -> KnownByLevel 
     }
 }
 
-/// The level of an Edge. A secret link has no stored Known by: it is Secret while any Node knows its secrets, and
-/// Unknown otherwise.
+/// The level of an Edge. A secret link has no stored Known by: its level is computed from its secrets (see
+/// `known_by_columns`), read here as the word the SQL gives.
 pub(crate) fn edge_level(
     secret: bool,
     scope: KnownByScope,
     being_hidden: bool,
-    secret_knowers: i64,
+    link_level: &str,
 ) -> KnownByLevel {
     if secret {
-        if secret_knowers > 0 {
-            KnownByLevel::Secret
-        } else {
-            KnownByLevel::Unknown
-        }
+        level_from_text(link_level)
     } else {
         level_of(scope, being_hidden)
     }
 }
+
+/// The level a word from `known_by_columns` names. Anything else is Unknown, which hides the link.
+fn level_from_text(text: &str) -> KnownByLevel {
+    match text {
+        "public" => KnownByLevel::Public,
+        "littleKnown" => KnownByLevel::LittleKnown,
+        "secret" => KnownByLevel::Secret,
+        _ => KnownByLevel::Unknown,
+    }
+}
+
+/// The SQL that derives the level of a secret link from the secrets behind it (ADR 0034, known-by ticket 04): Everyone if
+/// any is Everyone; otherwise Unknown when no secret has knowers; otherwise Secret when every secret that has knowers is
+/// being hidden, and Little known when one is not. A secret with no knowers does not count.
+const SECRET_LEVEL_SQL: &str = "(SELECT CASE
+     WHEN SUM(s.known_by_scope = 'everyone') > 0 THEN 'public'
+     WHEN COUNT(k.node_id) = 0 THEN 'unknown'
+     WHEN MIN(CASE WHEN k.node_id IS NOT NULL THEN s.being_hidden END) = 1 THEN 'secret'
+     ELSE 'littleKnown' END
+ FROM secret_edges se
+ JOIN secrets s ON s.id = se.secret_id
+ LEFT JOIN secret_knowers k ON k.secret_id = s.id AND s.known_by_scope = 'some'
+ WHERE se.edge_id = {alias}.id)";
 
 /// The stored word of a scope (the CHECK constraint on `edges.known_by_scope` allows exactly these).
 pub(crate) fn scope_text(scope: KnownByScope) -> &'static str {
@@ -110,15 +131,19 @@ pub(crate) fn scope_from_text(text: &str) -> Option<KnownByScope> {
 }
 
 /// The SQL columns, after the eight an Edge reads first, that its level needs: the stored scope, the being-hidden flag,
-/// and how many knowers its secrets have (zero for an Edge that is no secret link). `alias` is the table name or alias
-/// of the Edge row in the query.
+/// and the level of its secrets as a word (`public`, `littleKnown`, `secret` or `unknown`, see `SECRET_LEVEL_SQL`). The
+/// word only matters for a secret link. `alias` is the table name or alias of the Edge row in the query.
 pub(crate) fn known_by_columns(alias: &str) -> String {
     format!(
         ", {alias}.known_by_scope, {alias}.being_hidden,
-         (SELECT COUNT(*) FROM secret_edges se
-          JOIN secret_knowers k ON k.secret_id = se.secret_id
-          WHERE se.edge_id = {alias}.id)"
+         {}",
+        secret_level_sql(alias)
     )
+}
+
+/// The SQL that gives the level word of a secret link (see `SECRET_LEVEL_SQL`), for the Edge row named `alias`.
+pub(crate) fn secret_level_sql(alias: &str) -> String {
+    SECRET_LEVEL_SQL.replace("{alias}", alias)
 }
 
 /// Sets who knows an Edge (ADR 0034). One Undo step. `Some` needs at least one knower, and each knower must be a Node.
@@ -142,7 +167,10 @@ pub(crate) fn write_known_by(
 ) -> Result<(KnownBy, String), EngineError> {
     let (predicate, secret) = predicate_and_secret_of(tx, path, edge_id)?;
     if secret {
-        return Err(EngineError::SecretEdge(edge_id));
+        let secrets = secret_names(tx, path, SecretNames::OfEdge(edge_id))?
+            .remove(&edge_id)
+            .unwrap_or_default();
+        return Err(EngineError::SecretEdge { edge_id, secrets });
     }
     let unique: Vec<i64> = content
         .knower_ids
@@ -220,13 +248,14 @@ pub(crate) fn write_known_by(
 }
 
 /// The Known by of every Edge that touches a Node, whatever its level, lowest Edge id first. One call serves the whole
-/// Edges list. A secret link's knowers are those of its secrets.
+/// Edges list. A secret link has no Known by of its own: it takes the one its secrets give (see `secret_link_known_by`).
 pub fn edge_known_by_of_node(path: &Path, node_id: i64) -> Result<Vec<EdgeKnownBy>, EngineError> {
     let conn = connect(path)?;
     require_node(&conn, path, node_id)?;
     let edges = edges_touching(&conn, path, node_id)?;
     let stored = knowers_of_edges(&conn, path, node_id)?;
     let secret = secret_knowers_of_edges(&conn, path, node_id)?;
+    let names = secret_names(&conn, path, SecretNames::OfNode(node_id))?;
     let ids: Vec<i64> = secret
         .values()
         .chain(stored.values())
@@ -249,34 +278,119 @@ pub fn edge_known_by_of_node(path: &Path, node_id: i64) -> Result<Vec<EdgeKnownB
             .collect()
     };
     let mut listed = Vec::with_capacity(edges.len());
-    for (edge_id, is_secret, scope_word, being_hidden) in edges {
-        let (scope, being_hidden, knowers) = if is_secret {
-            let knowers = secret.get(&edge_id).cloned().unwrap_or_default();
-            if knowers.is_empty() {
-                (KnownByScope::Nobody, false, Vec::new())
-            } else {
-                (KnownByScope::Some, true, knowers)
-            }
+    for edge in edges {
+        let (known_by, secrets) = if edge.secret {
+            let knowers = secret.get(&edge.id).cloned().unwrap_or_default();
+            let known_by = secret_link_known_by(edge.link_level.as_str(), &knowers, &named_ids);
+            (known_by, names.get(&edge.id).cloned().unwrap_or_default())
         } else {
-            let scope = scope_from_text(&scope_word).unwrap_or(KnownByScope::Everyone);
+            let scope = scope_from_text(&edge.scope_word).unwrap_or(KnownByScope::Everyone);
             let knowers = if scope == KnownByScope::Some {
-                stored.get(&edge_id).cloned().unwrap_or_default()
+                stored.get(&edge.id).cloned().unwrap_or_default()
             } else {
                 Vec::new()
             };
-            (scope, being_hidden, knowers)
+            let known_by = KnownBy {
+                scope,
+                being_hidden: edge.being_hidden,
+                knowers: named_ids(&knowers),
+                level: level_of(scope, edge.being_hidden),
+            };
+            (known_by, Vec::new())
         };
         listed.push(EdgeKnownBy {
-            edge_id,
-            known_by: KnownBy {
-                scope,
-                being_hidden,
-                knowers: named_ids(&knowers),
-                level: level_of(scope, being_hidden),
-            },
+            edge_id: edge.id,
+            known_by,
+            secrets,
         });
     }
     Ok(listed)
+}
+
+/// The Known by a secret link shows, from the level its secrets give and the knowers they name. Everyone and Nobody
+/// list no knowers; a link that is not Public lists them all.
+fn secret_link_known_by(
+    link_level: &str,
+    knowers: &[i64],
+    named_ids: &dyn Fn(&[i64]) -> Vec<AudienceNode>,
+) -> KnownBy {
+    let level = level_from_text(link_level);
+    match level {
+        KnownByLevel::Public => KnownBy {
+            scope: KnownByScope::Everyone,
+            being_hidden: false,
+            knowers: Vec::new(),
+            level,
+        },
+        KnownByLevel::Unknown => KnownBy {
+            scope: KnownByScope::Nobody,
+            being_hidden: false,
+            knowers: Vec::new(),
+            level,
+        },
+        KnownByLevel::LittleKnown | KnownByLevel::Secret => KnownBy {
+            scope: KnownByScope::Some,
+            being_hidden: level == KnownByLevel::Secret,
+            knowers: named_ids(knowers),
+            level,
+        },
+    }
+}
+
+/// Which secret names to read: those behind one Edge, or behind every secret link that touches a Node.
+#[derive(Clone, Copy)]
+pub(crate) enum SecretNames {
+    OfEdge(i64),
+    OfNode(i64),
+}
+
+/// The names of the secrets behind each secret link, in the order the refusal and the Edges list both give them:
+/// `secret 2 on "Duke Perrin"`, by the Node that holds the secret, its position and its id. One query for all of a
+/// Node's Edges. Never the text of a secret. An Edge with no secret left has no entry.
+pub(crate) fn secret_names(
+    conn: &Connection,
+    path: &Path,
+    which: SecretNames,
+) -> Result<BTreeMap<i64, Vec<String>>, EngineError> {
+    let (sql, param) = match which {
+        SecretNames::OfEdge(edge) => (
+            "SELECT se.edge_id, s.position, n.title FROM secret_edges se
+             JOIN secrets s ON s.id = se.secret_id
+             JOIN nodes n ON n.id = s.node_id
+             JOIN edges e ON e.id = se.edge_id
+             WHERE e.secret = 1 AND se.edge_id = ?1
+             ORDER BY se.edge_id, s.node_id, s.position, s.id",
+            edge,
+        ),
+        SecretNames::OfNode(node) => (
+            "SELECT se.edge_id, s.position, n.title FROM secret_edges se
+             JOIN secrets s ON s.id = se.secret_id
+             JOIN nodes n ON n.id = s.node_id
+             JOIN edges e ON e.id = se.edge_id
+             WHERE e.secret = 1 AND (e.source = ?1 OR e.target = ?1)
+             ORDER BY se.edge_id, s.node_id, s.position, s.id",
+            node,
+        ),
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| classify(path, e))?;
+    let rows = stmt
+        .query_map(params![param], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| classify(path, e))?;
+    let mut by_edge: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    for row in rows {
+        let (edge_id, position, title) = row.map_err(|e| classify(path, e))?;
+        by_edge
+            .entry(edge_id)
+            .or_default()
+            .push(format!("secret {} on \"{title}\"", position + 1));
+    }
+    Ok(by_edge)
 }
 
 /// The Nodes as named Known by entries, in the order given.
@@ -292,21 +406,37 @@ fn named(nodes: &[Node]) -> Vec<AudienceNode> {
     found
 }
 
-/// The Edges touching a Node: id, whether it is a secret link, its stored scope word and its being-hidden flag.
+/// An Edge that touches a Node, as the Known by read needs it.
+struct TouchingEdge {
+    id: i64,
+    secret: bool,
+    scope_word: String,
+    being_hidden: bool,
+    link_level: String,
+}
+
+/// The Edges touching a Node, lowest id first.
 fn edges_touching(
     conn: &Connection,
     path: &Path,
     node_id: i64,
-) -> Result<Vec<(i64, bool, String, bool)>, EngineError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, secret, known_by_scope, being_hidden FROM edges
-             WHERE source = ?1 OR target = ?1 ORDER BY id",
-        )
-        .map_err(|e| classify(path, e))?;
+) -> Result<Vec<TouchingEdge>, EngineError> {
+    let sql = format!(
+        "SELECT e.id, e.secret{}
+         FROM edges e
+         WHERE e.source = ?1 OR e.target = ?1 ORDER BY e.id",
+        known_by_columns("e")
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
     let rows = stmt
         .query_map(params![node_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok(TouchingEdge {
+                id: row.get(0)?,
+                secret: row.get(1)?,
+                scope_word: row.get(2)?,
+                being_hidden: row.get(3)?,
+                link_level: row.get(4)?,
+            })
         })
         .map_err(|e| classify(path, e))?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -347,7 +477,8 @@ fn secret_knowers_of_edges(
     let mut stmt = conn
         .prepare(
             "SELECT DISTINCT se.edge_id, k.node_id FROM secret_edges se
-             JOIN secret_knowers k ON k.secret_id = se.secret_id
+             JOIN secrets s ON s.id = se.secret_id AND s.known_by_scope = 'some'
+             JOIN secret_knowers k ON k.secret_id = s.id
              JOIN edges e ON e.id = se.edge_id
              WHERE e.source = ?1 OR e.target = ?1
              ORDER BY se.edge_id, k.node_id",
@@ -369,23 +500,23 @@ fn secret_knowers_of_edges(
 /// without becomes Everyone. Idempotent: the columns are added only when missing, and the scope is changed only where
 /// it is still the default.
 pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
-    let has_column = |name: &str| -> Result<bool, EngineError> {
+    let has_column = |table: &str, name: &str| -> Result<bool, EngineError> {
         tx.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('edges') WHERE name = ?1",
-            params![name],
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+            params![table, name],
             |row| row.get::<_, i64>(0),
         )
         .map(|n| n > 0)
         .map_err(|e| classify(path, e))
     };
-    if !has_column("known_by_scope")? {
+    if !has_column("edges", "known_by_scope")? {
         tx.execute_batch(
             "ALTER TABLE edges ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
                  CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));",
         )
         .map_err(|e| classify(path, e))?;
     }
-    if !has_column("being_hidden")? {
+    if !has_column("edges", "being_hidden")? {
         tx.execute_batch(
             "ALTER TABLE edges ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0
                  CHECK (being_hidden IN (0, 1));",
@@ -396,6 +527,25 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
         "UPDATE edges SET known_by_scope = 'some'
          WHERE secret = 0 AND known_by_scope = 'everyone'
            AND id IN (SELECT edge_id FROM edge_audiences);",
+    )
+    .map_err(|e| classify(path, e))?;
+    if !has_column("secrets", "known_by_scope")? {
+        tx.execute_batch(
+            "ALTER TABLE secrets ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'nobody'
+                 CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));",
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    if !has_column("secrets", "being_hidden")? {
+        tx.execute_batch(
+            "ALTER TABLE secrets ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0
+                 CHECK (being_hidden IN (0, 1));",
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    tx.execute_batch(
+        "UPDATE secrets SET known_by_scope = 'some', being_hidden = 1
+         WHERE known_by_scope = 'nobody' AND id IN (SELECT secret_id FROM secret_knowers);",
     )
     .map_err(|e| classify(path, e))
 }

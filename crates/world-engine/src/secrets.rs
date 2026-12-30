@@ -12,6 +12,9 @@ use rusqlite::types::Value;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
+use crate::known_by::{
+    level_of, scope_from_text, scope_text, KnownBy, KnownByContent, KnownByScope,
+};
 use crate::mentions::{mentioned_ids, parse_traits};
 use crate::{classify, connect, load_node, require_node, EngineError, Node, SECRET_LABEL};
 
@@ -245,7 +248,8 @@ pub struct AudienceNode {
     pub title: String,
 }
 
-/// One of a Node's DM Secrets, in the DM's order, with the Nodes that know it (lowest id first).
+/// One of a Node's DM Secrets, in the DM's order, with who knows it (ADR 0034). `known_by` is `None` only in an answer
+/// for an Audience, which never says who knows a secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Secret {
@@ -253,7 +257,55 @@ pub struct Secret {
     pub node_id: i64,
     pub position: i64,
     pub text: String,
-    pub knowers: Vec<AudienceNode>,
+    pub known_by: Option<KnownBy>,
+}
+
+/// One entry of a Node's secret list as the card sends it, with its Known by. An entry with no id is a new secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretEntry {
+    pub id: Option<i64>,
+    pub text: String,
+    pub known_by: KnownByContent,
+}
+
+/// What the Duke's card holds when saved as one: the Node's title, hook, traits and its whole list of secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardContent {
+    pub title: String,
+    pub hook: String,
+    pub traits: Vec<String>,
+    pub secrets: Vec<SecretEntry>,
+}
+
+/// The Known by a secret has once the engine reads it. A scope of Some with no knowers is Nobody, and Everyone and Nobody
+/// never hide or name anyone: this is the value a stored row means, so a row with no knower rows reads as Nobody.
+pub(crate) fn effective_known_by(
+    scope: KnownByScope,
+    being_hidden: bool,
+    knowers: Vec<AudienceNode>,
+) -> KnownBy {
+    match scope {
+        KnownByScope::Some if !knowers.is_empty() => KnownBy {
+            scope,
+            being_hidden,
+            level: level_of(scope, being_hidden),
+            knowers,
+        },
+        KnownByScope::Everyone => KnownBy {
+            scope,
+            being_hidden: false,
+            knowers: Vec::new(),
+            level: level_of(scope, false),
+        },
+        _ => KnownBy {
+            scope: KnownByScope::Nobody,
+            being_hidden: false,
+            knowers: Vec::new(),
+            level: level_of(KnownByScope::Nobody, false),
+        },
+    }
 }
 
 /// One entry of a Node's secret list as the card sends it. An entry with no id is a new secret. Its knowers are the
@@ -266,7 +318,8 @@ pub struct SecretContent {
     pub knower_ids: Vec<i64>,
 }
 
-/// The secrets of each of these Nodes, in the DM's order, without their knowers. One query per chunk of ids.
+/// The secrets of each of these Nodes, in the DM's order, without their knowers. The Known by of each is the stored scope
+/// and being-hidden flag until `attach_knowers` gives it its knowers and the effective value. One query per chunk of ids.
 fn rows_of_many(
     conn: &Connection,
     path: &Path,
@@ -276,18 +329,26 @@ fn rows_of_many(
     for chunk in ids.chunks(CHUNK) {
         let marks = vec!["?"; chunk.len()].join(",");
         let sql = format!(
-            "SELECT id, node_id, position, text FROM secrets
+            "SELECT id, node_id, position, text, known_by_scope, being_hidden FROM secrets
              WHERE node_id IN ({marks}) ORDER BY node_id, position, id"
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
         let rows = stmt
             .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                let scope_text: String = row.get(4)?;
+                let scope = scope_from_text(&scope_text).unwrap_or(KnownByScope::Nobody);
+                let being_hidden: bool = row.get(5)?;
                 Ok(Secret {
                     id: row.get(0)?,
                     node_id: row.get(1)?,
                     position: row.get(2)?,
                     text: row.get(3)?,
-                    knowers: Vec::new(),
+                    known_by: Some(KnownBy {
+                        scope,
+                        being_hidden,
+                        knowers: Vec::new(),
+                        level: level_of(scope, being_hidden),
+                    }),
                 })
             })
             .map_err(|e| classify(path, e))?;
@@ -332,7 +393,13 @@ fn attach_knowers(
         }
     }
     for secret in by_node.values_mut().flatten() {
-        secret.knowers = knowers.remove(&secret.id).unwrap_or_default();
+        let (scope, being_hidden) = secret
+            .known_by
+            .take()
+            .map(|k| (k.scope, k.being_hidden))
+            .unwrap_or((KnownByScope::Nobody, false));
+        let named = knowers.remove(&secret.id).unwrap_or_default();
+        secret.known_by = Some(effective_known_by(scope, being_hidden, named));
     }
     Ok(())
 }
@@ -515,14 +582,18 @@ pub(crate) fn attach(
     Ok(())
 }
 
-/// What an Audience may read of a Node (ADR 0034): only the secrets it knows, no Known by list, and the Stub flag over
-/// what is left. Without an Audience the Node is left whole. Used by every query that takes a View as filter.
+/// What an Audience may read of a Node (ADR 0034): only the secrets it knows, no Known by, and the Stub flag over what
+/// is left. A secret is known to an Audience when it is Everyone or the Audience is one of its knowers. Without an
+/// Audience the Node is left whole. Used by every query that takes a View as filter.
 pub(crate) fn for_audience(node: &mut Node, audience: Option<i64>) {
     let Some(who) = audience else { return };
-    node.secrets
-        .retain(|s| s.knowers.iter().any(|k| k.id == who));
+    node.secrets.retain(|s| {
+        s.known_by.as_ref().is_some_and(|k| {
+            k.scope == KnownByScope::Everyone || k.knowers.iter().any(|n| n.id == who)
+        })
+    });
     for secret in &mut node.secrets {
-        secret.knowers.clear();
+        secret.known_by = None;
     }
     node.knowers.clear();
     node.stub = node.hook.is_empty() && node.traits.is_empty() && node.secrets.is_empty();
@@ -609,20 +680,21 @@ pub(crate) fn clear_node_knowers(
     Ok(())
 }
 
-/// Writes the Node's whole secret list. The list is the whole truth: an entry with an id changes that secret, an entry
-/// without one is new, a stored secret missing from the list is deleted with its knowers, and the position follows the
-/// list. Blank text drops the entry. An id that is not a secret of this Node, or that the list names twice, and a
-/// knower that is not a Node, are refused before anything is written. Text equal to the stored text once both are
-/// trimmed is left as stored. Only the knower rows that differ are changed, so no cascade deletes a kept row.
+/// Writes the Node's whole secret list, with each secret's Known by (ADR 0034). The list is the whole truth: an entry with
+/// an id changes that secret, an entry without one is new, a stored secret missing from the list is deleted with its
+/// knowers, and the position follows the list. Blank text drops the entry, whatever its Known by says. Checks run before
+/// anything is written: an id that is not a secret of this Node or that the list names twice, then each kept entry's
+/// Known by (`Some` needs a knower, and each knower must be a Node). Everyone and Nobody drop any knowers and the flag.
+/// A secret whose text and Known by are as stored is not written, so a save that changes nothing records no step.
 pub(crate) fn write_list(
     tx: &Transaction,
     path: &Path,
     node_id: i64,
-    list: &[SecretContent],
+    list: &[SecretEntry],
 ) -> Result<(), EngineError> {
-    let stored = rows_of_many(tx, path, &[node_id])?
-        .remove(&node_id)
-        .unwrap_or_default();
+    let mut stored_map = rows_of_many(tx, path, &[node_id])?;
+    attach_knowers(tx, path, &mut stored_map)?;
+    let stored = stored_map.remove(&node_id).unwrap_or_default();
     let mut named = HashSet::new();
     for entry in list {
         if let Some(id) = entry.id {
@@ -632,16 +704,10 @@ pub(crate) fn write_list(
             }
         }
     }
-    let kept: Vec<&SecretContent> = list.iter().filter(|e| !e.text.trim().is_empty()).collect();
-    let mut knower_sets = Vec::with_capacity(kept.len());
+    let kept: Vec<&SecretEntry> = list.iter().filter(|e| !e.text.trim().is_empty()).collect();
+    let mut wanted = Vec::with_capacity(kept.len());
     for entry in &kept {
-        let mut ids = entry.knower_ids.clone();
-        ids.sort_unstable();
-        ids.dedup();
-        for &knower in &ids {
-            require_node(tx, path, knower)?;
-        }
-        knower_sets.push(ids);
+        wanted.push(validated_known_by(tx, path, &entry.known_by)?);
     }
 
     let keep: HashSet<i64> = kept.iter().filter_map(|e| e.id).collect();
@@ -649,10 +715,12 @@ pub(crate) fn write_list(
         tx.execute("DELETE FROM secrets WHERE id = ?1", params![secret.id])
             .map_err(|e| classify(path, e))?;
     }
-    for (position, (entry, knowers)) in kept.iter().zip(&knower_sets).enumerate() {
+    for (position, (entry, (scope, being_hidden, knowers))) in kept.iter().zip(&wanted).enumerate()
+    {
         let position = position as i64;
         let text = entry.text.trim();
-        let id = match entry.id {
+        let scope_word = scope_text(*scope);
+        match entry.id {
             Some(id) => {
                 let Some(current) = stored.iter().find(|s| s.id == id) else {
                     return Err(EngineError::SecretNotFound(id));
@@ -662,27 +730,56 @@ pub(crate) fn write_list(
                 } else {
                     text
                 };
-                if current.position != position || current.text != text {
+                let now = current.known_by.as_ref();
+                let same_known_by =
+                    now.is_some_and(|k| k.scope == *scope && (k.being_hidden == *being_hidden));
+                if current.position != position || current.text != text || !same_known_by {
                     tx.execute(
-                        "UPDATE secrets SET text = ?1, position = ?2 WHERE id = ?3",
-                        params![text, position, id],
+                        "UPDATE secrets SET text = ?1, position = ?2, known_by_scope = ?3, being_hidden = ?4
+                         WHERE id = ?5",
+                        params![text, position, scope_word, being_hidden, id],
                     )
                     .map_err(|e| classify(path, e))?;
                 }
-                id
+                write_knowers(tx, path, id, knowers)?;
             }
             None => {
                 tx.execute(
-                    "INSERT INTO secrets (node_id, position, text) VALUES (?1, ?2, ?3)",
-                    params![node_id, position, text],
+                    "INSERT INTO secrets (node_id, position, text, known_by_scope, being_hidden)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![node_id, position, text, scope_word, being_hidden],
                 )
                 .map_err(|e| classify(path, e))?;
-                tx.last_insert_rowid()
+                let id = tx.last_insert_rowid();
+                write_knowers(tx, path, id, knowers)?;
             }
-        };
-        write_knowers(tx, path, id, knowers)?;
+        }
     }
     Ok(())
+}
+
+/// Checks one secret's Known by before a write and returns what is stored: the scope, the flag, and the knowers sorted
+/// and each once. `Some` needs a knower, and each knower must be a Node.
+fn validated_known_by(
+    tx: &Transaction,
+    path: &Path,
+    known_by: &KnownByContent,
+) -> Result<(KnownByScope, bool, Vec<i64>), EngineError> {
+    match known_by.scope {
+        KnownByScope::Some => {
+            let mut ids = known_by.knower_ids.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.is_empty() {
+                return Err(EngineError::NoKnowers);
+            }
+            for &knower in &ids {
+                require_node(tx, path, knower)?;
+            }
+            Ok((KnownByScope::Some, known_by.being_hidden, ids))
+        }
+        other => Ok((other, false, Vec::new())),
+    }
 }
 
 /// Makes the knowers of one secret exactly these Nodes, changing only the rows that differ.

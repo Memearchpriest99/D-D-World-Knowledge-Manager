@@ -43,7 +43,14 @@ const JOURNALED: [TableSpec; 18] = [
     },
     TableSpec {
         name: "secrets",
-        columns: &["id", "node_id", "position", "text"],
+        columns: &[
+            "id",
+            "node_id",
+            "position",
+            "text",
+            "known_by_scope",
+            "being_hidden",
+        ],
         key: &["id"],
     },
     TableSpec {

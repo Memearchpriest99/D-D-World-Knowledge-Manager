@@ -11,17 +11,30 @@ export interface AudienceNode {
 /** How many Nodes the picker lists at most, so a large World stays usable. Selected Nodes always show. */
 export const PICKER_LIMIT = 50;
 
+/** The line that says which secrets a secret link's Known by comes from, or that none names the link now. */
+function sourceSentence(secrets: string[]): string {
+  if (secrets.length === 0) return "Its Known by comes from its secret, and no secret names it now.";
+  if (secrets.length === 1) return `Its Known by comes from its secret: ${secrets[0]}.`;
+  return `Its Known by comes from its secrets: ${secrets.join(", ")}.`;
+}
+
 /**
- * What the Edges list says about who knows an Edge (ADR 0034). A secret link has its secret's badge and its knowers as
- * text, with nobody to pick, and nobody is never everyone. An ordinary Edge has its engine level as a badge, none when it
- * is Public, and its Known by field.
+ * What the Edges list says about who knows an Edge (ADR 0034). A secret link has its secret's badge, its knowers as text
+ * with nobody to pick, and the secrets it comes from (`secrets`, named by the engine). Nobody is never everyone. An
+ * ordinary Edge has its engine level as a badge, none when it is Public, and its Known by field.
  */
 export function edgeKnownBy(
   edge: { secret: boolean },
   known: KnownBy,
-): { badge: string | null; knowers: string | null; editable: boolean } {
-  if (!edge.secret) return { badge: levelBadge(known.level), knowers: null, editable: true };
-  return { badge: "Known by its secret", knowers: knownByWho(known), editable: false };
+  secrets: string[] = [],
+): { badge: string | null; knowers: string | null; editable: boolean; source: string | null } {
+  if (!edge.secret) return { badge: levelBadge(known.level), knowers: null, editable: true, source: null };
+  return {
+    badge: "Known by its secret",
+    knowers: knownByWho(known),
+    editable: false,
+    source: sourceSentence(secrets),
+  };
 }
 
 /** The Audience ids after one Node is checked or unchecked: sorted, each id once. */

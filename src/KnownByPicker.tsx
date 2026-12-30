@@ -106,7 +106,7 @@ export function KnownByPicker({
 
 // The Known by field of one Edge (ADR 0034, amendment of 2026-12-30): Everyone, Only these or Nobody, and with Only these
 // whether they are hiding it. The boxes show what is saved. A choice that cannot be saved yet (Only these with nobody
-// picked) is shown but not sent, and the field says why. `subject` names the Edge, such as "edge 7".
+// picked) is shown but not sent, and the field says why. `subject` names the Edge or secret, such as "edge 7" or "secret 2".
 export function KnownByField({
   subject,
   nodes,

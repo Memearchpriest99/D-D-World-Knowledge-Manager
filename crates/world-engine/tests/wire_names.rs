@@ -6,10 +6,11 @@ use tempfile::tempdir;
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, delete_node_refusal,
     edge_audiences_of_node, edge_known_by_of_node, edges_of_node, hidden_in_view, list_dated,
-    list_labels, neighbourhood_page, repeat_occurrences_in_range, save_calendar,
+    list_labels, neighbourhood_page, repeat_occurrences_in_range, save_calendar, save_card,
     set_edge_audiences, set_edge_known_by, set_node_dates, set_node_labels, set_node_repeat,
-    update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
-    EdgeFilter, EngineError, HopLimit, KnownByContent, NodeContent, Repeat, SecretContent,
+    update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, CardContent, DateEntry,
+    DatePrecision, EdgeFilter, EngineError, HopLimit, KnownByContent, NodeContent, Repeat,
+    SecretContent,
 };
 
 /// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
@@ -75,7 +76,12 @@ fn known_by_crosses_the_wire_in_camel_case_with_the_words_the_ui_reads() {
             assert_keys(knower, &["id", "title"], "a knower");
         }
         let listed = serde_json::to_value(&edge_known_by_of_node(&path, a).unwrap()[0]).unwrap();
-        assert_keys(&listed, &["edgeId", "knownBy"], "an EdgeKnownBy entry");
+        assert_keys(
+            &listed,
+            &["edgeId", "knownBy", "secrets"],
+            "an EdgeKnownBy entry",
+        );
+        assert_eq!(listed["secrets"], serde_json::json!([]), "no secret link");
         assert_eq!(listed["edgeId"], edge);
         assert_eq!(listed["knownBy"], saved);
         // The Edge itself, whose own keys are snake_case.
@@ -211,33 +217,71 @@ fn a_dated_node_and_its_occurrences_serialise_under_camel_case_names() {
 }
 
 #[test]
-fn a_secret_serialises_under_camel_case_names_with_its_knowers_as_id_and_title() {
+fn a_secret_crosses_the_wire_with_its_known_by_in_camel_case() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("wire.world");
     create_world(&path, "Wire").unwrap();
     let duke = create_node(&path, "Duke Perrin").unwrap().id;
     // The Duke knows his own secret, so a knower that carried its own secrets would never end.
-    let content = NodeContent {
-        title: "Duke Perrin".to_string(),
-        secrets: vec![SecretContent {
-            id: None,
-            text: "He is a changeling.".to_string(),
-            knower_ids: vec![duke],
+    // What the UI sends as the command's `content`.
+    let sent = serde_json::json!({
+        "title": "Duke Perrin",
+        "hook": "Lord of the marches.",
+        "traits": ["Rides a grey horse"],
+        "secrets": [{
+            "id": null,
+            "text": "He is a changeling.",
+            "knownBy": { "scope": "some", "beingHidden": true, "knowerIds": [duke] },
         }],
-        ..Default::default()
-    };
+    });
+    let content: CardContent = serde_json::from_value(sent.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&content).unwrap(), sent);
 
-    let node = serde_json::to_value(update_node(&path, duke, content, None).unwrap()).unwrap();
+    let node = serde_json::to_value(save_card(&path, duke, content, None).unwrap()).unwrap();
 
     // A Node's own keys are snake_case.
     let secret = &node["secrets"][0];
     assert_keys(
         secret,
-        &["id", "nodeId", "position", "text", "knowers"],
+        &["id", "nodeId", "position", "text", "knownBy"],
         "a Secret",
     );
     assert_eq!(secret["nodeId"], duke);
-    assert_keys(&secret["knowers"][0], &["id", "title"], "a knower");
+    assert_eq!(
+        secret["knownBy"],
+        serde_json::json!({
+            "scope": "some",
+            "beingHidden": true,
+            "knowers": [{ "id": duke, "title": "Duke Perrin" }],
+            "level": "secret",
+        })
+    );
+
+    // In View as it is there as null, so the UI reads "not said" and never a level.
+    let filter = EdgeFilter {
+        audience: Some(duke),
+        ..EdgeFilter::default()
+    };
+    let seen = neighbourhood_page(&path, duke, HopLimit::Hops(1), 0, filter).unwrap();
+    let seen = serde_json::to_value(&seen.nodes[0].node.secrets[0]).unwrap();
+    assert_eq!(seen["text"], "He is a changeling.");
+    assert_eq!(seen.get("knownBy"), Some(&serde_json::Value::Null));
+}
+
+#[test]
+fn a_card_sent_without_its_secrets_or_without_who_knows_one_is_refused() {
+    // The list is the whole truth, so a missing one must never read as "delete them all".
+    let card = |secrets: Option<serde_json::Value>| {
+        let mut sent = serde_json::json!({ "title": "Duke Perrin", "hook": "", "traits": [] });
+        if let Some(secrets) = secrets {
+            sent["secrets"] = secrets;
+        }
+        serde_json::from_value::<CardContent>(sent)
+    };
+    assert!(card(Some(serde_json::json!([]))).is_ok());
+    assert!(card(None).is_err());
+    let entry = serde_json::json!([{ "id": null, "text": "He gambles." }]);
+    assert!(card(Some(entry)).is_err());
 }
 
 #[test]

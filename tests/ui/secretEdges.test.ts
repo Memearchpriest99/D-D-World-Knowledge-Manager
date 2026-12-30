@@ -13,30 +13,39 @@ const silas = { id: 4, title: "Silas Quint" };
 
 // ---- the canvas mark ---------------------------------------------------------------------------
 
-test("a secret link says so in words on the canvas, before its other marks", () => {
-  const state = { time_state: "current", certainty: "canon", secret: true } as const;
-  assert.equal(edgeLabel("is mentioned", state), "is mentioned (secret)");
-  assert.equal(edgeLabel("secretly serves", { ...state, time_state: "past", certainty: "rumor" }), "secretly serves (secret) (past) ?");
-  assert.equal(edgeLabel("rules", { ...state, secret: false }), "rules");
-});
-
-test("a secret link has its own class, beside the past and rumor ones", () => {
-  const state = { time_state: "current", certainty: "canon", secret: true } as const;
-  assert.deepEqual(edgeClasses(state), ["secret"]);
-  assert.deepEqual(edgeClasses({ ...state, time_state: "past", certainty: "rumor" }).sort(), ["past", "rumor", "secret"]);
-  assert.deepEqual(edgeClasses({ ...state, secret: false }), []);
-});
-
 const edge = { time_state: "current", certainty: "canon", secret: false } as const;
+const secretLink = { ...edge, secret: true } as const;
 
-test("a secret link keeps its one mark whatever its level and whoever is looking", () => {
-  for (const level of ["secret", "unknown", null] as const) {
-    for (const viewer of [null, silas.id]) {
-      const link = { ...edge, secret: true, level };
-      assert.equal(edgeLabel("is mentioned", link, viewer), "is mentioned (secret)");
-      assert.deepEqual(edgeClasses(link, viewer), ["secret"]);
+test("a secret link is marked for the DM by the level its secrets give it, as any other Edge is", () => {
+  for (const [level, words, cssClass] of [
+    ["littleKnown", "is mentioned (little known)", "little-known"],
+    ["secret", "is mentioned (secret)", "secret"],
+    ["unknown", "is mentioned (unknown)", "unknown"],
+  ] as const) {
+    assert.equal(edgeLabel("is mentioned", { ...secretLink, level }, null), words);
+    assert.deepEqual(edgeClasses({ ...secretLink, level }, null), [cssClass]);
+  }
+  assert.equal(edgeLabel("is mentioned", { ...secretLink, level: "public" }, null), "is mentioned", "everyone knows its secret");
+  assert.deepEqual(edgeClasses({ ...secretLink, level: "public" }, null), []);
+});
+
+test("a secret link's mark comes before its other marks, and its class beside theirs", () => {
+  const past = { ...secretLink, level: "secret", time_state: "past", certainty: "rumor" } as const;
+  assert.equal(edgeLabel("secretly serves", past, null), "secretly serves (secret) (past) ?");
+  assert.deepEqual(edgeClasses(past, null).sort(), ["past", "rumor", "secret"]);
+});
+
+test("View as draws a secret link as an ordinary Edge, with no mark and no style of its own", () => {
+  // The engine sends no level to an Audience. The Ghosted view draws the DM's answer, which has one.
+  for (const level of ["littleKnown", "secret", "unknown", "public", null, undefined] as const) {
+    for (const viewer of [silas.id, 0, undefined]) {
+      assert.equal(edgeLabel("is mentioned", { ...secretLink, level }, viewer), "is mentioned");
+      assert.deepEqual(edgeClasses({ ...secretLink, level }, viewer), []);
     }
   }
+  const past = { ...secretLink, level: "secret", time_state: "past", certainty: "rumor" } as const;
+  assert.equal(edgeLabel("is mentioned", past, silas.id), "is mentioned (past) ?");
+  assert.deepEqual(edgeClasses(past, silas.id).sort(), ["past", "rumor"]);
 });
 
 test("an Edge that is not Public says its level in words, before its other marks", () => {
@@ -78,7 +87,7 @@ function canvasStyle(...classes: string[]): Record<string, string> {
   return style;
 }
 
-test("a secret link has a fine dash, a rumored one stays dotted and a past one stays muted", () => {
+test("a hidden Edge has a fine dash, a rumored one stays dotted and a past one stays muted", () => {
   const plain = canvasStyle("secret");
   assert.equal(plain["line-style"], '"dashed"');
   assert.ok(plain["line-dash-pattern"], "its dash is not that of a past Edge");
@@ -117,6 +126,13 @@ test("the card's Edges leave out a secret link nobody knows", () => {
     assert.deepEqual(cardEdgesInView([link, road], known, visible, viewer), [road]);
   }
   assert.deepEqual(cardEdgesInView([link, road], known, visible, null), [link, road], "the DM sees it");
+});
+
+test("the card's Edges show every Audience a secret link that everyone knows", () => {
+  const known = new Map([[11, everyone], [12, nobody]]);
+  for (const viewer of [aldric.id, silas.id, 0]) {
+    assert.deepEqual(cardEdgesInView([link, road], known, visible, viewer), [link]);
+  }
 });
 
 test("the card's Edges show a secret link to an Audience that knows it, and only when it sees the other Node", () => {

@@ -105,9 +105,10 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
     const renamed = page.locator("#index-card .edge-row", { hasText: "secretly owns" });
     await expect(renamed.locator(".audience-badge")).toHaveCount(0);
     await expect(renamed.locator("p.known-by-summary")).toContainText("Known to everyone.");
-    await expect.poll(() => edgeLabels(page)).toEqual(["is mentioned (secret)", "secretly owns"]);
+    await expect.poll(() => edgeLabels(page)).toEqual(["is mentioned (unknown)", "secretly owns"]);
 
     // The link follows its secret's list from now on, and the renamed one does not.
+    await secrets.getByRole("radio", { name: "Only these, secret 1", exact: true }).click();
     await secrets.getByRole("checkbox", { name: "Silas Quint knows secret 1", exact: true }).click();
     await expect(link).toContainText("Known by Silas Quint.");
     await expect(renamed.locator("p.known-by-summary")).toContainText("Known to everyone.");
