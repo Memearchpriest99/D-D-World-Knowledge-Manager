@@ -7,10 +7,10 @@ use world_engine::{
     calendar_preset, create_edge, create_node, create_world, delete_node_refusal,
     edge_audiences_of_node, edge_known_by_of_node, edges_of_node, hidden_in_view, list_dated,
     list_labels, neighbourhood_page, repeat_occurrences_in_range, save_calendar, save_card,
-    set_edge_audiences, set_edge_known_by, set_node_dates, set_node_labels, set_node_repeat,
-    update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, CardContent, DateEntry,
-    DatePrecision, EdgeFilter, EngineError, HopLimit, KnownByContent, NodeContent, Repeat,
-    SecretContent,
+    set_edge_audiences, set_edge_known_by, set_node_dates, set_node_known_by, set_node_labels,
+    set_node_repeat, update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, CardContent,
+    DateEntry, DatePrecision, EdgeFilter, EngineError, HopLimit, KnownByContent, NodeContent,
+    Repeat, SecretContent,
 };
 
 /// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
@@ -96,6 +96,67 @@ fn known_by_crosses_the_wire_in_camel_case_with_the_words_the_ui_reads() {
     let seen = neighbourhood_page(&path, a, HopLimit::Hops(1), 0, filter).unwrap();
     let seen = serde_json::to_value(&seen.edges[0]).unwrap();
     assert_eq!(seen.get("level"), Some(&serde_json::Value::Null));
+}
+
+#[test]
+fn who_knows_a_node_crosses_the_wire_as_the_ui_reads_it() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("wire.world");
+    create_world(&path, "Wire").unwrap();
+    let silas = create_node(&path, "Silas Quint").unwrap().id;
+    let cult = create_node(&path, "The Cult").unwrap().id;
+    let read = |filter| {
+        let hood = neighbourhood_page(&path, cult, HopLimit::Hops(1), 0, filter).unwrap();
+        serde_json::to_value(&hood.nodes[0].node).unwrap()
+    };
+    let keys = [
+        "id",
+        "title",
+        "hook",
+        "traits",
+        "labels",
+        "secrets",
+        "stub",
+        "over_trait_nudge",
+        "is_session_log",
+        "known_by",
+    ];
+    for (scope, being_hidden, knower_ids, level) in [
+        ("some", false, vec![silas], "littleKnown"),
+        ("nobody", false, vec![], "unknown"),
+        ("everyone", false, vec![], "public"),
+        ("some", true, vec![silas], "secret"),
+    ] {
+        // What the UI sends as the command's `knownBy`.
+        let sent: KnownByContent = serde_json::from_value(serde_json::json!({
+            "scope": scope, "beingHidden": being_hidden, "knowerIds": knower_ids,
+        }))
+        .unwrap();
+        let saved = serde_json::to_value(set_node_known_by(&path, cult, sent).unwrap()).unwrap();
+
+        // The Node's own keys are snake_case, and those inside its Known by camelCase, as on an Edge.
+        let node = read(EdgeFilter::default());
+        assert_keys(&node, &keys, "a Node");
+        assert_eq!(node["known_by"], saved);
+        assert_keys(
+            &saved,
+            &["scope", "beingHidden", "knowers", "level"],
+            "a KnownBy",
+        );
+        assert_eq!(saved["scope"], scope);
+        assert_eq!(saved["beingHidden"], being_hidden);
+        assert_eq!(saved["level"], level);
+        for knower in saved["knowers"].as_array().unwrap() {
+            assert_keys(knower, &["id", "title"], "a knower");
+        }
+    }
+    // In View as the field is there as null, so the UI reads "not said" and never "public".
+    let seen = read(EdgeFilter {
+        audience: Some(silas),
+        ..EdgeFilter::default()
+    });
+    assert_keys(&seen, &keys, "a Node in View as");
+    assert_eq!(seen["known_by"], serde_json::Value::Null);
 }
 
 #[test]

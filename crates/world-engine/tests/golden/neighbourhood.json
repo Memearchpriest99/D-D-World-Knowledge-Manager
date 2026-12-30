@@ -76,7 +76,12 @@
         "hook": "A river kingdom of salt and grain.",
         "id": 1,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -85,12 +90,11 @@
           },
           {
             "builtin": false,
-            "id": 23,
+            "id": 22,
             "name": "Ruin"
           }
         ],
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [
           {
             "id": 1,
@@ -119,7 +123,12 @@
         "hook": "A port city. Its king sits in @[Kessel](node:1).",
         "id": 2,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -128,7 +137,6 @@
           }
         ],
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [],
         "stub": false,
         "title": "Vell",
@@ -141,7 +149,12 @@
         "hook": "A courier between the two courts.",
         "id": 5,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -150,7 +163,6 @@
           }
         ],
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [],
         "stub": false,
         "title": "Ilse Varr",
@@ -163,7 +175,12 @@
         "hook": "A ruined keep above the harbour.",
         "id": 3,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -172,7 +189,6 @@
           }
         ],
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [],
         "stub": false,
         "title": "Hollow Keep",

@@ -81,13 +81,8 @@
   },
   {
     "builtin": false,
-    "id": 23,
-    "name": "Ruin"
-  },
-  {
-    "builtin": true,
     "id": 22,
-    "name": "Secret"
+    "name": "Ruin"
   },
   {
     "builtin": true,
