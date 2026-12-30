@@ -1,6 +1,6 @@
 //! The World Rules pinned before a session proposal (ADR 0034, amendment of 2026-12-30): one that is a secret Node is pinned
 //! like any other, with its title, hook and traits. No secret text of a World Rule or an Era is sent, because that prompt
-//! has little space, and nobody is told who knows a rule.
+//! has little space, and that prompt says nothing about who knows a rule. The rules the Lore Assistant pins have both.
 mod support;
 
 use inference::{pinned_rules, suggest_session_proposals, SESSION_PROPOSAL_KIND};
@@ -86,7 +86,22 @@ fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_and_sends_no_secret_
     for left_out in ["Archon", "comet", "Zorvath"] {
         assert!(!sent.contains(left_out), "{left_out:?} is sent: {sent}");
     }
-    // The assistant and the World Rules status read the same rules with their secrets.
-    let whole = pinned_rules(&ai, &path).unwrap().text;
-    assert!(whole.contains("The Archon killed them."), "{whole}");
+    for words in [
+        "known only to",
+        "hidden by",
+        "known to nobody",
+        "only when the question asks",
+    ] {
+        assert!(!sent.contains(words), "{words:?} is sent: {sent}");
+    }
+    // The assistant and the World Rules status read the same rules with their secrets and who knows each.
+    let whole = pinned_rules(&ai, &path).unwrap();
+    let known = format!("(secret, hidden by Zorvath Kreel [{knower}])");
+    let line = format!(
+        "- [{hidden}] The Gods are dead {known}: No prayer has been answered since the Sundering. \
+         Traits: Temples stand empty. DM Secrets {known}: The Archon killed them."
+    );
+    assert_eq!(whole.text.lines().nth(1), Some(line.as_str()));
+    let named: Vec<i64> = whole.knowers.iter().map(|k| k.id).collect();
+    assert_eq!(named, [knower], "each once");
 }
