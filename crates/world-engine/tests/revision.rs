@@ -34,6 +34,7 @@ use world_engine::{
     secret_node_titles, semantic_search, stale_embeddings, store_embedding, VectorIndex,
     EMBEDDING_DIMENSIONS,
 };
+use world_engine::{save_card, CardContent, KnownByContent, KnownByScope, SecretEntry};
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
 #[derive(Clone)]
@@ -977,6 +978,43 @@ fn commands() -> Vec<Command> {
                         title: "Harasia".into(),
                         hook: "A changed hook".into(),
                         ..Default::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            },
+        },
+        Command {
+            name: "save_card",
+            kind: Writes,
+            run: |f| {
+                save_card(
+                    &f.path,
+                    f.a,
+                    CardContent {
+                        title: "Harasia".into(),
+                        hook: "A changed hook".into(),
+                        traits: vec![],
+                        secrets: vec![
+                            SecretEntry {
+                                id: None,
+                                text: "It is built on bones.".into(),
+                                known_by: KnownByContent {
+                                    scope: KnownByScope::Some,
+                                    being_hidden: true,
+                                    knower_ids: vec![f.b],
+                                },
+                            },
+                            SecretEntry {
+                                id: None,
+                                text: "The gate is never shut.".into(),
+                                known_by: KnownByContent {
+                                    scope: KnownByScope::Everyone,
+                                    being_hidden: false,
+                                    knower_ids: vec![],
+                                },
+                            },
+                        ],
                     },
                     None,
                 )

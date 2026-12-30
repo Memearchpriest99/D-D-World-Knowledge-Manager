@@ -94,7 +94,12 @@
         "secrets": [
           {
             "id": 1,
-            "knowers": [],
+            "knownBy": {
+              "beingHidden": false,
+              "knowers": [],
+              "level": "unknown",
+              "scope": "nobody"
+            },
             "nodeId": 1,
             "position": 0,
             "text": "The king is ill."

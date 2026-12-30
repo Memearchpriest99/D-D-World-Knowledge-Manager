@@ -6,7 +6,10 @@ mod support;
 
 use std::path::Path;
 
-use support::links::{assert_known_by, assert_public, cards, known_by, secret, viewers, Cards};
+use support::links::{
+    assert_known_by, assert_public, cards, choice, everyone, hidden_by, known_by, nobody, only,
+    secret, viewers, Cards,
+};
 use support::{as_list, assert_sound, content, open};
 use world_engine::{
     accept_session_edge, accept_session_edge_known_by, clear_undo_history, create_edge,
@@ -15,30 +18,6 @@ use world_engine::{
     reverse_edge, set_edge_audiences, set_edge_known_by, tree_view, undo, AudienceNode, Edge,
     EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope,
 };
-
-fn choice(scope: KnownByScope, being_hidden: bool, knower_ids: &[i64]) -> KnownByContent {
-    KnownByContent {
-        scope,
-        being_hidden,
-        knower_ids: knower_ids.to_vec(),
-    }
-}
-
-fn everyone() -> KnownByContent {
-    choice(KnownByScope::Everyone, false, &[])
-}
-
-fn only(knower_ids: &[i64]) -> KnownByContent {
-    choice(KnownByScope::Some, false, knower_ids)
-}
-
-fn hidden_by(knower_ids: &[i64]) -> KnownByContent {
-    choice(KnownByScope::Some, true, knower_ids)
-}
-
-fn nobody() -> KnownByContent {
-    choice(KnownByScope::Nobody, false, &[])
-}
 
 fn ids(known: &KnownBy) -> Vec<i64> {
     known.knowers.iter().map(|k| k.id).collect()
@@ -539,7 +518,7 @@ fn a_secret_link_refuses_a_known_by_of_its_own_and_nothing_changes() {
     for sent in [everyone(), only(&[w.ysra]), hidden_by(&[w.silas]), nobody()] {
         let refused = set_edge_known_by(&w.path, link, sent).unwrap_err();
         assert!(
-            matches!(refused, EngineError::SecretEdge(id) if id == link),
+            matches!(refused, EngineError::SecretEdge { edge_id, .. } if edge_id == link),
             "{refused:?}"
         );
     }

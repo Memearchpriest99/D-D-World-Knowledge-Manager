@@ -47,7 +47,8 @@ fn carried(node: &Node) -> Vec<StoredSecret> {
         .iter()
         .map(|s| {
             assert_eq!(s.node_id, node.id);
-            let knowers: Vec<i64> = s.knowers.iter().map(|k| k.id).collect();
+            let known_by = s.known_by.as_ref().expect("the DM reads who knows it");
+            let knowers: Vec<i64> = known_by.knowers.iter().map(|k| k.id).collect();
             stored(s.id, s.position, &s.text, &knowers)
         })
         .collect()
@@ -156,6 +157,9 @@ fn a_new_list_is_stored_in_its_order_with_who_knows_each_secret() {
     );
     let duke = get_node(&w.path, w.duke).unwrap();
     let known_by: Vec<&str> = duke.secrets[0]
+        .known_by
+        .as_ref()
+        .unwrap()
         .knowers
         .iter()
         .map(|k| k.title.as_str())

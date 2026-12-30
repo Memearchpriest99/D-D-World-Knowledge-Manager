@@ -55,7 +55,8 @@ fn world() -> World {
         ..Default::default()
     };
     let saved = update_node(&path, rule, content, None).unwrap();
-    assert_eq!(saved.secrets[1].knowers[0].title, KNOWER);
+    let known_by = saved.secrets[1].known_by.as_ref().unwrap();
+    assert_eq!(known_by.knowers[0].title, KNOWER);
     World {
         _dir: dir,
         path,

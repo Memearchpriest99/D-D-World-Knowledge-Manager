@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, edge_audiences_of_node, edge_known_by_of_node, edges_of_node,
-    get_edge, get_node, hidden_in_view, list_nodes, update_node, Edge, EdgeDirection, EdgeFilter,
-    KnownBy, KnownByLevel, KnownByScope, NodeContent, SecretContent,
+    get_edge, get_node, hidden_in_view, list_nodes, save_card, update_node, CardContent, Edge,
+    EdgeDirection, EdgeFilter, KnownBy, KnownByContent, KnownByLevel, KnownByScope, NodeContent,
+    SecretContent, SecretEntry,
 };
 
 /// Duke Perrin holds the secrets. The Boar Guard and the Old Mill are what they name. Silas Quint and Lady Ysra are who
@@ -44,7 +45,63 @@ pub fn cards() -> Cards {
     }
 }
 
-/// A secret that is new to the card.
+pub fn choice(scope: KnownByScope, being_hidden: bool, knower_ids: &[i64]) -> KnownByContent {
+    KnownByContent {
+        scope,
+        being_hidden,
+        knower_ids: knower_ids.to_vec(),
+    }
+}
+
+pub fn everyone() -> KnownByContent {
+    choice(KnownByScope::Everyone, false, &[])
+}
+
+pub fn only(knower_ids: &[i64]) -> KnownByContent {
+    choice(KnownByScope::Some, false, knower_ids)
+}
+
+pub fn hidden_by(knower_ids: &[i64]) -> KnownByContent {
+    choice(KnownByScope::Some, true, knower_ids)
+}
+
+pub fn nobody() -> KnownByContent {
+    choice(KnownByScope::Nobody, false, &[])
+}
+
+/// What a card sends to leave a Known by as it was read.
+pub fn sent_back(known: &KnownBy) -> KnownByContent {
+    KnownByContent {
+        scope: known.scope,
+        being_hidden: known.being_hidden,
+        knower_ids: known.knowers.iter().map(|k| k.id).collect(),
+    }
+}
+
+/// A secret that is new to the card, with its Known by.
+pub fn new_entry(text: impl Into<String>, known_by: KnownByContent) -> SecretEntry {
+    SecretEntry {
+        id: None,
+        text: text.into(),
+        known_by,
+    }
+}
+
+/// A Node's secrets, as the card sends them back when the DM changed nothing.
+pub fn entries(path: &Path, node: i64) -> Vec<SecretEntry> {
+    get_node(path, node)
+        .unwrap()
+        .secrets
+        .into_iter()
+        .map(|s| SecretEntry {
+            id: Some(s.id),
+            text: s.text,
+            known_by: sent_back(&s.known_by.expect("the DM reads who knows a secret")),
+        })
+        .collect()
+}
+
+/// A secret that is new to the card, in the older form: nobody knows it, or its knowers are hiding it.
 pub fn secret(text: impl Into<String>, knower_ids: &[i64]) -> SecretContent {
     SecretContent {
         id: None,
@@ -103,6 +160,30 @@ pub fn known_by(path: &Path, edge: i64) -> KnownBy {
     found
 }
 
+/// Exactly this is who knows the Edge, in every answer about it. Neither end may be a secret Node.
+#[track_caller]
+pub fn assert_known(path: &Path, edge: i64, expected: &KnownByContent) {
+    match expected.scope {
+        KnownByScope::Everyone => return assert_public(path, edge),
+        KnownByScope::Nobody => assert_eq!(expected.knower_ids, [] as [i64; 0]),
+        KnownByScope::Some => assert_ne!(expected.knower_ids, [] as [i64; 0]),
+    }
+    let known = known_by(path, edge);
+    assert_eq!(&sent_back(&known), expected);
+    let level = match (expected.scope, expected.being_hidden) {
+        (KnownByScope::Nobody, _) => KnownByLevel::Unknown,
+        (_, true) => KnownByLevel::Secret,
+        (_, false) => KnownByLevel::LittleKnown,
+    };
+    assert_eq!(known.level, level);
+    assert_eq!(viewers(path, edge), expected.knower_ids, "who sees it");
+    assert_eq!(
+        listed(path, edge).as_ref(),
+        Some(&expected.knower_ids),
+        "who the older list names"
+    );
+}
+
 /// The Edge is secret and exactly these Nodes know it. An empty list is nobody. Neither end may be a secret Node.
 #[track_caller]
 pub fn assert_known_by(path: &Path, edge: i64, knowers: &[i64]) {
@@ -156,6 +237,25 @@ impl Cards {
             ..Default::default()
         };
         update_node(&self.path, id, content, group).unwrap();
+    }
+
+    /// Saves the Duke's card with these secrets and no other text.
+    pub fn save(&self, secrets: Vec<SecretEntry>) {
+        self.save_in(secrets, None);
+    }
+
+    pub fn save_in(&self, secrets: Vec<SecretEntry>, group: Option<&str>) {
+        save_card(&self.path, self.duke, self.card("", secrets), group).unwrap();
+    }
+
+    /// The Duke's card as the UI sends it.
+    pub fn card(&self, hook: &str, secrets: Vec<SecretEntry>) -> CardContent {
+        CardContent {
+            title: get_node(&self.path, self.duke).unwrap().title,
+            hook: hook.into(),
+            traits: vec![],
+            secrets,
+        }
     }
 
     /// Every Edge from one Node to another, oldest first.

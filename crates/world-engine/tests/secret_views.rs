@@ -792,7 +792,7 @@ fn view_as_never_names_a_known_by_list() {
     for (query, node) in seen {
         assert_eq!(node.knowers, [], "{query} says who knows {}", node.title);
         for secret in &node.secrets {
-            assert_eq!(secret.knowers, [], "{query} says who knows a secret");
+            assert_eq!(secret.known_by, None, "{query} says who knows a secret");
         }
     }
 }
