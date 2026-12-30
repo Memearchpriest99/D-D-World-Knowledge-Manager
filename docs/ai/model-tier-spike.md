@@ -14,8 +14,8 @@ Findings from benchmarking the candidate models on the DM's machine, and the sch
 
 - GPU: NVIDIA GeForce RTX 5060 Laptop GPU, 8151 MiB total, driver 621.24. About 7.1 GB was free when the models loaded.
 - llama.cpp: release **b12900** (build commit 441d04598), Windows x64 Vulkan build `llama-b12900-bin-win-vulkan-x64.zip` (sha256 `7434b12aca65439475cf5c91d7cc48d08c3e4ee13ca804aaab0dc21aae9e4585`, the digest published on the GitHub release).
-- Installed at `C:/Users/guych/dm-world-ai/bin/llama-b12900-win-vulkan-x64/`. It contains `llama-server.exe`, `llama-bench.exe`, `llama-completion.exe`, `llama-quantize.exe` and the Vulkan backend. Its `llama-embedding` tool is not in this zip; the runner uses `llama-server` for embeddings.
-- Models are in `C:/Users/guych/dm-world-ai/models/`. Checksums for the zip and every model are in `C:/Users/guych/dm-world-ai/SHA256SUMS`. Outside the repo, as the DM asked.
+- Installed at `~/dm-world-ai/bin/llama-b12900-win-vulkan-x64/`. It contains `llama-server.exe`, `llama-bench.exe`, `llama-completion.exe`, `llama-quantize.exe` and the Vulkan backend. Its `llama-embedding` tool is not in this zip; the runner uses `llama-server` for embeddings.
+- Models are in `~/dm-world-ai/models/`. Checksums for the zip and every model are in `~/dm-world-ai/SHA256SUMS`. Outside the repo, as the DM asked.
 
 ### CUDA and Vulkan builds (ticket 10)
 
@@ -254,7 +254,7 @@ Consequence: WebView2's GPU memory is counted as other programs, because the app
 DM_MODEL_SPIKE=1 npm run model-spike -- --khazan "$APPDATA/app.dmworld.knowledgegraph/worlds/Khazan.world.bak"
 ```
 
-Copy Khazan.world before running and point `--khazan` at the copy. The runner opens it read only. It writes results to `C:/Users/guych/dm-world-ai/spike/results.json` and per-model server logs to `.../spike/logs/`. Options: `--device`, `--gen`, `--emb`, `--ctx`, `--embctx`, `--bin`, `--models`, `--out`.
+Copy Khazan.world before running and point `--khazan` at the copy. The runner opens it read only. It writes results to `~/dm-world-ai/spike/results.json` and per-model server logs to `.../spike/logs/`. Options: `--device`, `--gen`, `--emb`, `--ctx`, `--embctx`, `--bin`, `--models`, `--out`.
 
 ### Per backend (ticket 10)
 

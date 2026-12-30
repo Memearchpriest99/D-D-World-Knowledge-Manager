@@ -295,6 +295,7 @@ fn answers_are_scored_by_the_rules_of_the_local_replies() {
             reference: true,
             temperature: None,
             setup: None,
+            tokens: None,
             ms: 0,
             ..local.clone()
         };

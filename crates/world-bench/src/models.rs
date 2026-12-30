@@ -2,7 +2,7 @@
 //! two runs off the GPU.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,9 +19,29 @@ const TIER_FILE: &str = include_str!("../../../data/ai/model-tiers.json");
 /// The lock file of real runs, in the system's temporary folder: one for the machine, whatever the output folder.
 const LOCK_FILE: &str = "world-bench.lock";
 
-/// The Model Tiers of TIER_FILE.
+/// The environment variable that names a tier file to use in place of the built-in one, for benchmarking research
+/// models or a larger memory budget. The file is read and checked as the built-in one is (`parse_model_tiers`).
+pub const TIERS_ENV: &str = "WORLD_BENCH_TIERS";
+
+/// The Model Tiers of TIER_FILE, or of the file that TIERS_ENV names when it is set.
+///
+/// Fails with BenchError::Plan, naming the file, when that file cannot be read or is not a valid tier file.
 pub fn model_tiers() -> Result<ModelTiers, BenchError> {
-    parse_model_tiers(TIER_FILE).map_err(|e| BenchError::Plan(e.to_string()))
+    tiers_from(std::env::var_os(TIERS_ENV).map(PathBuf::from).as_deref())
+}
+
+/// The Model Tiers of the file at `path`, or of TIER_FILE when `path` is None. See `model_tiers`.
+fn tiers_from(path: Option<&Path>) -> Result<ModelTiers, BenchError> {
+    let Some(path) = path else {
+        return parse_model_tiers(TIER_FILE).map_err(|e| BenchError::Plan(e.to_string()));
+    };
+    let text = fs::read_to_string(path).map_err(|e| {
+        BenchError::Plan(format!(
+            "{TIERS_ENV} names {}, which cannot be read: {e}",
+            path.display()
+        ))
+    })?;
+    parse_model_tiers(&text).map_err(|e| BenchError::Plan(format!("{}: {e}", path.display())))
 }
 
 /// What a run loads its models with.
@@ -217,5 +237,43 @@ fn setup_of(status: &AiStatus, tier: &ModelTier, tiers: &ModelTiers) -> Setup {
 impl Drop for LoadedModel {
     fn drop(&mut self) {
         self.ai.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_built_in_tiers_are_read_without_a_path() {
+        let tiers = tiers_from(None).unwrap();
+        assert_eq!(tiers.schema_version, 2);
+    }
+
+    #[test]
+    fn a_tier_file_at_a_path_is_read_and_checked_as_the_built_in_one_is() {
+        let dir = std::env::temp_dir().join(format!("world-bench-tiers-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tiers.json");
+        fs::write(&file, TIER_FILE).unwrap();
+        assert_eq!(tiers_from(Some(&file)).unwrap(), tiers_from(None).unwrap());
+        fs::write(&file, "{ not json").unwrap();
+        let Err(BenchError::Plan(text)) = tiers_from(Some(&file)) else {
+            panic!("a file that is not JSON is a plan error");
+        };
+        assert!(text.contains("tiers.json"), "{text}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_tier_file_is_a_clear_plan_error() {
+        let missing = std::env::temp_dir().join("world-bench-no-such-tiers.json");
+        let Err(BenchError::Plan(text)) = tiers_from(Some(&missing)) else {
+            panic!("a missing file is a plan error");
+        };
+        assert!(
+            text.contains(TIERS_ENV) && text.contains("no-such-tiers"),
+            "{text}"
+        );
     }
 }

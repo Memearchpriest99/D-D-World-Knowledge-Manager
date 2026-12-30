@@ -27,10 +27,15 @@ pub(crate) struct LoreEntries {
 ///   `(past, rumor, since <date>, until <date>)`, then in brackets of its own
 ///   `(known only to <title> [<id>], <title> [<id>])`, lowest id first. Audiences show whatever `include_secrets`
 ///   is: the DM always sees everything (ADR 0028).
+///
+/// The layout options (ADR 0033 experiments, answering rules): a Node in `compact` shows only its title, labels and
+/// Edges, and `edges_first` puts a full entry's Edges before its date, hook, traits and secrets.
 pub(crate) fn lore_entries(
     world_file: &Path,
     ids: &[i64],
     include_secrets: bool,
+    compact: &[i64],
+    edges_first: bool,
 ) -> Result<LoreEntries, EngineError> {
     let lore = lore_context(world_file, ids, include_secrets)?;
     let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
@@ -41,33 +46,38 @@ pub(crate) fn lore_entries(
             text.push_str(&format!(" ({})", node.labels.join(", ")));
         }
         text.push('\n');
+        let is_compact = compact.contains(&node.id);
         let dates = node_dates(world_file, node.id)?;
         let is_period = node
             .labels
             .iter()
             .any(|l| l.eq_ignore_ascii_case(PERIOD_LABEL));
-        if let Some(start) = &dates.start {
-            if is_period {
-                let until = match &dates.end {
-                    Some(end) => format!(" to {}", end.display),
-                    None => ", ongoing".to_string(),
-                };
-                text.push_str(&format!("Dates: from {}{until}\n", start.display));
-            } else {
-                text.push_str(&format!("Date: {}\n", start.display));
+        let mut fields = String::new();
+        if !is_compact {
+            if let Some(start) = &dates.start {
+                if is_period {
+                    let until = match &dates.end {
+                        Some(end) => format!(" to {}", end.display),
+                        None => ", ongoing".to_string(),
+                    };
+                    fields.push_str(&format!("Dates: from {}{until}\n", start.display));
+                } else {
+                    fields.push_str(&format!("Date: {}\n", start.display));
+                }
+            }
+            if !node.hook.is_empty() {
+                fields.push_str(&format!("Hook: {}\n", node.hook));
+            }
+            if !node.traits.is_empty() {
+                fields.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
+            }
+            for secret in node.secrets.iter().flatten() {
+                fields.push_str(&format!("DM Secrets: {secret}\n"));
             }
         }
-        if !node.hook.is_empty() {
-            text.push_str(&format!("Hook: {}\n", node.hook));
-        }
-        if !node.traits.is_empty() {
-            text.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
-        }
-        for secret in node.secrets.iter().flatten() {
-            text.push_str(&format!("DM Secrets: {secret}\n"));
-        }
+        let mut edges_text = String::new();
         if !node.edges.is_empty() {
-            text.push_str("Edges:\n");
+            edges_text.push_str("Edges:\n");
             let edge_dates = edge_dates_of_node(world_file, node.id)?;
             let audiences = edge_audiences_of_node(world_file, node.id)?;
             // Paired by Edge id: the context may leave an Edge out (a secret Node at its other end), so position would shift.
@@ -116,8 +126,15 @@ pub(crate) fn lore_entries(
                 } else {
                     format!(" (known only to {})", known.join(", "))
                 };
-                text.push_str(&format!("- {from} {} {to}{notes}{known}\n", edge.predicate));
+                edges_text.push_str(&format!("- {from} {} {to}{notes}{known}\n", edge.predicate));
             }
+        }
+        if edges_first && !is_compact {
+            text.push_str(&edges_text);
+            text.push_str(&fields);
+        } else {
+            text.push_str(&fields);
+            text.push_str(&edges_text);
         }
         text.push('\n');
     }

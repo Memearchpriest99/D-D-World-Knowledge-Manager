@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::{Aid, Mode, RunPlan, Wording, DEFAULT_OUT};
+use crate::answering::Answering;
+use crate::{Aid, Mode, Retrieval, RunPlan, Wording, DEFAULT_OUT};
 
 /// How the command is used; printed with every mistake in it.
 pub const USAGE: &str = "\
@@ -24,10 +25,21 @@ Usage:
       Scores a reference model's answers to those prompts and adds them to the records and the
       report in the same output folder. Give the World folders that were exported. The file:
       {\"model\": \"claude-sonnet\", \"answers\": {\"<prompt id>\": \"<reply>\"}}. Needs no GPU.
-  world-bench rescore <World folder>... [--out <folder>]
+  world-bench rescore <World folder>... [--out <folder>] [--rules <rules>]
       Scores the replies saved in the output folder again with the harness rules (repairs
       by code) and writes report-harness.md there, with and without them. The records and
-      report.md stay as they are. Needs no GPU.
+      report.md stay as they are. --rules: citations (default), or citations+hedge, which
+      also turns a reply that is only hedged non-answers into the refusal. Needs no GPU.
+  world-bench requests <World folder>... --out <file.jsonl> [--contexts <file.json>] [--aids <list>]
+                       [--answering <rules>]
+      Writes the request each question sends in Facts supplied, one JSON line each (world, id,
+      type, messages, schema, maxTokens, ids). Needs no GPU and no model. --contexts is an object
+      {\"<folder>\": {\"<question id>\": [\"key\", ...]}} giving the exact context Nodes of questions.
+      --aids and --answering are as run's.
+  world-bench judge <World folder>... [--harness]
+      Reads one JSON line per reply on stdin ({\"world\", \"id\", \"reply\", \"context\"}) and writes one
+      verdict line per reply, flushed: first {\"ready\": <Worlds>}. Needs no GPU and no model.
+      --harness applies the harness repairs before judging.
 
 Options of run:
   --models <ids>          Model Tiers, such as small,large
@@ -45,6 +57,16 @@ Options of run:
                           use it. One output folder holds one wording.
   --only <tasks>          building asks only the single-message building tasks, multi-step only
                           those of several messages (default: everything)
+  --answering <rules>     sentence, json, check, joined by + (default: current, none). Asks the questions in
+                          Full and Facts supplied with the answering rules of ADR 0033's experiments: sentence
+                          adds one sentence, json constrains the answer to three fields, check trims the answer
+                          with a second call. One output folder holds one.
+  --retrieval <parts>     Search only and Full: what retrieval does with its hits (default: current,
+                          the app's). Parts joined by +: cutoff-none, cutoff-<score>,
+                          relative-<margin>, titles, edges, edges1, edges-named (follows from named
+                          Nodes too), near (their neighbours before the hits), budget-<tokens>. One output folder
+                          holds one retrieval (the records say which).
+  --questions-only        leave out the building tasks in every mode
   --out <folder>          the output folder (default: target/world-bench)
 Lists are separated by commas.";
 
@@ -81,6 +103,20 @@ pub enum Command {
     Rescore {
         folders: Vec<PathBuf>,
         out: PathBuf,
+        hedge: bool,
+    },
+    /// The arguments of `requests`.
+    Requests {
+        folders: Vec<PathBuf>,
+        out: PathBuf,
+        contexts: Option<PathBuf>,
+        aids: Vec<Aid>,
+        answering: Answering,
+    },
+    /// The arguments of `judge`.
+    Judge {
+        folders: Vec<PathBuf>,
+        harness: bool,
     },
 }
 
@@ -90,7 +126,7 @@ pub enum Command {
 /// The Lore Assistant is asked only when `--modes` names it (`assistant`).
 ///
 /// `sweep` takes one World folder, and of the options only `--models`, `--timeout` and `--out`. `export` takes only
-/// `--out`, `score` only `--answers` and `--out`, and `rescore` only `--out`.
+/// `--out`, `score` only `--answers` and `--out`, and `rescore` only `--out` and `--rules`.
 ///
 /// Fails with one line that names the argument that is wrong: no command or an unknown one, no World folder, a second
 /// one for `sweep` (naming it), `run` or `sweep` without `--models` or `score` without
@@ -101,7 +137,8 @@ pub enum Command {
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
     let Some((command, rest)) = args.split_first() else {
         return Err(
-            "no command given: say check, run, sweep, export, score or rescore".to_string(),
+            "no command given: say check, run, sweep, export, score, rescore, requests or judge"
+                .to_string(),
         );
     };
     match command.as_str() {
@@ -114,14 +151,16 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         "export" => parse_export(rest),
         "score" => parse_score(rest),
         "rescore" => parse_rescore(rest),
+        "requests" => parse_requests(rest),
+        "judge" => parse_judge(rest),
         other => Err(format!(
-            "unknown command {other}: say check, run, sweep, export, score or rescore"
+            "unknown command {other}: say check, run, sweep, export, score, rescore, requests or judge"
         )),
     }
 }
 
 /// The options of `run` (each takes a value) and what they hold.
-const RUN_OPTIONS: [&str; 9] = [
+const RUN_OPTIONS: [&str; 11] = [
     "--models",
     "--modes",
     "--temperatures",
@@ -130,11 +169,20 @@ const RUN_OPTIONS: [&str; 9] = [
     "--wording",
     "--aids",
     "--only",
+    "--answering",
+    "--retrieval",
     "--out",
 ];
 
 fn parse_run(args: &[String]) -> Result<Command, String> {
-    let (folders, given) = split_arguments(args, &RUN_OPTIONS, "run")?;
+    // The flag takes no value, so it is taken out before the options with values are read.
+    let questions_only = args.iter().any(|arg| arg == "--questions-only");
+    let args: Vec<String> = args
+        .iter()
+        .filter(|arg| *arg != "--questions-only")
+        .cloned()
+        .collect();
+    let (folders, given) = split_arguments(&args, &RUN_OPTIONS, "run")?;
     let value = |name: &str| given.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
     let Some(models) = value("--models") else {
         return Err("run needs --models, such as --models small,large".to_string());
@@ -165,15 +213,7 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
     };
     let aids = match value("--aids") {
         None => Vec::new(),
-        Some(text) => text
-            .split(',')
-            .map(|name| {
-                Aid::named(name).ok_or_else(|| {
-                    let all: Vec<&str> = Aid::ALL.iter().map(|aid| aid.name()).collect();
-                    format!("unknown aid {name}: say {}", all.join(", "))
-                })
-            })
-            .collect::<Result<Vec<Aid>, String>>()?,
+        Some(text) => parse_aids(text)?,
     };
     let (building_only, multi_step_only) = match value("--only") {
         None => (false, false),
@@ -184,6 +224,14 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
                 "unknown --only {other}: say building or multi-step"
             ))
         }
+    };
+    let answering = match value("--answering") {
+        None => defaults.answering,
+        Some(text) => Answering::parse(text)?,
+    };
+    let retrieval = match value("--retrieval") {
+        None => defaults.retrieval,
+        Some(text) => Retrieval::parse(text)?,
     };
     let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
     Ok(Command::Run {
@@ -198,6 +246,9 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
             aids,
             building_only,
             multi_step_only,
+            answering,
+            retrieval,
+            questions_only,
         },
         out,
     })
@@ -252,16 +303,80 @@ fn parse_score(args: &[String]) -> Result<Command, String> {
 }
 
 fn parse_rescore(args: &[String]) -> Result<Command, String> {
-    let (folders, given) = split_arguments(args, &EXPORT_OPTIONS, "rescore")?;
-    let out = given
-        .iter()
-        .find(|(n, _)| *n == "--out")
-        .map_or_else(|| PathBuf::from(DEFAULT_OUT), |(_, v)| PathBuf::from(v));
-    Ok(Command::Rescore { folders, out })
+    let (folders, given) = split_arguments(args, &RESCORE_OPTIONS, "rescore")?;
+    let value = |name: &str| given.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let out = value("--out").map_or_else(|| PathBuf::from(DEFAULT_OUT), PathBuf::from);
+    let hedge = match value("--rules") {
+        None | Some("citations") => false,
+        Some("citations+hedge") => true,
+        Some(other) => {
+            return Err(format!(
+                "unknown harness rules {other}: say citations or citations+hedge"
+            ))
+        }
+    };
+    Ok(Command::Rescore {
+        folders,
+        out,
+        hedge,
+    })
 }
 
-/// The options of `export` and `rescore` (each takes a value).
+/// A comma-separated list of aids (`Aid::named`), each one named as the usage says.
+fn parse_aids(text: &str) -> Result<Vec<Aid>, String> {
+    text.split(',')
+        .map(|name| {
+            Aid::named(name).ok_or_else(|| {
+                let all: Vec<&str> = Aid::ALL.iter().map(|aid| aid.name()).collect();
+                format!("unknown aid {name}: say {}", all.join(", "))
+            })
+        })
+        .collect()
+}
+
+/// The options of `requests` (each takes a value).
+const REQUESTS_OPTIONS: [&str; 4] = ["--out", "--contexts", "--aids", "--answering"];
+
+fn parse_requests(args: &[String]) -> Result<Command, String> {
+    let (folders, given) = split_arguments(args, &REQUESTS_OPTIONS, "requests")?;
+    let value = |name: &str| given.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let Some(out) = value("--out") else {
+        return Err("requests needs --out, such as --out requests.jsonl".to_string());
+    };
+    let aids = match value("--aids") {
+        None => Vec::new(),
+        Some(text) => parse_aids(text)?,
+    };
+    let answering = match value("--answering") {
+        None => Answering::default(),
+        Some(text) => Answering::parse(text)?,
+    };
+    Ok(Command::Requests {
+        folders,
+        out: PathBuf::from(out),
+        contexts: value("--contexts").map(PathBuf::from),
+        aids,
+        answering,
+    })
+}
+
+/// `judge` takes World folders and the flag `--harness`, and no option with a value.
+fn parse_judge(args: &[String]) -> Result<Command, String> {
+    let harness = args.iter().any(|arg| arg == "--harness");
+    let rest: Vec<String> = args
+        .iter()
+        .filter(|arg| *arg != "--harness")
+        .cloned()
+        .collect();
+    let (folders, _) = split_arguments(&rest, &[], "judge")?;
+    Ok(Command::Judge { folders, harness })
+}
+
+/// The options of `export` (each takes a value).
 const EXPORT_OPTIONS: [&str; 1] = ["--out"];
+
+/// The options of `rescore` (each takes a value).
+const RESCORE_OPTIONS: [&str; 2] = ["--out", "--rules"];
 
 /// The options of `score` (each takes a value).
 const SCORE_OPTIONS: [&str; 2] = ["--answers", "--out"];

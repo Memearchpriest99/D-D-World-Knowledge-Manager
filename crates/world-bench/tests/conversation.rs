@@ -642,7 +642,7 @@ fn each_turn_has_45_seconds() {
 fn rescore_keeps_the_kinds_apart_and_what_the_dm_told() {
     let rig = rig();
     all_kinds(&rig);
-    let rows = rescore(&[rig.folder()], &rig.out()).unwrap();
+    let rows = rescore(&[rig.folder()], &rig.out(), false).unwrap();
     let kinds: Vec<Option<MultiStep>> = rows.iter().map(|r| r.multi_step).collect();
     assert_eq!(
         kinds,
@@ -668,7 +668,7 @@ fn rescore_repairs_the_last_reply_by_the_rules_of_a_conversation() {
     last["steps"][1]["to"] = json!("The Salt Guild");
     let record = rig.one(asks(), &[last.to_string()]);
     assert!(!record.correct());
-    let rows = rescore(&[rig.folder()], &rig.out()).unwrap();
+    let rows = rescore(&[rig.folder()], &rig.out(), false).unwrap();
     assert_eq!((rows[0].correct.without, rows[0].correct.with), (0, 1));
     assert_eq!(rows[0].invented.with, 1, "still not told: Vare");
 }
