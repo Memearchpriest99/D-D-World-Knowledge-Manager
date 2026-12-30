@@ -63,3 +63,25 @@ test.describe("Known by on an Edge", () => {
     await expect(rulesRow(page)).not.toContainText("[Known by");
   });
 });
+
+test.describe("Known by on a card with 599 Edges", () => {
+  test.use({ scenario: "large" });
+
+  test("only the first pickers list their Nodes, the others keep the same room and fill in when scrolled to", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Hub");
+    const pickers = page.locator("#index-card .edge-row .known-by > ul");
+    // 599 rows take longer than the default 5s when other work shares the machine.
+    await expect(pickers).toHaveCount(599, { timeout: 20_000 });
+    // 10 pickers of 50 Nodes each. All 599 would be 29,950 checkboxes, which made every later step on the page slow.
+    await expect(page.locator("#index-card .edge-row .known-by li")).toHaveCount(500);
+
+    // The whole picker is measured: the last checkbox's bottom margin lies outside the list's own box.
+    const height = (index: number) => pickers.nth(index).evaluate((el) => el.parentElement!.getBoundingClientRect().height);
+    expect(await height(598), "a waiting picker takes the room of a filled one").toBeCloseTo(await height(0), 0);
+
+    await pickers.nth(598).scrollIntoViewIfNeeded();
+    await expect(pickers.nth(598).locator("li")).toHaveCount(50);
+  });
+});

@@ -17,6 +17,10 @@ import { KnownByPicker } from "./KnownByPicker";
 import { cardEdgesInView, edgeKnownByShown, noEdgesText, showsKnownBy, visibleNodeIds } from "./secretNodes";
 import type { ViewAs } from "./viewAs";
 
+// The first Edges of a card have their Known by lists from the start; the lists of later ones wait until they are near
+// the screen.
+const PICKERS_AT_ONCE = 10;
+
 export interface EdgeData {
   id: number;
   source: number;
@@ -144,7 +148,7 @@ export function Edges({
     <CardSection id="edges" title="Edges" open={open} onToggle={onToggle}>
       {emptyText !== null && <p>{emptyText}</p>}
       <ul>
-        {shownEdges.map((e) => (
+        {shownEdges.map((e, index) => (
           <EdgeRow
             key={e.id}
             edge={e}
@@ -160,6 +164,7 @@ export function Edges({
             audiences={audienceByEdge?.get(e.id) ?? []}
             knownBy={edgeKnownByShown(viewAs, audienceByEdge)}
             nodes={others}
+            pickerWaits={index >= PICKERS_AT_ONCE}
             onSaveAudiences={(ids) => run("set_edge_audiences", { edgeId: e.id, audienceIds: ids })}
           />
         ))}
@@ -219,6 +224,7 @@ function EdgeRow({
   audiences,
   knownBy,
   nodes,
+  pickerWaits,
   onSaveAudiences,
 }: {
   edge: EdgeData;
@@ -238,6 +244,8 @@ function EdgeRow({
   // False during View as: no audience badge and no Known by picker, so no list of who knows an Edge is drawn.
   knownBy: boolean;
   nodes: AudienceNode[];
+  // True when the picker's checkboxes may wait until the row is near the screen.
+  pickerWaits: boolean;
   onSaveAudiences: (audienceIds: number[]) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(edge.predicate);
@@ -271,7 +279,13 @@ function EdgeRow({
       <EdgeStateControls edge={edge} />{" "}
       <EdgeDateFields edgeId={edge.id} calendar={calendar} dates={dates} />{" "}
       {knownBy && known.editable && (
-        <KnownByPicker subject={`edge ${edge.id}`} nodes={nodes} audiences={audiences} onSave={onSaveAudiences} />
+        <KnownByPicker
+          subject={`edge ${edge.id}`}
+          nodes={nodes}
+          audiences={audiences}
+          onSave={onSaveAudiences}
+          waits={pickerWaits}
+        />
       )}{" "}
       <input
         aria-label={`New predicate for edge ${edge.id}`}
