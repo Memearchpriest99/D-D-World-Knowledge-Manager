@@ -9,6 +9,7 @@ mod harness;
 mod knowers;
 mod reference;
 mod report;
+mod requests;
 mod run;
 mod runs;
 mod scoring;
