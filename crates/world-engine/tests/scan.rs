@@ -20,12 +20,7 @@ const WRITE_KEYWORDS: [&str; 11] = [
 ];
 
 /// Writes allowed outside the shared write path and the migrations: (file, enclosing function, reason).
-const ALLOWED_WRITES: [(&str, &str, &str); 11] = [
-    (
-        "embeddings.rs",
-        "drop_secret_public_vectors",
-        "called inside the label write and undo's replay, in their transaction; the public vector of a secret Node is derived data, so it is not undone (secrets-and-knowers ticket 05, ADR 0034)",
-    ),
+const ALLOWED_WRITES: [(&str, &str, &str); 10] = [
     (
         "embeddings.rs",
         "mark_vectors_stale",
@@ -1107,4 +1102,100 @@ fn the_wire_mirror_allow_list_is_short_and_each_entry_has_a_reason() {
     for (name, reason) in WIRE_MIRROR_ALLOW {
         assert!(!reason.trim().is_empty(), "{name} needs a reason");
     }
+}
+
+/// Names of the option to leave secrets out, and of the second vector and the second keyword search that it needed. The
+/// amendment of ADR 0034 (2026-12-30) removed all of it: the model is always given the secrets.
+const SECRETS_OPTION: [&str; 10] = [
+    "include_secrets",
+    "includeSecrets",
+    "read_secrets",
+    "readSecrets",
+    "VectorIndex",
+    "keyword_search_with_secrets",
+    "drop_secret_public_vectors",
+    "secret_node_ids",
+    "secrets-on",
+    "secrets-included",
+];
+
+/// The files of the schema steps that made the chats' mark and drop it. They have to name the column.
+const NAME_THE_OLD_COLUMN: [&str; 2] = ["lib.rs", "known_by.rs"];
+
+/// Every line of `text` that holds one of SECRETS_OPTION as a whole word.
+fn secrets_option_lines(file: &str, text: &str) -> Vec<String> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let mut found = Vec::new();
+    for (index, line) in lines_of(text).iter().enumerate() {
+        for word in line.split(|c| !is_word(c)) {
+            let old_column = word == "read_secrets" && NAME_THE_OLD_COLUMN.contains(&file);
+            if SECRETS_OPTION.contains(&word) && !old_column {
+                found.push(format!("{file}:{}: {word}", index + 1));
+            }
+        }
+    }
+    found
+}
+
+/// Every source file under `dir`, its folders included: (file name, text).
+fn sources_under(dir: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(sources_under(&path));
+        } else if path
+            .extension()
+            .is_some_and(|x| ["rs", "ts", "tsx", "css"].iter().any(|kind| x == *kind))
+        {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            files.push((name, fs::read_to_string(&path).unwrap()));
+        }
+    }
+    files
+}
+
+#[test]
+fn no_source_has_the_option_to_leave_secrets_out() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for dir in [
+        "crates/world-engine/src",
+        "crates/world-engine/examples",
+        "crates/embeddings/src",
+        "crates/inference/src",
+        "crates/world-bench/src",
+        "src-tauri/src",
+        "src",
+    ] {
+        files.extend(sources_under(&root.join(dir)));
+    }
+    for read in [
+        "embeddings.rs",
+        "assistant.rs",
+        "loreIndex.ts",
+        "styles.css",
+    ] {
+        assert!(files.iter().any(|(name, _)| name == read), "{read}");
+    }
+
+    let found: Vec<String> = files
+        .iter()
+        .flat_map(|(name, text)| secrets_option_lines(name, text))
+        .collect();
+
+    assert!(found.is_empty(), "left over:\n{}", found.join("\n"));
+}
+
+#[test]
+fn the_scan_for_the_secrets_option_reads_whole_words() {
+    let planted =
+        "let include_secrets = true;\nlet include_secrets_too = 1;\n.lore .secrets-on {\n";
+    assert_eq!(
+        secrets_option_lines("planted.rs", planted),
+        ["planted.rs:1: include_secrets", "planted.rs:3: secrets-on"]
+    );
+    let column = "read_secrets INTEGER NOT NULL";
+    assert!(secrets_option_lines("lib.rs", column).is_empty());
+    assert_eq!(secrets_option_lines("history.rs", column).len(), 1);
 }
