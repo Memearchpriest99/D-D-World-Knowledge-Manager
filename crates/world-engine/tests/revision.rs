@@ -1189,7 +1189,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 19] = [
+const ENGINE_SOURCES: [&str; 20] = [
     include_str!("../src/audiences.rs"),
     include_str!("../src/calendar.rs"),
     include_str!("../src/dates.rs"),
@@ -1203,6 +1203,7 @@ const ENGINE_SOURCES: [&str; 19] = [
     include_str!("../src/edge_states.rs"),
     include_str!("../src/lib.rs"),
     include_str!("../src/graph.rs"),
+    include_str!("../src/known_by.rs"),
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
     include_str!("../src/secrets.rs"),
