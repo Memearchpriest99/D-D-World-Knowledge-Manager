@@ -427,7 +427,7 @@ fn a_changed_added_or_removed_secret_makes_only_that_nodes_vector_stale() {
         ("removed", vec![first()]),
     ] {
         w.embed_all();
-        assert_eq!(w.stale(), []);
+        assert_eq!(w.stale(), Vec::<i64>::new());
         w.save(w.duke, list);
         assert_eq!(w.stale(), [w.duke], "{change}");
     }
@@ -443,7 +443,7 @@ fn a_change_of_who_knows_a_secret_makes_no_vector_stale() {
         vec![kept(w.first, FIRST, &[w.duke]), kept(w.second, SECOND, &[])],
     );
 
-    assert_eq!(w.stale(), []);
+    assert_eq!(w.stale(), Vec::<i64>::new());
 }
 
 // ---- deleting a Node that knows secrets --------------------------------------------------------

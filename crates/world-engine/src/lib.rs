@@ -48,9 +48,8 @@ pub use checkpoint::{
 };
 mod embeddings;
 pub use embeddings::{
-    embedding_progress, keyword_search, keyword_search_with_secrets, semantic_search,
-    stale_embeddings, store_embedding, EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex,
-    EMBEDDING_DIMENSIONS, EMBED_TEXT_LIMIT,
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
+    EmbeddingJob, EmbeddingProgress, SemanticHit, EMBEDDING_DIMENSIONS, EMBED_TEXT_LIMIT,
 };
 mod model_tiers;
 pub use model_tiers::{
@@ -80,7 +79,7 @@ pub use audiences::{
     set_edge_audiences, DeleteNodeRefusal, EdgeAudiences,
 };
 pub use secrets::{
-    node_known_by_count, secret_node_ids, secret_node_titles, secret_texts, set_node_knowers,
+    node_known_by_count, secret_texts, set_node_knowers,
     AudienceNode, CardContent, Secret, SecretContent, SecretEntry,
 };
 mod calendar;
@@ -99,13 +98,14 @@ pub use dates::{
     NodeOccurrences, Occurrence, Repeat, EVENT_LABEL, PERIOD_LABEL,
 };
 pub use eras::{
-    delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras,
+    delete_era, era_of, list_eras, notations_for_date, save_eras,
     timeline_summary, Epoch, EpochInput, Era, EraInput, EraStart, Notation, NotationKind,
     TimelineSummary,
 };
 mod world_rules;
 pub use world_rules::{
-    estimate_tokens, pinned_context, PinnedContext, PinnedRule, WORLD_RULES_LABEL,
+    estimate_tokens, pinned_context, pinned_context_without_secret_texts, PinnedContext, PinnedRule,
+    WORLD_RULES_LABEL,
 };
 mod session_ai;
 pub use session_ai::{
@@ -1857,8 +1857,6 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
             )
             .map_err(|e| classify(path, e))?;
         }
-        // A secret Node keeps no public vector, and the one it had goes in this write, not at the next refresh.
-        embeddings::drop_secret_public_vectors(tx, path, Some(node_id))?;
         // A Node that loses the Secret Label loses its Known by list too, so adding the Label again starts empty.
         if was_secret && !secrets::has_secret_label(tx, path, node_id)? {
             secrets::clear_node_knowers(tx, path, node_id)?;

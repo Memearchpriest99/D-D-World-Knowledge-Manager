@@ -495,11 +495,13 @@ fn secret_knowers_of_edges(
     Ok(by_edge)
 }
 
-/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by ticket 01): the stored scope and being-hidden flag
-/// of an Edge. An Edge with Audiences becomes Only these, not hidden, because the file does not say they hide it; one
-/// without becomes Everyone. Idempotent: the columns are added only when missing, and the scope is changed only where
-/// it is still the default.
+/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01 and 05): the stored scope and
+/// being-hidden flag of an Edge. An Edge with Audiences becomes Only these, not hidden, because the file does not say
+/// they hide it; one without becomes Everyone. Then one search vector per Node: the public vectors are dropped and the
+/// full ones kept under their own Node, and the chats lose their read-secrets mark. Idempotent: each change is made only
+/// when its column or table still has the old shape, so a Node whose text did not change is not indexed again.
 pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    super::conversations::secure(tx, path)?;
     let has_column = |table: &str, name: &str| -> Result<bool, EngineError> {
         tx.query_row(
             "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
@@ -547,5 +549,25 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
         "UPDATE secrets SET known_by_scope = 'some', being_hidden = 1
          WHERE known_by_scope = 'nobody' AND id IN (SELECT secret_id FROM secret_knowers);",
     )
-    .map_err(|e| classify(path, e))
+    .map_err(|e| classify(path, e))?;
+    if has_column("node_vectors", "kind")? {
+        tx.execute_batch(
+            "CREATE TABLE node_vectors_new (
+                 node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
+                 model TEXT NOT NULL,
+                 content_hash TEXT NOT NULL,
+                 vector BLOB NOT NULL
+             );
+             INSERT INTO node_vectors_new (node_id, model, content_hash, vector)
+                 SELECT node_id, model, content_hash, vector FROM node_vectors WHERE kind = 'full';
+             DROP TABLE node_vectors;
+             ALTER TABLE node_vectors_new RENAME TO node_vectors;",
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    if has_column("conversations", "read_secrets")? {
+        tx.execute_batch("ALTER TABLE conversations DROP COLUMN read_secrets;")
+            .map_err(|e| classify(path, e))?;
+    }
+    Ok(())
 }

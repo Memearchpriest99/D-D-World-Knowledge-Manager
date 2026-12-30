@@ -443,7 +443,7 @@ fn the_vector_text_has_a_line_for_each_secret() {
 fn a_change_to_any_secret_makes_only_that_nodes_vector_stale() {
     let d = duke();
     d.w.embed_all();
-    assert_eq!(d.w.stale(), []);
+    assert_eq!(d.w.stale(), Vec::<i64>::new());
 
     open(&d.w.path)
         .execute(
@@ -483,7 +483,7 @@ fn who_knows_a_secret_is_not_embedded() {
         .execute("DELETE FROM secret_knowers", [])
         .unwrap();
 
-    assert_eq!(d.w.stale(), []);
+    assert_eq!(d.w.stale(), Vec::<i64>::new());
 }
 
 #[test]

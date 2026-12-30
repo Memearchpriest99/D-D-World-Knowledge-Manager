@@ -71,16 +71,30 @@ pub fn estimate_tokens(text: &str) -> usize {
     ascii.div_ceil(ASCII_CHARS_PER_TOKEN) + other * NON_ASCII_TOKENS
 }
 
-/// The pinned text for the World's World Rules Nodes, within `budget_tokens`.
+/// The pinned text for the World's World Rules Nodes, within `budget_tokens`, with each rule's DM Secrets (ADR 0034).
 ///
 /// Rules are taken in a stable order: the order the DM created them (Node id; the World has no other
-/// ordering for Nodes). Each rule is one line of its public hook and traits, plus DM Secrets only when
-/// `include_secrets` (the Secrets tickbox, ADR 0012). Once a rule's line would go over the budget, it and
-/// every later rule are left out and named in `left_out`.
-pub fn pinned_context(
+/// ordering for Nodes). Each rule is one line of its public hook and traits, and its DM Secrets. Once a rule's
+/// line would go over the budget, it and every later rule are left out and named in `left_out`. A rule with the
+/// Secret Label is pinned like any other, and is named in `left_out` when it does not fit.
+pub fn pinned_context(path: &Path, budget_tokens: usize) -> Result<PinnedContext, EngineError> {
+    pinned_context_on(path, budget_tokens, true)
+}
+
+/// `pinned_context` without the text of any DM Secret, for a prompt with little space or one that must not carry
+/// secret text (ADR 0034, the Session Log). It hides nothing: a rule's title, hook and traits are all in it, and a
+/// rule with the Secret Label is pinned like any other. The same rules, order and budget as `pinned_context`.
+pub fn pinned_context_without_secret_texts(
     path: &Path,
-    include_secrets: bool,
     budget_tokens: usize,
+) -> Result<PinnedContext, EngineError> {
+    pinned_context_on(path, budget_tokens, false)
+}
+
+fn pinned_context_on(
+    path: &Path,
+    budget_tokens: usize,
+    with_secret_texts: bool,
 ) -> Result<PinnedContext, EngineError> {
     let conn = connect(path)?;
     let ids: Vec<i64> = {
@@ -100,13 +114,6 @@ pub fn pinned_context(
             .map_err(|e| crate::classify(path, e))?
     };
 
-    // With secrets off a secret rule is not a rule at all here: it takes no budget and is not named as left out.
-    let ids = if include_secrets {
-        ids
-    } else {
-        let secret = secrets::secret_ids_of(&conn, path, &ids)?;
-        ids.into_iter().filter(|id| !secret.contains(id)).collect()
-    };
     let secret_texts = secrets::texts_of_many(&conn, path, &ids)?;
     let mut text = String::new();
     let mut included = Vec::new();
@@ -122,11 +129,11 @@ pub fn pinned_context(
             left_out.push(rule);
             continue;
         }
-        let line = rule_line(
-            &node,
-            secret_texts.get(&id).map_or(&[][..], Vec::as_slice),
-            include_secrets,
-        );
+        let secrets: &[String] = match (with_secret_texts, secret_texts.get(&id)) {
+            (true, Some(texts)) => texts.as_slice(),
+            _ => &[],
+        };
+        let line = rule_line(&node, secrets);
         let candidate = if text.is_empty() {
             format!("{PINNED_HEADER}\n{line}")
         } else {
@@ -150,8 +157,9 @@ pub fn pinned_context(
 }
 
 /// One rule as a line: `- [id] Title (provisional): hook Traits: a; b. DM Secrets: s. DM Secrets: t`, one per secret
-/// in the DM's order. The hook and traits are the public text, with mentions shown as their titles.
-fn rule_line(node: &Node, secrets: &[String], include_secrets: bool) -> String {
+/// in the DM's order. The hook and traits are the public text, with mentions shown as their titles. `secrets` is
+/// empty when the prompt carries no secret text.
+fn rule_line(node: &Node, secrets: &[String]) -> String {
     let mut body = Vec::new();
     let hook = visible_text(&node.hook);
     if !hook.trim().is_empty() {
@@ -166,12 +174,10 @@ fn rule_line(node: &Node, secrets: &[String], include_secrets: bool) -> String {
     if !traits.is_empty() {
         body.push(format!("Traits: {}.", traits.join("; ")));
     }
-    if include_secrets {
-        for secret in secrets {
-            let secret = visible_text(secret);
-            if !secret.trim().is_empty() {
-                body.push(format!("DM Secrets: {}", secret.trim()));
-            }
+    for secret in secrets {
+        let secret = visible_text(secret);
+        if !secret.trim().is_empty() {
+            body.push(format!("DM Secrets: {}", secret.trim()));
         }
     }
     let marker = if is_provisional(&node.labels) {
