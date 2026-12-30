@@ -271,10 +271,10 @@ fn a_choice_that_changes_nothing_records_no_step_and_keeps_the_redo() {
     assert_no_step(&w, w.guard, only(&[w.ysra, w.silas, w.ysra]));
 }
 
-// ---- Only these with nobody left ---------------------------------------------------------------
+// ---- the last knower deleted -------------------------------------------------------------------
 
 #[test]
-fn only_these_with_no_knower_left_is_known_to_nobody_and_never_to_everybody() {
+fn a_node_whose_last_knower_is_deleted_is_known_to_nobody_and_never_to_everybody() {
     let w = cards();
     set(&w, w.guard, hidden_by(&[w.silas]));
 
@@ -283,8 +283,9 @@ fn only_these_with_no_knower_left_is_known_to_nobody_and_never_to_everybody() {
     let known = node_known_by(&w.path, w.guard);
     assert_eq!(sent_back(&known), nobody());
     assert_eq!(known.level, KnownByLevel::Unknown);
-    assert!(stored_node_knowers(&w.path, w.guard).is_empty());
-    // It already means Nobody, so choosing that changes nothing.
+    let stored = stored_node_known_by(&w.path, w.guard);
+    assert_eq!(stored, ("nobody".into(), 0, vec![]));
+    // It is Nobody already, so choosing that changes nothing.
     assert_no_step(&w, w.guard, nobody());
     assert_sound(&w.path);
 }

@@ -417,7 +417,8 @@ fn a_node_whose_only_text_is_a_secret_everyone_knows_is_no_stub_to_an_audience()
 
 #[test]
 fn a_secret_for_only_these_with_no_knower_left_reads_as_known_to_nobody() {
-    // Deleting the only knower leaves such a secret, and so can a damaged file. It must not read as known to everyone.
+    // Deleting the only knower stores Nobody. A damaged file can still hold Only these with no knower, which must read the
+    // same and never as known to everyone.
     for sent in [only, hidden_by] {
         for deleted in [true, false] {
             let (w, link) = linked(|_| vec![nobody()]);

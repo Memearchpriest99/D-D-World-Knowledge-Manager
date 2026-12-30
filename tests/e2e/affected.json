@@ -22,7 +22,7 @@
       "specs": ["empty.e2e.ts", "vocab.e2e.ts", "needs-detail.e2e.ts"] },
     { "why": "The index card: sections, Labels and the delete confirmation.",
       "paths": ["src/CardSection.tsx", "src/cardSections.ts", "src/CardLabels.tsx", "src/ChildCreator.tsx", "src/DeleteNode.tsx"],
-      "specs": ["card.e2e.ts", "structure.e2e.ts", "secrets.e2e.ts", "view-as.e2e.ts"] },
+      "specs": ["card.e2e.ts", "structure.e2e.ts", "known-by.e2e.ts", "secrets.e2e.ts", "view-as.e2e.ts"] },
     { "why": "Containment is shared by the card and the tree.",
       "paths": ["src/containment.ts"],
       "specs": ["card.e2e.ts", "tree.e2e.ts"] },

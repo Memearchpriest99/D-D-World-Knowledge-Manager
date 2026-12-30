@@ -1,8 +1,9 @@
 // The "Known by" field in the Edge editor (ADR 0034, amendment of 2026-12-30): Everyone, Only these or Nobody, and with
 // Only these whether they are hiding it. The Edges list, the Edge bar and the canvases say the level in words, Undo takes
-// one choice back, and View as follows it without saying the level.
+// one choice back, and View as follows it without saying the level. Deleting the only Node that knows a fact leaves it known
+// to nobody (known-by ticket 08).
 import { test, expect, openSeededWorld } from "./harness";
-import { readCanvas, selectNode, tapEdge } from "./helpers";
+import { nodeKnownBy, readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/KnownByPicker.tsx" };
@@ -216,6 +217,73 @@ test.describe("Known by on an Edge", () => {
     await viewAs(page).getByRole("radio", { name: "Hidden", exact: true }).check();
     await audience.selectOption({ label: "Market" });
     await expect(page.locator("#index-card .edge-row")).toHaveCount(0);
+  });
+});
+
+test.describe("Deleting the only one who knows", () => {
+  test("an Edge, a secret and a Node fall to nobody, the confirmation counts them, and one Undo brings all back", { annotation: { type: "source", description: "src/DeleteNode.tsx" } }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    const cult = "Cult of the Seven";
+    const rules = field(page, "rules");
+    const market = nodeKnownBy(page);
+    const secrets = page.locator("details.card-secrets");
+    const secret = secrets.locator("li.secret-row").first();
+    const secretSummary = secret.locator("p.known-by-summary");
+    const confirm = page.getByRole("alertdialog", { name: "Confirm Node deletion" });
+    const askToDelete = () => page.getByRole("button", { name: "Delete Node", exact: true }).click();
+
+    // The Cult alone knows `rules` already. Now it alone knows Market and a secret of Aldric too, and hides both.
+    await selectNode(page, "Market");
+    await market.scope("Only these").click();
+    await market.knower(cult).click();
+    await expect(market.summary).toHaveText(`Known by ${cult}.`);
+    await market.hiding.click();
+    await expect(market.badge).toHaveText("Secret");
+    await selectNode(page, "Aldric");
+    await secrets.locator("summary").click();
+    await secrets.getByRole("button", { name: "Add Secret", exact: true }).click();
+    await secrets.getByRole("textbox", { name: "Secret 1", exact: true }).fill("He is a changeling.");
+    await secret.getByRole("radio", { name: "Only these, secret 1", exact: true }).click();
+    await secret.getByRole("checkbox", { name: `${cult} knows secret 1`, exact: true }).click();
+    await expect(secretSummary).toHaveText(`Known by ${cult}.`);
+    await secret.getByRole("checkbox", { name: "They are hiding it, secret 1", exact: true }).click();
+    await expect(secret.locator(".audience-badge")).toHaveText("[Secret]");
+
+    // Nothing depends on Harbour, so its confirmation has no such line.
+    await selectNode(page, "Harbour");
+    await askToDelete();
+    await expect(confirm).toContainText('Delete "Harbour"?');
+    await expect(confirm).not.toContainText("known to nobody");
+    await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    await selectNode(page, cult);
+    await askToDelete();
+    await expect(confirm).toContainText("3 facts that only this Node knows will be known to nobody.");
+    await confirm.getByRole("button", { name: "Yes, Delete Node", exact: true }).click();
+    await expect(page.locator("[data-node-item]").getByRole("button", { name: cult, exact: true })).toHaveCount(0);
+
+    // All three are known to nobody. None is known to everyone.
+    await selectNode(page, "Aldric");
+    await expect(rules.scope("Nobody")).toBeChecked();
+    await expect(rules.summary).toHaveText(NOBODY);
+    await expect(rules.badge).toHaveText("[Unknown]");
+    await expect.poll(() => drawn(page, "rules")).toBe("rules (unknown)");
+    await expect(secret.locator(".audience-badge")).toHaveText("[Unknown]");
+    await expect(secretSummary).toHaveText(NOBODY);
+    await selectNode(page, "Market");
+    await expect(market.summary).toHaveText(NOBODY);
+    await expect(market.badge).toHaveText("Unknown");
+
+    // One Undo brings back the Cult and everything it knew.
+    await page.getByRole("button", { name: `Undo: Delete Node ${cult}`, exact: true }).click();
+    await expect(page.locator("[data-node-item]").getByRole("button", { name: cult, exact: true })).toBeVisible();
+    await expect(market.summary).toHaveText(`Known by ${cult}. They are hiding it.`);
+    await expect(market.badge).toHaveText("Secret");
+    await selectNode(page, "Aldric");
+    await expect(rules.summary).toHaveText(`Known by ${cult}.`);
+    await expect(rules.badge).toHaveText("[Little known]");
+    await expect(secretSummary).toHaveText(`Known by ${cult}. They are hiding it.`);
   });
 });
 
