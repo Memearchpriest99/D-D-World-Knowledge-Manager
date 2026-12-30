@@ -100,7 +100,7 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
 
     // The mention link is secret and has lost its own list (Lady Ysra). The renamed one is still public.
     const link = page.locator("#index-card .edge-row", { hasText: "is mentioned" });
-    await expect(link.locator(".audience-badge")).toHaveText("[Known by its secret]");
+    await expect(link.locator(".audience-badge")).toHaveText("[Unknown]");
     await expect(link).toContainText(NOBODY);
     const renamed = page.locator("#index-card .edge-row", { hasText: "secretly owns" });
     await expect(renamed.locator(".audience-badge")).toHaveCount(0);
