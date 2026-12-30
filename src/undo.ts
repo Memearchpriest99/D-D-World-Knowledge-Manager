@@ -1,3 +1,4 @@
+import { sameKnownBy } from "./knownBy.ts";
 import { isBlank, type SecretRow } from "./secrets.ts";
 
 // Pure rules for undo and redo (ticket 27). Kept free of the DOM and React so the node test runner
@@ -59,14 +60,6 @@ interface SecretChange {
   textOnly: boolean;
 }
 
-// The knowers of a row as sorted ids, so the same Nodes compare equal in any order.
-function knowerIds(row: SecretRow): string {
-  return row.knowers
-    .map((k) => k.id)
-    .sort((a, b) => a - b)
-    .join(",");
-}
-
 // The changes between two lists of secret rows, by row key. A blank row is not a secret, so a blank new row, and a
 // row whose id a save gave it, are not changes.
 function secretChanges(before: SecretRow[], after: SecretRow[]): SecretChange[] {
@@ -77,10 +70,11 @@ function secretChanges(before: SecretRow[], after: SecretRow[]): SecretChange[] 
     const a = after.find((r) => r.key === key);
     if (b && a) {
       const textChanged = b.text !== a.text;
-      const knowersChanged = knowerIds(b) !== knowerIds(a);
-      if (!textChanged && !knowersChanged) continue;
-      if (!knowersChanged && isBlank(b.text) && isBlank(a.text)) continue;
-      changes.push({ key, textOnly: textChanged && !knowersChanged });
+      // Known by is compared by its scope, its being-hidden switch and its knowers; the level is the engine's.
+      const knownByChanged = !sameKnownBy(b.knownBy, a.knownBy);
+      if (!textChanged && !knownByChanged) continue;
+      if (!knownByChanged && isBlank(b.text) && isBlank(a.text)) continue;
+      changes.push({ key, textOnly: textChanged && !knownByChanged });
     } else if (a && !isBlank(a.text)) {
       changes.push({ key, textOnly: true });
     } else if (b && !isBlank(b.text)) {

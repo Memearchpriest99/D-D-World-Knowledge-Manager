@@ -1,17 +1,13 @@
 import { useState } from "react";
 import { MentionEditor } from "./Mentions";
-import { KnownByPicker } from "./KnownByPicker";
+import { KnownByField } from "./KnownByPicker";
 import type { AudienceNode } from "./audiences";
-import {
-  REMOVE_SECRET_WARNING,
-  removalNeedsWarning,
-  secretKnownBySummary,
-  type SecretRow,
-} from "./secrets";
+import { levelBadge, type KnownByContent } from "./knownBy";
+import { REMOVE_SECRET_WARNING, removalNeedsWarning, type SecretRow } from "./secrets";
 
-// The DM Secrets part of the index card (ADR 0034): each secret with its text, its Known by picker and a remove
-// control, and a control to add another. The rows and their saving belong to the card; this part only edits them
-// through the callbacks. `candidates` is every Node, the card's own included, since a Node may know its own secret.
+// The DM Secrets part of the index card (ADR 0034): each secret with its text, its Known by field and a remove control,
+// and a control to add another. The rows and their saving belong to the card; this part only edits them through the
+// callbacks. `candidates` is every Node, the card's own included, since a Node may know its own secret.
 export function CardSecrets({
   worldPath,
   nodeId,
@@ -19,7 +15,7 @@ export function CardSecrets({
   candidates,
   knownBy,
   onText,
-  onKnowers,
+  onKnownBy,
   onAdd,
   onRemove,
 }: {
@@ -30,7 +26,8 @@ export function CardSecrets({
   // False during View as: no Known by list is drawn for an Audience (ADR 0034).
   knownBy: boolean;
   onText: (key: string, text: string) => void;
-  onKnowers: (key: string, ids: number[]) => void;
+  // Saves one secret's Known by as its own step, and says whether the engine accepted it.
+  onKnownBy: (key: string, content: KnownByContent) => Promise<boolean>;
   onAdd: () => void;
   onRemove: (key: string) => void;
 }) {
@@ -62,16 +59,15 @@ export function CardSecrets({
                 worldPath={worldPath}
                 excludeId={nodeId}
               />
+              {knownBy && levelBadge(row.knownBy.level) !== null && (
+                <span className="audience-badge">[{levelBadge(row.knownBy.level)}]</span>
+              )}
               {knownBy && (
-                <KnownByPicker
+                <KnownByField
                   subject={`secret ${n}`}
                   nodes={candidates}
-                  audiences={row.knowers}
-                  summary={secretKnownBySummary}
-                  onSave={async (ids) => {
-                    onKnowers(row.key, ids);
-                    return true;
-                  }}
+                  knownBy={row.knownBy}
+                  onSave={(content) => onKnownBy(row.key, content)}
                 />
               )}
               <button type="button" onClick={() => askRemove(row)}>
