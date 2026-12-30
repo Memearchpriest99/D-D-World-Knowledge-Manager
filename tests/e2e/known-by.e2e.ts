@@ -160,6 +160,31 @@ test.describe("Known by on an Edge", () => {
     await expect(known.knower("Market")).toBeChecked();
   });
 
+  test("a choice that is not saved yet outlives a write elsewhere, and goes when the saved one changes", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Aldric");
+    const known = field(page, "trades at");
+    await known.scope("Only these").click();
+    await expect(known.summary).toHaveText(PICK_SOMEONE);
+
+    // The other Edge's badge changes only once the whole list has been read again.
+    await field(page, "rules").hiding.click();
+    await expect(field(page, "rules").badge).toHaveText("[Secret]");
+    await expect(known.scope("Only these")).toBeChecked();
+    await expect(known.summary).toHaveText(PICK_SOMEONE);
+    await known.knower("Market").click();
+    await expect(known.summary).toHaveText("Known by Market.");
+    await expect(known.badge).toHaveText("[Little known]");
+
+    // Taking the last one off is not saved. Undo then changes what is saved, and the field shows that.
+    await known.knower("Market").click();
+    await expect(known.summary).toHaveText(PICK_SOMEONE);
+    await page.getByRole("button", { name: "Undo: Set who knows trades at", exact: true }).click();
+    await expect(known.scope("Everyone")).toBeChecked();
+    await expect(known.summary).toHaveText("Known to everyone.");
+  });
+
   test("View as leaves out an Edge nobody knows, and never says a level", { annotation: { type: "source", description: "src/EgoGraph.tsx" } }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
@@ -238,5 +263,42 @@ test.describe("Known by on a card with 599 Edges", () => {
 
     await pickers.nth(598).scrollIntoViewIfNeeded();
     await expect(pickers.nth(598).locator("li")).toHaveCount(50);
+  });
+});
+
+test.describe("Known by on a card with 599 Edges known to everyone", () => {
+  test.use({ scenario: "large" });
+
+  test("a field past the first ones lists its Nodes when Only these is chosen, from Everyone and from Nobody", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Hub");
+    const rows = page.locator("#index-card .edge-row");
+    // 599 rows take longer than the default 5s when other work shares the machine, and so does each reload of them.
+    const slow = { timeout: 20_000 };
+    await expect(rows).toHaveCount(599, slow);
+    const late = (index: number) => {
+      const group = rows.nth(index).getByRole("group", { name: "Known by", exact: true });
+      return {
+        summary: group.locator("p.known-by-summary"),
+        scope: (words: string) => group.getByRole("radio", { name: new RegExp(`^${words}, edge \\d+$`) }),
+        nodes: group.locator("ul > li"),
+      };
+    };
+
+    // The eleventh is the first that waits.
+    const eleventh = late(10);
+    await expect(eleventh.scope("Everyone")).toBeChecked(slow);
+    await eleventh.scope("Only these").click();
+    await expect(eleventh.nodes).toHaveCount(50);
+    await eleventh.nodes.first().getByRole("checkbox").click();
+    await expect(eleventh.summary).toHaveText(/^Known by Citizen \d{3}\.$/, slow);
+    await expect(eleventh.nodes).toHaveCount(50);
+
+    const last = late(598);
+    await last.scope("Nobody").click();
+    await expect(last.summary).toHaveText(NOBODY, slow);
+    await last.scope("Only these").click();
+    await expect(last.nodes).toHaveCount(50);
   });
 });

@@ -15,6 +15,7 @@ import {
   levelBadge,
   levelWords,
   PICK_SOMEONE,
+  sameKnownBy,
   SCOPES,
   scopeName,
   scopeWords,
@@ -148,6 +149,25 @@ test("a change gives a new value and leaves the one on screen alone", () => {
   withScope(shown, "nobody");
   withBeingHidden(shown, true);
   assert.deepEqual(shown, only(false, 4));
+});
+
+// ---- when an unsaved choice is dropped ----------------------------------------------------------
+
+test("a reload with the same Known by is no change, so an unsaved choice is kept", () => {
+  for (const saved of [everyone, littleKnown, secret, nobody]) {
+    assert.equal(sameKnownBy(saved, structuredClone(saved)), true, saved.level);
+  }
+  const renamed: KnownBy = { ...secret, knowers: [{ ...cult, title: "The Old Cult" }] };
+  assert.equal(sameKnownBy(secret, renamed), true, "a knower with a new title is the same knower");
+});
+
+test("another scope, another switch or other knowers is a change", () => {
+  const all = [everyone, littleKnown, secret, nobody];
+  for (const a of all) for (const b of all) assert.equal(sameKnownBy(a, b), a === b, `${a.level} and ${b.level}`);
+  assert.equal(sameKnownBy(secret, { ...secret, beingHidden: false, level: "littleKnown" }), false, "the switch");
+  assert.equal(sameKnownBy(secret, { ...secret, knowers: [market] }), false, "another knower");
+  assert.equal(sameKnownBy(secret, { ...secret, knowers: [cult, market] }), false, "one more knower");
+  assert.equal(sameKnownBy({ ...secret, knowers: [cult, market] }, secret), false, "one knower fewer");
 });
 
 // ---- the canvas --------------------------------------------------------------------------------
