@@ -240,7 +240,7 @@ pub fn edge_audiences_of_node(
         let mut stmt = conn
             .prepare(
                 "SELECT id FROM edges
-                 WHERE secret = 0 AND known_by_scope = 'nobody' AND (source = ?1 OR target = ?1)",
+                 WHERE secret = 0 AND known_by_scope <> 'everyone' AND (source = ?1 OR target = ?1)",
             )
             .map_err(|e| classify(path, e))?;
         let rows = stmt

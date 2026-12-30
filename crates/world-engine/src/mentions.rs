@@ -349,7 +349,8 @@ fn settle_owned_edges(
             // A secret link has no Known by of its own. When it opens again it is known to everyone, not to the
             // Nodes it had before (ADR 0034).
             tx.execute(
-                "UPDATE edges SET known_by_scope = 'everyone', being_hidden = 0 WHERE id = ?1",
+                "UPDATE edges SET known_by_scope = 'everyone', being_hidden = 0 WHERE id = ?1
+                   AND (known_by_scope <> 'everyone' OR being_hidden <> 0)",
                 params![edge_id],
             )
             .map_err(|e| classify(path, e))?;

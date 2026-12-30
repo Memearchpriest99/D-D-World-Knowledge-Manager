@@ -163,22 +163,52 @@ pub(crate) fn write_known_by(
         }
         other => (other, false, Vec::new()),
     };
-    tx.execute(
-        "UPDATE edges SET known_by_scope = ?2, being_hidden = ?3 WHERE id = ?1",
-        params![edge_id, scope_text(scope), being_hidden],
-    )
-    .map_err(|e| classify(path, e))?;
-    tx.execute(
-        "DELETE FROM edge_audiences WHERE edge_id = ?1",
-        params![edge_id],
-    )
-    .map_err(|e| classify(path, e))?;
-    for &id in &knowers {
-        tx.execute(
-            "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
-            params![edge_id, id],
+    let stored_scope: String = tx
+        .query_row(
+            "SELECT known_by_scope FROM edges WHERE id = ?1",
+            params![edge_id],
+            |row| row.get(0),
         )
         .map_err(|e| classify(path, e))?;
+    let stored_hidden: bool = tx
+        .query_row(
+            "SELECT being_hidden FROM edges WHERE id = ?1",
+            params![edge_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    let stored_knowers: Vec<i64> = {
+        let mut stmt = tx
+            .prepare("SELECT node_id FROM edge_audiences WHERE edge_id = ?1 ORDER BY node_id")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![edge_id], |row| row.get(0))
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<Result<Vec<i64>, _>>()
+            .map_err(|e| classify(path, e))?
+    };
+    // A save that changes nothing is no write: the stored values are read back and compared first.
+    let unchanged = scope_from_text(&stored_scope) == Some(scope)
+        && stored_hidden == being_hidden
+        && stored_knowers == knowers;
+    if !unchanged {
+        tx.execute(
+            "UPDATE edges SET known_by_scope = ?2, being_hidden = ?3 WHERE id = ?1",
+            params![edge_id, scope_text(scope), being_hidden],
+        )
+        .map_err(|e| classify(path, e))?;
+        tx.execute(
+            "DELETE FROM edge_audiences WHERE edge_id = ?1",
+            params![edge_id],
+        )
+        .map_err(|e| classify(path, e))?;
+        for &id in &knowers {
+            tx.execute(
+                "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
+                params![edge_id, id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
     }
     let known = KnownBy {
         scope,

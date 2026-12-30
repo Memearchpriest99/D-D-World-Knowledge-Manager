@@ -463,6 +463,13 @@ impl Graph {
             for edge in edges.iter().filter(|e| e.secret) {
                 audiences.entry(edge.id).or_default();
             }
+            // An Edge that is not Public has its knowers listed too, so Only these with nobody picked is an empty list.
+            for edge in edges
+                .iter()
+                .filter(|e| !e.secret && e.level != Some(KnownByLevel::Public))
+            {
+                audiences.entry(edge.id).or_default();
+            }
             let mut stmt = conn
                 .prepare(
                     "SELECT DISTINCT se.edge_id, k.node_id FROM secret_edges se
