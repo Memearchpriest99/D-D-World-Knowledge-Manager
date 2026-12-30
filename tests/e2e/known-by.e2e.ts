@@ -255,6 +255,8 @@ test.describe("Deleting the only one who knows", () => {
     await askToDelete();
     await expect(confirm).toContainText('Delete "Harbour"?');
     await expect(confirm).not.toContainText("known to nobody");
+    // Undo brings a deleted Node back, so the confirmation does not say otherwise.
+    await expect(confirm).not.toContainText("cannot be undone");
     await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
 
     await selectNode(page, cult);
