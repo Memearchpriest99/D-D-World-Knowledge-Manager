@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, expect, openSeededWorld } from "./harness";
-import { closeSettings, openSettings, readCanvas, selectNode } from "./helpers";
+import { closeSettings, nodeKnownBy, openSettings, readCanvas, selectNode } from "./helpers";
 import { CURRENT_SCHEMA_VERSION } from "./lib/schemaVersion";
 import type { Page } from "@playwright/test";
 
@@ -113,12 +113,12 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
     await expect(link).toContainText("Known by Silas Quint.");
     await expect(renamed.locator("p.known-by-summary")).toContainText("Known to everyone.");
 
-    // The DM's own Label is the built-in one now, on the same Node and in the same Tier.
+    // The DM's own Label made its Node secret, so nobody knows it now. The Tier uses the Label, so it stays, as an ordinary
+    // one on the same Node.
     await selectNode(page, "The Drowned Hand");
-    await expect(page.locator("#index-card .chip-secret-node")).toHaveText("Secret");
+    await expect(nodeKnownBy(page).badge).toHaveText("Unknown");
     await expect(page.getByRole("list", { name: "Labels on this Node" }).locator(".label-chip > span")).toHaveText(["Secret"]);
-    const known = page.getByRole("region", { name: "Who knows this Node", exact: true });
-    await expect(known.locator("p.known-by-summary")).toHaveText(NOBODY);
+    await expect(nodeKnownBy(page).summary).toHaveText(NOBODY);
     await openSettings(page);
     const tier = page.getByRole("dialog", { name: "Settings" }).getByLabel("Tier for Secret", { exact: true });
     await expect(tier.locator("option:checked")).toHaveText("City");

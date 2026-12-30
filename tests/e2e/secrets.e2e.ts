@@ -1,11 +1,11 @@
 // DM Secrets on the index card, each with who knows it (ADR 0034, secrets-and-knowers ticket 02): two secrets, a knower,
-// undo and redo, the removal warning, and the count in the delete confirmation. A whole Node can be secret too (ticket 04):
-// its card says who knows the Node, and that list goes and comes back with the Secret Label. Public text that mentions such a
-// Node is warned about and saved (ticket 05). A mention in a secret makes a secret link, which follows the secret (ticket 06).
+// undo and redo, the removal warning, and the count in the delete confirmation. A Node says who knows it too
+// (known-by ticket 06): its card has the same field and shows the level. Public text that mentions a Node that is not
+// Public is warned about and saved (ticket 05). A mention in a secret makes a secret link, which follows the secret (ticket 06).
 // A Node that holds a secret says so on the card, the Nodes list and the canvas, and can be filtered by it (ticket 08).
 // Each secret is known to everyone, to some or to nobody (known-by ticket 04), and its link says the same level.
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
-import { addLabel, readCanvas, selectNode, tapEdge } from "./helpers";
+import { makeUnknown, nodeKnownBy, readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/CardSecrets.tsx" };
@@ -102,44 +102,90 @@ test("removing a secret warns first and is undone with its knower, whose deletio
   );
 });
 
-test("a secret Node says who knows it, and the list goes and comes back with the Label", { annotation: SOURCE }, async ({ app }) => {
-  const page = app.page;
+const NODE_SOURCE = { type: "source", description: "src/NodeKnownBy.tsx" };
+
+test("a Node goes through every level, and its card and the canvas say each one", { annotation: NODE_SOURCE }, async ({ app }) => {
+  let page = app.page;
   await openSeededWorld(app);
   await selectNode(page, "Market");
-  const known = page.getByRole("region", { name: "Who knows this Node", exact: true });
-  const list = known.locator("p.known-by-summary");
-  const chip = page.locator("#index-card .chip-secret-node");
-  await expect(known).toHaveCount(0);
+  let known = nodeKnownBy(page);
+  const drawn = async () => (await readCanvas(page, "graph"))?.nodes.find((n) => n.title === "Market")?.label;
+  // Every Node has the field. A Public one has no badge and no mark.
+  await expect(known.scope("Everyone")).toBeChecked();
+  await expect(known.summary).toHaveText("Known to everyone.");
+  await expect(known.badge).toHaveCount(0);
+  await expect(known.hiding).toHaveCount(0);
+  await expect.poll(drawn).toBe("Market");
 
-  await addLabel(page, "Secret");
+  await known.scope("Nobody").click();
+  await expect(known.summary).toHaveText(NOBODY);
+  await expect(known.badge).toHaveText("Unknown");
+  await expect.poll(drawn).toBe("Market (secret)");
 
-  await expect(chip).toHaveText("Secret");
-  await expect(known).toContainText("Hidden from everyone except those who know it.");
-  await expect(list).toHaveText(NOBODY);
-  // The DM still sees the Node, and its label on the canvas says that it is secret.
-  await expect
-    .poll(async () => (await readCanvas(page, "graph"))?.nodes.find((n) => n.title === "Market")?.label)
-    .toBe("Market (secret)");
-  await known.getByRole("checkbox", { name: "Aldric knows this Node", exact: true }).click();
-  await expect(list).toHaveText("Known by Aldric.");
+  // Only these waits for a Node: until one is picked, what is saved and its badge stay.
+  await known.scope("Only these").click();
+  await expect(known.summary).toHaveText(PICK_SOMEONE);
+  await expect(known.badge).toHaveText("Unknown");
+  await known.knower("Aldric").click();
+  await expect(known.summary).toHaveText("Known by Aldric.");
+  await expect(known.badge).toHaveText("Little known");
+  await known.hiding.click();
+  await expect(known.summary).toHaveText("Known by Aldric. They are hiding it.");
+  await expect(known.badge).toHaveText("Secret");
+  await expect.poll(drawn).toBe("Market (secret)");
+  // The Labels have no part in it.
+  await expect(page.getByRole("button", { name: "Remove Secret", exact: true })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Remove Secret", exact: true }).click();
-  await expect(known).toHaveCount(0);
-  await expect(chip).toHaveCount(0);
+  // Each choice is one Undo step, and the World keeps it.
   await page.getByRole("button", { name: /^Undo/ }).click();
-  await expect(list).toHaveText("Known by Aldric.");
+  await expect(known.badge).toHaveText("Little known");
+  await page.getByRole("button", { name: /^Redo/ }).click();
+  await expect(known.badge).toHaveText("Secret");
+  await app.relaunch();
+  page = app.page;
+  known = nodeKnownBy(page);
+  await openSeededWorld(app);
+  await selectNode(page, "Market");
+  await expect(known.badge).toHaveText("Secret");
+  await expect(known.summary).toHaveText("Known by Aldric. They are hiding it.");
+  await expect(known.hiding).toBeChecked();
 
-  await page.getByRole("button", { name: "Remove Secret", exact: true }).click();
-  await expect(known).toHaveCount(0);
-  await addLabel(page, "Secret");
-  await expect(list).toHaveText(NOBODY);
+  await known.scope("Everyone").click();
+  await expect(known.badge).toHaveCount(0);
+  await expect(known.summary).toHaveText("Known to everyone.");
+  await expect.poll(drawn).toBe("Market");
 });
 
-test("public text that mentions a secret Node is saved with a warning, which goes with the mention or the Label", { annotation: SOURCE }, async ({ app }) => {
+test("a choice for the Node that is not saved yet outlives a save of the card, and goes with the card", { annotation: NODE_SOURCE }, async ({ app }) => {
   const page = app.page;
   await openSeededWorld(app);
   await selectNode(page, "Market");
-  await addLabel(page, "Secret");
+  const known = nodeKnownBy(page);
+  await known.scope("Only these").click();
+  await expect(known.summary).toHaveText(PICK_SOMEONE);
+
+  await page.getByLabel("Hook", { exact: true }).fill("Stalls by the quay.");
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await expect(known.scope("Only these")).toBeChecked();
+  await expect(known.summary).toHaveText(PICK_SOMEONE);
+  await known.knower("Aldric").click();
+  await expect(known.badge).toHaveText("Little known");
+
+  // An unsaved choice is not carried to another Node's card.
+  await known.scope("Nobody").click();
+  await expect(known.badge).toHaveText("Unknown");
+  await known.scope("Only these").click();
+  await selectNode(page, "Harbour");
+  await expect(known.scope("Everyone")).toBeChecked();
+  await selectNode(page, "Market");
+  await expect(known.scope("Nobody")).toBeChecked();
+});
+
+test("public text that mentions a Node that is not Public is saved with a warning, which goes with the mention or the level", { annotation: SOURCE }, async ({ app }) => {
+  const page = app.page;
+  await openSeededWorld(app);
+  await selectNode(page, "Market");
+  await makeUnknown(page);
   // The DM's own title search still finds the Node.
   const searchBox = page.getByRole("searchbox", { name: "Search Nodes" });
   await searchBox.fill("Market");
@@ -168,7 +214,7 @@ test("public text that mentions a secret Node is saved with a warning, which goe
   await expect(hook).toHaveValue(/^Sells at @\[Market\]\(node:\d+\)$/);
   await expect(inHook).toHaveText(text);
 
-  // Nothing is said to an Audience: the warning would tell it that the Node is secret.
+  // Nothing is said to an Audience: the warning would tell it that the Node is not Public.
   const viewAs = page.getByRole("group", { name: "View as", exact: true }).getByRole("combobox", { name: /^View as/ });
   await viewAs.selectOption({ label: "Aldric" });
   await expect(hook).toBeVisible();
@@ -176,10 +222,10 @@ test("public text that mentions a secret Node is saved with a warning, which goe
   await viewAs.selectOption("");
   await expect(inHook).toHaveText(text);
 
-  // Without the Label there is nothing to warn about, and Undo brings both back.
+  // Once everyone knows the Node there is nothing to warn about, and Undo brings both back.
   await selectNode(page, "Market");
-  await page.getByRole("button", { name: "Remove Secret", exact: true }).click();
-  await expect(page.locator("#index-card .chip-secret-node")).toHaveCount(0);
+  await nodeKnownBy(page).scope("Everyone").click();
+  await expect(nodeKnownBy(page).badge).toHaveCount(0);
   await selectNode(page, "Aldric");
   await expect(hook).toHaveValue(/Market/);
   await expect(inHook).toHaveCount(0);
