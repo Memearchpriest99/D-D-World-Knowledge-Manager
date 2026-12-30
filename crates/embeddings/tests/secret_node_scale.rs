@@ -43,7 +43,7 @@ fn the_context_of_a_hub_with_thousands_of_secret_neighbours_stays_within_budget(
     tx.commit().unwrap();
     drop(conn);
 
-    let (context, elapsed) = best_of(3, || lore_context(&world, &[hub], true).unwrap());
+    let (context, elapsed) = best_of(3, || lore_context(&world, &[hub]).unwrap());
 
     let shown: Vec<i64> = context.nodes[0].edges.iter().map(|e| e.other_id).collect();
     assert_eq!(shown, spokes[..CONTEXT_EDGES_PER_NODE]);

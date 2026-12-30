@@ -25,7 +25,6 @@ fn conversation_history_is_logged_without_its_text() {
                 ..Answer::default()
             },
         }],
-        ..Conversation::default()
     };
 
     let saved = save_chat(&world, None, &conversation).unwrap();
