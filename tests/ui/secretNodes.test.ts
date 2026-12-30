@@ -138,7 +138,7 @@ test("the scan flags a call without the Audience and accepts one with it", () =>
 
 // ---- the card's queries name no Audience, so the file that asks them applies the rule ----------
 
-const CARD_QUERIES = ["edge_audiences_of_node", "node_edges"];
+const CARD_QUERIES = ["edge_known_by_of_node", "node_edges"];
 // The Selected Edge bar reads the one Edge the DM tapped, and closes when View as changes (view-as.e2e.ts).
 const ONE_TAPPED_EDGE = "EdgeActionBar.tsx";
 

@@ -82,6 +82,10 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     // Secret links: a fine dash, with "(secret)" in the label (edgeState.ts) so the mark is not colour alone. Before past
     // and rumor, so a rumored secret link stays dotted and a past one stays muted.
     { selector: "edge.secret", style: { "line-style": "dashed", "line-dash-pattern": [2, 4] } },
+    // Edges known to some or to nobody (ADR 0034): a fine dash, with the level in brackets in the label. Also before past
+    // and rumor, so a rumored or past one keeps its own style.
+    { selector: "edge.little-known", style: { "line-style": "dashed", "line-dash-pattern": [1, 3] } },
+    { selector: "edge.unknown", style: { "line-style": "dashed", "line-dash-pattern": [1, 3] } },
     // Past Edges: dashed and desaturated. Rumors: dotted, with a "?" in the label.
     { selector: "edge.past", style: { "line-style": "dashed", "line-color": muted, "target-arrow-color": muted, color: muted } },
     { selector: "edge.rumor", style: { "line-style": "dotted" } },

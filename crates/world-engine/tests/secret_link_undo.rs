@@ -279,6 +279,20 @@ fn typing_a_mention_over_several_autosaves_is_one_step_with_its_link() {
 }
 
 #[test]
+fn typing_that_ends_where_it_began_leaves_no_step_on_a_card_with_secret_links() {
+    // A save writes to a secret link only what differs. A write of the same values would stay in the step, and the DM
+    // would get an Undo that does nothing.
+    let w = world();
+    let before = content(&w.path);
+    let list = as_list(&w.path, w.duke);
+    for hook in ["T", "Th", ""] {
+        w.write_in(w.duke, hook, list.clone(), Some("node:5:hook"));
+    }
+    assert_eq!(content(&w.path), before);
+    assert_eq!(history_labels(&w.path).unwrap().undo_label, None);
+}
+
+#[test]
 fn retyping_a_mention_within_one_group_keeps_who_knows_the_link() {
     // The link goes and comes back inside the step, so undo and redo must not lose its row.
     check(

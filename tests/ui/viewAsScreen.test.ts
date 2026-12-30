@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as secretNodes from "../../src/secretNodes.ts";
+import type { KnownBy } from "../../src/knownBy.ts";
 import * as treeModel from "../../src/treeModel.ts";
 import { buildAxisEras, dayIndex, timelineItems, type AxisCalendar, type DatedNodeLike } from "../../src/timelineAxis.ts";
 
@@ -17,24 +18,34 @@ const open = { id: 11, other_id: 2, secret: false };
 const silasOnly = { id: 12, other_id: 3, secret: false };
 const toHidden = { id: 13, other_id: 6, secret: false };
 const cardEdges = [open, silasOnly, toHidden];
-const audiences = new Map([[12, [silas]]]);
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const bySilas: KnownBy = { scope: "some", beingHidden: false, knowers: [silas], level: "littleKnown" };
+const known = new Map([[11, everyone], [12, bySilas], [13, everyone]]);
 // The ids of the Nodes on the list that the Audience sees: Node 6 is hidden from it.
 const visible = new Set([2, 3]);
 
 test("the card's Edges leave out one whose own Known by list leaves the Audience out", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], audiences, visible, aldric.id), [open]);
-  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], audiences, visible, silas.id), [open, silasOnly]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], known, visible, aldric.id), [open]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], known, visible, silas.id), [open, silasOnly]);
 });
 
 test("the card's Edges leave out one to a hidden Node, even when the Audience knows the Edge", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, audiences, visible, silas.id), [open, silasOnly]);
-  const known = new Map([[13, [silas]]]);
-  assert.deepEqual(secretNodes.cardEdgesInView([toHidden], known, visible, silas.id), []);
+  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, known, visible, silas.id), [open, silasOnly]);
+  const knownToSilas = new Map([[13, bySilas]]);
+  assert.deepEqual(secretNodes.cardEdgesInView([toHidden], knownToSilas, visible, silas.id), []);
 });
 
-test("an empty Known by list on an ordinary Edge still means everyone", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map([[11, []]]), visible, aldric.id), [open]);
-  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map(), visible, aldric.id), [open]);
+test("the card's Edges leave out one that nobody knows, for every Audience", () => {
+  const lists = new Map([[11, nobody]]);
+  for (const viewer of [aldric.id, silas.id, 0]) assert.deepEqual(secretNodes.cardEdgesInView([open], lists, visible, viewer), []);
+  assert.deepEqual(secretNodes.cardEdgesInView([open], lists, visible, null), [open], "the DM sees it");
+});
+
+test("an Edge whose Known by is not in the answer is left out for an Audience, never taken as public", () => {
+  // The engine lists every Edge of the Node, so a missing one is an Edge made since the answer.
+  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map(), visible, aldric.id), []);
+  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map(), visible, null), [open]);
 });
 
 test("no Edge is drawn for an Audience until the Known by lists are read, and the DM does not wait", () => {
@@ -43,15 +54,16 @@ test("no Edge is drawn for an Audience until the Known by lists are read, and th
 });
 
 test("the DM's card keeps every Edge, and an Audience that is Node 0 is still an Audience", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, audiences, new Set(), null), cardEdges);
-  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, audiences, visible, 0), [open]);
+  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, known, new Set(), null), cardEdges);
+  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, known, visible, 0), [open]);
 });
 
 test("an Edge to a Node that is not in the loaded list is left out for an Audience, and drawn for the DM", () => {
   // An undone delete: the Edge is back before the Node list is, so nothing says yet whether its other end is secret.
   const returning = { id: 14, other_id: 99, secret: false };
-  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], audiences, visible, silas.id), [open]);
-  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], audiences, new Set(), null), [open, returning]);
+  const withIt = new Map([...known, [14, everyone] as const]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], withIt, visible, silas.id), [open]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], known, new Set(), null), [open, returning]);
 });
 
 test("the ids an Audience sees leave out the secret Nodes it does not know", () => {
@@ -69,9 +81,9 @@ test("the badge and the Known by picker are drawn only for the DM, and only once
   // Over unread lists the picker would say "known to everyone", and a click would save that over the real list.
   assert.equal(secretNodes.edgeKnownByShown(null, null), false);
   assert.equal(secretNodes.edgeKnownByShown(null, new Map()), true);
-  assert.equal(secretNodes.edgeKnownByShown(null, audiences), true);
+  assert.equal(secretNodes.edgeKnownByShown(null, known), true);
   for (const viewer of [aldric.id, 0]) {
-    assert.equal(secretNodes.edgeKnownByShown(viewer, audiences), false);
+    assert.equal(secretNodes.edgeKnownByShown(viewer, known), false);
     assert.equal(secretNodes.edgeKnownByShown(viewer, null), false);
   }
 });

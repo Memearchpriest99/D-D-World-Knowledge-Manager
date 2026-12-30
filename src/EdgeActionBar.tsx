@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { EdgeData } from "./Edges";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeEnds, edgeStateWords } from "./edgeState";
+import { edgeBadge } from "./knownBy";
 import { useWorldRevision } from "./WorldRevision";
 import { useFlushRegistry } from "./FlushContext";
 import { flushThen } from "./flush";
@@ -63,6 +64,8 @@ export function EdgeActionBar({
   }, [worldPath, edge.id, edge.source, revision]);
 
   const ends = found ? edgeEnds(found.direction, edge.sourceTitle, edge.targetTitle) : null;
+  // The level in the bar, as on the list. None during View as (showsKnownBy is then false).
+  const badge = found && showsKnownBy(viewAs) ? edgeBadge(found, viewAs) : null;
 
   return (
     <section aria-label="Selected Edge" className="edge-action-bar">
@@ -72,7 +75,7 @@ export function EdgeActionBar({
             {ends?.from} —{found.predicate}→ {ends?.to}
           </p>
           <p>{edgeStateWords(found)}</p>
-          {found.secret && showsKnownBy(viewAs) && <p className="audience-badge">[Known by its secret]</p>}
+          {badge && <p className="audience-badge">[{badge}]</p>}
           <EdgeStateControls edge={found} />
           <p>
             <button type="button" onClick={() => void reverse(found.id)}>

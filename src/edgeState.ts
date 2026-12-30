@@ -1,13 +1,20 @@
-// Words and style decisions for an Edge's Time State and Certainty. Pure: no DOM or Tauri.
-// Every ghosted state has a cue that is not colour: the line pattern (dashed past, dotted rumor)
-// and a text marker in the label ("(past)", "?").
+// Words and style decisions for an Edge's Time State, Certainty and level. Pure: no DOM or Tauri.
+// Every ghosted state has a cue that is not colour: the line pattern (dashed past, dotted rumor, fine dashes for a level
+// that is not Public) and a text marker in the label ("(past)", "?", "(little known)").
+import { levelWords, type KnownByLevel } from "./knownBy.ts";
+import type { ViewAs } from "./viewAs.ts";
 
 export interface EdgeStateFields {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   /** True for a secret link, which follows its secret (ADR 0034). Absent reads as an ordinary Edge. */
   secret?: boolean;
+  /** How widely the Edge is known, as the engine says it. Null, or absent, when the engine does not say (View as). */
+  level?: KnownByLevel | null;
 }
+
+// The class of each level that is not Public, for a canvas that draws the DM's answer.
+const LEVEL_CLASS: Partial<Record<KnownByLevel, string>> = { littleKnown: "little-known", secret: "secret", unknown: "unknown" };
 
 const TIME_WORDS = { current: "Current", past: "Past" } as const;
 const CERTAINTY_WORDS = { canon: "Canon", rumor: "Rumor" } as const;
@@ -17,21 +24,29 @@ export function edgeStateWords(edge: EdgeStateFields): string {
   return `${TIME_WORDS[edge.time_state]} · ${CERTAINTY_WORDS[edge.certainty]}`;
 }
 
-// The Cytoscape classes that ghost the Edge: "past", "rumor" and "secret". Current canon Edges have none.
-export function edgeClasses(edge: EdgeStateFields): string[] {
+// The Cytoscape classes that ghost the Edge: "past", "rumor", "secret", and the level that is not Public. Current canon
+// Edges have none. The level is drawn only for the DM (viewer null), never during View as or with no viewer named.
+export function edgeClasses(edge: EdgeStateFields, viewer?: ViewAs): string[] {
   const classes: string[] = [];
   if (edge.time_state === "past") classes.push("past");
   if (edge.certainty === "rumor") classes.push("rumor");
   if (edge.secret) classes.push("secret");
+  else if (viewer === null && edge.level) {
+    const levelClass = LEVEL_CLASS[edge.level];
+    if (levelClass) classes.push(levelClass);
+  }
   return classes;
 }
 
-// The Predicate with its text cues: "(secret)" for a secret link, "(past)" for a past Edge and "?" for a rumor.
-export function edgeLabel(predicate: string, edge: EdgeStateFields): string {
-  const secret = edge.secret ? " (secret)" : "";
+// The Predicate with its text cues: "(secret)" for a secret link, the level in brackets for the DM when it is not Public,
+// "(past)" for a past Edge and "?" for a rumor.
+export function edgeLabel(predicate: string, edge: EdgeStateFields, viewer?: ViewAs): string {
+  let mark = "";
+  if (edge.secret) mark = " (secret)";
+  else if (viewer === null && edge.level && edge.level !== "public") mark = ` (${levelWords(edge.level).toLowerCase()})`;
   const past = edge.time_state === "past" ? " (past)" : "";
   const rumor = edge.certainty === "rumor" ? " ?" : "";
-  return `${predicate}${secret}${past}${rumor}`;
+  return `${predicate}${mark}${past}${rumor}`;
 }
 
 // The two ends of an Edge in reading order, from its direction relative to the Node the bar was opened

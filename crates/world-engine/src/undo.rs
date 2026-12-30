@@ -77,6 +77,8 @@ const JOURNALED: [TableSpec; 18] = [
             "certainty",
             "containment",
             "secret",
+            "known_by_scope",
+            "being_hidden",
             "from_mention",
             "since_year",
             "since_month",

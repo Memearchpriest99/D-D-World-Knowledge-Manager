@@ -200,7 +200,7 @@ test.describe("Session Log proposals with secret Nodes", () => {
     await expect(page.getByRole("status").filter({ hasText: "Edge created: Lord Mire sails to The Far Isles" })).toBeVisible();
     await selectNode(page, "Lord Mire");
     const edge = page.locator("#index-card .edge-row", { hasText: "sails to" });
-    await expect(edge.locator(".audience-badge")).toHaveText("[Known by King Aldric]");
+    await expect(edge.locator(".audience-badge")).toHaveText("[Little known]");
   });
 
   test("a secret Session Log converts to a secret Event unless the switch is turned off", { annotation: SOURCE }, async ({ app }) => {

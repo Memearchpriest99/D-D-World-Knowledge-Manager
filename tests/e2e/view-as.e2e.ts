@@ -209,7 +209,7 @@ test.describe("View as and what is secret", () => {
     const knownBy = card.getByRole("group", { name: "Known by", exact: true });
     const dmControls = async () => {
       await expect(rows).toHaveCount(2);
-      await expect(edges.locator(".audience-badge")).toHaveText("[Known by Cult of the Seven]");
+      await expect(edges.locator(".audience-badge")).toHaveText("[Little known]");
       await expect(knownBy).toHaveCount(2);
       await expect(addEdge).toBeVisible();
       await expect(addSecret).toBeVisible();
