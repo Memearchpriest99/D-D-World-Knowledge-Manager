@@ -167,10 +167,7 @@ fn the_model_gets_exactly_what_the_app_sends_with_secrets_on() {
 
     // The run freed the GPU at its end.
     assert_eq!(rig.ai.start().state, AiState::Ready);
-    let conversation = Conversation {
-        include_secrets: true,
-        ..Conversation::default()
-    };
+    let conversation = Conversation::default();
     ask(
         &rig.ai,
         &shared_embedding_model(&tiers()).unwrap(),

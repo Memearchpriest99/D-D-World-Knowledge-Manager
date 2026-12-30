@@ -221,10 +221,7 @@ fn full_finds_what_the_lore_assistant_finds_on_a_300_node_world() {
         .push(json!({ "key": "vault", "title": "Vault", "secrets": vec!["salt"; 30].join(" ") }));
     let record = rig.one(&facts, salt_question(), Mode::Full);
 
-    let conversation = Conversation {
-        include_secrets: true,
-        ..Conversation::default()
-    };
+    let conversation = Conversation::default();
     // The run freed the GPU at its end.
     assert_eq!(rig.ai.start().state, AiState::Ready);
     let answer = ask(

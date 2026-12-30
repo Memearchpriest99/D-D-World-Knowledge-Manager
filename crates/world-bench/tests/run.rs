@@ -139,10 +139,7 @@ impl Rig {
             )
             .unwrap();
         }
-        let conversation = Conversation {
-            include_secrets: true,
-            ..Conversation::default()
-        };
+        let conversation = Conversation::default();
         ask(
             &self.ai,
             &model,
