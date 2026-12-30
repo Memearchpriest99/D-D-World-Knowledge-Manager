@@ -13,6 +13,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
+use super::known_by::known_by_columns;
 use super::{classify, edge_from_row, load_node, write_world, Edge, EngineError, Node, HOOK_LIMIT};
 
 /// Reads a Node's trait bullets. A damaged list is an error, never silently emptied.
@@ -345,6 +346,13 @@ fn settle_owned_edges(
                 params![edge_id],
             )
             .map_err(|e| classify(path, e))?;
+            // A secret link has no Known by of its own. When it opens again it is known to everyone, not to the
+            // Nodes it had before (ADR 0034).
+            tx.execute(
+                "UPDATE edges SET known_by_scope = 'everyone', being_hidden = 0 WHERE id = ?1",
+                params![edge_id],
+            )
+            .map_err(|e| classify(path, e))?;
         }
         let current: Vec<i64> = rows
             .iter()
@@ -547,8 +555,11 @@ fn node_exists(tx: &Transaction, path: &Path, id: i64) -> Result<bool, EngineErr
 
 fn edge_by_id(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
     conn.query_row(
-        "SELECT id, source, target, predicate, time_state, certainty, containment, secret
-         FROM edges WHERE id = ?1",
+        &format!(
+            "SELECT id, source, target, predicate, time_state, certainty, containment, secret{}
+             FROM edges WHERE id = ?1",
+            known_by_columns("edges")
+        ),
         params![id],
         edge_from_row,
     )
@@ -558,10 +569,11 @@ fn edge_by_id(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineErr
 /// Every Edge from `source` that came from a mention, oldest first.
 fn mention_edges_of(conn: &Connection, path: &Path, source: i64) -> Result<Vec<Edge>, EngineError> {
     let mut stmt = conn
-        .prepare(
-            "SELECT id, source, target, predicate, time_state, certainty, containment, secret
+        .prepare(&format!(
+            "SELECT id, source, target, predicate, time_state, certainty, containment, secret{}
              FROM edges WHERE source = ?1 AND from_mention = 1 ORDER BY id",
-        )
+            known_by_columns("edges")
+        ))
         .map_err(|e| classify(path, e))?;
     let rows = stmt
         .query_map(params![source], edge_from_row)

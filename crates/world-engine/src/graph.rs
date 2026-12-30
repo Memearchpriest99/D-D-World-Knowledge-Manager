@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::calendar::CalendarDate;
 use crate::dates::{self, Timeline};
+use crate::known_by::{known_by_columns, KnownByLevel};
 use crate::secrets::for_audience;
 use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
@@ -202,7 +203,7 @@ fn neighbourhood_batch(
         .map(|i| &graph.edges[i])
         .filter(|e| shown.contains(&e.source) && shown.contains(&e.target))
         .filter(|e| in_batch.contains(&e.source) || in_batch.contains(&e.target))
-        .cloned()
+        .map(|e| as_seen_by(e, filter.audience))
         .collect();
     let returned = nodes.len();
 
@@ -381,6 +382,8 @@ struct Graph {
     /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
     /// known to everyone. A secret link is always here, with the knowers of its secrets, empty when nobody knows it.
     audiences: HashMap<i64, Vec<i64>>,
+    /// The Edges known to nobody (ADR 0034). Not a secret link: one of those has its knowers in `audiences`.
+    nobody: HashSet<i64>,
     /// Every secret Node (one that carries the Secret Label) and the Nodes on its Known by list, lowest id first. A Node
     /// absent here is public. An empty list is nobody (ADR 0034).
     secret_knowers: HashMap<i64, Vec<i64>>,
@@ -391,6 +394,16 @@ struct Graph {
     /// The traversal index of each filter with an "as of" date or an audience, oldest first, at most
     /// MAX_FILTERED_VIEWS. Dropped with the graph, so a write (a new revision) empties it.
     filtered: Mutex<Vec<(EdgeFilter, Arc<View>)>>,
+}
+
+/// An Edge as the View as Audience is given it: without its level, which would tell the Audience who else knows it, or
+/// that it is hidden (ADR 0034). The DM's view keeps it.
+fn as_seen_by(edge: &Edge, audience: Option<i64>) -> Edge {
+    let mut seen = edge.clone();
+    if audience.is_some() {
+        seen.level = None;
+    }
+    seen
 }
 
 /// The traversal indexes for one filter: the Edges it admits, by the Nodes they touch, and the
@@ -409,10 +422,11 @@ struct View {
 impl Graph {
     fn load(conn: &Connection, path: &Path) -> Result<Self, EngineError> {
         let mut stmt = conn
-            .prepare(
-                "SELECT id, source, target, predicate, time_state, certainty, containment, secret
+            .prepare(&format!(
+                "SELECT id, source, target, predicate, time_state, certainty, containment, secret{}
                  FROM edges ORDER BY id",
-            )
+                known_by_columns("edges")
+            ))
             .map_err(|e| classify(path, e))?;
         let edges = stmt
             .query_map([], edge_from_row)
@@ -495,11 +509,17 @@ impl Graph {
         }
         let nodes_with_edges: HashSet<i64> =
             edges.iter().flat_map(|e| [e.source, e.target]).collect();
+        let nobody: HashSet<i64> = edges
+            .iter()
+            .filter(|e| !e.secret && e.level == Some(KnownByLevel::Unknown))
+            .map(|e| e.id)
+            .collect();
         Ok(Graph {
             edges,
             node_ids,
             timeline,
             audiences,
+            nobody,
             secret_knowers,
             nodes_with_edges,
             views: std::array::from_fn(|_| OnceLock::new()),
@@ -616,6 +636,7 @@ impl Graph {
     fn known_to(&self, edge_id: i64, audience: Option<i64>) -> bool {
         match audience {
             None => true,
+            Some(_) if self.nobody.contains(&edge_id) => false,
             Some(node) => self
                 .audiences
                 .get(&edge_id)
@@ -903,7 +924,7 @@ fn tree_view_batch(
         };
         let later = a.max(b);
         if later >= offset && later < end {
-            edges.push(edge.clone());
+            edges.push(as_seen_by(edge, filter.audience));
         }
     }
 

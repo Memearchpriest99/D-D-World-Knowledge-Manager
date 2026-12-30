@@ -8,10 +8,11 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
+use crate::known_by::{write_known_by, KnownByContent, KnownByScope};
 use crate::undo::write_world;
 use crate::{
-    classify, connect, insert_edge, insert_stub, load_nodes, require_node, validate_predicate,
-    validate_title, Edge, EngineError, Node,
+    classify, connect, insert_edge, insert_stub, load_edge, load_nodes, require_node,
+    validate_predicate, validate_title, Edge, EngineError, Node,
 };
 
 /// One Edge that has Audiences, and the Nodes that know it. Edges with no Audience are not listed: they are
@@ -24,43 +25,30 @@ pub struct EdgeAudiences {
     pub audiences: Vec<Node>,
 }
 
-/// Replaces the Audiences of an Edge with exactly these Nodes, so add, remove and clear are one call. An empty list
-/// makes the Edge known to everyone again. Duplicate ids are stored once. Returns the Audience Nodes, lowest id
-/// first. Nothing changes if the Edge or any Node is missing, or if the Edge is a secret link, which follows its secret.
+/// Replaces the Audiences of an Edge with exactly these Nodes, so add, remove and clear are one call (the older form of
+/// Known by, ADR 0028). An empty list makes the Edge known to everyone; any other list makes it Only these, not hidden.
+/// Duplicate ids are stored once. Returns the Audience Nodes, lowest id first. Nothing changes if the Edge or any Node is
+/// missing, or if the Edge is a secret link, which follows its secret.
 pub fn set_edge_audiences(
     path: &Path,
     edge_id: i64,
     audience_ids: &[i64],
 ) -> Result<Vec<Node>, EngineError> {
+    let content = KnownByContent {
+        scope: if audience_ids.is_empty() {
+            KnownByScope::Everyone
+        } else {
+            KnownByScope::Some
+        },
+        being_hidden: false,
+        knower_ids: audience_ids.to_vec(),
+    };
     write_world(path, None, |tx| {
-        let (predicate, secret) = predicate_and_secret_of(tx, path, edge_id)?;
-        if secret {
-            return Err(EngineError::SecretEdge(edge_id));
-        }
-        let ids: Vec<i64> = audience_ids
-            .iter()
-            .copied()
-            .collect::<BTreeSet<i64>>()
-            .into_iter()
-            .collect();
-        for &id in &ids {
-            require_node(tx, path, id)?;
-        }
-        tx.execute(
-            "DELETE FROM edge_audiences WHERE edge_id = ?1",
-            params![edge_id],
-        )
-        .map_err(|e| classify(path, e))?;
-        for &id in &ids {
-            tx.execute(
-                "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
-                params![edge_id, id],
-            )
-            .map_err(|e| classify(path, e))?;
-        }
+        let (known, label) = write_known_by(tx, path, edge_id, &content)?;
+        let ids: Vec<i64> = known.knowers.iter().map(|k| k.id).collect();
         let mut nodes = load_nodes(tx, path, &ids)?;
         nodes.sort_by_key(|n| n.id);
-        Ok((nodes, format!("Set who knows {predicate}")))
+        Ok((nodes, label))
     })
 }
 
@@ -116,7 +104,8 @@ pub fn accept_session_edge_known_by(
     )
 }
 
-/// The one write behind both accept calls. Nothing is saved when it is refused.
+/// The one write behind both accept calls. Nothing is saved when it is refused. An Edge with Audiences is Only these, not
+/// hidden; one without is Everyone.
 fn accept_suggested_edge(
     path: &Path,
     source: i64,
@@ -154,14 +143,22 @@ fn accept_suggested_edge(
                 return Err(EngineError::AudienceNeeded(end));
             }
         }
-        let edge = insert_edge(tx, path, source, target, &predicate, false)?;
-        for id in ids {
+        let made = insert_edge(tx, path, source, target, &predicate, false)?;
+        if !ids.is_empty() {
             tx.execute(
-                "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
-                params![edge.id, id],
+                "UPDATE edges SET known_by_scope = 'some' WHERE id = ?1",
+                params![made.id],
             )
             .map_err(|e| classify(path, e))?;
         }
+        for id in ids {
+            tx.execute(
+                "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
+                params![made.id, id],
+            )
+            .map_err(|e| classify(path, e))?;
+        }
+        let edge = load_edge(tx, path, made.id)?;
         Ok((edge, format!("Create Edge {predicate}")))
     })
 }
@@ -190,8 +187,8 @@ fn audience_node(tx: &Transaction, path: &Path, title: &str) -> Result<i64, Engi
 }
 
 /// Every Edge touching a Node that has Audiences, with those Audience Nodes. A secret link touching the Node is listed
-/// too, with the Nodes that know its secrets, or an empty list when nobody does (ADR 0034). One call serves the whole
-/// Edges list, so the badges need no request per Edge. Lowest Edge id first.
+/// too, with the Nodes that know its secrets, or an empty list when nobody does (ADR 0034). An Edge known to nobody is
+/// listed with an empty list, and one known to everyone is not listed. Lowest Edge id first.
 pub fn edge_audiences_of_node(
     path: &Path,
     node_id: i64,
@@ -236,6 +233,23 @@ pub fn edge_audiences_of_node(
             let (edge_id, knower) = row.map_err(|e| classify(path, e))?;
             let entry = by_edge.entry(edge_id).or_default();
             entry.extend(knower);
+        }
+    }
+    {
+        // An Edge known to nobody is listed with no Audience. A secret link is handled above.
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM edges
+                 WHERE secret = 0 AND known_by_scope = 'nobody' AND (source = ?1 OR target = ?1)",
+            )
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![node_id], |row| row.get::<_, i64>(0))
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            by_edge
+                .entry(row.map_err(|e| classify(path, e))?)
+                .or_default();
         }
     }
     let node_ids: Vec<i64> = by_edge
@@ -330,7 +344,7 @@ pub(crate) fn refuse_sole_audience(
 }
 
 /// The Predicate of an Edge, and whether it is a secret link.
-fn predicate_and_secret_of(
+pub(crate) fn predicate_and_secret_of(
     tx: &Connection,
     path: &Path,
     edge_id: i64,
