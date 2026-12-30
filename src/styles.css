@@ -754,8 +754,7 @@ body.pane-dragging .pane {
   overflow: auto;
 }
 
-/* Ego-graph canvas: fills the centre pane. */
-/* Fills the pane when everything fits, and keeps its content height when it does not, so the pane scrolls. */
+/* Ego-graph canvas: fills the centre pane when everything fits, and keeps its content height when it does not, so the pane scrolls. */
 .graph-section {
   display: flex;
   flex: 1 0 auto;
