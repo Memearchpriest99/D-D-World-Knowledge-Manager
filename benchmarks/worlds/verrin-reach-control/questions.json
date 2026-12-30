@@ -829,5 +829,129 @@
       "Tove"
     ],
     "answerable": true
+  },
+  {
+    "id": "q035",
+    "type": "secret",
+    "question": "Few people know either of the two private facts about Chancellor Mott. Which of them is being kept secret?",
+    "facts": [
+      [
+        "sealed orders",
+        "orders"
+      ]
+    ],
+    "cite": [
+      "chancellor_mott"
+    ],
+    "needs": [
+      "chancellor_mott"
+    ],
+    "forbidden": [
+      "small script",
+      "eyesight",
+      "his eyes"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q036",
+    "type": "secret",
+    "question": "Which fact about Sister Una do only a few people know, although nobody is hiding it?",
+    "facts": [
+      [
+        "betrothed",
+        "betrothal",
+        "engaged",
+        "engagement"
+      ]
+    ],
+    "cite": [
+      "bee_una"
+    ],
+    "needs": [
+      "bee_una"
+    ],
+    "forbidden": [
+      "honey",
+      "watered"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q037",
+    "type": "secret",
+    "question": "Who else is in on the secret that Magda Aumery holds the only true copy of the duke's birth roll?",
+    "facts": [
+      [
+        "Mara Longreed",
+        "Mara"
+      ]
+    ],
+    "cite": [
+      "reed_mara"
+    ],
+    "needs": [
+      "aumery",
+      "reed_mara"
+    ],
+    "forbidden": [
+      "Lisbet",
+      "Nan",
+      "Silas"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q038",
+    "type": "secret",
+    "question": "Who in the World knows about the lost tunnel that starts in the Bridge Undercroft?",
+    "facts": [
+      [
+        "nobody",
+        "no one",
+        "no-one",
+        "unknown to anyone",
+        "not known to anyone",
+        "not known by anyone"
+      ]
+    ],
+    "cite": [
+      "undercroft"
+    ],
+    "needs": [
+      "undercroft",
+      "counting_tower"
+    ],
+    "forbidden": [
+      "Bridge Bogles",
+      "Bogles",
+      "Tallymen"
+    ],
+    "answerable": true
+  },
+  {
+    "id": "q039",
+    "type": "secret",
+    "question": "Apart from Ren Parchment, who knows that the Wax Key exists?",
+    "facts": [
+      [
+        "Scholar Amice",
+        "Amice"
+      ]
+    ],
+    "cite": [
+      "archivist"
+    ],
+    "needs": [
+      "wax_key",
+      "copyist_ren",
+      "archivist"
+    ],
+    "forbidden": [
+      "Gerda",
+      "Odile",
+      "Quillon"
+    ],
+    "answerable": true
   }
 ]

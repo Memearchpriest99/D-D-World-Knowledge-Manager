@@ -1375,7 +1375,15 @@
       "labels": [
         "Artifact/Object"
       ],
-      "hook": "A key that opens one sealed jar and then melts."
+      "hook": "A key that opens one sealed jar and then melts.",
+      "knownBy": {
+        "scope": "some",
+        "beingHidden": false,
+        "knowers": [
+          "copyist_ren",
+          "archivist"
+        ]
+      }
     },
     {
       "key": "ev_founding",
@@ -1816,7 +1824,19 @@
         "Person"
       ],
       "hook": "Head of House Aumery, who lends to everyone.",
-      "secrets": "She holds the only true copy of the duke's birth roll.",
+      "secretList": [
+        {
+          "text": "She holds the only true copy of the duke's birth roll.",
+          "knownBy": {
+            "scope": "some",
+            "beingHidden": true,
+            "knowers": [
+              "aumery",
+              "reed_mara"
+            ]
+          }
+        }
+      ],
       "telltales": [
         "birth roll"
       ]
@@ -2042,7 +2062,31 @@
       "labels": [
         "Person"
       ],
-      "hook": "The elderly keeper of the royal seal."
+      "hook": "The elderly keeper of the royal seal.",
+      "secretList": [
+        {
+          "text": "His eyes can no longer make out small script.",
+          "knownBy": {
+            "scope": "some",
+            "beingHidden": false,
+            "knowers": [
+              "chancellor_mott",
+              "dun_cook"
+            ]
+          }
+        },
+        {
+          "text": "He has sealed orders that King Oswin never saw.",
+          "knownBy": {
+            "scope": "some",
+            "beingHidden": true,
+            "knowers": [
+              "chancellor_mott",
+              "berenice"
+            ]
+          }
+        }
+      ]
     },
     {
       "key": "priest_gorm",
@@ -2370,7 +2414,31 @@
       "labels": [
         "Person"
       ],
-      "hook": "Leader of the Nettle Sisterhood."
+      "hook": "Leader of the Nettle Sisterhood.",
+      "secretList": [
+        {
+          "text": "She sells the sick houses honey that has been watered.",
+          "knownBy": {
+            "scope": "some",
+            "beingHidden": true,
+            "knowers": [
+              "bee_una"
+            ]
+          }
+        },
+        {
+          "text": "She was once betrothed to Kit Flint.",
+          "knownBy": {
+            "scope": "some",
+            "beingHidden": false,
+            "knowers": [
+              "bee_una",
+              "beacon_kit",
+              "hermit_saul"
+            ]
+          }
+        }
+      ]
     },
     {
       "key": "post_finn",
@@ -14096,7 +14164,15 @@
     {
       "source": "wax_key",
       "target": "copyist_ren",
-      "predicate": "kept by"
+      "predicate": "kept by",
+      "knownBy": {
+        "scope": "some",
+        "beingHidden": false,
+        "knowers": [
+          "copyist_ren",
+          "archivist"
+        ]
+      }
     },
     {
       "source": "seal_captains",
@@ -14700,6 +14776,14 @@
       "target": "vellin",
       "predicate": "located in",
       "containment": true
+    },
+    {
+      "source": "undercroft",
+      "target": "counting_tower",
+      "predicate": "has a lost tunnel to",
+      "knownBy": {
+        "scope": "nobody"
+      }
     },
     {
       "source": "f0043",
