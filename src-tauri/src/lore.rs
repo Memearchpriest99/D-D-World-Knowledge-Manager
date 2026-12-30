@@ -81,7 +81,7 @@ pub fn embedding_status(state: State<LoreShell>) -> Option<Progress> {
     state.refresher.progress()
 }
 
-/// Searches by meaning over every Node, secret ones included, or by keyword over titles, hooks and secrets when
+/// Searches by meaning over every Node, secret ones included, or by keyword over titles and hooks when
 /// the embedding model is unavailable.
 #[tauri::command]
 pub async fn search_lore(

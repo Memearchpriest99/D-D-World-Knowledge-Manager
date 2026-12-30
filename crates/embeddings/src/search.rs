@@ -72,7 +72,7 @@ impl LoreSearch {
 
 /// Searches the World for `query`, secret Nodes included (ADR 0034, amendment of 2026-12-30). With the embedding
 /// model on, the query is embedded (foreground priority) and matched against the full index; otherwise the
-/// result is a keyword search over titles, hooks and secrets.
+/// result is a keyword search over the titles and hooks of every Node.
 pub fn search(ai: &Ai, model: &str, world: &Path, query: &str) -> Result<LoreSearch, EngineError> {
     let result = retrieve(ai, model, world, query, true, SEARCH_LIMIT)?;
     log(
