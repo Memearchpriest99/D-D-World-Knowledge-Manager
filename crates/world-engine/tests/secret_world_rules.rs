@@ -1,5 +1,5 @@
-//! A World Rule that is a secret Node (ADR 0027, ADR 0034, secrets-and-knowers ticket 05): pinned only with secrets on. With
-//! secrets off it is not in the text, takes none of the budget, and is not named as left out.
+//! A World Rule that is a secret Node (ADR 0027, ADR 0034 amendment of 2026-12-30): pinned like any other rule, with its
+//! secrets, in its place in the order and at its cost in the budget. Nobody is told who knows it.
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -71,61 +71,30 @@ fn world() -> World {
 }
 
 #[test]
-fn the_pinned_rule_that_is_a_secret_node_is_absent_with_secrets_off() {
+fn a_secret_rule_counts_in_the_budget_and_is_named_when_it_does_not_fit() {
     let w = world();
+    let whole = pinned_context(&w.path, 10_000).unwrap();
 
-    let off = pinned_context(&w.path, false, 10_000).unwrap();
-
-    assert_eq!(off.ids(), [w.public]);
-    assert!(off.left_out.is_empty(), "{:?}", off.left_out);
-    let whole = format!("{off:?}");
-    for leak in ["Gods", "prayer", "Archon"] {
-        assert!(!whole.contains(leak), "{leak}: {whole}");
-    }
+    let cut = pinned_context(&w.path, whole.tokens - 1).unwrap();
+    assert_eq!(cut.ids(), [w.hidden], "the first rule made comes first");
+    let left_out = |tokens: usize| -> Vec<i64> {
+        let pinned = pinned_context(&w.path, tokens).unwrap();
+        pinned.left_out.iter().map(|r| r.id).collect()
+    };
+    assert_eq!(left_out(whole.tokens - 1), [w.public]);
+    assert_eq!(left_out(cut.tokens - 1), [w.hidden, w.public]);
 }
 
 #[test]
-fn a_secret_rule_takes_none_of_the_budget_with_secrets_off() {
-    let w = world();
-    let alone = pinned_context(&w.path, false, 10_000).unwrap().tokens;
-
-    // Room for the public rule alone. The secret one comes first, and would end the text if it were counted.
-    let off = pinned_context(&w.path, false, alone).unwrap();
-    assert_eq!(off.ids(), [w.public]);
-    assert!(off.left_out.is_empty(), "{:?}", off.left_out);
-
-    let on = pinned_context(&w.path, true, alone).unwrap();
-    let left_out: Vec<i64> = on.left_out.iter().map(|r| r.id).collect();
-    assert_eq!(left_out, [w.hidden, w.public]);
-}
-
-#[test]
-fn a_secret_rule_is_pinned_with_secrets_on_and_never_with_who_knows_it() {
+fn a_secret_rule_is_pinned_with_its_secret_and_never_with_who_knows_it() {
     let w = world();
 
-    let on = pinned_context(&w.path, true, 10_000).unwrap();
+    let pinned = pinned_context(&w.path, 10_000).unwrap();
 
-    assert_eq!(on.ids(), [w.hidden, w.public]);
+    assert_eq!(pinned.ids(), [w.hidden, w.public]);
+    assert!(pinned.left_out.is_empty(), "{:?}", pinned.left_out);
     for sent in ["The Gods are dead", "No prayer", "The Archon killed them."] {
-        assert!(on.text.contains(sent), "{sent}: {}", on.text);
+        assert!(pinned.text.contains(sent), "{sent}: {}", pinned.text);
     }
-    assert!(!format!("{on:?}").contains("Zorvath"), "{on:?}");
-}
-
-#[test]
-fn a_rule_that_only_holds_a_secret_is_still_pinned_without_it() {
-    let w = world();
-    let relic = rule(
-        &w.path,
-        "One attuner per relic",
-        "A relic has one attuner.",
-        Some("Relics are bones."),
-        &["World Rules"],
-    );
-
-    let off = pinned_context(&w.path, false, 10_000).unwrap();
-
-    assert_eq!(off.ids(), [w.public, relic]);
-    assert!(off.text.contains("A relic has one attuner."));
-    assert!(!off.text.contains("bones"), "{}", off.text);
+    assert!(!format!("{pinned:?}").contains("Zorvath"), "{pinned:?}");
 }

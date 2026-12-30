@@ -202,13 +202,13 @@ fn turning_on_a_calendar_that_is_already_on_changes_nothing() {
 #[test]
 fn the_assistant_timeline_summary_is_absent_while_the_calendar_is_off_and_back_when_on() {
     let (_dir, path, _event, _edge) = world_with_everything();
-    assert!(!timeline_summary(&path, true, 400).unwrap().text.is_empty());
+    assert!(!timeline_summary(&path, 400).unwrap().text.is_empty());
 
     turn_off_calendar(&path).unwrap();
-    assert!(timeline_summary(&path, true, 400).unwrap().text.is_empty());
+    assert!(timeline_summary(&path, 400).unwrap().text.is_empty());
 
     turn_on_calendar(&path).unwrap();
-    assert!(!timeline_summary(&path, true, 400).unwrap().text.is_empty());
+    assert!(!timeline_summary(&path, 400).unwrap().text.is_empty());
 }
 
 // ---- writes that need a calendar are refused while it is off ----------------------------------------

@@ -47,7 +47,6 @@ fn summary(body: &str) -> ConversationRecord {
         kind: ConversationKind::OnboardingSummary,
         title: "Conversational onboarding".into(),
         turns: 2,
-        read_secrets: false,
         body: body.into(),
     }
 }
@@ -57,7 +56,6 @@ fn chat(body: &str) -> ConversationRecord {
         kind: ConversationKind::Assistant,
         title: "Who rules Harasia?".into(),
         turns: 1,
-        read_secrets: false,
         body: body.into(),
     }
 }

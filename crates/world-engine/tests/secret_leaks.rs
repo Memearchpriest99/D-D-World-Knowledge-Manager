@@ -1,5 +1,5 @@
 //! Who knows a secret stays on the card (ADR 0034, secrets-and-knowers ticket 02): no text the engine hands to a model
-//! or a search names a knower, in any mode. The lore context's own test is `crates/embeddings/tests/secret_knowers.rs`.
+//! or a search names a knower. The lore context's own test is `crates/embeddings/tests/secret_knowers.rs`.
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -9,8 +9,8 @@ use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, edges_of_node, get_node, keyword_search, list_labels,
     pinned_context, rename_edge, session_ai_request, set_node_knowers, set_node_labels,
-    stale_embeddings, update_node, NodeContent, SecretContent, VectorIndex, SECRET_LABEL,
-    SESSION_LOG_LABEL, WORLD_RULES_LABEL,
+    stale_embeddings, update_node, NodeContent, SecretContent, SECRET_LABEL, SESSION_LOG_LABEL,
+    WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list.
@@ -76,12 +76,11 @@ fn no_vector_text_names_who_knows_a_secret() {
     let jobs = stale_embeddings(&w.path, "model").unwrap();
 
     let of_rule: Vec<_> = jobs.iter().filter(|j| j.node_id == w.rule).collect();
-    assert_eq!(of_rule.len(), 2, "a public and a full text");
-    for job in of_rule {
-        assert_names_no_knower(&job.text, "a vector text");
-        let full = job.index == VectorIndex::Full;
-        assert_eq!(job.text.contains(SECRET), full, "{}", job.text);
-        assert_eq!(job.text.contains("Relics are bones."), full);
+    assert_eq!(of_rule.len(), 1);
+    let text = &of_rule[0].text;
+    assert_names_no_knower(text, "the vector text");
+    for secret in [SECRET, "Relics are bones."] {
+        assert!(text.contains(secret), "{text}");
     }
 }
 
@@ -89,13 +88,10 @@ fn no_vector_text_names_who_knows_a_secret() {
 fn no_pinned_rule_names_who_knows_its_secrets() {
     let w = world();
 
-    for include_secrets in [false, true] {
-        let text = pinned_context(&w.path, include_secrets, 10_000)
-            .unwrap()
-            .text;
-        assert_names_no_knower(&text, "the pinned rules");
-        assert_eq!(text.contains(SECRET), include_secrets, "{text}");
-    }
+    let text = pinned_context(&w.path, 10_000).unwrap().text;
+
+    assert_names_no_knower(&text, "the pinned rules");
+    assert!(text.contains(SECRET), "{text}");
 }
 
 #[test]
