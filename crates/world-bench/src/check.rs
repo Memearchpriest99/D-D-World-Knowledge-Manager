@@ -96,7 +96,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
     // Everything the World holds, to tell a wrong fact from one the question's Nodes do not give.
     let everything = {
         let keys: Vec<String> = world.facts.nodes.iter().map(|n| n.key.clone()).collect();
-        let pinned = pinned_context(&world_file, true, usize::MAX)?;
+        let pinned = pinned_context(&world_file, usize::MAX)?;
         let question = Question {
             id: String::new(),
             kind: String::new(),
@@ -172,7 +172,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
         if unknown.is_empty() {
             let asked = whole_script(question);
             for &(context_length, rules_budget) in &limits {
-                let pinned = pinned_context(&world_file, true, rules_budget)?;
+                let pinned = pinned_context(&world_file, rules_budget)?;
                 let pinned_keys: Vec<String> = pinned
                     .ids()
                     .into_iter()
@@ -221,7 +221,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             if let Some(id) = ids.id(key) {
                 needed.push(NeededNode {
                     key: key.to_string(),
-                    entry: lore_entries(&world_file, &[id], true, &[], false)?.text,
+                    entry: lore_entries(&world_file, &[id], &[], false)?.text,
                 });
             }
         }

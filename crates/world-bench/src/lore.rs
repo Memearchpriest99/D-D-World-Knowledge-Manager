@@ -15,7 +15,7 @@ pub(crate) struct LoreEntries {
     pub citable: Vec<i64>,
 }
 
-/// The entries for these Nodes, in the order given, with DM Secrets only when `include_secrets`.
+/// The entries for these Nodes, in the order given, with their DM Secrets.
 ///
 /// The content and layout are those of `embeddings::lore_context` and its `to_text`: with no date and no Audience
 /// the text is identical, the limit of CONTEXT_EDGES_PER_NODE included. Two things are added, both as the engine
@@ -25,19 +25,18 @@ pub(crate) struct LoreEntries {
 ///   `Dates: from <start>, ongoing` without an end.
 /// - At the end of an Edge line, the notes in this order, each only when it applies:
 ///   `(past, rumor, since <date>, until <date>)`, then in brackets of its own
-///   `(known only to <title> [<id>], <title> [<id>])`, lowest id first. Audiences show whatever `include_secrets`
-///   is: the DM always sees everything (ADR 0028).
+///   `(known only to <title> [<id>], <title> [<id>])`, lowest id first. Audiences always show: the DM always sees
+///   everything (ADR 0028).
 ///
 /// The layout options (ADR 0033 experiments, answering rules): a Node in `compact` shows only its title, labels and
 /// Edges, and `edges_first` puts a full entry's Edges before its date, hook, traits and secrets.
 pub(crate) fn lore_entries(
     world_file: &Path,
     ids: &[i64],
-    include_secrets: bool,
     compact: &[i64],
     edges_first: bool,
 ) -> Result<LoreEntries, EngineError> {
-    let lore = lore_context(world_file, ids, include_secrets)?;
+    let lore = lore_context(world_file, ids)?;
     let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
     let mut text = String::new();
     for node in &lore.nodes {

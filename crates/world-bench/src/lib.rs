@@ -603,7 +603,7 @@ impl Asking<'_> {
     fn reply(&self) -> Result<Record, BenchError> {
         let (mode, question) = (self.ask.mode, self.question);
         let ai = &self.loaded.ai;
-        let pinned = pinned_rules(ai, self.world_file, true)?;
+        let pinned = pinned_rules(ai, self.world_file)?;
         let pinned_keys = self.keys(&pinned.ids());
         if question.multi_step().is_some() {
             return self.conversation(&pinned, &pinned_keys);
@@ -954,7 +954,7 @@ impl Asking<'_> {
     /// Asks the Lore Assistant and scores what it shows. Fails with BenchError::Ai when the AI does.
     ///
     /// `embeddings::ask`, as the app calls it: the tier's embedding model, `embeddings::MIN_SCORE`, and a new
-    /// `Conversation` (no turns) with the question's `secrets` as `include_secrets`. Cut off after `reply_limit`
+    /// `Conversation` (no turns). Cut off after `reply_limit`
     /// (`Cancel::with_deadline`, as in `generate`). The record is timed around that call alone, so make it with
     /// `blank` before the prompt is rebuilt for scoring.
     ///
@@ -971,10 +971,7 @@ impl Asking<'_> {
     /// `AskError::Engine` becomes BenchError::Engine and `AskError::Ai` BenchError::Ai.
     fn assistant(&self, pinned: &PinnedContext) -> Result<Record, BenchError> {
         let question = self.question;
-        let conversation = Conversation {
-            include_secrets: true,
-            ..Conversation::default()
-        };
+        let conversation = Conversation::default();
         let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);
         let started = Instant::now();
         let answer = embeddings::ask(

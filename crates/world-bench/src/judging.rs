@@ -163,7 +163,7 @@ fn judge_one(
     } else {
         let key = (at, id.clone(), context.clone());
         if !built.contains_key(&key) {
-            let pinned = pinned_context(file, true, budget).map_err(|e| e.to_string())?;
+            let pinned = pinned_context(file, budget).map_err(|e| e.to_string())?;
             let pinned_keys = ids.keys(&pinned.ids());
             let prompt = prompt::build(
                 file,

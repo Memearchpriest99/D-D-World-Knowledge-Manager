@@ -60,7 +60,6 @@ pub fn save_chat(
         kind: ConversationKind::Assistant,
         title: title_of(conversation),
         turns: u32::try_from(conversation.turns.len()).unwrap_or(u32::MAX),
-        read_secrets: false,
         body,
     };
     let saved = save_conversation(world, id, &record)?;

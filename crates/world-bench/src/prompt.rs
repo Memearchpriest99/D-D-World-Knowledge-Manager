@@ -209,9 +209,9 @@ fn join_parts(parts: &[&str]) -> String {
     filled.join("\n\n")
 }
 
-/// The timeline summary with secrets on, within TIMELINE_BUDGET_TOKENS.
+/// The timeline summary, within TIMELINE_BUDGET_TOKENS.
 fn timeline(world_file: &Path) -> Result<String, BenchError> {
-    let summary = world_engine::timeline_summary(world_file, true, TIMELINE_BUDGET_TOKENS)?;
+    let summary = world_engine::timeline_summary(world_file, TIMELINE_BUDGET_TOKENS)?;
     Ok(summary.text)
 }
 
@@ -275,12 +275,7 @@ pub(crate) fn fitting(
         let id = ids
             .id(key)
             .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))?;
-        let entry =
-            lore_entries(world_file, &[id], true, &compact_ids, answering.edges_first)?.text;
-        // A secret Node with secrets off has no entry, so it is not part of the context.
-        if entry.is_empty() {
-            continue;
-        }
+        let entry = lore_entries(world_file, &[id], &compact_ids, answering.edges_first)?.text;
         let candidate = if entries.is_empty() {
             entry
         } else {
@@ -332,7 +327,7 @@ pub(crate) fn assistant(
     sources: &[i64],
     question: &Question,
 ) -> Result<Prompt, BenchError> {
-    let lore = embeddings::lore_context(world_file, sources, true)?;
+    let lore = embeddings::lore_context(world_file, sources)?;
     let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
     citable.extend(pinned.ids());
     let timeline = timeline(world_file)?;
@@ -382,13 +377,7 @@ pub(crate) fn build(
                 .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))
         })
         .collect::<Result<Vec<i64>, BenchError>>()?;
-    let lore = lore_entries(
-        world_file,
-        &context_ids,
-        true,
-        &compact_ids,
-        answering.edges_first,
-    )?;
+    let lore = lore_entries(world_file, &context_ids, &compact_ids, answering.edges_first)?;
     let mut citable = lore.citable;
     citable.extend(pinned.ids());
     let timeline = timeline(world_file)?;
