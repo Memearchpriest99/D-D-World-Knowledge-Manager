@@ -6,7 +6,7 @@ import json, os, subprocess, sys, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-RESEARCH = Path(os.environ.get("DM_RESEARCH", "C:/Users/guych/dm-world-ai/research"))
+RESEARCH = Path(os.environ.get("DM_RESEARCH", Path.home() / "dm-world-ai/research"))
 SERVER = Path(os.environ.get("DM_LLAMA_SERVER",
               Path(os.environ.get("APPDATA", "")) / "app.dmworld.knowledgegraph/ai/bin/cuda/llama-server.exe"))
 MODELS = {

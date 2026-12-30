@@ -15,6 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { spawn, execFileSync } from "node:child_process";
 import { openSync, readFileSync, writeFileSync, mkdirSync, createReadStream, statSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,7 +26,7 @@ if (process.env.DM_MODEL_SPIKE !== "1") {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const eval_ = JSON.parse(readFileSync(join(here, "eval-set.json"), "utf8"));
-const AI = "C:/Users/guych/dm-world-ai";
+const AI = join(homedir(), "dm-world-ai").replaceAll("\\", "/");
 const DEFAULTS = {
   bin: AI + "/bin/llama-b12900-win-vulkan-x64",
   models: AI + "/models",

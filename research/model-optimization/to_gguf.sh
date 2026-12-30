@@ -2,7 +2,7 @@
 # to_gguf.sh <adapter folder> <name>: joins the LoRA with its base and writes <research>/<name>-Q4_K_M.gguf
 set -euo pipefail
 . "$HOME/dmopt/venv/bin/activate"
-R=/mnt/c/Users/guych/dm-world-ai/research; L="$HOME/dmopt/llama.cpp"
+H="$(cd "$(dirname "$0")" && pwd)"; R="${DM_RESEARCH:-$(cut -d/ -f1-5 <<<"$H")/dm-world-ai/research}"; L="$HOME/dmopt/llama.cpp"
 [ -d "$L" ] || git clone -q --depth 1 --branch b12900 https://github.com/ggml-org/llama.cpp "$L"
 [ -x "$L/build/bin/llama-quantize" ] || { cmake -S "$L" -B "$L/build" -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release >/dev/null; cmake --build "$L/build" -j 12 --target llama-quantize >/dev/null; }
 export HF_HUB_OFFLINE=1

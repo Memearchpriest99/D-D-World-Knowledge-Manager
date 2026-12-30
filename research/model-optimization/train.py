@@ -7,7 +7,7 @@ A supervised line is {"messages": [...], "reply": "..."}. A GRPO line also has "
 group, over the group's spread): the loss is the clipped ratio of GRPO, with a small pull towards the policy that sampled.
 Only the reply's tokens go through the output layer, which saves most of the memory of a 248,000 word vocabulary.
 """
-import argparse, json, math, random, time
+import argparse, json, math, os, random, time
 import torch
 import torch.nn.functional as F
 from peft import LoraConfig, PeftModel, get_peft_model
@@ -46,7 +46,7 @@ else:
     model = AutoModelForCausalLM.from_pretrained(a.base, dtype=torch.bfloat16, attn_implementation="sdpa").to("cuda")
 model.config.use_cache = False
 if a.adapter:
-    model = PeftModel.from_pretrained(model, a.adapter, is_trainable=True)
+    model = PeftModel.from_pretrained(model, os.path.expanduser(a.adapter), is_trainable=True)
 else:
     names = {n.split(".")[-1] for n, m in model.named_modules() if isinstance(m, torch.nn.Linear)} - {"lm_head"}
     print("LoRA on", sorted(names))

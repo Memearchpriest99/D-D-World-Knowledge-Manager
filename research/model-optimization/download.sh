@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads the research models and checks each against the sha256 that Hugging Face lists. Safe to run again.
-cd C:/Users/guych/dm-world-ai/research || exit 1
+cd "${DM_RESEARCH:-$HOME/dm-world-ai/research}" || exit 1
 get() { # repository, file
   want=$(curl -sf -m 30 --retry 5 "https://huggingface.co/api/models/$1/tree/main" | python -I -c "import json,sys;print([y['lfs']['oid'] for y in json.load(sys.stdin) if y['path']=='$2'][0])")
   for _ in $(seq 40); do

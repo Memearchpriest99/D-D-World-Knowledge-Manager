@@ -1,6 +1,6 @@
 # Choosing and training the local models (ADR 0038)
 
-Research tools, not part of the app. Models, data and results are in `C:/Users/guych/dm-world-ai/research`, never in the repository.
+Research tools, not part of the app. Models, data and results are in `~/dm-world-ai/research`, never in the repository.
 
 | Step | Command |
 |---|---|
