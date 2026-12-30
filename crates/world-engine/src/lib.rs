@@ -70,7 +70,7 @@ pub use conversations::{
 mod audiences;
 mod known_by;
 pub use known_by::{
-    edge_known_by_of_node, set_edge_known_by, EdgeKnownBy, KnownBy, KnownByContent, KnownByLevel,
+    edge_known_by_of_node, facts_left_to_nobody, set_edge_known_by, EdgeKnownBy, KnownBy, KnownByContent, KnownByLevel,
     KnownByScope,
 };
 mod secrets;
@@ -1482,10 +1482,12 @@ fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize
 
 /// Deletes a Node. Its Edges and Label assignments go with it (ON DELETE CASCADE),
 /// and its full-text entry is removed by trigger. Returns how many Edges were removed.
+/// A fact that only this Node knows (an Edge, a secret or the Node itself) is set to Nobody in the same write, so
+/// the delete is never refused for that reason and nothing becomes known to everyone.
 pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     write_world(path, None, |tx| {
         let title = title_of(tx, path, id)?;
-        audiences::refuse_sole_audience(tx, path, id, &title)?;
+        known_by::leave_to_nobody(tx, path, id)?;
         let removed = count_edges_touching(tx, path, id)?;
         mentions::show_as_plain_text(tx, path, id, &title)?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])

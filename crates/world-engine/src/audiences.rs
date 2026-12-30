@@ -295,57 +295,6 @@ pub(crate) fn upgrade_15_to_16(tx: &Transaction, path: &Path) -> Result<(), Engi
     .map_err(|e| classify(path, e))
 }
 
-/// Refuses to delete a Node that is the only Audience of an Edge the deletion leaves in place. Such an Edge would
-/// become known to everyone by accident. Edges that touch the Node are deleted with it, so they do not count. The
-/// refusal names each blocking Edge as "Source —predicate→ Target", in the same order as its id.
-pub(crate) fn refuse_sole_audience(
-    conn: &Connection,
-    path: &Path,
-    node_id: i64,
-    title: &str,
-) -> Result<(), EngineError> {
-    let blockers: Vec<(i64, String)> = {
-        let mut stmt = conn
-            .prepare(
-                "SELECT e.id, s.title, e.predicate, t.title
-                 FROM edges e
-                 JOIN nodes s ON s.id = e.source
-                 JOIN nodes t ON t.id = e.target
-                 JOIN edge_audiences a ON a.edge_id = e.id AND a.node_id = ?1
-                 WHERE e.source <> ?1 AND e.target <> ?1
-                   AND NOT EXISTS (
-                       SELECT 1 FROM edge_audiences o
-                       WHERE o.edge_id = e.id AND o.node_id <> ?1
-                   )
-                 ORDER BY e.id",
-            )
-            .map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map(params![node_id], |row| {
-                let name = format!(
-                    "{} —{}→ {}",
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?
-                );
-                Ok((row.get::<_, i64>(0)?, name))
-            })
-            .map_err(|e| classify(path, e))?;
-        rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
-            .map_err(|e| classify(path, e))?
-    };
-    if blockers.is_empty() {
-        return Ok(());
-    }
-    let (edge_ids, edge_names): (Vec<i64>, Vec<String>) = blockers.into_iter().unzip();
-    Err(EngineError::SoleAudience {
-        name: title.to_string(),
-        count: edge_ids.len(),
-        edge_ids,
-        edge_names,
-    })
-}
-
 /// The Predicate of an Edge, and whether it is a secret link.
 pub(crate) fn predicate_and_secret_of(
     tx: &Connection,
