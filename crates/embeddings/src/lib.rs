@@ -17,7 +17,7 @@ mod search;
 
 pub use assistant::{
     ask, citation_ids, lore_context, provisional_note, Answer, AnswerKind, AskError, ChatTurn,
-    Citation, ContextEdge, ContextNode, Conversation, LoreContext, ASSISTANT_KIND,
+    Citation, ContextEdge, ContextNode, ContextSecret, Conversation, LoreContext, ASSISTANT_KIND,
     CONTEXT_EDGES_PER_NODE, CONTEXT_NODES, MAX_TOKENS, MIN_SCORE, NOT_IN_WORLD, SYSTEM_PROMPT,
     TIMELINE_BUDGET_TOKENS,
 };

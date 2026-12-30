@@ -1,5 +1,5 @@
 //! The Lore Assistant is given a link that a secret made like any other Edge (ADR 0034, amendment of 2026-12-30): in the
-//! lore of both ends and as something to cite, with no switch to turn on. Nobody is told who knows it.
+//! lore of both ends and as something to cite, with no switch to turn on. It says who knows it, as its secrets do.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ const MIB: u64 = 1024 * 1024;
 /// Low enough for the fake's word-overlap scores, high enough that texts sharing no word stay out.
 const MIN: f32 = 0.1;
 const ABOUT_DUKE: &str = "Who is Duke Perrin of the marches?";
-/// Only the Known by list of the secret names this Node.
+/// Only the Known by of the secret, and so of the link, names this Node.
 const KNOWER: &str = "Zorvath Kreel";
 
 fn tiers() -> ModelTiers {
@@ -131,38 +131,52 @@ fn edge_counts(lore: &LoreContext) -> Vec<usize> {
 }
 
 #[test]
-fn the_lore_of_both_ends_has_the_link_and_names_no_knower() {
+fn the_lore_of_both_ends_has_the_link_with_who_knows_its_secret() {
     let rig = rig();
 
     let lore = rig.lore();
 
     assert_eq!(edge_counts(&lore), [1, 1]);
     let text = lore.to_text();
-    let line = format!("- Duke Perrin is mentioned Quiet Hand [{}]", rig.hand);
-    assert!(text.contains(&line), "{text}");
-    assert!(!format!("{lore:?} {text}").contains("Zorvath"));
-}
-
-#[test]
-fn a_renamed_link_is_given_by_its_name_even_when_its_secret_is_gone() {
-    let rig = rig();
-    rename_edge(&rig.world, rig.link(), "bankrolls").unwrap();
-    for with_secret in [true, false] {
-        rig.save_duke("Lord of the marches.", with_secret);
-        let text = rig.lore().to_text();
-        assert!(text.contains("Duke Perrin bankrolls Quiet Hand"), "{text}");
+    let known = format!("(secret, hidden by {KNOWER} [{}])", rig.knower);
+    for line in [
+        format!(
+            "- Duke Perrin is mentioned Quiet Hand [{}] {known}",
+            rig.hand
+        ),
+        format!(
+            "- Duke Perrin [{}] is mentioned Quiet Hand {known}",
+            rig.duke
+        ),
+    ] {
+        assert!(text.lines().any(|l| l == line), "no {line:?} in {text}");
     }
 }
 
 #[test]
-fn the_link_is_sent_and_can_be_cited_and_no_knower_is_named() {
+fn a_renamed_link_is_given_by_its_name_and_known_to_nobody_when_its_secret_is_gone() {
+    let rig = rig();
+    rename_edge(&rig.world, rig.link(), "bankrolls").unwrap();
+    let hidden = format!("(secret, hidden by {KNOWER} [{}])", rig.knower);
+    for (with_secret, known) in [
+        (true, hidden.as_str()),
+        (false, "(known to nobody in the World)"),
+    ] {
+        rig.save_duke("Lord of the marches.", with_secret);
+        let text = rig.lore().to_text();
+        let line = format!("- Duke Perrin bankrolls Quiet Hand [{}] {known}", rig.hand);
+        assert!(text.lines().any(|l| l == line), "no {line:?} in {text}");
+    }
+}
+
+#[test]
+fn the_link_is_sent_with_who_knows_it_and_can_be_cited() {
     let rig = rig();
     let (answer, sent) = rig.ask();
-    assert!(
-        sent.contains("Duke Perrin is mentioned Quiet Hand"),
-        "{sent}"
+    let link = format!(
+        "Duke Perrin is mentioned Quiet Hand [{}] (secret, hidden by {KNOWER} [{}])",
+        rig.hand, rig.knower
     );
+    assert!(sent.contains(&link), "{sent}");
     assert_eq!(ids(&answer.citations), [rig.hand]);
-    assert!(!sent.contains("Zorvath"), "{sent}");
-    assert!(!format!("{answer:?}").contains("Zorvath"), "{answer:?}");
 }

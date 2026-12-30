@@ -1,6 +1,6 @@
 //! A World Rule that is a secret Node (ADR 0027, ADR 0034 amendment of 2026-12-30): pinned like any other rule, with its
 //! secrets, in its place in the order and at its cost in the budget. For a prompt with little space the rules are pinned without their secret texts, and
-//! still none of them is left out for being secret. Nobody is told who knows it.
+//! still none of them is left out for being secret. That text says nothing about who knows a rule; the full one does.
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +22,7 @@ struct World {
     path: PathBuf,
     hidden: i64,
     public: i64,
+    knower: i64,
 }
 
 fn rule(path: &Path, title: &str, hook: &str, secret: Option<&str>, labels: &[&str]) -> i64 {
@@ -69,6 +70,7 @@ fn world() -> World {
         path,
         hidden,
         public,
+        knower,
     }
 }
 
@@ -88,17 +90,31 @@ fn a_secret_rule_counts_in_the_budget_and_is_named_when_it_does_not_fit() {
 }
 
 #[test]
-fn a_secret_rule_is_pinned_with_its_secret_and_never_with_who_knows_it() {
+fn a_secret_rule_is_pinned_with_its_secret_and_who_knows_each() {
     let w = world();
 
     let pinned = pinned_context(&w.path, 10_000).unwrap();
 
     assert_eq!(pinned.ids(), [w.hidden, w.public]);
     assert!(pinned.left_out.is_empty(), "{:?}", pinned.left_out);
-    for sent in ["The Gods are dead", "No prayer", "The Archon killed them."] {
-        assert!(pinned.text.contains(sent), "{sent}: {}", pinned.text);
-    }
-    assert!(!format!("{pinned:?}").contains("Zorvath"), "{pinned:?}");
+    // The rule is hidden by one Node and its secret is known to nobody. The other rule is Public.
+    assert_eq!(
+        pinned.text.lines().skip(1).collect::<Vec<_>>(),
+        [
+            format!(
+                "- [{}] The Gods are dead (secret, hidden by {KNOWER} [{}]): No prayer has been answered since the \
+                 Sundering, and no priest admits it. DM Secrets (known to nobody in the World): The Archon killed them.",
+                w.hidden, w.knower
+            ),
+            format!("- [{}] No spellcasting: Magic is not cast.", w.public),
+        ]
+    );
+    let named: Vec<(i64, &str)> = pinned
+        .knowers
+        .iter()
+        .map(|k| (k.id, k.title.as_str()))
+        .collect();
+    assert_eq!(named, [(w.knower, KNOWER)]);
 }
 
 #[test]
@@ -119,6 +135,7 @@ fn without_secret_texts_every_rule_is_still_pinned_with_its_title_hook_and_trait
 
     assert!(short.left_out.is_empty(), "{:?}", short.left_out);
     assert_eq!(short.ids(), [w.hidden, w.public]);
+    assert!(short.knowers.is_empty(), "{:?}", short.knowers);
     // Whole lines, so no part of a secret and no knower can be in them.
     assert_eq!(
         short.text.lines().skip(1).collect::<Vec<_>>(),
@@ -138,6 +155,13 @@ fn without_secret_texts_every_rule_is_still_pinned_with_its_title_hook_and_trait
 #[test]
 fn without_secret_texts_the_rules_take_less_of_the_budget() {
     let w = world();
+    // Long enough to leave room for the first rule's secret and for who knows it.
+    let content = NodeContent {
+        title: "No spellcasting".into(),
+        hook: "Magic is not cast, by anyone, for any price. ".repeat(4),
+        ..Default::default()
+    };
+    update_node(&w.path, w.public, content, None).unwrap();
     let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
 
     let fits = pinned_context_without_secret_texts(&w.path, short.tokens).unwrap();

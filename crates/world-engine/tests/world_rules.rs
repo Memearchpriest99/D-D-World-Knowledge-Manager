@@ -189,7 +189,9 @@ fn the_pinned_text_holds_each_rule_with_its_secrets_in_creation_order_and_no_ord
         !pinned.text.contains("Harasia"),
         "ordinary Nodes are not pinned"
     );
-    assert!(pinned.text.contains("DM Secrets: The Gods fear magic."));
+    assert!(pinned
+        .text
+        .contains("DM Secrets (known to nobody in the World): The Gods fear magic."));
     assert!(pinned.left_out.is_empty());
     assert!(pinned.tokens <= pinned.budget_tokens);
 }

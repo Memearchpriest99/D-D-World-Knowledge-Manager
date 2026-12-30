@@ -5,12 +5,15 @@
 //! tokens, estimated (ADR 0027 leaves the tokenizer to implementation; see `estimate_tokens`).
 //! Reads only; nothing here writes the World.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::known_by::{KnownBy, KnownByLevel};
 use crate::mentions::visible_text;
-use crate::{connect, load_node, secrets, EngineError, Label, Node, NEEDS_DETAIL_LABEL};
+use crate::secrets::{AudienceNode, Secret};
+use crate::{connect, load_node, EngineError, Label, Node, NEEDS_DETAIL_LABEL};
 
 /// The built-in Label of the World Rules Nodes. Recognised by name, cannot be renamed or deleted (ADR 0027).
 pub const WORLD_RULES_LABEL: &str = "World Rules";
@@ -26,6 +29,9 @@ const ASCII_CHARS_PER_TOKEN: usize = 3;
 /// character, so a third of a token would undercount it badly (ticket 34). Two keeps a margin for accented Latin
 /// and mixed scripts.
 const NON_ASCII_TOKENS: usize = 2;
+
+/// The most knowers named for one fact, so that a fact many know does not fill a small prompt.
+const KNOWERS_NAMED: usize = 8;
 
 /// One rule, by id and title: what the pinned text names, and what a warning names when it is left out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +55,9 @@ pub struct PinnedContext {
     pub tokens: usize,
     /// The budget the text was built to.
     pub budget_tokens: usize,
+    /// The Nodes `text` names as knowing a rule or its secret, lowest id first, each once. An answer may cite them. Not sent to the UI.
+    #[serde(skip)]
+    pub knowers: Vec<AudienceNode>,
 }
 
 impl PinnedContext {
@@ -63,6 +72,42 @@ impl PinnedContext {
     }
 }
 
+/// The knowers that `known_by_words` names: the first KNOWERS_NAMED, none for a Public or Unknown fact.
+pub fn knowers_named(known_by: &KnownBy) -> &[AudienceNode] {
+    match known_by.level {
+        KnownByLevel::LittleKnown | KnownByLevel::Secret => {
+            &known_by.knowers[..known_by.knowers.len().min(KNOWERS_NAMED)]
+        }
+        KnownByLevel::Public | KnownByLevel::Unknown => &[],
+    }
+}
+
+/// Who knows a fact, in the words a prompt gives it: ` (known only to A [1], B [2])`, ` (secret, hidden by A [1])` or
+/// ` (known to nobody in the World)`, each with its leading space. Empty for a Public fact. Past KNOWERS_NAMED
+/// knowers, the rest are counted: ` and 3 more)`. The one place that writes these words.
+pub fn known_by_words(known_by: &KnownBy) -> String {
+    let named = knowers_named(known_by);
+    if named.is_empty() {
+        return match known_by.level {
+            KnownByLevel::Public => String::new(),
+            _ => " (known to nobody in the World)".to_string(),
+        };
+    }
+    let listed: Vec<String> = named
+        .iter()
+        .map(|k| format!("{} [{}]", k.title, k.id))
+        .collect();
+    let more = known_by.knowers.len() - named.len();
+    let mut names = listed.join(", ");
+    if more > 0 {
+        names.push_str(&format!(" and {more} more"));
+    }
+    match known_by.level {
+        KnownByLevel::Secret => format!(" (secret, hidden by {names})"),
+        _ => format!(" (known only to {names})"),
+    }
+}
+
 /// The estimated token count of `text`: one token per `ASCII_CHARS_PER_TOKEN` ASCII characters, rounded up, and
 /// `NON_ASCII_TOKENS` for each other character.
 pub fn estimate_tokens(text: &str) -> usize {
@@ -74,7 +119,8 @@ pub fn estimate_tokens(text: &str) -> usize {
 /// The pinned text for the World's World Rules Nodes, within `budget_tokens`, with each rule's DM Secrets (ADR 0034).
 ///
 /// Rules are taken in a stable order: the order the DM created them (Node id; the World has no other
-/// ordering for Nodes). Each rule is one line of its public hook and traits, and its DM Secrets. Once a rule's
+/// ordering for Nodes). Each rule is one line of its public hook and traits, and its DM Secrets, each with who knows it
+/// in words (`known_by_words`). Once a rule's
 /// line would go over the budget, it and every later rule are left out and named in `left_out`. A rule is pinned like
 /// any other whoever knows it, and is named in `left_out` when it does not fit.
 pub fn pinned_context(path: &Path, budget_tokens: usize) -> Result<PinnedContext, EngineError> {
@@ -83,7 +129,8 @@ pub fn pinned_context(path: &Path, budget_tokens: usize) -> Result<PinnedContext
 
 /// `pinned_context` without the text of any DM Secret, for a prompt with little space or one that must not carry
 /// secret text (ADR 0034, the Session Log). It hides nothing: a rule's title, hook and traits are all in it, and a
-/// rule is pinned like any other. The same rules, order and budget as `pinned_context`.
+/// rule is pinned like any other. The same rules, order and budget as `pinned_context`, but with no words of who
+/// knows a rule or a secret, and `knowers` is empty.
 pub fn pinned_context_without_secret_texts(
     path: &Path,
     budget_tokens: usize,
@@ -114,10 +161,10 @@ fn pinned_context_on(
             .map_err(|e| crate::classify(path, e))?
     };
 
-    let secret_texts = secrets::texts_of_many(&conn, path, &ids)?;
     let mut text = String::new();
     let mut included = Vec::new();
     let mut left_out = Vec::new();
+    let mut knowers: BTreeMap<i64, AudienceNode> = BTreeMap::new();
     let mut cut = false;
     for id in ids {
         let node = load_node(&conn, path, id)?;
@@ -129,11 +176,12 @@ fn pinned_context_on(
             left_out.push(rule);
             continue;
         }
-        let secrets: &[String] = match (with_secret_texts, secret_texts.get(&id)) {
-            (true, Some(texts)) => texts.as_slice(),
-            _ => &[],
+        let (known_by, secrets): (Option<&KnownBy>, &[Secret]) = if with_secret_texts {
+            (node.known_by.as_ref(), &node.secrets)
+        } else {
+            (None, &[])
         };
-        let line = rule_line(&node, secrets);
+        let (line, named) = rule_line(&node, known_by, secrets);
         let candidate = if text.is_empty() {
             format!("{PINNED_HEADER}\n{line}")
         } else {
@@ -142,6 +190,9 @@ fn pinned_context_on(
         if estimate_tokens(&candidate) <= budget_tokens {
             text = candidate;
             included.push(rule);
+            for knower in named {
+                knowers.entry(knower.id).or_insert(knower);
+            }
         } else {
             cut = true;
             left_out.push(rule);
@@ -153,13 +204,23 @@ fn pinned_context_on(
         included,
         left_out,
         budget_tokens,
+        knowers: knowers.into_values().collect(),
     })
 }
 
-/// One rule as a line: `- [id] Title (provisional): hook Traits: a; b. DM Secrets: s. DM Secrets: t`, one per secret
-/// in the DM's order. The hook and traits are the public text, with mentions shown as their titles. `secrets` is
-/// empty when the prompt carries no secret text.
-fn rule_line(node: &Node, secrets: &[String]) -> String {
+/// One rule as a line: `- [id] Title (provisional) (secret, hidden by A [3]): hook Traits: a; b. DM Secrets (known only
+/// to B [4]): s. DM Secrets: t`, one per secret in the DM's order. The hook and traits are the public text, with mentions
+/// shown as their titles. `known_by` and `secrets` are `None` and empty when the prompt carries no secret text, so the
+/// line has no words of who knows it. Also returns the knowers the line names (`knowers_named`), for the rule and each
+/// secret it prints.
+fn rule_line(
+    node: &Node,
+    known_by: Option<&KnownBy>,
+    secrets: &[Secret],
+) -> (String, Vec<AudienceNode>) {
+    let mut named: Vec<AudienceNode> = known_by
+        .map(|k| knowers_named(k).to_vec())
+        .unwrap_or_default();
     let mut body = Vec::new();
     let hook = visible_text(&node.hook);
     if !hook.trim().is_empty() {
@@ -175,22 +236,32 @@ fn rule_line(node: &Node, secrets: &[String]) -> String {
         body.push(format!("Traits: {}.", traits.join("; ")));
     }
     for secret in secrets {
-        let secret = visible_text(secret);
-        if !secret.trim().is_empty() {
-            body.push(format!("DM Secrets: {}", secret.trim()));
+        let text = visible_text(&secret.text);
+        if text.trim().is_empty() {
+            continue;
         }
+        let words = secret
+            .known_by
+            .as_ref()
+            .map(known_by_words)
+            .unwrap_or_default();
+        if let Some(k) = &secret.known_by {
+            named.extend(knowers_named(k).iter().cloned());
+        }
+        body.push(format!("DM Secrets{words}: {}", text.trim()));
     }
     let marker = if is_provisional(&node.labels) {
         " (provisional)"
     } else {
         ""
     };
-    let mut line = format!("- [{}] {}{marker}", node.id, node.title);
+    let words = known_by.map(known_by_words).unwrap_or_default();
+    let mut line = format!("- [{}] {}{marker}{words}", node.id, node.title);
     if !body.is_empty() {
         line.push_str(": ");
         line.push_str(&body.join(" "));
     }
-    line
+    (line, named)
 }
 
 /// Whether the rule is marked provisional in the pinned text: it carries the `Needs detail` Label (ADR 0030, ADR

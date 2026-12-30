@@ -1,13 +1,14 @@
-//! Who knows a secret never reaches the model (ADR 0034, decision 1), nor the log (ADR 0021): the
-//! assistant gets the text of every secret and no Known by list. One test: the log is process-wide.
+//! Who knows a fact reaches the model and never the log (ADR 0034, amendment of 2026-12-30, and ADR 0021): no level, no
+//! knower and no secret text is logged. One test: the log is process-wide.
 use std::sync::Arc;
 
 use diagnostics::{install_global, LogConfig, Logger};
-use embeddings::{ask, lore_context, shared_embedding_model, AnswerKind, Conversation};
+use embeddings::{ask, shared_embedding_model, AnswerKind, Conversation};
 use inference::{Ai, Cancel, FakeBackend, Priority};
 use world_engine::{
-    create_node, create_world, list_labels, parse_model_tiers, set_node_labels, stale_embeddings,
-    store_embedding, update_node, NodeContent, SecretContent, WORLD_RULES_LABEL,
+    create_edge, create_node, create_world, list_labels, parse_model_tiers, set_edge_known_by,
+    set_node_known_by, set_node_labels, stale_embeddings, store_embedding, update_node,
+    KnownByContent, KnownByScope, NodeContent, SecretContent, WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list. The question shares no word with the name.
@@ -15,14 +16,8 @@ const KNOWER: &str = "Zorvath Kreel";
 const KNOWER_ID: i64 = 987_654;
 const QUESTION: &str = "Is Duke Perrin of the marches a changeling?";
 
-fn assert_names_no_knower(text: &str, what: &str) {
-    for leak in ["Zorvath", "Kreel", "987654"] {
-        assert!(!text.contains(leak), "{what} contains {leak:?}: {text}");
-    }
-}
-
 #[test]
-fn every_secret_text_reaches_the_model_and_no_known_by_list_does() {
+fn who_knows_a_fact_reaches_the_model_and_never_the_log() {
     let dir = tempfile::tempdir().unwrap();
     let logger = Logger::open(LogConfig::new(dir.path().join("logs"))).unwrap();
     install_global(logger.clone());
@@ -83,10 +78,18 @@ fn every_secret_text_reaches_the_model_and_no_known_by_list_does() {
         store_embedding(&world, job.node_id, &model, hash, &vector).unwrap();
     }
 
-    let context = lore_context(&world, &[duke]).unwrap();
-    // The whole value, so a list in any field shows, and the Nodes an answer may cite.
-    let whole = format!("{context:?} {:?}", context.citable());
-    assert_names_no_knower(&whole, "the lore context");
+    // The Duke is Little known, the rule Unknown, and an Edge and every secret are Secret.
+    let choice = |scope, being_hidden, knower_ids: &[i64]| KnownByContent {
+        scope,
+        being_hidden,
+        knower_ids: knower_ids.to_vec(),
+    };
+    let little_known = choice(KnownByScope::Some, false, &[KNOWER_ID]);
+    set_node_known_by(&world, duke, little_known).unwrap();
+    set_node_known_by(&world, rule, choice(KnownByScope::Nobody, false, &[])).unwrap();
+    let edge = create_edge(&world, duke, rule, "breaks", false).unwrap().id;
+    let secret = choice(KnownByScope::Some, true, &[KNOWER_ID]);
+    set_edge_known_by(&world, edge, secret).unwrap();
 
     let answer = ask(
         &ai,
@@ -100,11 +103,18 @@ fn every_secret_text_reaches_the_model_and_no_known_by_list_does() {
     )
     .unwrap();
     assert_ne!(answer.kind, AnswerKind::Keyword);
-    assert_names_no_knower(&format!("{answer:?}"), "the answer");
 
     let request = fake.requests().pop().expect("the model was asked");
     let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
-    assert_names_no_knower(&sent, "the prompt");
+    let knower = format!("{KNOWER} [{KNOWER_ID}]");
+    assert_eq!(
+        sent.matches(&format!("(secret, hidden by {knower})"))
+            .count(),
+        5,
+        "four secrets and an Edge: {sent}"
+    );
+    assert!(sent.contains(&format!("(known only to {knower})")));
+    assert!(sent.contains("No spellcasting (known to nobody in the World)"));
     for secret in [
         "He is a changeling.",
         "He gambles at night.",
@@ -116,8 +126,25 @@ fn every_secret_text_reaches_the_model_and_no_known_by_list_does() {
 
     let log = std::fs::read_to_string(logger.current_path()).unwrap();
     assert!(log.contains("assistant_answer"), "{log}");
-    assert_names_no_knower(&log, "the log");
-    for secret in ["changeling", "gambles", "Relics", "gods sleep"] {
-        assert!(!log.contains(secret), "the log contains {secret:?}: {log}");
+    for leak in [
+        "Zorvath",
+        "Kreel",
+        "987654",
+        "changeling",
+        "gambles",
+        "Relics",
+    ] {
+        assert!(!log.contains(leak), "the log contains {leak:?}: {log}");
+    }
+    for level in [
+        "known only to",
+        "hidden by",
+        "known to nobody",
+        "littleKnown",
+        "knownBy",
+        "known_by",
+        "knowers",
+    ] {
+        assert!(!log.contains(level), "the log contains {level:?}: {log}");
     }
 }

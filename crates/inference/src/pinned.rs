@@ -12,13 +12,14 @@ use crate::ai::Ai;
 /// The budget when no tier is loaded: the Small class's figure in the tier file (ADR 0027).
 pub(crate) const NO_TIER_BUDGET_TOKENS: usize = 384;
 
-/// The pinned text for a World, with each rule's DM Secrets, within the budget of the tier in use.
+/// The pinned text for a World, with each rule's DM Secrets and who knows each rule and secret, within the budget of the
+/// tier in use.
 pub fn pinned_rules(ai: &Ai, world: &Path) -> Result<PinnedContext, EngineError> {
     world_engine::pinned_context(world, ai.pinned_rules_budget())
 }
 
 /// The pinned text for a World without any DM Secret text, within the budget of the tier in use (ADR 0034). The
-/// same rules as `pinned_rules`: it hides nothing except the secret texts.
+/// same rules as `pinned_rules`: it hides nothing except the secret texts, and who knows each rule and secret.
 pub fn pinned_rules_without_secret_texts(
     ai: &Ai,
     world: &Path,

@@ -1,5 +1,6 @@
-//! Who knows a secret stays on the card (ADR 0034, secrets-and-knowers ticket 02): no text the engine hands to a model
-//! or a search names a knower. The lore context's own test is `crates/embeddings/tests/secret_knowers.rs`.
+//! Who knows a secret stays out of the vectors, the keyword search and the Session Log prompt (ADR 0034, amendment of
+//! 2026-12-30). The pinned World Rules of the Lore Assistant do say it. The lore context's own tests are
+//! `crates/embeddings/tests/knowledge_levels.rs`.
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -86,13 +87,12 @@ fn no_vector_text_names_who_knows_a_secret() {
 }
 
 #[test]
-fn no_pinned_rule_names_who_knows_its_secrets() {
+fn only_the_pinned_rules_with_secret_texts_name_who_knows_them() {
     let w = world();
 
     let text = pinned_context(&w.path, 10_000).unwrap().text;
-
-    assert_names_no_knower(&text, "the pinned rules");
-    assert!(text.contains(SECRET), "{text}");
+    let known = format!("DM Secrets (secret, hidden by {KNOWER} [{KNOWER_ID}]): {SECRET}");
+    assert!(text.contains(&known), "{text}");
 
     let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
     assert_names_no_knower(

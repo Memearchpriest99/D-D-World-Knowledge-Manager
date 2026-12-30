@@ -480,17 +480,20 @@ fn the_prompt_shows_edge_dates_and_audiences() {
 }
 
 #[test]
-fn without_dates_and_audiences_the_entries_are_the_lore_assistants() {
+fn without_dates_the_entries_are_the_lore_assistants_who_knows_each_fact_included() {
     let rig = rig();
     // A hub with more Edges than one entry lists.
     let count = CONTEXT_EDGES_PER_NODE + 2;
     let mut nodes = vec![json!({ "key": "hub", "title": "Hub", "labels": ["City"],
-        "hook": "A crossroads.", "traits": ["Loud", "Wet"], "secrets": "Built on bones." })];
+        "hook": "A crossroads.", "traits": ["Loud", "Wet"], "secretList": [
+            { "text": "Built on bones.", "knownBy": ["n1", "n0"] }, { "text": "Sinking." }
+        ] })];
     let mut edges = Vec::new();
     for i in 0..count {
         nodes.push(json!({ "key": format!("n{i}"), "title": format!("Road {i}") }));
         edges.push(
             json!({ "source": format!("n{i}"), "target": "hub", "predicate": "leads to",
+            "audiences": if i == 3 { json!(["n1", "n0"]) } else { json!([]) },
             "time": if i % 2 == 0 { "past" } else { "current" },
             "certainty": if i % 3 == 0 { "rumor" } else { "canon" } }),
         );
@@ -508,6 +511,14 @@ fn without_dates_and_audiences_the_entries_are_the_lore_assistants() {
         *user,
         format!("Lore entries:\n{context}\n\nQuestion: What is the hub?")
     );
+    // The hub is 1 and its roads follow it.
+    for line in [
+        "DM Secrets (secret, hidden by Road 0 [2], Road 1 [3]): Built on bones.",
+        "DM Secrets (known to nobody in the World): Sinking.",
+        "- Road 3 [5] leads to Hub (rumor) (known only to Road 0 [2], Road 1 [3])",
+    ] {
+        assert!(user.lines().any(|l| l == line), "no {line:?} in\n{user}");
+    }
     // No World Rules and no Calendar, so nothing stands in front of the system prompt.
     assert!(
         system.starts_with("You answer a Dungeon Master's"),
@@ -525,7 +536,7 @@ fn the_system_message_opens_with_the_world_rules_and_the_timeline() {
     let opening = format!(
         "World Rules. These hold in this World: follow them and do not contradict them.\n\
          - [{rule}] The Tide Takes Names: The name of anyone lost at sea cannot be spoken. \
-         DM Secrets: The lost names are kept in a ledger.\n\
+         DM Secrets (known to nobody in the World): The lost names are kept in a ledger.\n\
          \n\
          Timeline. The present date is 3 Highsun 412.\n\
          - The Drift (from the start until 1 Thaw 301). Before the coast had kings.\n\
@@ -545,8 +556,8 @@ fn the_system_message_is_the_lore_assistants() {
     let world = rig.out().join("case.world");
     let (system, user) = rig.assistant_prompt(&world, "Who rules Vare?");
     assert_eq!(rig.prompts()[0].0, system);
-    // The Lore Assistant itself gains neither dates nor Audiences.
-    for added in ["Date: ", "Dates: ", "since ", "known only to"] {
+    // The Lore Assistant itself gains no dates. It says who knows each fact, as the benchmark does.
+    for added in ["Date: ", "Dates: ", "since "] {
         assert!(!user.contains(added), "{user}");
     }
 }
