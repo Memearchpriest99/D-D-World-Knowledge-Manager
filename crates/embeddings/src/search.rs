@@ -6,9 +6,7 @@ use diagnostics::{log, Level, Origin};
 use inference::{Ai, AiState, Priority};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use world_engine::{
-    embedding_progress, keyword_search, semantic_search, EngineError, Label,
-};
+use world_engine::{embedding_progress, keyword_search, semantic_search, EngineError, Label};
 
 /// The instruction Qwen3-Embedding expects before a query (documents are embedded as they are). The same
 /// text was used for the recall measurements in the model spike.

@@ -136,13 +136,7 @@ pub(crate) fn index(ai: &Ai, model: &str, world_file: &Path) -> Result<(), Bench
         let vector = ai
             .embed(&job.text, Priority::Background)
             .map_err(BenchError::Ai)?;
-        store_embedding(
-            world_file,
-            job.node_id,
-            model,
-            &job.content_hash,
-            &vector,
-        )?;
+        store_embedding(world_file, job.node_id, model, &job.content_hash, &vector)?;
     }
     Ok(())
 }

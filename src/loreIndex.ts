@@ -25,7 +25,6 @@ export interface LoreHit {
 export interface LoreSearchResult {
   mode: "semantic" | "keyword";
   fallback: FallbackReason | null;
-  includeSecrets: boolean;
   hits: LoreHit[];
 }
 

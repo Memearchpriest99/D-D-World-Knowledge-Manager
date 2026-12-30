@@ -355,8 +355,8 @@ pub(crate) fn assistant(
 }
 
 /// The request for `question` with these context Nodes (`request`): `system_message`, then one user message
-/// `Lore entries:\n<entries>\n\nQuestion: <question>` (`messages`). The entries are `lore_entries`, with DM Secrets only when
-/// the question has `secrets`. `wording` is as for `system_message`.
+/// `Lore entries:\n<entries>\n\nQuestion: <question>` (`messages`). The entries are `lore_entries`, with their DM
+/// Secrets. `wording` is as for `system_message`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build(
     world_file: &Path,
@@ -377,7 +377,12 @@ pub(crate) fn build(
                 .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))
         })
         .collect::<Result<Vec<i64>, BenchError>>()?;
-    let lore = lore_entries(world_file, &context_ids, &compact_ids, answering.edges_first)?;
+    let lore = lore_entries(
+        world_file,
+        &context_ids,
+        &compact_ids,
+        answering.edges_first,
+    )?;
     let mut citable = lore.citable;
     citable.extend(pinned.ids());
     let timeline = timeline(world_file)?;

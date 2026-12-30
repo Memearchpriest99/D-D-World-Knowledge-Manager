@@ -13,8 +13,8 @@ use inference::{with_pinned_rules, Ai, AiError, Cancel, GenerateRequest, Message
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use world_engine::{
-    edges_of_node, get_node, visible_text, Certainty, EngineError, PinnedContext,
-    TimeState, NEEDS_DETAIL_LABEL,
+    edges_of_node, get_node, visible_text, Certainty, EngineError, PinnedContext, TimeState,
+    NEEDS_DETAIL_LABEL,
 };
 
 use crate::search::{retrieve, FallbackReason, LoreHit, SearchMode};

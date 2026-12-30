@@ -19,7 +19,10 @@ pub fn pinned_rules(ai: &Ai, world: &Path) -> Result<PinnedContext, EngineError>
 
 /// The pinned text for a World without any DM Secret text, within the budget of the tier in use (ADR 0034). The
 /// same rules as `pinned_rules`: it hides nothing except the secret texts.
-pub fn pinned_rules_without_secret_texts(ai: &Ai, world: &Path) -> Result<PinnedContext, EngineError> {
+pub fn pinned_rules_without_secret_texts(
+    ai: &Ai,
+    world: &Path,
+) -> Result<PinnedContext, EngineError> {
     world_engine::pinned_context_without_secret_texts(world, ai.pinned_rules_budget())
 }
 

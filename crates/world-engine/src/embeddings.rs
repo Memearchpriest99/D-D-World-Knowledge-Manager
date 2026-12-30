@@ -106,7 +106,11 @@ fn all_node_ids(conn: &Connection, path: &Path) -> Result<Vec<i64>, EngineError>
 }
 
 /// The hash each Node's stored vector was made from, for the vectors made by `model`.
-fn stored_tags(conn: &Connection, path: &Path, model: &str) -> Result<HashMap<i64, String>, EngineError> {
+fn stored_tags(
+    conn: &Connection,
+    path: &Path,
+    model: &str,
+) -> Result<HashMap<i64, String>, EngineError> {
     let mut stmt = conn
         .prepare("SELECT node_id, content_hash FROM node_vectors WHERE model = ?1")
         .map_err(|e| classify(path, e))?;
@@ -327,7 +331,9 @@ pub fn keyword_search(
         )
         .map_err(|e| classify(path, e))?;
     let ids = stmt
-        .query_map(params![expression, limit as i64], |row| row.get::<_, i64>(0))
+        .query_map(params![expression, limit as i64], |row| {
+            row.get::<_, i64>(0)
+        })
         .map_err(|e| classify(path, e))?
         .collect::<rusqlite::Result<Vec<i64>>>()
         .map_err(|e| classify(path, e))?;
