@@ -215,8 +215,8 @@ pub struct Question {
     /// `building-asks` or `building-follow-ups`. `check` refuses any other.
     #[serde(rename = "type")]
     pub kind: String,
-    /// Whether the question was written for secrets off: `Some(false)`. Every question is asked with secrets on now
-    /// (ADR 0034), so such a question is skipped (`Question::skipped`). None, the usual, is asked as always.
+    /// `Some(false)`: the question was written for secrets off. Every question is asked with secrets on now (ADR 0034),
+    /// and a `secret` question marked so is skipped (`Question::skipped`). None is the usual.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secrets: Option<bool>,
     #[serde(rename = "question")]

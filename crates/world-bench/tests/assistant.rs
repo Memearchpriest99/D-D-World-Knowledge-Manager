@@ -257,15 +257,16 @@ fn a_date_or_audience_it_was_not_given_is_invented_where_full_was_told() {
 
 #[test]
 fn the_note_about_unsettled_nodes_counts_as_given() {
+    // Without her secret, whose line begins "DM Secrets:", only the note says DM.
     let mut facts = world();
-    facts["nodes"][0]["labels"] = json!(["Needs detail"]);
+    facts["nodes"][0].as_object_mut().unwrap().remove("secrets");
     let reply = "Queen Ilse [1], which the DM has not settled.";
     let record = answered(&facts, question("c1"), reply);
-    assert!(record.reasons().is_empty(), "{:?}", record.reasons());
-
-    // Without the Label there is no note, and nothing else in the prompt says DM.
-    let record = answered(&world(), question("c1"), reply);
     assert_eq!(record.invented, ["not in the prompt: DM"]);
+
+    facts["nodes"][0]["labels"] = json!(["Needs detail"]);
+    let record = answered(&facts, question("c1"), reply);
+    assert!(record.reasons().is_empty(), "{:?}", record.reasons());
 }
 
 #[test]

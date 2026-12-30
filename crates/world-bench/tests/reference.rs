@@ -346,9 +346,9 @@ fn reference_scores_appear_beside_the_local_ones() {
     let written = fs::read_to_string(rig.out().join(REPORT_FILE)).unwrap();
     assert_eq!(written.trim(), output.report.to_string().trim());
     for row in [
-        "| tiny | claude-sonnet | Facts supplied | 6/6 | 0/6 | 0 | - | reference |",
-        "| tiny | claude-haiku | Facts supplied | 3/6 | 2/6 | 1 | - | reference |",
-        "| relationship | claude-sonnet | Facts supplied | 1/1 | 0/1 | 0 |",
+        "| tiny | claude-sonnet | Facts supplied | 6/6 | 0/6 | - | reference |",
+        "| tiny | claude-haiku | Facts supplied | 3/6 | 2/6 | - | reference |",
+        "| relationship | claude-sonnet | Facts supplied | 1/1 | 0/1 |",
     ] {
         assert!(written.lines().any(|l| l == row), "{row}\n{written}");
     }
