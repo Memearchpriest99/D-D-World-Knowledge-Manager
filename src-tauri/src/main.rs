@@ -827,11 +827,13 @@ fn node_known_by_count(world_path: String, id: i64) -> Result<usize, String> {
 }
 
 #[tauri::command]
-fn delete_node(world_path: String, id: i64) -> Result<usize, world_engine::DeleteNodeRefusal> {
-    world_engine::delete_node(Path::new(&world_path), id).map_err(|e| {
-        diag::record_failure(&e);
-        world_engine::delete_node_refusal(e)
-    })
+fn facts_left_to_nobody(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::facts_left_to_nobody(Path::new(&world_path), id).map_err(to_message)
+}
+
+#[tauri::command]
+fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
 }
 
 #[tauri::command]
@@ -1080,6 +1082,7 @@ fn main() {
             search_nodes,
             node_deletion_impact,
             node_known_by_count,
+            facts_left_to_nobody,
             hook_length,
             delete_node,
             set_node_text,
