@@ -6,6 +6,7 @@
 // Failures leave snapshots in test-results/e2e/; npm run e2e:bundle gathers them for an agent.
 //   npm run e2e -- --affected            runs only the files the changed paths need (tests/e2e/affected.json)
 //   npm run e2e -- --affected --dry-run  prints that choice and stops; nothing is built or started
+//   E2E_WINDOW=1028x749 npm run e2e      lays the app out at the size it has on a CI runner
 // The changes are those since the merge base with the base branch: E2E_AFFECTED_BASE, else $INTEGRATION, else main.
 // Plus uncommitted and new files. A change of only ignored paths (docs, tickets, markdown: tests/e2e/affected.json
 // "ignore") runs nothing and says so.
