@@ -9,6 +9,10 @@ How to run a review of a branch's changes. The failure to avoid is reviewing the
 3. Never review in the project root. Its checkout is a different state, so the diff it shows is wrong.
 4. The review agent receives the diff and `CODING_STANDARDS.md`. It may read other files in the worktree when a finding depends on them.
 
+## Conditions that hide or permit
+
+Reading past a reversed condition is easy: a reviewer and the main Claude both approved a search filter that let secret Nodes through with secrets off and hid them with secrets on. For every condition in the diff that hides, filters or permits something (SQL flags, negated booleans and `null` cases included), substitute values by hand: one item that must be hidden and one that must be shown, with the setting on and off. Write the four results in the review. The condition is reviewed when all four match the spec.
+
 ## Pitfall: the code-review skill
 
 The `code-review` skill reviews the changes in the current working directory. Run it from the worktree, or it reviews whatever checkout the shell is in.
