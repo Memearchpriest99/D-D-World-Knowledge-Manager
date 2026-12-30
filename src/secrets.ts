@@ -3,7 +3,7 @@
 // rows the DM is still typing in.
 
 import type { AudienceNode } from "./audiences.ts";
-import { contentOf, sameKnownBy, type KnownBy, type KnownByContent } from "./knownBy.ts";
+import { contentOf, sameKnownBy, type KnownBy, type KnownByContent, type KnownByLevel } from "./knownBy.ts";
 import type { ViewAs } from "./viewAs.ts";
 
 /** One secret as the engine returns it: its id, its position, its text and who knows it (ADR 0034). */
@@ -91,8 +91,19 @@ export function editSecretText(rows: SecretRow[], key: string, text: string): Se
 }
 
 /**
- * The rows with one row's Known by set to this choice. The knowers are named from `nodes`, lowest id first. The level
- * stays what the row had: only the engine says a level, when a save answers. Other rows are the same objects.
+ * The level a choice means, for a row no save has answered yet (a new row, or one whose text a save cleared). Only the
+ * engine says a level for a saved secret; this is the same rule as the engine's, for the one row it has not seen.
+ */
+function chosenLevel(content: KnownByContent): KnownByLevel {
+  if (content.scope === "everyone") return "public";
+  if (content.scope === "nobody") return "unknown";
+  return content.beingHidden ? "secret" : "littleKnown";
+}
+
+/**
+ * The rows with one row's Known by set to this choice. The knowers are named from `nodes`, lowest id first. A saved row
+ * keeps its level until a save answers, since only the engine says it; a row with no id takes the level of the choice.
+ * Other rows are the same objects.
  */
 export function setSecretKnownBy(
   rows: SecretRow[],
@@ -104,11 +115,11 @@ export function setSecretKnownBy(
   const knowers = some
     ? nodes.filter((n) => content.knowerIds.includes(n.id)).sort((a, b) => a.id - b.id)
     : [];
-  return rows.map((r) =>
-    r.key === key
-      ? { ...r, knownBy: { scope: content.scope, beingHidden: some && content.beingHidden, knowers, level: r.knownBy.level } }
-      : r,
-  );
+  return rows.map((r) => {
+    if (r.key !== key) return r;
+    const level = r.id === null ? chosenLevel(content) : r.knownBy.level;
+    return { ...r, knownBy: { scope: content.scope, beingHidden: some && content.beingHidden, knowers, level } };
+  });
 }
 
 /** The rows without the one with this key. */
@@ -168,6 +179,12 @@ export function knownByLossText(count: number): string {
 
 /** The badge a Node with at least one saved DM Secret shows. It is not a Label. */
 export const HAS_SECRETS = "Has secrets";
+/** The badge's tooltip: the badge is about a secret text on the card, not about who knows the Node. */
+export const HAS_SECRETS_NOTE = "This card holds a secret text. The badge does not say who knows the Node.";
+/** The filter's label on the canvas and the list. */
+export const SECRETS_FILTER_LABEL = "Only Nodes with a secret text on the card";
+/** The legend line of the "has secrets" mark. */
+export const HAS_SECRETS_LEGEND = "\"has secrets\" in brackets: the card holds a secret text";
 
 /** Whether a Node holds at least one saved DM Secret. */
 export function holdsSecrets(node: { secrets?: readonly unknown[] }): boolean {
@@ -211,5 +228,5 @@ export function secretsOnlyCanvas<T extends { node: { id: number; secrets?: read
 
 /** The line that says the filter left nothing with a secret on the canvas, or null when a Node with one is drawn. */
 export function secretsFilterNote(drawn: { node: { secrets?: readonly unknown[] } }[]): string | null {
-  return drawn.some((n) => holdsSecrets(n.node)) ? null : "No Nodes in this view hold DM Secrets.";
+  return drawn.some((n) => holdsSecrets(n.node)) ? null : "No Node in this view holds a secret text.";
 }

@@ -34,6 +34,8 @@ export interface EdgeKnownBy {
 
 /** The three choices of the field, in the order they are shown. */
 export const SCOPES: readonly KnownByScope[] = ["everyone", "some", "nobody"];
+/** The four levels, in the order the level filter shows them. */
+export const LEVELS: readonly KnownByLevel[] = ["public", "littleKnown", "secret", "unknown"];
 
 export const HIDING_WORDS = "They are hiding it";
 export const PICK_SOMEONE = "Pick at least one Node. Nothing is saved until you do.";
@@ -103,12 +105,11 @@ export function secretsById(list: EdgeKnownBy[]): Map<number, string[]> {
 }
 
 /**
- * The badge of an Edge on the DM's list and canvas. During View as there is none: the level would tell an Audience who
- * else knows the Edge. A secret link says it follows its secret instead.
+ * The badge of an Edge on the DM's list and canvas: its level, none when it is Public. During View as there is none: the
+ * level would tell an Audience who else knows the Edge. A secret link has the level of its secret, as any Edge does.
  */
-export function edgeBadge(edge: { secret: boolean; level: KnownByLevel | null }, viewer: ViewAs): string | null {
+export function edgeBadge(edge: { level: KnownByLevel | null }, viewer: ViewAs): string | null {
   if (viewer !== null) return null;
-  if (edge.secret) return "Known by its secret";
   return levelBadge(edge.level);
 }
 

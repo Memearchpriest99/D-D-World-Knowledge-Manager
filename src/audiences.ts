@@ -19,9 +19,9 @@ function sourceSentence(secrets: string[]): string {
 }
 
 /**
- * What the Edges list says about who knows an Edge (ADR 0034). A secret link has its secret's badge, its knowers as text
- * with nobody to pick, and the secrets it comes from (`secrets`, named by the engine). Nobody is never everyone. An
- * ordinary Edge has its engine level as a badge, none when it is Public, and its Known by field.
+ * What the Edges list says about who knows an Edge (ADR 0034). Every Edge has its engine level as a badge, none when it
+ * is Public. A secret link also has its knowers as text with nobody to pick, and the secrets it comes from (`secrets`,
+ * named by the engine). Nobody is never everyone.
  */
 export function edgeKnownBy(
   edge: { secret: boolean },
@@ -30,7 +30,7 @@ export function edgeKnownBy(
 ): { badge: string | null; knowers: string | null; editable: boolean; source: string | null } {
   if (!edge.secret) return { badge: levelBadge(known.level), knowers: null, editable: true, source: null };
   return {
-    badge: "Known by its secret",
+    badge: levelBadge(known.level),
     knowers: knownByWho(known),
     editable: false,
     source: sourceSentence(secrets),
