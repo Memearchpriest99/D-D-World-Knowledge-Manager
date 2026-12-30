@@ -186,8 +186,7 @@ async function startApp(
   // A relaunch reuses the profile, so the previous app's port must not be read as this one's.
   const webviewDir = path.join(runDir, "webview");
   const debugPort = portFile(webviewDir);
-  // Node retries a locked file only with recursive.
-  rmSync(debugPort, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  rmSync(debugPort, { force: true });
   const log = createWriteStream(logPath, { flags: launchPlan(kind).logFlag });
   const child = spawn(APP_EXE, [], {
     env: {
