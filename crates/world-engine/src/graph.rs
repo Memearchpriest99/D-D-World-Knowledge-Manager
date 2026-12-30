@@ -458,9 +458,18 @@ impl Graph {
             }
         }
         // A secret link is known by the knowers of its secrets. It always has an entry, so nobody is an empty list and
-        // never the "known to everyone" of an Edge with no entry (ADR 0034).
+        // never the "known to everyone" of an Edge with no entry (ADR 0034). A Public link has no entry at all: that is
+        // what known to everyone means (known-by ticket 04).
         {
-            for edge in edges.iter().filter(|e| e.secret) {
+            let public_links: HashSet<i64> = edges
+                .iter()
+                .filter(|e| e.secret && e.level == Some(KnownByLevel::Public))
+                .map(|e| e.id)
+                .collect();
+            for edge in edges
+                .iter()
+                .filter(|e| e.secret && !public_links.contains(&e.id))
+            {
                 audiences.entry(edge.id).or_default();
             }
             // An Edge that is not Public has its knowers listed too, so Only these with nobody picked is an empty list.
@@ -473,7 +482,8 @@ impl Graph {
             let mut stmt = conn
                 .prepare(
                     "SELECT DISTINCT se.edge_id, k.node_id FROM secret_edges se
-                     JOIN secret_knowers k ON k.secret_id = se.secret_id
+                     JOIN secrets s ON s.id = se.secret_id AND s.known_by_scope = 'some'
+                     JOIN secret_knowers k ON k.secret_id = s.id
                      ORDER BY se.edge_id, k.node_id",
                 )
                 .map_err(|e| classify(path, e))?;
@@ -482,7 +492,9 @@ impl Graph {
                 .map_err(|e| classify(path, e))?;
             for row in rows {
                 let (edge_id, node_id) = row.map_err(|e| classify(path, e))?;
-                audiences.entry(edge_id).or_default().push(node_id);
+                if audiences.contains_key(&edge_id) {
+                    audiences.entry(edge_id).or_default().push(node_id);
+                }
             }
         }
         let mut secret_knowers: HashMap<i64, Vec<i64>> = HashMap::new();

@@ -24,9 +24,9 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Calendar, CalendarDate, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode,
-    DatedRename, Edge, EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood,
-    Node, NodeContent, NodeDates, NodeOccurrences, NodePage, NodeTier, Occurrence, RecentWorld,
+    Calendar, CalendarDate, CalendarInput, CalendarPreset, CardContent, ChildNode, DateEntry,
+    DatedNode, DatedRename, Edge, EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label,
+    Neighbourhood, Node, NodeDates, NodeOccurrences, NodePage, NodeTier, Occurrence, RecentWorld,
     RenameInput, Repeat, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
@@ -210,13 +210,13 @@ fn create_node(world_path: String, title: String) -> Result<Node, String> {
 }
 
 #[tauri::command]
-fn update_node(
+fn save_card(
     world_path: String,
     id: i64,
-    content: NodeContent,
+    content: CardContent,
     group: Option<String>,
 ) -> Result<Node, String> {
-    let node = world_engine::update_node(Path::new(&world_path), id, content, group.as_deref())
+    let node = world_engine::save_card(Path::new(&world_path), id, content, group.as_deref())
         .map_err(to_message)?;
     Ok(node)
 }
@@ -1048,7 +1048,7 @@ fn main() {
             recent_worlds,
             list_nodes,
             create_node,
-            update_node,
+            save_card,
             list_labels,
             create_label,
             rename_label,

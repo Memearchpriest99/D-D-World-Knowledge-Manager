@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
-use crate::known_by::{write_known_by, KnownByContent, KnownByScope};
+use crate::known_by::{self, write_known_by, KnownByContent, KnownByScope};
 use crate::undo::write_world;
 use crate::{
     classify, connect, insert_edge, insert_stub, load_edge, load_nodes, require_node,
@@ -215,15 +215,18 @@ pub fn edge_audiences_of_node(
     }
     {
         // Every secret link, with the knowers of its secrets. A link nobody knows gets a NULL knower and an empty list.
-        let mut stmt = conn
-            .prepare(
-                "SELECT e.id, k.node_id
-                 FROM edges e
-                 LEFT JOIN secret_edges se ON se.edge_id = e.id
-                 LEFT JOIN secret_knowers k ON k.secret_id = se.secret_id
-                 WHERE e.secret = 1 AND (e.source = ?1 OR e.target = ?1)",
-            )
-            .map_err(|e| classify(path, e))?;
+        // A link everyone knows is not listed: it has no entry, as an Edge known to everyone has none.
+        let sql = format!(
+            "SELECT e.id, k.node_id
+             FROM edges e
+             LEFT JOIN secret_edges se ON se.edge_id = e.id
+             LEFT JOIN secrets s ON s.id = se.secret_id AND s.known_by_scope = 'some'
+             LEFT JOIN secret_knowers k ON k.secret_id = s.id
+             WHERE e.secret = 1 AND (e.source = ?1 OR e.target = ?1)
+               AND {} <> 'public'",
+            known_by::secret_level_sql("e")
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
         let rows = stmt
             .query_map(params![node_id], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
