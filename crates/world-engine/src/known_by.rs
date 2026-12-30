@@ -642,8 +642,11 @@ fn retire_secret_label(tx: &Transaction, path: &Path) -> Result<(), EngineError>
         params![label, DEFAULT_LABEL],
     )
     .map_err(|e| classify(path, e))?;
-    tx.execute("DELETE FROM node_labels WHERE label_id = ?1", params![label])
-        .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "DELETE FROM node_labels WHERE label_id = ?1",
+        params![label],
+    )
+    .map_err(|e| classify(path, e))?;
     tx.execute("DELETE FROM labels WHERE id = ?1", params![label])
         .map_err(|e| classify(path, e))?;
     Ok(())

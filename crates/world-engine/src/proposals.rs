@@ -27,7 +27,7 @@ use super::secrets;
 use super::undo::write_world;
 use super::{
     classify, connect, load_edge, load_node, require_node, title_of, validate_title, Certainty,
-    Edge, EdgeDirection, EngineError, Node, SECRET_LABEL,
+    Edge, EdgeDirection, EngineError, Node,
 };
 
 /// The built-in Label that marks a Session Log.
@@ -472,14 +472,13 @@ pub fn dismiss_proposals(
 /// Makes a Historical Event from a Session Log, in one step: a Node with the log's title (or `title`)
 /// and hook, labelled Historical Event/War, with an "involved in" Edge from every Node the log's bullets
 /// mention, and a "recorded in" Edge to the log. A log can be converted once.
-/// When `secret` is set and the log carries the Secret Label, the Event is secret too: it gets the Secret Label and
-/// the log's Known by list, in the same write (ADR 0034). The log's own secrets are not copied, and the Edges stay
-/// ordinary. Without the Label on the log, `secret` is ignored.
+/// When `keep_known_by` is set, the Event gets the log's Known by, in the same write (ADR 0034, amendment of 2026-12-30).
+/// Without it the Event is known to everyone. The log's own secrets are not copied, and the Edges stay ordinary.
 pub fn create_historical_event(
     path: &Path,
     session_node_id: i64,
     title: Option<&str>,
-    secret: bool,
+    keep_known_by: bool,
 ) -> Result<HistoricalEvent, EngineError> {
     write_world(path, None, |tx| {
         require_session_log(tx, path, session_node_id)?;
@@ -500,15 +499,15 @@ pub fn create_historical_event(
             params![event_id, HISTORICAL_EVENT_LABEL],
         )
         .map_err(|e| classify(path, e))?;
-        if secret && secrets::has_secret_label(tx, path, session_node_id)? {
-            tx.execute(
-                "INSERT INTO node_labels (node_id, label_id)
-                 SELECT ?1, id FROM labels WHERE name = ?2 COLLATE NOCASE",
-                params![event_id, SECRET_LABEL],
-            )
-            .map_err(|e| classify(path, e))?;
-            let knowers = secrets::knower_ids_of(tx, path, session_node_id)?;
-            secrets::write_node_knowers(tx, path, event_id, &knowers)?;
+        if keep_known_by {
+            let log = secrets::known_by_of_node(tx, path, session_node_id)?;
+            let knowers: Vec<i64> = log.knowers.iter().map(|k| k.id).collect();
+            secrets::store_node_known_by(
+                tx,
+                path,
+                event_id,
+                (log.scope, log.being_hidden, &knowers),
+            )?;
         }
         // The event's hook may hold mentions, which create Edges the same way they do on any Node.
         let (created, _removed) =

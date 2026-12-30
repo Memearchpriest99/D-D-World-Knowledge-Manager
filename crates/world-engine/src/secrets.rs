@@ -16,7 +16,7 @@ use crate::known_by::{
     level_of, scope_from_text, scope_text, KnownBy, KnownByContent, KnownByScope,
 };
 use crate::mentions::{mentioned_ids, parse_traits};
-use crate::{classify, connect, load_node, require_node, EngineError, Node, SECRET_LABEL};
+use crate::{classify, connect, require_node, EngineError, Node};
 
 /// Ids per query, the same chunk size `load_nodes` uses.
 const CHUNK: usize = 500;
@@ -454,8 +454,8 @@ pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineErr
     Ok(count as usize)
 }
 
-/// The Node ids among these that carry the built-in Secret Label (ADR 0034): the one rule for "this Node is secret".
-/// One query per chunk of ids, so a Node's Edges can be checked together and never one query each.
+/// The Node ids among these that are not known to everyone (ADR 0034, amendment of 2026-12-30): the one rule for "this
+/// Node is secret" in the View as filter. One query per chunk of ids, so a Node's Edges can be checked together.
 pub(crate) fn secret_ids_of(
     conn: &Connection,
     path: &Path,
@@ -464,13 +464,9 @@ pub(crate) fn secret_ids_of(
     let mut found = HashSet::new();
     for chunk in ids.chunks(CHUNK) {
         let marks = vec!["?"; chunk.len()].join(",");
-        let sql = format!(
-            "SELECT DISTINCT nl.node_id FROM node_labels nl
-             JOIN labels l ON l.id = nl.label_id
-             WHERE l.name = ? AND nl.node_id IN ({marks})"
-        );
-        let mut args: Vec<Value> = vec![Value::Text(SECRET_LABEL.to_string())];
-        args.extend(chunk.iter().map(|id| Value::Integer(*id)));
+        let sql =
+            format!("SELECT id FROM nodes WHERE known_by_scope <> 'everyone' AND id IN ({marks})");
+        let args: Vec<Value> = chunk.iter().map(|id| Value::Integer(*id)).collect();
         let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
         let rows = stmt
             .query_map(rusqlite::params_from_iter(args.iter()), |row| {
@@ -482,15 +478,6 @@ pub(crate) fn secret_ids_of(
         }
     }
     Ok(found)
-}
-
-/// Whether the Node carries the built-in Secret Label, so its Known by list applies.
-pub(crate) fn has_secret_label(
-    conn: &Connection,
-    path: &Path,
-    node_id: i64,
-) -> Result<bool, EngineError> {
-    Ok(secret_ids_of(conn, path, &[node_id])?.contains(&node_id))
 }
 
 /// The Known by list of each of these Nodes, lowest id first. One query per chunk of ids.
@@ -527,9 +514,8 @@ fn knowers_of_many(
     Ok(by_node)
 }
 
-/// Sets each Node's secrets, its Stub flag, whether it is secret and its Known by list. The hook and traits decide the
-/// rest of the Stub rule: a Node is a Stub only while it holds no secret at all. Called by every loader that builds
-/// Nodes, after their Labels are attached.
+/// Sets each Node's secrets, its Stub flag and its Known by (ADR 0034). The hook and traits decide the rest of the Stub
+/// rule: a Node is a Stub only while it holds no secret at all. Called by every loader that builds Nodes.
 pub(crate) fn attach(
     conn: &Connection,
     path: &Path,
@@ -538,20 +524,106 @@ pub(crate) fn attach(
     let ids: Vec<i64> = nodes.iter().map(|n| n.id).collect();
     let mut by_node = rows_of_many(conn, path, &ids)?;
     attach_knowers(conn, path, &mut by_node)?;
-    let known_by: Vec<i64> = nodes
-        .iter()
-        .filter(|n| n.labels.iter().any(|l| l.name == SECRET_LABEL))
-        .map(|n| n.id)
-        .collect();
-    let mut knowers = knowers_of_many(conn, path, &known_by)?;
+    let scopes = stored_scopes(conn, path, &ids)?;
+    let mut who_knows = knowers_of_many(conn, path, &ids)?;
     for node in nodes.iter_mut() {
         let secrets = by_node.remove(&node.id).unwrap_or_default();
         node.stub = node.stub && secrets.is_empty();
         node.secrets = secrets;
-        node.secret = node.labels.iter().any(|l| l.name == SECRET_LABEL);
-        node.knowers = knowers.remove(&node.id).unwrap_or_default();
+        let (scope, being_hidden) = scopes
+            .get(&node.id)
+            .copied()
+            .unwrap_or((KnownByScope::Nobody, false));
+        let named = who_knows.remove(&node.id).unwrap_or_default();
+        node.known_by = Some(effective_known_by(scope, being_hidden, named));
     }
     Ok(())
+}
+
+/// The stored scope and being-hidden flag of each of these Nodes, as the rows hold them. One query per chunk of ids.
+fn stored_scopes(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashMap<i64, (KnownByScope, bool)>, EngineError> {
+    let mut found = HashMap::new();
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql =
+            format!("SELECT id, known_by_scope, being_hidden FROM nodes WHERE id IN ({marks})");
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                let scope_text: String = row.get(1)?;
+                let scope = scope_from_text(&scope_text).unwrap_or(KnownByScope::Nobody);
+                Ok((row.get::<_, i64>(0)?, (scope, row.get::<_, bool>(2)?)))
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            let (id, value) = row.map_err(|e| classify(path, e))?;
+            found.insert(id, value);
+        }
+    }
+    Ok(found)
+}
+
+/// The Known by a Node has, as the engine reads it: its stored scope and flag with the Nodes that know it.
+pub(crate) fn known_by_of_node(
+    conn: &Connection,
+    path: &Path,
+    node_id: i64,
+) -> Result<KnownBy, EngineError> {
+    let (scope_text, being_hidden): (String, bool) = conn
+        .query_row(
+            "SELECT known_by_scope, being_hidden FROM nodes WHERE id = ?1",
+            params![node_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| classify(path, e))?;
+    let scope = scope_from_text(&scope_text).unwrap_or(KnownByScope::Nobody);
+    let named = knowers_of_many(conn, path, &[node_id])?
+        .remove(&node_id)
+        .unwrap_or_default();
+    Ok(effective_known_by(scope, being_hidden, named))
+}
+
+/// Sets who knows a Node (ADR 0034, amendment of 2026-12-30). One Undo step. `Some` needs at least one knower, and each
+/// knower must be a Node. `Everyone` and `Nobody` drop any knowers and the being-hidden flag. Nothing is saved when refused.
+pub fn set_node_known_by(
+    path: &Path,
+    node_id: i64,
+    content: KnownByContent,
+) -> Result<KnownBy, EngineError> {
+    crate::undo::write_world(path, None, |tx| {
+        let title = crate::title_of(tx, path, node_id)?;
+        let (scope, being_hidden, knowers) = validated_known_by(tx, path, &content)?;
+        store_node_known_by(tx, path, node_id, (scope, being_hidden, &knowers))?;
+        let known = known_by_of_node(tx, path, node_id)?;
+        Ok((known, format!("Set who knows {title}")))
+    })
+}
+
+/// Stores a Node's Known by inside the caller's write. A choice that means what the Node already means (its effective
+/// Known by, so a Some with no knowers is Nobody) writes nothing, which records no Undo step and keeps the redo.
+pub(crate) fn store_node_known_by(
+    tx: &Transaction,
+    path: &Path,
+    node_id: i64,
+    (scope, being_hidden, knowers): (KnownByScope, bool, &[i64]),
+) -> Result<(), EngineError> {
+    let now = known_by_of_node(tx, path, node_id)?;
+    let now_knowers: Vec<i64> = now.knowers.iter().map(|k| k.id).collect();
+    let same =
+        now.scope == scope && now.being_hidden == being_hidden && now_knowers.as_slice() == knowers;
+    if same {
+        return Ok(());
+    }
+    tx.execute(
+        "UPDATE nodes SET known_by_scope = ?2, being_hidden = ?3 WHERE id = ?1",
+        params![node_id, scope_text(scope), being_hidden],
+    )
+    .map_err(|e| classify(path, e))?;
+    write_node_knowers(tx, path, node_id, knowers)
 }
 
 /// What an Audience may read of a Node (ADR 0034): only the secrets it knows, no Known by, and the Stub flag over what
@@ -567,27 +639,8 @@ pub(crate) fn for_audience(node: &mut Node, audience: Option<i64>) {
     for secret in &mut node.secrets {
         secret.known_by = None;
     }
-    node.knowers.clear();
+    node.known_by = None;
     node.stub = node.hook.is_empty() && node.traits.is_empty() && node.secrets.is_empty();
-}
-
-/// Replaces the Known by list of a secret Node (ADR 0034). The list is the whole truth, and an empty one means nobody.
-/// The Node must carry the Secret Label, every knower must be a Node, and nothing is saved when either fails.
-/// Only the rows that differ are written, so undo replays the change exactly.
-pub fn set_node_knowers(
-    path: &Path,
-    node_id: i64,
-    knower_ids: &[i64],
-) -> Result<Node, EngineError> {
-    crate::undo::write_world(path, None, |tx| {
-        let title = crate::title_of(tx, path, node_id)?;
-        if !has_secret_label(tx, path, node_id)? {
-            return Err(EngineError::NotSecret(node_id));
-        }
-        write_node_knowers(tx, path, node_id, knower_ids)?;
-        let node = load_node(tx, path, node_id)?;
-        Ok((node, format!("Set who knows {title}")))
-    })
 }
 
 /// Makes the Known by list of a Node exactly these Nodes, inside the caller's write. Every knower must be a Node.
@@ -636,20 +689,6 @@ pub(crate) fn knower_ids_of(
         .map_err(|e| classify(path, e))?;
     rows.collect::<rusqlite::Result<Vec<i64>>>()
         .map_err(|e| classify(path, e))
-}
-
-/// Removes the Known by list of a Node that lost the Secret Label. Called in the same write as the label change.
-pub(crate) fn clear_node_knowers(
-    tx: &Transaction,
-    path: &Path,
-    node_id: i64,
-) -> Result<(), EngineError> {
-    tx.execute(
-        "DELETE FROM node_knowers WHERE node_id = ?1",
-        params![node_id],
-    )
-    .map_err(|e| classify(path, e))?;
-    Ok(())
 }
 
 /// Writes the Node's whole secret list, with each secret's Known by (ADR 0034). The list is the whole truth: an entry with
