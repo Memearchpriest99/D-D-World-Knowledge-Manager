@@ -1,12 +1,15 @@
-//! Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01 and 04): who knows an Edge or a secret is
+//! Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01, 04 and 05): who knows an Edge or a secret is
 //! stored as a scope with a being-hidden flag. An Edge with Audiences becomes Only these, not hidden, because the file
 //! does not say that they hide it. One without becomes Everyone. A secret with knowers becomes Only these and hidden,
-//! which is what a DM Secret meant until now. One without becomes Nobody. Known-by ticket 06 extends this version, and
-//! this file, for Nodes.
+//! which is what a DM Secret meant until now. One without becomes Nobody. Of a Node's two vectors the full one is kept
+//! and the public one deleted, and a chat loses its "read secrets" mark. Known-by ticket 06 extends this version, and this
+//! file, for Nodes.
 mod support;
 
 use std::path::{Path, PathBuf};
 
+use rusqlite::params;
+use sha2::{Digest, Sha256};
 use support::links::{
     assert_known, assert_known_by, assert_public, entries, everyone, hidden_by, known_by, nobody,
     only, viewers,
@@ -17,9 +20,11 @@ use support::{
 };
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_world, get_node, list_checkpoints, open_world, restore_checkpoint, save_card,
-    set_edge_known_by, CardContent, KnownByContent, KnownByLevel, KnownByScope, RestoreChats,
-    CURRENT_SCHEMA_VERSION,
+    create_world, delete_conversation, embedding_progress, get_node, list_checkpoints,
+    list_conversations, load_conversation, open_world, restore_checkpoint, save_card,
+    save_conversation, semantic_search, set_edge_known_by, stale_embeddings, CardContent,
+    ConversationKind, ConversationRecord, ConversationSummary, KnownByContent, KnownByLevel,
+    KnownByScope, RestoreChats, CURRENT_SCHEMA_VERSION, EMBEDDING_DIMENSIONS,
 };
 
 /// A frozen World of four Nodes. Harasia and Kazan are the ends of every Edge. The Cult and the Merchants may know them.
@@ -87,6 +92,43 @@ impl Old {
         edge
     }
 
+    /// Stores a vector as version 18 did, made from `text`. It points along `axis`, so only a query along it finds it.
+    fn vector(&self, node: i64, kind: &str, text: &str, axis: usize) {
+        let hash: String = Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let blob: Vec<u8> = along(axis).iter().flat_map(|x| x.to_le_bytes()).collect();
+        open(&self.path)
+            .execute(
+                "INSERT INTO node_vectors (node_id, kind, model, content_hash, vector)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![node, kind, MODEL, hash, blob],
+            )
+            .unwrap();
+    }
+
+    /// Stores a chat as version 18 did, with its mark. `at` is when it was made and last saved.
+    fn chat(&self, id: &str, kind: &str, at: i64, read_secrets: bool, body: &str) {
+        open(&self.path)
+            .execute(
+                "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body, kind)
+                 VALUES (?1, ?2, ?2, 'Who rules?', 2, ?3, ?4, ?5)",
+                params![id, at, read_secrets, body, kind],
+            )
+            .unwrap();
+    }
+
+    /// The path of the Checkpoint the upgrade took, and its id.
+    fn checkpoint(&self) -> (PathBuf, String) {
+        let id = list_checkpoints(&self.path).unwrap()[0].id.clone();
+        let copy = use_temp_checkpoints()
+            .join(meta(&self.path, "world_id"))
+            .join(format!("{id}.world"));
+        assert_eq!(meta(&copy, "schema_version"), "18", "taken before the step");
+        (copy, id)
+    }
+
     fn run_the_step_again(&self) {
         open(&self.path)
             .execute(
@@ -96,6 +138,36 @@ impl Old {
             .unwrap();
         assert_eq!(open_world(&self.path).unwrap().schema_version, 19);
     }
+}
+
+const MODEL: &str = "model";
+
+fn along(axis: usize) -> Vec<f32> {
+    let mut v = vec![0.0; EMBEDDING_DIMENSIONS];
+    v[axis] = 1.0;
+    v
+}
+
+/// The Nodes that need a vector, one entry per vector.
+fn stale(path: &Path) -> Vec<i64> {
+    let jobs = stale_embeddings(path, MODEL).unwrap();
+    jobs.iter().map(|j| j.node_id).collect()
+}
+
+/// The Nodes whose vector points along `axis`.
+fn found(path: &Path, axis: usize) -> Vec<i64> {
+    let hits = semantic_search(path, MODEL, &along(axis), 10).unwrap();
+    hits.iter().map(|h| h.id).collect()
+}
+
+fn chats(path: &Path) -> Vec<ConversationSummary> {
+    list_conversations(path, ConversationKind::Assistant).unwrap()
+}
+
+/// Every row of the two tables that `content` leaves out.
+fn vectors_and_chats(path: &Path) -> [Vec<String>; 2] {
+    ["node_vectors", "conversations"]
+        .map(|table| rows(&open(path), &format!("SELECT * FROM {table}")))
 }
 
 /// Each secret of a Node as stored: its text, its scope, whether it is being hidden, and its knowers.
@@ -156,6 +228,35 @@ fn a_new_world_is_written_at_version_nineteen_with_the_known_by_columns() {
             "edges.being_hidden INTEGER not_null=1",
             "secrets.known_by_scope TEXT not_null=1",
             "secrets.being_hidden INTEGER not_null=1",
+        ]
+    );
+}
+
+#[test]
+fn a_world_stores_one_vector_per_node_and_no_mark_on_a_chat() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("fresh.world");
+    create_world(&path, "Eldermarch").unwrap();
+
+    let made: Vec<String> = columns(&path)
+        .into_iter()
+        .filter(|c| c.starts_with("node_vectors") || c.starts_with("conversations"))
+        .collect();
+
+    assert_eq!(
+        made,
+        [
+            "conversations.id TEXT not_null=0",
+            "conversations.created_ms INTEGER not_null=1",
+            "conversations.updated_ms INTEGER not_null=1",
+            "conversations.title TEXT not_null=1",
+            "conversations.turns INTEGER not_null=1",
+            "conversations.body TEXT not_null=1",
+            "conversations.kind TEXT not_null=1",
+            "node_vectors.node_id INTEGER not_null=0",
+            "node_vectors.model TEXT not_null=1",
+            "node_vectors.content_hash TEXT not_null=1",
+            "node_vectors.vector BLOB not_null=1",
         ]
     );
 }
@@ -257,6 +358,135 @@ fn the_step_changes_nothing_but_the_new_columns() {
 }
 
 #[test]
+fn public_vectors_go_and_full_ones_stay_so_only_what_was_stale_is_indexed_again() {
+    let w = old(18);
+    add_secret(&w.path, w.harasia, 0, "It is built on bones.", &[w.cult]);
+    let full = "Harasia\nDM Secrets: It is built on bones.";
+    w.vector(w.harasia, "public", "Harasia", 1);
+    w.vector(w.harasia, "full", full, 2);
+    // Only the full one, as a secret Node had.
+    w.vector(w.kazan, "full", "Kazan", 3);
+    // Its public vector was made again after an edit, and its full one not yet.
+    w.vector(w.cult, "public", "The Cult", 4);
+    w.vector(w.cult, "full", "The Old Cult", 5);
+    // The Merchants were not indexed to the end.
+    w.vector(w.merchants, "public", "Merchants", 6);
+
+    open_world(&w.path).unwrap();
+
+    assert_eq!(stale(&w.path), [w.cult, w.merchants]);
+    let progress = embedding_progress(&w.path, MODEL).unwrap();
+    assert_eq!((progress.nodes, progress.embedded), (4, 2));
+    assert_eq!(found(&w.path, 2), [w.harasia], "by the vector it had");
+    assert_eq!(found(&w.path, 3), [w.kazan]);
+    for axis in [1, 4, 5, 6] {
+        assert!(found(&w.path, axis).is_empty(), "axis {axis}");
+    }
+    let kept = "SELECT node_id FROM node_vectors";
+    assert_eq!(rows(&open(&w.path), kept).len(), 3, "the full ones");
+}
+
+#[test]
+fn every_chat_keeps_its_text_and_times_and_loses_only_its_mark() {
+    let w = old(18);
+    let body = r#"{"includeSecrets":true,"turns":[]}"#;
+    w.chat("read", "assistant", 20, true, body);
+    w.chat("plain", "assistant", 10, false, "{}");
+    w.chat("summary", "onboarding_summary", 30, false, "{}");
+    let rest = "SELECT id, created_ms, updated_ms, title, turns, body, kind FROM conversations";
+    let before = rows(&open(&w.path), rest);
+
+    open_world(&w.path).unwrap();
+
+    assert_eq!(rows(&open(&w.path), rest), before);
+    let ids: Vec<String> = chats(&w.path).into_iter().map(|c| c.id).collect();
+    assert_eq!(ids, ["read", "plain"]);
+    assert_eq!(load_conversation(&w.path, "read").unwrap().body, body);
+    let more = ConversationRecord {
+        kind: ConversationKind::Assistant,
+        title: "Who rules?".into(),
+        turns: 3,
+        body: "longer".into(),
+    };
+    let saved = save_conversation(&w.path, Some("read"), &more).unwrap();
+    assert_eq!((saved.created_ms, saved.turns), (20, 3));
+}
+
+// The upgrade writes each chat's row again. Its old text must not stay behind in a freed page of the file (ADR 0023).
+#[test]
+fn a_chat_deleted_after_the_upgrade_leaves_no_text_in_the_world_or_the_checkpoint() {
+    let holds = |path: &Path| {
+        let bytes = std::fs::read(path).unwrap();
+        bytes.windows(13).any(|w| w == b"Stonemere-QX7")
+    };
+    let w = old(18);
+    // Long enough to spill onto overflow pages.
+    let body = "The crown lies under Stonemere-QX7. ".repeat(400);
+    w.chat("gone", "assistant", 10, true, &body);
+    open_world(&w.path).unwrap();
+    let (copy, _) = w.checkpoint();
+    assert!(holds(&w.path) && holds(&copy));
+
+    delete_conversation(&w.path, "gone").unwrap();
+
+    assert!(!holds(&w.path), "in the World file");
+    assert!(!holds(&copy), "in the Checkpoint");
+}
+
+#[test]
+fn restoring_the_checkpoint_from_before_the_upgrade_keeps_or_brings_back_the_chats() {
+    let w = old(18);
+    w.chat("old", "assistant", 10, true, "as it was");
+    w.vector(w.harasia, "public", "Harasia", 1);
+    w.vector(w.harasia, "full", "Harasia", 2);
+    open_world(&w.path).unwrap();
+    let as_it_was = chats(&w.path);
+    let (_, checkpoint) = w.checkpoint();
+    let record = |body: &str| ConversationRecord {
+        kind: ConversationKind::Assistant,
+        title: "Who rules?".into(),
+        turns: 3,
+        body: body.into(),
+    };
+    save_conversation(&w.path, Some("old"), &record("since")).unwrap();
+    let newer = save_conversation(&w.path, None, &record("newer")).unwrap();
+    let now = chats(&w.path);
+
+    restore_checkpoint(&w.path, &checkpoint, RestoreChats::KeepCurrent).unwrap();
+
+    assert_eq!(meta(&w.path, "schema_version"), "19");
+    assert_eq!(chats(&w.path), now);
+    let body = |id: &str| load_conversation(&w.path, id).unwrap().body;
+    assert_eq!(
+        (body("old"), body(&newer.id)),
+        ("since".into(), "newer".into())
+    );
+    // A restore marks every vector stale, and each Node needs just one.
+    assert_eq!(stale(&w.path), [w.harasia, w.kazan, w.cult, w.merchants]);
+
+    restore_checkpoint(&w.path, &checkpoint, RestoreChats::AsTheyWere).unwrap();
+
+    assert_eq!(chats(&w.path), as_it_was);
+    assert_eq!(body("old"), "as it was");
+}
+
+#[test]
+fn running_the_step_twice_changes_no_vector_and_no_chat() {
+    let w = old(18);
+    w.vector(w.harasia, "public", "Harasia", 1);
+    w.vector(w.harasia, "full", "Harasia", 2);
+    w.chat("old", "assistant", 10, true, "{}");
+    open_world(&w.path).unwrap();
+    let upgraded = vectors_and_chats(&w.path);
+    assert_eq!(upgraded.each_ref().map(Vec::len), [1, 1]);
+
+    w.run_the_step_again();
+
+    assert_eq!(vectors_and_chats(&w.path), upgraded);
+    assert_eq!(found(&w.path, 2), [w.harasia]);
+}
+
+#[test]
 fn running_the_step_twice_changes_nothing_the_dm_did_since() {
     let w = old(18);
     let edges = ["rules", "robs", "fears", "owes"].map(|p| w.edge(p, &[w.cult]));
@@ -322,11 +552,7 @@ fn a_checkpoint_is_taken_first_and_restoring_it_upgrades_it_again() {
     let w = old(18);
     let edge = w.edge("rules", &[w.cult]);
     open_world(&w.path).unwrap();
-    let checkpoint = list_checkpoints(&w.path).unwrap()[0].id.clone();
-    let copy = use_temp_checkpoints()
-        .join(meta(&w.path, "world_id"))
-        .join(format!("{checkpoint}.world"));
-    assert_eq!(meta(&copy, "schema_version"), "18", "taken before the step");
+    let (_, checkpoint) = w.checkpoint();
     let nobody = KnownByContent {
         scope: KnownByScope::Nobody,
         being_hidden: false,
@@ -418,5 +644,14 @@ fn new_upgraded_and_frozen_worlds_have_the_same_shape() {
         ] {
             assert_eq!(conn.execute(sql, []).is_ok(), fits, "{sql}");
         }
+
+        let c = add_node(path, "C");
+        let insert = "INSERT INTO node_vectors (node_id, model, content_hash, vector) VALUES (?1, 'm', 'h', x'00')";
+        conn.execute(insert, [c]).unwrap();
+        assert!(conn.execute(insert, [c]).is_err(), "one vector per Node");
+        conn.execute("DELETE FROM nodes WHERE id = ?1", [c])
+            .unwrap();
+        let left = rows(&conn, "SELECT node_id FROM node_vectors");
+        assert!(left.is_empty(), "a Node's vector goes with it");
     }
 }
