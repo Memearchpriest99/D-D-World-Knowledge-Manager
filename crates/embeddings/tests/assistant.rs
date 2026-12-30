@@ -193,16 +193,14 @@ fn the_context_gives_each_node_its_one_hop_edges_and_its_secrets() {
     assert_eq!(node.edges[0].predicate, "rules");
     assert_eq!(node.edges[0].other_id, duke);
     assert_eq!(node.edges[0].other_title, "Duke Arvel");
-    assert_eq!(
-        node.secrets,
-        Some(vec!["The walls are hollow.".to_string()])
-    );
+    let secrets: Vec<&str> = node.secrets.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(secrets, ["The walls are hollow."]);
     assert!(context.to_text().contains("hollow"));
     assert!(context.to_text().contains("Duke Arvel"));
 }
 
 #[test]
-fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_it() {
+fn the_context_gives_every_secret_of_a_node_on_its_own_line_with_who_knows_it() {
     let rig = rig(vec![rtx()]);
     let silas = rig.node("Silas Quint", "A forger.", "");
     let guard = rig.node("Boar Guard", "", "");
@@ -228,13 +226,12 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_
     drop(conn);
     let text = || lore_context(&rig.world, &[duke]).unwrap().to_text();
 
-    // Whole texts, so nothing about who knows the secrets can be in them.
+    // Who knows a secret stands before its text (`knowledge_levels.rs` has every level).
+    let known = format!("DM Secrets (secret, hidden by Silas Quint [{silas}])");
     let public = format!("[{duke}] Duke Perrin (Unsorted)\nHook: Lord of the marches.");
     assert_eq!(
         text(),
-        format!(
-            "{public}\nDM Secrets: He is a changeling.\nDM Secrets: He reports to the Boar Guard."
-        )
+        format!("{public}\n{known}: He is a changeling.\n{known}: He reports to the Boar Guard.")
     );
 
     // With the first secret removed, the one after it is still given.
@@ -263,7 +260,7 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_
     update_node(&rig.world, duke, blank_first, None).unwrap();
     assert_eq!(
         text(),
-        format!("{public}\nDM Secrets: He reports to the Boar Guard.")
+        format!("{public}\n{known}: He reports to the Boar Guard.")
     );
 }
 

@@ -503,7 +503,7 @@ fn pinned(path: &Path) -> String {
 }
 
 #[test]
-fn a_pinned_rule_gives_each_of_its_secrets_on_its_line() {
+fn a_pinned_rule_gives_each_of_its_secrets_on_its_line_with_who_knows_it() {
     let w = world();
     let silas = w.node("Silas Quint");
     let gods = w.node("The Gods");
@@ -519,11 +519,11 @@ fn a_pinned_rule_gives_each_of_its_secrets_on_its_line() {
     );
     add_secret(&w.path, rule, 0, "Relics are bones.", &[silas]);
 
-    // Whole lines, so nothing about who knows the secrets can be in them.
+    let known = format!("DM Secrets (secret, hidden by Silas Quint [{silas}])");
     assert_eq!(
         pinned(&w.path).lines().skip(1).collect::<Vec<_>>(),
         [format!(
-            "- [{rule}] No spellcasting: Magic is not cast. DM Secrets: Relics are bones. DM Secrets: The Gods sleep."
+            "- [{rule}] No spellcasting: Magic is not cast. {known}: Relics are bones. {known}: The Gods sleep."
         )]
     );
 }

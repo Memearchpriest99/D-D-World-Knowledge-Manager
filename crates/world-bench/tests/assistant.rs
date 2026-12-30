@@ -188,7 +188,10 @@ fn the_model_gets_exactly_what_the_app_sends_with_secrets_on() {
     assert_eq!(sent[0].temperature, None);
     let user = &sent[0].messages[1].content;
     assert!(user.contains("drowned bell"), "{user}");
-    assert!(!user.contains("405") && !user.contains("Mirren"), "{user}");
+    // Who knows the Edge is sent, and its date is not.
+    let edge = "- Queen Ilse rules Vare [2] (known only to Mirren [3])";
+    assert!(user.lines().any(|l| l == edge), "{user}");
+    assert!(!user.contains("405"), "{user}");
 }
 
 #[test]
@@ -239,7 +242,7 @@ fn it_is_scored_by_the_same_rules() {
 }
 
 #[test]
-fn a_date_or_audience_it_was_not_given_is_invented_where_full_was_told() {
+fn a_date_it_was_not_given_is_invented_where_full_was_told() {
     let rig = rig();
     let reply = "Queen Ilse [1] rules it since 405, and Mirren knows.";
     rig.fake.set_reply(ASSISTANT_KIND, reply);
@@ -248,21 +251,18 @@ fn a_date_or_audience_it_was_not_given_is_invented_where_full_was_told() {
     let questions = json!([question("c1")]);
     let records = rig.run(&world(), &questions, &plan(&modes)).records;
     assert!(records[0].reasons().is_empty(), "{:?}", records[0]);
-    assert_eq!(
-        records[1].invented,
-        ["not in the prompt: Mirren", "not in the prompt: 405"]
-    );
+    // It was told that Mirren knows.
+    assert_eq!(records[1].invented, ["not in the prompt: 405"]);
     assert!(records[1].correct());
 }
 
 #[test]
 fn the_note_about_unsettled_nodes_counts_as_given() {
-    // Without her secret, whose line begins "DM Secrets:", only the note says DM.
+    // Only the note says Provisional.
     let mut facts = world();
-    facts["nodes"][0].as_object_mut().unwrap().remove("secrets");
-    let reply = "Queen Ilse [1], which the DM has not settled.";
+    let reply = "Queen Ilse [1] is among the Provisional ones.";
     let record = answered(&facts, question("c1"), reply);
-    assert_eq!(record.invented, ["not in the prompt: DM"]);
+    assert_eq!(record.invented, ["not in the prompt: Provisional"]);
 
     facts["nodes"][0]["labels"] = json!(["Needs detail"]);
     let record = answered(&facts, question("c1"), reply);

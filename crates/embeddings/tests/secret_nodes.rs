@@ -1,7 +1,7 @@
 //! Nothing about a secret Node is kept from the DM (ADR 0034, amendment of 2026-12-30): with no switch to turn on, the Lore
 //! Assistant and the search find it, use it, cite it and keep every earlier turn about it. One test per path to the prompt:
 //! search by meaning, the keyword fallback, the lore entries, their Edges, citations, World Rules, and earlier turns.
-//! Nobody is told who knows it.
+//! What it says about who knows them is in `knowledge_levels.rs`.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,9 +14,9 @@ use inference::{Ai, Cancel, FakeBackend, Gpu, Priority};
 use tempfile::TempDir;
 use world_engine::{
     create_edge, create_node, create_world, list_labels, parse_model_tiers, save_conversation,
-    set_edge_audiences, set_node_known_by, set_node_labels, stale_embeddings, store_embedding,
-    update_node, ConversationKind, ConversationRecord, KnownByContent, KnownByScope, ModelTiers,
-    NodeContent, SecretContent,
+    set_node_known_by, set_node_labels, stale_embeddings, store_embedding, update_node,
+    ConversationKind, ConversationRecord, KnownByContent, KnownByScope, ModelTiers, NodeContent,
+    SecretContent,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -251,7 +251,8 @@ fn a_secret_node_its_secret_and_every_edge_that_touches_it_are_in_the_lore_conte
         .map(|e| e.predicate.as_str())
         .collect();
     assert_eq!(edges, ["bankrolls", "bankrolls in turn", "owns"]);
-    assert_eq!(ids(&lore.citable()), [rig.duke, rig.cult, mill]);
+    // Last comes who the lore names as knowing the secret Node.
+    assert_eq!(ids(&lore.citable()), [rig.duke, rig.cult, mill, rig.knower]);
     let text = lore.to_text();
     assert_has_hidden_lore(&text, "the lore context");
     assert!(
@@ -278,44 +279,6 @@ fn a_secret_node_is_found_used_and_cited() {
     assert_eq!(ids(&answer.sources)[0], rig.cult);
     assert_eq!(ids(&answer.citations), [rig.cult]);
     assert_has_hidden_lore(&rig.sent(), "the prompt");
-}
-
-#[test]
-fn no_known_by_list_of_a_node_a_secret_or_an_edge_is_sent() {
-    let rig = rig();
-    let content = NodeContent {
-        title: "Duke Perrin".into(),
-        hook: "Lord of the marches.".into(),
-        secrets: vec![SecretContent {
-            id: None,
-            text: "He is a changeling.".into(),
-            knower_ids: vec![rig.knower],
-        }],
-        ..Default::default()
-    };
-    update_node(&rig.world, rig.duke, content, None).unwrap();
-    let mill = rig.node("The Mill", "", None);
-    let owns = rig.edge(rig.duke, mill, "owns");
-    set_edge_audiences(&rig.world, owns, &[rig.knower]).unwrap();
-    let rule = rig.node("No spellcasting", "Magic is not cast.", None);
-    rig.set_labels(rule, &["World Rules"]);
-    rig.hide(rule);
-    rig.index();
-
-    let context = lore_context(&rig.world, &[rig.duke, rig.cult]).unwrap();
-    let answer = rig.ask(&chat(), ABOUT_DUKE);
-
-    let sent = rig.sent();
-    for lore in ["The Quiet Hand", "changeling", "The Mill", "Magic is not"] {
-        assert!(sent.contains(lore), "{lore}: {sent}");
-    }
-    for (what, text) in [
-        ("the lore context", format!("{context:?}")),
-        ("the prompt", sent),
-        ("the answer", format!("{answer:?}")),
-    ] {
-        assert!(!text.contains("Zorvath"), "{what} names a knower: {text}");
-    }
 }
 
 // ---- the system message --------------------------------------------------------------------------
