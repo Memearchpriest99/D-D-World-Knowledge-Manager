@@ -21,7 +21,7 @@ use crate::secrets::for_audience;
 use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
     classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
-    EngineError, Node, TimeState, SECRET_LABEL,
+    EngineError, Node, TimeState,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
@@ -384,8 +384,8 @@ struct Graph {
     audiences: HashMap<i64, Vec<i64>>,
     /// The Edges known to nobody (ADR 0034). Not a secret link: one of those has its knowers in `audiences`.
     nobody: HashSet<i64>,
-    /// Every secret Node (one that carries the Secret Label) and the Nodes on its Known by list, lowest id first. A Node
-    /// absent here is public. An empty list is nobody (ADR 0034).
+    /// Every Node that is not known to everyone, and the Nodes on its Known by list, lowest id first. A Node absent here is
+    /// public. An empty list is nobody (ADR 0034).
     secret_knowers: HashMap<i64, Vec<i64>>,
     /// Every Node that touches at least one Edge, whatever the Edge's state. A Node outside this set has no Edges.
     nodes_with_edges: HashSet<i64>,
@@ -500,13 +500,10 @@ impl Graph {
         let mut secret_knowers: HashMap<i64, Vec<i64>> = HashMap::new();
         {
             let mut stmt = conn
-                .prepare(
-                    "SELECT nl.node_id FROM node_labels nl
-                     JOIN labels l ON l.id = nl.label_id WHERE l.name = ?1",
-                )
+                .prepare("SELECT id FROM nodes WHERE known_by_scope <> 'everyone'")
                 .map_err(|e| classify(path, e))?;
             let rows = stmt
-                .query_map([SECRET_LABEL], |row| row.get::<_, i64>(0))
+                .query_map([], |row| row.get::<_, i64>(0))
                 .map_err(|e| classify(path, e))?;
             for row in rows {
                 secret_knowers
@@ -514,7 +511,11 @@ impl Graph {
                     .or_default();
             }
             let mut stmt = conn
-                .prepare("SELECT node_id, knower_id FROM node_knowers ORDER BY node_id, knower_id")
+                .prepare(
+                    "SELECT k.node_id, k.knower_id FROM node_knowers k
+                     JOIN nodes n ON n.id = k.node_id AND n.known_by_scope = 'some'
+                     ORDER BY k.node_id, k.knower_id",
+                )
                 .map_err(|e| classify(path, e))?;
             let rows = stmt
                 .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
@@ -568,7 +569,7 @@ impl Graph {
             })
     }
 
-    /// Whether the Audience is left out of a secret Node (ADR 0034): the Node carries the Secret Label, the view has an
+    /// Whether the Audience is left out of a secret Node (ADR 0034): the Node is not known to everyone, the view has an
     /// Audience, and that Audience is not on its Known by list. An empty list leaves everybody out, and so does an
     /// Audience id that is no Node. A public Node, and every Node with no Audience, is never hidden this way.
     ///
@@ -577,7 +578,7 @@ impl Graph {
         audience.is_some() && self.is_secret(node_id) && !self.secret_known(node_id, audience)
     }
 
-    /// Whether the Node carries the Secret Label.
+    /// Whether the Node is not known to everyone (ADR 0034, amendment of 2026-12-30).
     fn is_secret(&self, node_id: i64) -> bool {
         self.secret_knowers.contains_key(&node_id)
     }

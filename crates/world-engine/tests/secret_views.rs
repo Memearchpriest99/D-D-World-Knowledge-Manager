@@ -1,17 +1,19 @@
-//! View as and secret Nodes (ADR 0028, ADR 0034, secrets-and-knowers ticket 04). An Audience that is not on a secret
-//! Node's Known by list sees neither the Node nor any Edge that touches it, in every query that takes a filter. Each
-//! test is named after the rule it guards: when that rule alone breaks, that test fails.
+//! View as and Nodes that not everyone knows (ADR 0028, ADR 0034, secrets-and-knowers ticket 04, known-by ticket 06). An
+//! Audience that does not know such a Node (a secret Node here) sees neither the Node nor any Edge that touches it, in
+//! every query that takes a filter. Each test is named after the rule it guards: when that rule alone breaks, that test
+//! fails.
 mod support;
 
 use std::path::PathBuf;
 
+use support::links::{everyone, nobody, only, secret_to};
 use support::{add_secret, bulk};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, delete_node, get_node, hidden_in_view,
     list_labels, list_nodes, list_unplaced, neighbourhood_page, neighbourhood_uncapped,
     resolve_tiers, save_calendar, set_edge_audiences, set_edge_certainty, set_edge_time_state,
-    set_node_dates, set_node_knowers, set_node_labels, tree_view, undo, CalendarDate,
+    set_node_dates, set_node_known_by, set_node_labels, tree_view, undo, CalendarDate,
     CalendarPreset, Certainty, DateEntry, DatePrecision, EdgeFilter, EngineError, HopLimit,
     Neighbourhood, Node, TimeState, TreeNode, NODE_CAP,
 };
@@ -50,11 +52,13 @@ impl World {
         set_node_labels(&self.path, node, &ids).unwrap();
     }
 
-    /// A Node with these Labels and the Secret one, known by exactly these Nodes.
+    /// A Node with these Labels that exactly these Nodes know and hide. With none it is known to nobody.
     fn secret_node(&self, title: &str, labels: &[&str], knowers: &[i64]) -> i64 {
         let id = self.node(title);
-        self.set_labels(id, &[labels, &["Secret"]].concat());
-        set_node_knowers(&self.path, id, knowers).unwrap();
+        if !labels.is_empty() {
+            self.set_labels(id, labels);
+        }
+        set_node_known_by(&self.path, id, secret_to(knowers)).unwrap();
         id
     }
 
@@ -261,7 +265,7 @@ fn a_knower_sees_the_secret_node_and_the_edges_it_knows() {
 fn an_empty_known_by_list_means_nobody_in_every_filter() {
     let s = scene();
     s.w.within(s.cult, s.harbour);
-    set_node_knowers(&s.w.path, s.cult, &[]).unwrap();
+    set_node_known_by(&s.w.path, s.cult, secret_to(&[])).unwrap();
     let edges = [s.serves, s.leads, s.rules];
 
     // Every Node of the World, the Cult itself, and an id that is no Node.
@@ -277,7 +281,7 @@ fn viewing_as_the_secret_node_itself_follows_its_own_list() {
     // The rest of the World is still shown.
     assert!(!s.w.hidden(as_seen_by(s.cult)).0.contains(&s.market));
 
-    set_node_knowers(&s.w.path, s.cult, &[s.cult]).unwrap();
+    set_node_known_by(&s.w.path, s.cult, secret_to(&[s.cult])).unwrap();
 
     assert_eq!(s.w.hidden(as_seen_by(s.cult)), (vec![], vec![s.leads]));
 }
@@ -295,7 +299,7 @@ fn knowing_a_secret_node_is_not_inherited_through_containment_or_membership() {
     w.assert_gone(cult, &[meets], as_seen_by(guard));
 
     // Nor the other way: what a member knows, its Faction and its place do not.
-    set_node_knowers(&w.path, cult, &[guard]).unwrap();
+    set_node_known_by(&w.path, cult, secret_to(&[guard])).unwrap();
     w.assert_gone(cult, &[meets], as_seen_by(watch));
     w.assert_gone(cult, &[meets], as_seen_by(keep));
 }
@@ -688,7 +692,7 @@ fn what_is_hidden_is_exactly_what_the_filtered_query_leaves_out() {
 // ---- changes show at once ----------------------------------------------------------------------
 
 #[test]
-fn every_change_of_the_list_or_the_label_shows_in_the_next_query() {
+fn every_change_of_who_knows_a_node_shows_in_the_next_query() {
     // The graph is cached by revision, and so are its filtered indexes. A stale one would keep showing the Node.
     let s = scene();
     let view = as_seen_by(s.aldric);
@@ -696,20 +700,17 @@ fn every_change_of_the_list_or_the_label_shows_in_the_next_query() {
     let shown = || s.w.reached(s.aldric, view).iter().any(|n| n.0 == s.cult);
     assert!(hidden() && !shown());
 
-    set_node_knowers(&s.w.path, s.cult, &[s.aldric]).unwrap();
-    assert!(!hidden() && shown());
-    set_node_knowers(&s.w.path, s.cult, &[]).unwrap();
+    // Whether they hide it is not asked: who knows it is.
+    for knows in [only(&[s.aldric]), secret_to(&[s.aldric]), everyone()] {
+        set_node_known_by(&s.w.path, s.cult, nobody()).unwrap();
+        assert!(hidden() && !shown());
+        set_node_known_by(&s.w.path, s.cult, knows).unwrap();
+        assert!(!hidden() && shown());
+    }
+    set_node_known_by(&s.w.path, s.cult, only(&[s.silas])).unwrap();
     assert!(hidden() && !shown());
     undo(&s.w.path).unwrap();
     assert!(!hidden() && shown());
-
-    s.w.set_labels(s.cult, &["Faction"]);
-    assert!(!hidden() && shown(), "a public Node");
-    s.w.set_labels(s.cult, &["Faction", "Secret"]);
-    assert!(
-        hidden() && !shown(),
-        "secret again, and Aldric is forgotten"
-    );
 }
 
 #[test]
@@ -778,7 +779,7 @@ fn view_as_hides_each_secret_the_audience_does_not_know() {
 }
 
 #[test]
-fn view_as_never_names_a_known_by_list() {
+fn view_as_never_says_who_knows_a_node_or_a_secret_or_at_what_level() {
     let (w, [silas, duke, _, _]) = secret_holders();
     let cult = w.secret_node("The Cult", &[], &[silas, duke]);
     w.edge(cult, duke, "owns");
@@ -790,7 +791,7 @@ fn view_as_never_names_a_known_by_list() {
         "Silas knows the Cult"
     );
     for (query, node) in seen {
-        assert_eq!(node.knowers, [], "{query} says who knows {}", node.title);
+        assert_eq!(node.known_by, None, "{query} on {}", node.title);
         for secret in &node.secrets {
             assert_eq!(secret.known_by, None, "{query} says who knows a secret");
         }

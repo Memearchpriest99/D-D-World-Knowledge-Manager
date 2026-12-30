@@ -703,7 +703,7 @@ function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | nu
     data: {
       id: String(n.node.id),
       title: n.node.title,
-      // The text the canvas draws: a secret Node carries its marker (ADR 0034). `title` stays plain for the probe.
+      // The text the canvas draws: a Node that is not Public carries its marker (ADR 0034). `title` stays plain for the probe.
       label: canvasTitle(n.node, viewAs),
       hook: n.node.hook,
       labels: n.node.labels.map((l) => l.name).join(", "),

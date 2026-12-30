@@ -170,13 +170,6 @@ fn fixture() -> Fixture {
     )
     .unwrap();
     let cult = create_node(&path, "The Cult").unwrap().id;
-    let secret_label = list_labels(&path)
-        .unwrap()
-        .into_iter()
-        .find(|l| l.name == "Secret")
-        .unwrap()
-        .id;
-    set_node_labels(&path, cult, &[secret_label]).unwrap();
     Fixture {
         _dir: Arc::new(dir),
         dir: dir_path,
@@ -1094,10 +1087,15 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
-            name: "set_node_knowers",
+            name: "set_node_known_by",
             kind: Writes,
             run: |f| {
-                world_engine::set_node_knowers(&f.path, f.cult, &[f.a]).unwrap();
+                let hidden_by_a = world_engine::KnownByContent {
+                    scope: world_engine::KnownByScope::Some,
+                    being_hidden: true,
+                    knower_ids: vec![f.a],
+                };
+                world_engine::set_node_known_by(&f.path, f.cult, hidden_by_a).unwrap();
             },
         },
         Command {

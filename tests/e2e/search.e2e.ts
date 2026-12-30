@@ -1,7 +1,7 @@
 // The merged search and the Label chips (ticket 03): one search field for titles and for meaning, and one Label filter
 // that combines with the query.
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
-import { addLabel, selectNode } from "./helpers";
+import { makeUnknown, selectNode } from "./helpers";
 
 const NO_GPU = [{ name: "Intel(R) UHD Graphics", totalMib: 4096, freeMib: 1800, integrated: true }];
 
@@ -113,11 +113,11 @@ test.describe("search by meaning with AI unavailable", () => {
   });
 
   // ADR 0034, amendment of 2026-12-30: nothing is hidden from the DM.
-  test("the keyword fallback of a meaning search finds a secret Node", async ({ app }) => {
+  test("the keyword fallback of a meaning search finds a Node that nobody knows", async ({ app }) => {
     await openSeededWorld(app);
     const page = app.page;
     await selectNode(page, "Khazan");
-    await addLabel(page, "Secret");
+    await makeUnknown(page);
     await page.getByRole("radio", { name: "By meaning" }).check();
     await searchField(app).fill("salt roads");
     await searchField(app).press("Enter");

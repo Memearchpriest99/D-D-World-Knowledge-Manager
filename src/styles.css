@@ -637,8 +637,8 @@ body.pane-dragging .pane {
   color: var(--content);
 }
 
-/* A secret Node's chip in the card heading, and its Known by section (ADR 0034). */
-.chip-secret-node {
+/* The level chip in the card heading (ADR 0034): none for a Public Node. */
+.chip-level {
   border-style: dashed;
   color: var(--content);
 }
@@ -648,7 +648,7 @@ body.pane-dragging .pane {
   color: var(--content);
 }
 
-.secret-node {
+.node-known-by {
   border-top: 1px dashed var(--content);
   padding-top: 0.5rem;
 }

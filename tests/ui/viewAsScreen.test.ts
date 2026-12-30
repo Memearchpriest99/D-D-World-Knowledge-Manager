@@ -1,5 +1,5 @@
 // Pins what the card's Edges, the Timeline's axis and Tree mode draw for an Audience (ADR 0028 and 0034), and how Tree mode
-// marks a secret Node for the DM. A whole-module import, so one rule that is missing fails only its own tests.
+// marks a Node that is not Public for the DM. A whole-module import, so one rule that is missing fails only its own tests.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -66,11 +66,11 @@ test("an Edge to a Node that is not in the loaded list is left out for an Audien
   assert.deepEqual(secretNodes.cardEdgesInView([open, returning], known, new Set(), null), [open, returning]);
 });
 
-test("the ids an Audience sees leave out the secret Nodes it does not know", () => {
+test("the ids an Audience sees leave out the Nodes it does not know", () => {
   const nodes = [
-    { id: 2, title: "Market", secret: false, knowers: [] },
-    { id: 5, title: "The Cult", secret: true, knowers: [silas] },
-    { id: 6, title: "The Relic", secret: true, knowers: [] },
+    { id: 2, title: "Market", known_by: everyone },
+    { id: 5, title: "The Cult", known_by: bySilas },
+    { id: 6, title: "The Relic", known_by: nobody },
   ];
   assert.deepEqual([...secretNodes.visibleNodeIds(nodes, silas.id)], [2, 5]);
   assert.deepEqual([...secretNodes.visibleNodeIds(nodes, aldric.id)], [2]);
@@ -186,9 +186,9 @@ test("a hidden Event far away does not stretch the Timeline's axis or its Era", 
   const before = datedEvent(6, -9000);
   const after = datedEvent(7, 9000);
   const nodes = [
-    { id: 1, secret: false, knowers: [] },
-    { id: 6, secret: true, knowers: [silas] },
-    { id: 7, secret: true, knowers: [] },
+    { id: 1, known_by: everyone },
+    { id: 6, known_by: bySilas },
+    { id: 7, known_by: nobody },
   ];
   const present = { year: 1000, month: 1, day: 1 };
   const axis = (viewer: number | null) => {
@@ -209,8 +209,8 @@ test("a dated Node that is not in the Node list is left out for an Audience", ()
 
 // ---- Tree mode ---------------------------------------------------------------------------------
 
-const treeItem = (secret: boolean, over = {}) => ({
-  node: { id: 5, title: "The Cult", secret },
+const treeItem = (known_by: KnownBy | null, over = {}) => ({
+  node: { id: 5, title: "The Cult", known_by },
   depth: 0,
   tier: null,
   inferred: false,
@@ -220,19 +220,28 @@ const treeItem = (secret: boolean, over = {}) => ({
   ...over,
 });
 
-test("Tree mode's canvas label marks a secret Node, before the warning and the hidden children", () => {
-  assert.equal(treeModel.treeLabel(treeItem(true), new Set([5])), "The Cult (secret)");
-  assert.equal(treeModel.treeLabel(treeItem(true, { mismatch: true, child_ids: [7, 8] }), new Set([5, 7])), "The Cult (secret) (!) (+1 more)");
-  assert.equal(treeModel.treeLabel(treeItem(false, { mismatch: true }), new Set([5])), "The Cult (!)");
+test("Tree mode's canvas label marks a Node that is not Public, before the warning and the hidden children", () => {
+  assert.equal(treeModel.treeLabel(treeItem(bySilas), new Set([5]), null), "The Cult (secret)");
+  assert.equal(treeModel.treeLabel(treeItem(bySilas, { mismatch: true, child_ids: [7, 8] }), new Set([5, 7]), null), "The Cult (secret) (!) (+1 more)");
+  assert.equal(treeModel.treeLabel(treeItem(everyone, { mismatch: true }), new Set([5]), null), "The Cult (!)");
 });
 
-test("the Tree outline marks a secret Node", () => {
-  assert.equal(treeModel.outlineRows([treeItem(true)], new Set())[0].title, "The Cult (secret)");
-  assert.equal(treeModel.outlineRows([treeItem(false)], new Set())[0].title, "The Cult");
+test("the Tree outline marks a Node that is not Public", () => {
+  assert.equal(treeModel.outlineRows([treeItem(bySilas)], new Set(), null)[0].title, "The Cult (secret)");
+  assert.equal(treeModel.outlineRows([treeItem(everyone)], new Set(), null)[0].title, "The Cult");
+});
+
+test("Tree mode marks no Node for an Audience, whatever its level", () => {
+  // Null is what the engine answers for an Audience. The others are drawn when ghosting asks it for no Audience.
+  for (const known_by of [bySilas, nobody, everyone, null]) {
+    const item = treeItem(known_by);
+    assert.equal(treeModel.treeLabel(item, new Set([5]), silas.id), "The Cult");
+    assert.equal(treeModel.outlineRows([item], new Set(), silas.id)[0].title, "The Cult");
+  }
 });
 
 test("Tree mode's canvas label and outline mark a Node with secrets for the DM alone (ticket 08)", () => {
-  const item = treeItem(false, { node: { id: 5, title: "The Cult", secret: false, secrets: [{ id: 12 }] }, mismatch: true });
+  const item = treeItem(everyone, { node: { id: 5, title: "The Cult", known_by: everyone, secrets: [{ id: 12 }] }, mismatch: true });
   assert.equal(treeModel.treeLabel(item, new Set([5]), null), "The Cult (has secrets) (!)");
   assert.equal(treeModel.treeLabel(item, new Set([5]), aldric.id), "The Cult (!)");
   assert.equal(treeModel.outlineRows([item], new Set(), null)[0].title, "The Cult (has secrets)");

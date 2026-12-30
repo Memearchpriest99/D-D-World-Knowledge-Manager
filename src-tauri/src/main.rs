@@ -516,12 +516,16 @@ fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<N
     Ok(node)
 }
 
-/// Replaces the Known by list of a secret Node; an empty list means nobody knows it (ADR 0034).
+/// Sets who knows a Node: Everyone, Only these (and whether they hide it) or Nobody (ADR 0034).
 #[tauri::command]
-fn set_node_knowers(world_path: String, id: i64, knower_ids: Vec<i64>) -> Result<Node, String> {
-    let node = world_engine::set_node_knowers(Path::new(&world_path), id, &knower_ids)
+fn set_node_known_by(
+    world_path: String,
+    id: i64,
+    known_by: world_engine::KnownByContent,
+) -> Result<world_engine::KnownBy, String> {
+    let known = world_engine::set_node_known_by(Path::new(&world_path), id, known_by)
         .map_err(to_message)?;
-    Ok(node)
+    Ok(known)
 }
 
 #[tauri::command]
@@ -969,13 +973,13 @@ fn create_historical_event(
     world_path: String,
     session_node_id: i64,
     title: Option<String>,
-    secret: bool,
+    keep_known_by: bool,
 ) -> Result<HistoricalEvent, String> {
     let event = world_engine::create_historical_event(
         Path::new(&world_path),
         session_node_id,
         title.as_deref(),
-        secret,
+        keep_known_by,
     )
     .map_err(to_message)?;
     Ok(event)
@@ -1054,7 +1058,7 @@ fn main() {
             rename_label,
             delete_label,
             set_node_labels,
-            set_node_knowers,
+            set_node_known_by,
             list_nodes_with_label,
             create_edge,
             accept_session_edge,

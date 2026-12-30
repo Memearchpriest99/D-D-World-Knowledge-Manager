@@ -194,6 +194,17 @@ fn seed_needs_detail_v14(conn: &Connection) {
     .unwrap();
 }
 
+/// Schema version 15 (in-world calendar, ADR 0026): the built-in date Labels, given as rows only.
+fn seed_date_labels_v15(conn: &Connection) {
+    for name in ["Event", "Period"] {
+        conn.execute(
+            "INSERT INTO labels (name, builtin) VALUES (?1, 1)",
+            params![name],
+        )
+        .unwrap();
+    }
+}
+
 /// Schema version 15 (in-world calendar, ADR 0026): the calendar (one row when on), its months and its
 /// weekday names. A World with no calendar has no rows here.
 const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
@@ -339,10 +350,9 @@ const STEP_18_SECRET_EDGES: &str =
      );
      CREATE INDEX secret_edges_edge_id ON secret_edges(edge_id);";
 
-/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01, 04 and 05): who knows an Edge or a secret
-/// and whether they are hiding it, as stored values; one vector per Node; and no "read secrets" mark on a chat. No rows
-/// are written: a frozen World gets its content after it is built. Known-by ticket 06 extends this step for Nodes while
-/// the version is unreleased.
+/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01, 04, 05 and 06): who knows an Edge, a secret
+/// or a Node and whether they are hiding it, as stored values; one vector per Node; no "read secrets" mark on a chat; and
+/// no Secret Label. No rows are written: a frozen World gets its content after it is built, so no Node carries the Label.
 const STEP_19_KNOWN_BY: &str = "ALTER TABLE edges ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
          CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
      ALTER TABLE edges ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
@@ -356,7 +366,11 @@ const STEP_19_KNOWN_BY: &str = "ALTER TABLE edges ADD COLUMN known_by_scope TEXT
          content_hash TEXT NOT NULL,
          vector BLOB NOT NULL
      );
-     ALTER TABLE conversations DROP COLUMN read_secrets;";
+     ALTER TABLE conversations DROP COLUMN read_secrets;
+     ALTER TABLE nodes ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
+         CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
+     ALTER TABLE nodes ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
+     DELETE FROM labels WHERE name = 'Secret' AND builtin = 1;";
 
 /// The schema versions a frozen World can be built at.
 pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=19;
@@ -422,7 +436,10 @@ fn apply_step(conn: &Connection, to: u32) {
         12 => conn.execute_batch(STEP_12_CONVERSATION_KIND).unwrap(),
         13 => seed_world_rules_v13(conn),
         14 => seed_needs_detail_v14(conn),
-        15 => conn.execute_batch(STEP_15_CALENDAR).unwrap(),
+        15 => {
+            conn.execute_batch(STEP_15_CALENDAR).unwrap();
+            seed_date_labels_v15(conn);
+        }
         16 => conn.execute_batch(STEP_16_EDGE_AUDIENCES).unwrap(),
         17 => {
             conn.execute_batch(STEP_17_SECRETS).unwrap();
@@ -663,11 +680,23 @@ pub fn stored_secrets(path: &Path, node_id: i64) -> Vec<StoredSecret> {
     secrets
 }
 
-/// The ids stored as knowing a secret Node, lowest first.
+/// Who knows a Node as version 19 stores it: its scope, whether it is being hidden, and its knowers, lowest id first.
+pub fn stored_node_known_by(path: &Path, node_id: i64) -> (String, i64, Vec<i64>) {
+    let (scope, hidden) = open(path)
+        .query_row(
+            "SELECT known_by_scope, being_hidden FROM nodes WHERE id = ?1",
+            params![node_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("the World stores who knows a Node");
+    (scope, hidden, stored_node_knowers(path, node_id))
+}
+
+/// The ids stored as knowing a Node, lowest first.
 pub fn stored_node_knowers(path: &Path, node_id: i64) -> Vec<i64> {
     open(path)
         .prepare("SELECT knower_id FROM node_knowers WHERE node_id = ?1 ORDER BY knower_id")
-        .expect("the World stores who knows a secret Node")
+        .expect("the World stores the knowers of a Node")
         .query_map(params![node_id], |r| r.get(0))
         .unwrap()
         .map(|r| r.unwrap())

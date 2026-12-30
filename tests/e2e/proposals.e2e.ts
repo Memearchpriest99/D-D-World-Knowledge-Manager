@@ -1,5 +1,5 @@
 import { test, expect, openSeededWorld } from "./harness";
-import { addLabel, selectNode } from "./helpers";
+import { makeUnknown, nodeKnownBy, selectNode } from "./helpers";
 
 const SOURCE = { type: "source", description: "src/SessionProposals.tsx" };
 
@@ -148,10 +148,10 @@ test.describe("Session Log proposals: Mark All Past and Convert", () => {
   });
 });
 
-// Something secret in the log (ADR 0034, secrets-and-knowers ticket 07). The seeded World has no Edge between Lord Mire and
+// Nodes that are not Public in the log (ADR 0034, secrets-and-knowers ticket 07, known-by ticket 06). The seeded World has no Edge between Lord Mire and
 // The Far Isles, which Session 12 names together, and no Known by list.
-test.describe("Session Log proposals with secret Nodes", () => {
-  test("an Edge to a secret Node waits until the DM chooses who knows it", { annotation: SOURCE }, async ({ app }) => {
+test.describe("Session Log proposals with Nodes that are not Public", () => {
+  test("an Edge to a Node that is not Public waits until the DM chooses who knows it", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     const pair = "Lord Mire → The Far Isles";
@@ -170,7 +170,7 @@ test.describe("Session Log proposals with secret Nodes", () => {
     await expect(warning).toHaveCount(0);
 
     await selectNode(page, "The Far Isles");
-    await addLabel(page, "Secret");
+    await makeUnknown(page);
     await selectNode(page, "Session 12");
     await expect(warning).toContainText("This text names a secret Node: The Far Isles.");
     await row.getByLabel("Predicate", { exact: true }).fill("sails to");
@@ -203,40 +203,44 @@ test.describe("Session Log proposals with secret Nodes", () => {
     await expect(edge.locator(".audience-badge")).toHaveText("[Little known]");
   });
 
-  test("a secret Session Log converts to a secret Event unless the switch is turned off", { annotation: SOURCE }, async ({ app }) => {
+  test("a Session Log that is not Public gives its Known by to the Event unless the switch is turned off", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Session 12");
     const card = page.getByRole("group", { name: "Convert This Session into a Historical Event" });
-    const keepSecret = card.getByRole("switch", { name: "Keep this Event secret", exact: true });
+    const keep = card.getByRole("switch", { name: "Keep this Session Log's Known by", exact: true });
     const convert = async (title: string) => {
       await card.getByLabel("Title", { exact: true }).fill(title);
       await card.getByRole("button", { name: "Convert", exact: true }).click();
       await page.getByRole("button", { name: `Open Historical Event ${title}`, exact: true }).click();
       await expect(page.locator("#index-card .card-heading")).toHaveText(title);
     };
-    const chip = page.locator("#index-card .chip-secret-node");
-    const known = page.getByRole("region", { name: "Who knows this Node", exact: true });
+    const known = nodeKnownBy(page);
     await expect(card).toBeVisible();
-    await expect(keepSecret).toHaveCount(0);
+    await expect(keep).toHaveCount(0);
 
-    await addLabel(page, "Secret");
-    await known.getByRole("checkbox", { name: "King Aldric knows this Node", exact: true }).click();
-    await expect(known.locator("p.known-by-summary")).toHaveText("Known by King Aldric.");
-    await expect(keepSecret).toBeChecked();
-    await expect(card).toContainText("On: only those who know this Session Log know the Event. Off: the Event is public.");
+    await known.scope("Only these").click();
+    await known.knower("King Aldric").click();
+    await expect(known.badge).toHaveText("Little known");
+    await expect(keep).toBeChecked();
+    await known.hiding.click();
+    await expect(known.badge).toHaveText("Secret");
+    await expect(keep).toBeChecked();
+    await expect(card).toContainText(
+      "On: the Event is known to those who know this Session Log, and hidden if the log is. Off: everyone knows the Event.",
+    );
     await convert("The Hidden Voyage");
-    await expect(chip).toHaveText("Secret");
-    await expect(known.locator("p.known-by-summary")).toHaveText("Known by King Aldric.");
+    await expect(known.badge).toHaveText("Secret");
+    await expect(known.summary).toHaveText("Known by King Aldric. They are hiding it.");
 
     // One Undo takes the Event back, so the log can be converted again, this time in public.
     await page.getByRole("button", { name: /^Undo/ }).click();
     await selectNode(page, "Session 12");
-    await expect(keepSecret).toBeChecked();
-    await keepSecret.click();
-    await expect(keepSecret).not.toBeChecked();
+    await expect(keep).toBeChecked();
+    await keep.click();
+    await expect(keep).not.toBeChecked();
     await convert("The Known Voyage");
-    await expect(chip).toHaveCount(0);
-    await expect(known).toHaveCount(0);
+    await expect(known.badge).toHaveCount(0);
+    await expect(known.summary).toHaveText("Known to everyone.");
   });
 });

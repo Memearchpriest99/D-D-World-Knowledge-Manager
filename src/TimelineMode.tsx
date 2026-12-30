@@ -8,8 +8,8 @@ import { useWorldRevision } from "./WorldRevision";
 import { meanYearDays, type Calendar, type DatedRename } from "./calendar";
 import { readCalendar } from "./useCalendar";
 import type { Era } from "./eras";
-import type { AudienceNode } from "./audiences";
 import { canvasTitle, datedInView, nodesInView } from "./secretNodes";
+import type { KnownBy } from "./knownBy";
 import type { ViewAs } from "./viewAs";
 import {
   DEFAULT_MIN_ERA_PX,
@@ -57,8 +57,7 @@ interface ListedNode {
   id: number;
   title: string;
   labels: { name: string }[];
-  secret: boolean;
-  knowers: AudienceNode[];
+  known_by: KnownBy | null;
 }
 
 interface Loaded {
@@ -70,7 +69,7 @@ interface Loaded {
 }
 
 // A Node on the Timeline, with what View as needs to leave out a secret Node (ADR 0034).
-type ListedTimelineNode = TimelineNode & Pick<ListedNode, "secret" | "knowers">;
+type ListedTimelineNode = TimelineNode & Pick<ListedNode, "known_by">;
 
 const EPOCH_TOP_PX = 0;
 const RENAME_TOP_PX = 16;
@@ -127,8 +126,7 @@ export function TimelineMode({
           id: n.id,
           title: n.title,
           labels: n.labels.map((l) => l.name),
-          secret: n.secret,
-          knowers: n.knowers,
+          known_by: n.known_by,
         }));
         setLoaded(calendar ? { calendar, eras, dated, renames, nodes: listed } : null);
         setError("");

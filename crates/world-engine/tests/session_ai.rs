@@ -9,8 +9,9 @@ use serde_json::json;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     accept_session_edge, create_edge, create_node, create_world, edge_audiences_of_node, get_edge,
-    get_node, list_labels, list_stubs, session_ai_request, session_proposals, set_node_labels,
-    set_node_text, undo, world_revision, AiSessionReply, TextField,
+    get_node, list_labels, list_stubs, session_ai_request, session_proposals, set_node_known_by,
+    set_node_labels, set_node_text, undo, world_revision, AiSessionReply, KnownByContent,
+    KnownByScope, TextField,
 };
 
 struct World {
@@ -315,12 +316,17 @@ fn accepting_without_an_audience_is_a_plain_edge_and_one_undo_removes_the_edge_w
     assert!(get_edge(&w.path, blank.id).is_ok());
 }
 
-/// Accepting by title has no way to say "everyone", so a Secret Node needs a named Audience here (ADR 0034, secrets
+/// Accepting by title has no way to say "everyone", so a Node that not everyone knows needs a named Audience here (ADR 0034, secrets
 /// ticket 07). `accept_session_edge_known_by` is the call that can say it (`secret_proposals.rs`).
 #[test]
-fn accepting_an_edge_to_a_secret_node_without_an_audience_is_refused_and_a_named_one_is_enough() {
+fn accepting_an_edge_to_a_node_not_everyone_knows_needs_a_named_audience() {
     let (w, _) = world();
-    set_node_labels(&w.path, w.a, &[label_id(&w.path, "Secret")]).unwrap();
+    let nobody = KnownByContent {
+        scope: KnownByScope::Nobody,
+        being_hidden: false,
+        knower_ids: vec![],
+    };
+    set_node_known_by(&w.path, w.a, nobody).unwrap();
     let before = world_revision(&w.path).unwrap();
 
     for (source, target) in [(w.a, w.b), (w.b, w.a)] {

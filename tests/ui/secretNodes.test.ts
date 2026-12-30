@@ -1,31 +1,52 @@
-// Pins what the UI does with a secret Node (ADR 0034, secrets-and-knowers ticket 04): its marker on the DM's canvas, and
+// Pins what the UI does with a Node that is not Public (ADR 0034, known-by ticket 06): its marker on the DM's canvas, and
 // what the card and the Timeline leave out during View as. They read unfiltered lists, so the UI applies the rule there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import type { KnownBy } from "../../src/knownBy.ts";
+import type { AudienceNode } from "../../src/audiences.ts";
+import { isPublic, type KnownBy } from "../../src/knownBy.ts";
 import {
   canvasTitle,
   hiddenFocusText,
   hiddenFromView,
   nodesInView,
   secretsInView,
-  SECRET_NODE_NOTE,
   showsKnownBy,
 } from "../../src/secretNodes.ts";
 
-const nobodyKnows: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const only = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: false, knowers, level: "littleKnown" });
+const hiddenBy = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: true, knowers, level: "secret" });
 const aldric = { id: 1, title: "Aldric" };
 const silas = { id: 4, title: "Silas Quint" };
-const market = { id: 2, title: "Market", secret: false, knowers: [] };
-const cult = { id: 5, title: "The Cult", secret: true, knowers: [silas] };
-const relic = { id: 6, title: "The Relic", secret: true, knowers: [] };
+const market = { id: 2, title: "Market", known_by: everyone };
+const cult = { id: 5, title: "The Cult", known_by: hiddenBy(silas) };
+const relic = { id: 6, title: "The Relic", known_by: nobody };
+const guild = { id: 7, title: "The Guild", known_by: only(silas) };
 
 // ---- the marker --------------------------------------------------------------------------------
 
-test("a secret Node's title on the canvas says so in words, and a public Node's is its title alone", () => {
-  assert.equal(canvasTitle(cult), "The Cult (secret)");
-  assert.equal(canvasTitle(market), "Market");
+test("the canvas marks a Node at any level but Public for the DM, and a public Node has its title alone", () => {
+  // One marker for the three levels until known-by ticket 07 names each.
+  assert.equal(canvasTitle(cult, null), "The Cult (secret)");
+  assert.equal(canvasTitle(relic, null), "The Relic (secret)");
+  assert.equal(canvasTitle(guild, null), "The Guild (secret)");
+  assert.equal(canvasTitle(market, null), "Market");
+});
+
+test("the canvas marks no Node for an Audience, whatever its level, and none where no viewer is named", () => {
+  for (const node of [cult, relic, guild, market]) {
+    for (const viewer of [silas.id, aldric.id, 0]) assert.equal(canvasTitle(node, viewer), node.title);
+    assert.equal(canvasTitle(node), node.title);
+    // What the engine answers for an Audience: it does not say who knows the Node.
+    assert.equal(canvasTitle({ ...node, known_by: null }, silas.id), node.title);
+  }
+});
+
+test("a Node is public only at that level, and one whose level is not said is not taken as public", () => {
+  assert.equal(isPublic(everyone), true);
+  for (const known of [nobody, only(silas), hiddenBy(silas), null]) assert.equal(isPublic(known), false);
 });
 
 test("the canvas title says which marks a Node has: secret, has secrets, or both (ticket 08)", () => {
@@ -38,61 +59,58 @@ test("the canvas title says which marks a Node has: secret, has secrets, or both
 test("the canvas title leaves out has secrets for an Audience, and where no viewer is named", () => {
   const secrets = [{ id: 12 }];
   assert.equal(canvasTitle({ ...market, secrets }, silas.id), "Market");
-  assert.equal(canvasTitle({ ...cult, secrets }, silas.id), "The Cult (secret)");
+  assert.equal(canvasTitle({ ...cult, secrets }, silas.id), "The Cult");
   assert.equal(canvasTitle({ ...market, secrets }), "Market");
-});
-
-test("the card says what the Secret Label does", () => {
-  assert.equal(SECRET_NODE_NOTE, "Hidden from everyone except those who know it.");
 });
 
 // ---- View as -----------------------------------------------------------------------------------
 
-test("View as hides a secret Node from an Audience that is not on its list, and an empty list means nobody", () => {
-  assert.equal(hiddenFromView(cult, aldric.id), true);
-  assert.equal(hiddenFromView(cult, silas.id), false);
+test("View as hides a Node from an Audience that does not know it, whether or not those who do hide it", () => {
+  for (const known of [cult, guild]) {
+    assert.equal(hiddenFromView(known, aldric.id), true);
+    assert.equal(hiddenFromView(known, silas.id), false);
+  }
   assert.equal(hiddenFromView(market, aldric.id), false);
   for (const viewer of [aldric.id, silas.id, market.id, relic.id]) {
-    assert.equal(hiddenFromView(relic, viewer), true, `Node ${viewer} is not on the empty list`);
+    assert.equal(hiddenFromView(relic, viewer), true, `Node ${viewer} is nobody who knows it`);
   }
 });
 
-test("viewing as the secret Node itself hides it unless it is listed", () => {
+test("viewing as the Node itself hides it unless it is listed", () => {
   assert.equal(hiddenFromView(cult, cult.id), true);
-  assert.equal(hiddenFromView({ ...cult, knowers: [{ id: cult.id, title: "The Cult" }] }, cult.id), false);
+  assert.equal(hiddenFromView({ known_by: hiddenBy({ id: cult.id, title: "The Cult" }) }, cult.id), false);
+});
+
+test("only these with no knower left, and a Node whose Known by is not said, are hidden from every Audience", () => {
+  for (const known_by of [only(), hiddenBy(), null]) {
+    for (const viewer of [aldric.id, silas.id, 0]) assert.equal(hiddenFromView({ known_by }, viewer), true);
+  }
 });
 
 test("the DM's view hides no Node, no secret and no Edge", () => {
   const all = [market, cult, relic];
   assert.deepEqual(nodesInView(all, null), all);
-  const lie = { text: "a", knownBy: nobodyKnows };
+  const lie = { text: "a", knownBy: nobody };
   assert.deepEqual(secretsInView([lie], null), [lie]);
   assert.equal(showsKnownBy(null), true);
 });
 
-test("the Timeline's Nodes under View as leave out the secret ones the Audience does not know, in the same order", () => {
+test("the Timeline's Nodes under View as leave out those the Audience does not know, in the same order", () => {
   const all = [relic, market, cult];
   assert.deepEqual(nodesInView(all, silas.id), [market, cult]);
   assert.deepEqual(nodesInView(all, aldric.id), [market]);
 });
 
 test("the card under View as shows only the secrets the Audience knows", () => {
-  const some = (beingHidden: boolean): KnownBy => ({
-    scope: "some",
-    beingHidden,
-    knowers: [silas],
-    level: beingHidden ? "secret" : "littleKnown",
-  });
-  const nobody = { key: "15", id: 15, text: "He is a changeling.", knownBy: nobodyKnows };
-  const hidden = { key: "12", id: 12, text: "He gambles.", knownBy: some(true) };
-  const told = { key: "13", id: 13, text: "He limps.", knownBy: some(false) };
-  const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+  const unknown = { key: "15", id: 15, text: "He is a changeling.", knownBy: nobody };
+  const hidden = { key: "12", id: 12, text: "He gambles.", knownBy: hiddenBy(silas) };
+  const told = { key: "13", id: 13, text: "He limps.", knownBy: only(silas) };
   const open = { key: "14", id: 14, text: "He is a duke.", knownBy: everyone };
-  const rows = [nobody, hidden, told, open];
+  const rows = [unknown, hidden, told, open];
   assert.deepEqual(secretsInView(rows, silas.id), [hidden, told, open]);
   for (const viewer of [aldric.id, 0]) assert.deepEqual(secretsInView(rows, viewer), [open]);
   // The card still holds every row, since a save sends the whole list and the engine deletes what is not in it.
-  assert.deepEqual(rows, [nobody, hidden, told, open]);
+  assert.deepEqual(rows, [unknown, hidden, told, open]);
 });
 
 test("a secret for only these with nobody left in the list is shown to no Audience", () => {

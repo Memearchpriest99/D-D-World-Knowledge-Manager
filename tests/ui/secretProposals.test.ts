@@ -1,9 +1,10 @@
-// Session Log suggestions with something secret in them (ADR 0034, secrets-and-knowers ticket 07): who a suggested Edge
-// to a secret Node is known by, when it may be accepted, the review's warning, and the switch of the conversion.
+// Session Log suggestions and Nodes that are not Public (ADR 0034, secrets-and-knowers ticket 07, known-by ticket 06): who a
+// suggested Edge to such a Node is known by, when it may be accepted, the review's warning, and the switch of the conversion.
+// A "secret" Node here is one at any level but Public.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  SECRET_EVENT_NOTE,
+  EVENT_KNOWN_BY_NOTE,
   acceptKnownByArgs,
   canAccept,
   chooseAudiences,
@@ -15,17 +16,24 @@ import {
   startingAudiences,
   type EdgeDraft,
 } from "../../src/proposals.ts";
+import type { AudienceNode } from "../../src/audiences.ts";
+import type { KnownBy } from "../../src/knownBy.ts";
 import { publicMentionWarning } from "../../src/secretNodes.ts";
+
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const only = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: false, knowers, level: "littleKnown" });
+const hiddenBy = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: true, knowers, level: "secret" });
 
 const silas = { id: 1, title: "Silas Quint" };
 const ysra = { id: 2, title: "Lady Ysra" };
 const nodes = [
-  { ...silas, secret: false, knowers: [] },
-  { ...ysra, secret: false, knowers: [] },
-  { id: 3, title: "The Cult", secret: true, knowers: [silas, ysra] },
-  { id: 4, title: "The Vault", secret: true, knowers: [ysra] },
-  { id: 5, title: "The Cellar", secret: true, knowers: [] },
-  { id: 6, title: "The Heir", secret: true, knowers: [silas] },
+  { ...silas, known_by: everyone },
+  { ...ysra, known_by: everyone },
+  { id: 3, title: "The Cult", known_by: hiddenBy(silas, ysra) },
+  { id: 4, title: "The Vault", known_by: only(ysra) },
+  { id: 5, title: "The Cellar", known_by: nobody },
+  { id: 6, title: "The Heir", known_by: hiddenBy(silas) },
 ];
 const between = (sourceId: number, targetId: number): EdgeDraft => ({
   sourceId,
@@ -33,12 +41,13 @@ const between = (sourceId: number, targetId: number): EdgeDraft => ({
   targetId,
   targetTitle: `Node ${targetId}`,
 });
-const nobody = { audiences: [], everyone: false };
+const nobodyChosen = { audiences: [], everyone: false };
 
 test("a suggested Edge starts with the knowers of its secret end, whichever end that is", () => {
   assert.deepEqual(startingAudiences(between(1, 3), nodes), [silas, ysra]);
   assert.deepEqual(startingAudiences(between(3, 1), nodes), [silas, ysra]);
   assert.deepEqual(startingAudiences(between(1, 5), nodes), []);
+  assert.deepEqual(startingAudiences(between(1, 4), nodes), [ysra], "one that is not being hidden counts too");
 });
 
 test("between two secret Nodes it starts with those who know both", () => {
@@ -60,7 +69,7 @@ test("the choice follows the secret Node until the DM changes it, and ends when 
   assert.deepEqual(currentKnownBy(null, [silas]), { audiences: [silas], everyone: false });
   assert.deepEqual(currentKnownBy(edited, [silas]), edited);
   // The DM cleared the list: it does not go back to the start.
-  assert.deepEqual(currentKnownBy(nobody, [silas]), nobody);
+  assert.deepEqual(currentKnownBy(nobodyChosen, [silas]), nobodyChosen);
   assert.equal(currentKnownBy(null, null), null);
   assert.equal(currentKnownBy(edited, null), null);
 });
@@ -69,12 +78,12 @@ test("picking Nodes and ticking everyone each take the other's place", () => {
   assert.deepEqual(chooseAudiences([2, 1], nodes), { audiences: [ysra, silas], everyone: false });
   assert.deepEqual(chooseEveryone(true), { audiences: [], everyone: true });
   // Clearing the list, or unticking everyone, leaves nobody chosen. Neither falls back to the other.
-  assert.deepEqual(chooseAudiences([], nodes), nobody);
-  assert.deepEqual(chooseEveryone(false), nobody);
+  assert.deepEqual(chooseAudiences([], nodes), nobodyChosen);
+  assert.deepEqual(chooseEveryone(false), nobodyChosen);
 });
 
 test("Accept waits until somebody or everyone is chosen, and still needs a Predicate", () => {
-  assert.equal(canAccept("funds", nobody), false);
+  assert.equal(canAccept("funds", nobodyChosen), false);
   assert.equal(canAccept("funds", { audiences: [silas], everyone: false }), true);
   assert.equal(canAccept("funds", chooseEveryone(true)), true);
   assert.equal(canAccept("  ", { audiences: [silas], everyone: false }), false);
@@ -86,7 +95,7 @@ test("Accept waits until somebody or everyone is chosen, and still needs a Predi
 
 test("the line under the picker says who will know the Edge, or that it would otherwise be public", () => {
   assert.equal(
-    knownByLine(nobody),
+    knownByLine(nobodyChosen),
     "Pick who knows this Edge, or tick Known by everyone. The link would otherwise be public.",
   );
   assert.equal(knownByLine({ audiences: [silas, ysra], everyone: false }), "Known by Silas Quint, Lady Ysra.");
@@ -113,38 +122,42 @@ test("accepting sends the chosen Nodes, or says everyone", () => {
 
 test("the review warns when any line of the log names a secret Node, in the card's words", () => {
   const traits = ["Rain.", "Met @[Silas Quint](node:1).", "Fled @[The Cult](node:3)."];
-  const warning = sessionLogWarning({ secret: false, traits }, nodes);
+  const warning = sessionLogWarning({ known_by: everyone, traits }, nodes);
   assert.equal(
     warning,
     "This text names a secret Node: The Cult. The assistant can read the title even while DM Secrets are off.",
   );
   const two = [...traits, "Saw @[The Vault](node:4) and @[The Cult](node:3)."];
   assert.equal(
-    sessionLogWarning({ secret: false, traits: two }, nodes),
-    publicMentionWarning(two.join("\n"), { secret: false }, nodes, null),
+    sessionLogWarning({ known_by: everyone, traits: two }, nodes),
+    publicMentionWarning(two.join("\n"), { known_by: everyone }, nodes, null),
   );
-  assert.equal(sessionLogWarning({ secret: false, traits: traits.slice(0, 2) }, nodes), null);
+  assert.equal(sessionLogWarning({ known_by: everyone, traits: traits.slice(0, 2) }, nodes), null);
 });
 
-test("a log that is itself secret gives no warning", () => {
-  assert.equal(sessionLogWarning({ secret: true, traits: ["Fled @[The Cult](node:3)."] }, nodes), null);
+test("a log that is not Public itself gives no warning", () => {
+  for (const known_by of [nobody, only(silas), hiddenBy(silas)]) {
+    assert.equal(sessionLogWarning({ known_by, traits: ["Fled @[The Cult](node:3)."] }, nodes), null);
+  }
 });
 
-test("converting asks for a secret Event only from a secret log with the switch on", () => {
-  assert.deepEqual(createEventArgs({ id: 7, secret: true }, "  The Siege ", true), {
-    sessionNodeId: 7,
-    title: "The Siege",
-    secret: true,
-  });
-  assert.equal(createEventArgs({ id: 7, secret: true }, "The Siege", false).secret, false);
-  assert.equal(createEventArgs({ id: 7, secret: false }, "The Siege", true).secret, false);
+test("converting keeps the log's Known by only from a log that is not Public, with the switch on", () => {
+  for (const known_by of [nobody, only(silas), hiddenBy(silas)]) {
+    assert.deepEqual(createEventArgs({ id: 7, known_by }, "  The Siege ", true), {
+      sessionNodeId: 7,
+      title: "The Siege",
+      keepKnownBy: true,
+    });
+    assert.equal(createEventArgs({ id: 7, known_by }, "The Siege", false).keepKnownBy, false);
+  }
+  assert.equal(createEventArgs({ id: 7, known_by: everyone }, "The Siege", true).keepKnownBy, false);
   // A blank title takes the log's own, as before.
-  assert.equal(createEventArgs({ id: 7, secret: false }, "  ", false).title, null);
+  assert.equal(createEventArgs({ id: 7, known_by: everyone }, "  ", false).title, null);
 });
 
 test("the switch's line says what on and off do", () => {
   assert.equal(
-    SECRET_EVENT_NOTE,
-    "On: only those who know this Session Log know the Event. Off: the Event is public.",
+    EVENT_KNOWN_BY_NOTE,
+    "On: the Event is known to those who know this Session Log, and hidden if the log is. Off: everyone knows the Event.",
   );
 });

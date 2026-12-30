@@ -4,13 +4,14 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
+use support::links::hidden_by;
 use support::open;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, edges_of_node, get_node, keyword_search, list_labels,
     pinned_context, pinned_context_without_secret_texts, rename_edge, session_ai_request,
-    set_node_knowers, set_node_labels, stale_embeddings, update_node, NodeContent, SecretContent,
-    SECRET_LABEL, SESSION_LOG_LABEL, WORLD_RULES_LABEL,
+    set_node_known_by, set_node_labels, stale_embeddings, update_node, NodeContent, SecretContent,
+    SESSION_LOG_LABEL, WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list.
@@ -157,8 +158,7 @@ fn session_ai_request_never_sends_secret_text_or_a_known_by_list() {
     };
     let relic = create_node(&w.path, "Relic").unwrap().id;
     let cult = create_node(&w.path, "The Cult").unwrap().id;
-    set_label(&w.path, cult, SECRET_LABEL);
-    set_node_knowers(&w.path, cult, &[KNOWER_ID]).unwrap();
+    set_node_known_by(&w.path, cult, hidden_by(&[KNOWER_ID])).unwrap();
     let content = NodeContent {
         title: "The Cult".into(),
         secrets: vec![known(format!(

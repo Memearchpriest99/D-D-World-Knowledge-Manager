@@ -69,6 +69,24 @@ pub fn nobody() -> KnownByContent {
     choice(KnownByScope::Nobody, false, &[])
 }
 
+/// Who knows a Node, as the DM reads it.
+#[track_caller]
+pub fn node_known_by(path: &Path, node: i64) -> KnownBy {
+    get_node(path, node)
+        .unwrap()
+        .known_by
+        .expect("the DM reads who knows a Node")
+}
+
+/// These Nodes know it and hide it, as a Secret Node had it before. No Nodes is Nobody.
+pub fn secret_to(knower_ids: &[i64]) -> KnownByContent {
+    if knower_ids.is_empty() {
+        nobody()
+    } else {
+        hidden_by(knower_ids)
+    }
+}
+
 /// What a card sends to leave a Known by as it was read.
 pub fn sent_back(known: &KnownBy) -> KnownByContent {
     KnownByContent {

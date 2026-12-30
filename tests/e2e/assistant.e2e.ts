@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
-import { addLabel, selectNode } from "./helpers";
+import { makeUnknown, selectNode } from "./helpers";
 
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
 
@@ -97,9 +97,9 @@ test.describe("with AI on", () => {
     await expect(panel).not.toContainText(/secret/i);
   });
 
-  test("a secret Node is found and cited like any other", async ({ app }) => {
+  test("a Node that nobody knows is found and cited like any other", async ({ app }) => {
     await selectNode(app.page, "Eldermarch");
-    await addLabel(app.page, "Secret");
+    await makeUnknown(app.page);
     await askUntilCited(app, "Who rules Eldermarch?");
   });
 });
@@ -221,10 +221,10 @@ test.describe("with AI unavailable", () => {
     await expect(app.page.locator("#index-card .card-title")).toHaveValue("Khazan");
   });
 
-  test("keyword matches include a secret Node", async ({ app }) => {
+  test("keyword matches include a Node that nobody knows", async ({ app }) => {
     await openAssistant(app);
     await selectNode(app.page, "Khazan");
-    await addLabel(app.page, "Secret");
+    await makeUnknown(app.page);
     await ask(app, "salt roads");
     await expect(
       app.page.locator(".lore-assistant").getByRole("list", { name: "Keyword matches" }).getByRole("button", { name: "Khazan", exact: true }),

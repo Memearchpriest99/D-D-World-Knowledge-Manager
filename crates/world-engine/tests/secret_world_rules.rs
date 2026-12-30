@@ -6,10 +6,11 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use support::label_id;
+use support::links::hidden_by;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, pinned_context, pinned_context_without_secret_texts,
-    set_node_knowers, set_node_labels, update_node, NodeContent, SecretContent,
+    set_node_known_by, set_node_labels, update_node, NodeContent, SecretContent,
 };
 
 const KNOWER: &str = "Zorvath Kreel";
@@ -52,7 +53,7 @@ fn world() -> World {
         "The Gods are dead",
         "No prayer has been answered since the Sundering, and no priest admits it.",
         Some("The Archon killed them."),
-        &["World Rules", "Secret"],
+        &["World Rules"],
     );
     let public = rule(
         &path,
@@ -62,7 +63,7 @@ fn world() -> World {
         &["World Rules"],
     );
     let knower = create_node(&path, KNOWER).unwrap().id;
-    set_node_knowers(&path, hidden, &[knower]).unwrap();
+    set_node_known_by(&path, hidden, hidden_by(&[knower])).unwrap();
     World {
         _dir: dir,
         path,

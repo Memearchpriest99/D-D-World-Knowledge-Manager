@@ -7,8 +7,9 @@ import { flushThen } from "./flush";
 import { edgeStateWords } from "./edgeState";
 import { useAiState } from "./AiPanel";
 import { KnownByPicker } from "./KnownByPicker";
+import { isPublic } from "./knownBy";
 import {
-  SECRET_EVENT_NOTE,
+  EVENT_KNOWN_BY_NOTE,
   acceptKnownByArgs,
   aiEdgeLine,
   aiFlipFor,
@@ -139,7 +140,7 @@ export function SessionProposalsSection({
   }
 
   const count = proposals ? proposals.count : null;
-  const warning = sessionLogWarning({ secret: node.secret, traits: node.traits }, nodes);
+  const warning = sessionLogWarning({ known_by: node.known_by, traits: node.traits }, nodes);
   const endGroups: EndEdgeGroup[] = proposals ? proposals.endEdgeGroups : [];
   const newEdges: NewEdgeProposal[] = proposals ? proposals.newEdges : [];
   const newEdgesHeadingId = `${baseId}-new-edges`;
@@ -232,12 +233,12 @@ export function SessionProposalsSection({
             key={proposals.convert.fingerprint + proposals.convert.title}
             convert={proposals.convert}
             busy={busy}
-            secret={node.secret}
-            onConvert={(title, keepSecret) =>
+            notPublic={!isPublic(node.known_by)}
+            onConvert={(title, keepKnownBy) =>
               act(async () => {
                 const event = await mutate<{ node: { id: number; title: string } }>(
                   "create_historical_event",
-                  createEventArgs(node, title, keepSecret),
+                  createEventArgs(node, title, keepKnownBy),
                 );
                 setCreated({ id: event.node.id, title: event.node.title });
                 return historicalEventMessage(event.node.title);
@@ -527,46 +528,46 @@ function AiSuggestionRow({
 function ConvertRow({
   convert,
   busy,
-  secret,
+  notPublic,
   onConvert,
   onDismiss,
 }: {
   convert: ConvertProposal;
   busy: boolean;
-  // The Session Log carries the Secret Label, so the Event can be made secret too.
-  secret: boolean;
-  onConvert: (title: string, keepSecret: boolean) => Promise<void>;
+  // The Session Log is not known to everyone, so its Known by can carry over to the Event.
+  notPublic: boolean;
+  onConvert: (title: string, keepKnownBy: boolean) => Promise<void>;
   onDismiss: () => Promise<void>;
 }) {
   const headingId = useId();
   const titleId = useId();
   const [title, setTitle] = useState(convert.title);
-  // On by default: a secret log makes a secret Event unless the DM turns the switch off.
-  const [keepSecret, setKeepSecret] = useState(true);
+  // On by default: a log that is not Public gives its Known by to the Event unless the DM turns the switch off.
+  const [keepKnownBy, setKeepKnownBy] = useState(true);
   const n = convert.mentionedCount;
   return (
     <section role="group" aria-labelledby={headingId} className="proposal-group">
       <h3 id={headingId}>Convert This Session into a Historical Event</h3>
       <p className="proposal-note">Links the {n} mentioned {n === 1 ? "Node" : "Nodes"}.</p>
-      {secret && (
+      {notPublic && (
         <div>
           <label>
             <input
               type="checkbox"
               role="switch"
-              checked={keepSecret}
+              checked={keepKnownBy}
               disabled={busy}
-              onChange={(e) => setKeepSecret(e.target.checked)}
+              onChange={(e) => setKeepKnownBy(e.target.checked)}
             />{" "}
-            Keep this Event secret
+            Keep this Session Log's Known by
           </label>
-          <p className="proposal-note">{SECRET_EVENT_NOTE}</p>
+          <p className="proposal-note">{EVENT_KNOWN_BY_NOTE}</p>
         </div>
       )}
       <label htmlFor={titleId}>Title</label>
       <input id={titleId} value={title} onChange={(e) => setTitle(e.target.value)} />
       <div className="proposal-actions">
-        <button type="button" disabled={busy} onClick={() => void onConvert(title, keepSecret)}>
+        <button type="button" disabled={busy} onClick={() => void onConvert(title, keepKnownBy)}>
           Convert
         </button>
         <button type="button" disabled={busy} aria-label="Dismiss the conversion proposal" onClick={() => void onDismiss()}>
