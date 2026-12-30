@@ -16,11 +16,23 @@ import {
   hiddenChildCount,
   containsNothing,
   layoutRows,
+  type Band,
+  type TierRef,
+  type TreeItem,
 } from "../../src/treeModel.ts";
 
-const tier = (id, name, position, colour_slot) => ({ id, name, position, colour_slot });
-const item = (id, opts = {}) => ({
-  node: { id, title: "N" + id },
+interface ItemOptions {
+  depth?: number;
+  tier?: TierRef | null;
+  inferred?: boolean;
+  parent?: number;
+  mismatch?: boolean;
+  children?: number[];
+}
+
+const tier = (id: number, name: string, position: number, colour_slot: number): TierRef => ({ id, name, position, colour_slot });
+const item = (id: number, opts: ItemOptions = {}): TreeItem => ({
+  node: { id, title: "N" + id, secret: false },
   depth: opts.depth ?? 0,
   tier: opts.tier ?? null,
   inferred: opts.inferred ?? false,
@@ -219,8 +231,8 @@ test("a Node's '+N more' counts its containment children that are not loaded yet
 });
 
 test("the count drops when a later batch brings the children in", () => {
-  const first = { nodes: [{ node: { id: 1 }, child_ids: [2, 3] }], edges: [] };
-  const later = { nodes: [{ node: { id: 2 }, child_ids: [] }], edges: [] };
+  const first = { nodes: [item(1, { children: [2, 3] })], edges: [] };
+  const later = { nodes: [item(2)], edges: [] };
   const merged = mergeTreeBatches(first, later);
   const loaded = new Set(merged.nodes.map((n) => n.node.id));
   assert.equal(hiddenChildCount(first.nodes[0], new Set([1])), 2, "before the batch arrives");
@@ -234,8 +246,8 @@ test("a focused Node that contains nothing is the empty case, with or without ot
   assert.equal(containsNothing([1], null), false);
 });
 
-const link = (source, target) => ({ source, target });
-const bandsOf = (...groups) => groups.map((nodeIds, i) => ({ key: "b" + i, name: "B" + i, colourSlot: 0, position: i, nodeIds }));
+const link = (source: number, target: number) => ({ source, target });
+const bandsOf = (...groups: number[][]): Band[] => groups.map((nodeIds, i) => ({ key: "b" + i, name: "B" + i, colourSlot: 0, position: i, nodeIds }));
 
 test("bands with no container and child of their own take one row each", () => {
   const { rowOf, spans } = layoutRows(bandsOf([1], [2, 3]), [link(2, 1), link(3, 1)]);

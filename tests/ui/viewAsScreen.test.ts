@@ -13,9 +13,9 @@ const silas = { id: 4, title: "Silas Quint" };
 // ---- the card's Edges --------------------------------------------------------------------------
 
 // Aldric's card: an Edge everyone knows, one only Silas knows, and one everyone knows to a Node hidden from both.
-const open = { id: 11, other_id: 2 };
-const silasOnly = { id: 12, other_id: 3 };
-const toHidden = { id: 13, other_id: 6 };
+const open = { id: 11, other_id: 2, secret: false };
+const silasOnly = { id: 12, other_id: 3, secret: false };
+const toHidden = { id: 13, other_id: 6, secret: false };
 const cardEdges = [open, silasOnly, toHidden];
 const audiences = new Map([[12, [silas]]]);
 // The ids of the Nodes on the list that the Audience sees: Node 6 is hidden from it.
@@ -49,7 +49,7 @@ test("the DM's card keeps every Edge, and an Audience that is Node 0 is still an
 
 test("an Edge to a Node that is not in the loaded list is left out for an Audience, and drawn for the DM", () => {
   // An undone delete: the Edge is back before the Node list is, so nothing says yet whether its other end is secret.
-  const returning = { id: 14, other_id: 99 };
+  const returning = { id: 14, other_id: 99, secret: false };
   assert.deepEqual(secretNodes.cardEdgesInView([open, returning], audiences, visible, silas.id), [open]);
   assert.deepEqual(secretNodes.cardEdgesInView([open, returning], audiences, new Set(), null), [open, returning]);
 });

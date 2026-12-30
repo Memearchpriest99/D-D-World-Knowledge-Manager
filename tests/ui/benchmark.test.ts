@@ -18,8 +18,8 @@ const rtx: PickerDevice = {
   fits: { id: "large", label: "Large" },
 };
 
-const cudaRule: BackendChoice = { id: "cuda", label: "CUDA", chosen: true, unusable: null, deviceIndex: 1 };
-const vulkanBehind: BackendChoice = { id: "vulkan", label: "Vulkan", chosen: false, unusable: null, deviceIndex: 1 };
+const cudaRule: BackendChoice = { id: "cuda", label: "CUDA", chosen: true, unusable: null, deviceIndex: 1, memorySource: "nvml" };
+const vulkanBehind: BackendChoice = { id: "vulkan", label: "Vulkan", chosen: false, unusable: null, deviceIndex: 1, memorySource: null };
 
 function status(partial: Partial<AiStatus>): AiStatus {
   return {

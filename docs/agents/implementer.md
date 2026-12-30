@@ -1,11 +1,14 @@
 # Implementer brief
 
-Shared preamble for implementer subagents. Your task brief names the ticket and the worktree; this file holds everything else.
+Shared preamble for test writers and implementers. Your task brief names your role, the ticket and the worktree; this file holds everything else.
+
+- **Test writer**: write the tests only, from the spec. They are the contract, so name in your report every function, label and text they assume.
+- **Implementer**: the tests are already committed. Make them pass and leave them as they are. When one looks wrong, stop and report it.
 
 ## Process
 
 1. The worktree already exists, created by `scripts/new-worktree.sh`. Confirm it is your branch and based on the integration tip: `git merge-base HEAD <integration-branch>` must equal that branch's tip.
-2. Use the `tdd` skill. Write a failing test, see it fail, then make it pass.
+2. Do your role's part of red-green. With no separate test writer (a small fix), use the `tdd` skill and do both.
 3. Commit in small logical commits. End every commit message with this exact line, whatever model you are (copy it as is, do not put your own model name in it):
 
    ```
@@ -17,7 +20,7 @@ Shared preamble for implementer subagents. Your task brief names the ticket and 
 4. Merge the integration tip into your branch.
 5. Run only fast scoped checks (see Slow CI seam), fix what they show, then report in the shape below.
 
-Process steps for the whole spec (overlap check, review gate, worktree removal, the `RESULT:` line) are in `docs/agents/implement-spec.md`, the tracked copy of the implement-spec skill.
+Process steps for the whole spec (overlap check, review gate, worktree removal, the `RESULT:` line) are in `docs/agents/implement-spec.md`.
 
 ## Seams are pre-agreed
 
@@ -50,16 +53,16 @@ Raising the World schema takes these steps and no others:
 
 Only the orchestrating (main) Claude runs `cargo test`, `scripts/check.sh` and `npm run e2e`. You write the tests, including e2e specs, and run only fast scoped checks:
 
-- UI logic: `node --test tests/ui/<file>.test.ts`; typecheck: `npm run build`.
+- UI logic: `node --test tests/ui/<file>.test.ts`; typecheck: `npm run build` for `src/`, `npm run check:test-types` for `tests/`.
 - Rust: `cargo check -p <crate>` and `cargo clippy -p <crate> --all-targets -- -D warnings` on the crates you touched.
 
 Tests you wrote but could not run are reported as such. The orchestrator's first CI run is their first run, so write them with that in mind. When the orchestrator sends you a failure, follow `docs/agents/ui-failures.md`.
 
 ## Test hygiene
 
-Bug-fix tickets are red-first: write the test that reproduces the bug, run it and see it fail, then fix the code. The report quotes the failing assertion from that run. Feature tickets list which tests were seen failing before the code existed. Say which tests you wrote red first and saw fail, and which you wrote after the code. Do not describe a test as red-first unless you saw it fail.
+Bug-fix tickets are red-first: write the test that reproduces the bug, run it and see it fail, then fix the code. The report quotes the failing assertion from that run. Feature tickets list which tests were seen failing before the code existed.
 
-Test first, as the `tdd` skill says. In your report, name each test as red-first (you saw it fail), written after the code, or written but not run. Rust and e2e tests you cannot run are never red-first.
+In your report, name each test as red-first (you saw it fail), written after the code, or written but not run. Rust and e2e tests you cannot run are never red-first.
 
 - Take expected values from the spec's own words, not from a ticket's summary of them. A test once pinned scoring one of three runs where the spec said their mean.
 - A scan test that bans a word matches whole words (`curl` also matched `curly`) and walks subfolders (splitting a module broke a flat listing).
@@ -72,7 +75,7 @@ Test first, as the `tdd` skill says. In your report, name each test as red-first
 
 ## Build cache
 
-Rust builds are slow when cold. Before the first cargo command, run the `export CARGO_TARGET_DIR=...` line that `scripts/new-worktree.sh` printed, so all worktrees share one target directory. When a check is piped through `tee` or `grep`, run `set -o pipefail` first so a failing check still fails.
+Rust builds are slow when cold. Before the first cargo command, run the `export CARGO_TARGET_DIR=...` line that `scripts/new-worktree.sh` printed, so all worktrees share one target directory. If your brief names another directory, use that one. When a check is piped through `tee` or `grep`, run `set -o pipefail` first so a failing check still fails.
 
 ## Removing worktrees
 

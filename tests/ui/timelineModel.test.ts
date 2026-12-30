@@ -20,6 +20,8 @@ test("an Event is a marker on its day", () => {
     {
       nodeId: 1,
       title: "Founding",
+      kind: "event",
+      repeat: null,
       start: { date: { year: 2, month: 3, day: 5, precision: "day", about: false, }, display: "" },
       end: null,
     },
@@ -32,6 +34,8 @@ test("a Period spans from its start day to the end of its end day", () => {
     {
       nodeId: 2,
       title: "War",
+      kind: "period",
+      repeat: null,
       start: { date: { year: 1, month: 1, day: 1, precision: "day", about: false }, display: "" },
       end: { date: { year: 1, month: 1, day: 10, precision: "day", about: false }, display: "" },
     },
@@ -46,6 +50,8 @@ test("a month or year precision covers the whole month or year", () => {
     {
       nodeId: 3,
       title: "Winter",
+      kind: "period",
+      repeat: null,
       start: { date: { year: 1, month: 2, day: null, precision: "month", about: false }, display: "" },
       end: { date: { year: 3, month: null, day: null, precision: "year", about: false }, display: "" },
     },
@@ -59,6 +65,8 @@ test("an undated year is left out until the tray takes it", () => {
     {
       nodeId: 4,
       title: "Somewhen",
+      kind: "event",
+      repeat: null,
       start: { date: { year: null, month: 1, day: 1, precision: "day", about: false }, display: "" },
       end: null,
     },
@@ -73,7 +81,7 @@ test("the first Era opens at the earliest item and each Era runs to the next", (
       { name: "Dawn", start: null, secret: false },
       { name: "Sundering", start: { year: 500, month: 1, day: 1 }, secret: true },
     ],
-    [{ startDay: 100 * YEAR, endDay: 100 * YEAR + 1, kind: "event" }],
+    [{ startDay: 100 * YEAR, endDay: 100 * YEAR + 1 }],
     { year: 520, month: 1, day: 1 },
   );
   assert.equal(eras.length, 2);

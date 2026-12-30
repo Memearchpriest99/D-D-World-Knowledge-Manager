@@ -64,6 +64,7 @@ const suggestions: AiSessionSuggestions = {
       targetId: 1,
       targetTitle: "Lord Mire",
       predicate: "harbours",
+      audience: null,
     },
   ],
   flips: [{ fingerprints: ["end:aa:9"], edgeId: 9 }],

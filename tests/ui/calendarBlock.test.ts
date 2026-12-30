@@ -18,7 +18,6 @@ test("a calendar_in_use refusal is read with its Nodes, Edges and Eras", () => {
     reason: "This calendar change would break dates on 2 Nodes and 1 Era.",
     nodeIds: [4, 9],
     edgeIds: [],
-    edgeIds: [],
     edgeNames: [],
     eraNames: ["Thaw Age"],
     renameNames: [],

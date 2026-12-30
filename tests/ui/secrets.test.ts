@@ -236,7 +236,8 @@ test("a Node has the badge while it holds a saved secret, and the Secret Label a
   assert.equal(secretsModule.HAS_SECRETS, "Has secrets");
   assert.equal(secretsModule.showsHasSecrets(holder, null), true);
   assert.equal(secretsModule.showsHasSecrets(plain, null), false);
-  assert.equal(secretsModule.showsHasSecrets({ ...plain, secret: true }, null), false);
+  const labelledSecret = { ...plain, secret: true };
+  assert.equal(secretsModule.showsHasSecrets(labelledSecret, null), false);
 });
 
 test("View as shows no badge, not even to an Audience that knows the secret or is Node 0", () => {

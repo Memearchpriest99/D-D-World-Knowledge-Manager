@@ -9,13 +9,21 @@ const REQUIRED_PAIRS = [
 ];
 const OPTIONAL_PAIRS = [["@tauri-apps/plugin-dialog", "tauri-plugin-dialog"]];
 
-/** "2.12.5" -> "2.12"; a range prefix such as "^" or "~" is ignored. Returns null if no major.minor. */
+/**
+ * "2.12.5" -> "2.12"; a range prefix such as "^" or "~" is ignored. Returns null if no major.minor.
+ * @param {string} version
+ * @returns {string | null}
+ */
 export function minorOf(version) {
   const m = /^[\s^~>=<v]*(\d+)\.(\d+)/.exec(version);
   return m ? `${m[1]}.${m[2]}` : null;
 }
 
-/** Name -> list of versions, from the [[package]] blocks of a Cargo.lock. */
+/**
+ * Name -> list of versions, from the [[package]] blocks of a Cargo.lock.
+ * @param {string} text
+ * @returns {Map<string, string[]>}
+ */
 export function parseCargoLockVersions(text) {
   const versions = new Map();
   for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
@@ -28,7 +36,11 @@ export function parseCargoLockVersions(text) {
   return versions;
 }
 
-/** Top-level package name -> installed version, from a parsed package-lock.json (lockfile v2/v3). */
+/**
+ * Top-level package name -> installed version, from a parsed package-lock.json (lockfile v2/v3).
+ * @param {{ packages?: Record<string, { name?: string, version?: string }> }} lock
+ * @returns {Map<string, string>}
+ */
 export function parsePackageLockVersions(lock) {
   const versions = new Map();
   for (const [key, entry] of Object.entries(lock.packages ?? {})) {
@@ -41,6 +53,8 @@ export function parsePackageLockVersions(lock) {
 /**
  * Compares the packages in the lock-file maps. Returns a list of problem strings; empty when aligned.
  * npm: Map of npm package -> version. crates: Map of crate -> list of versions.
+ * @param {{ npm: Map<string, string>, crates: Map<string, string[]> }} versions
+ * @returns {string[]}
  */
 export function checkTauriVersions({ npm, crates }) {
   const problems = [];

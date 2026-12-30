@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "check:test-types": "tsc -p tsconfig.tests.json",
     "test:ui": "node --test \"tests/ui/*.test.ts\"",
     "check:versions": "node scripts/check-tauri-versions.mjs",
     "check:network": "node scripts/check-network.mjs",
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@tauri-apps/cli": "~2.12.6",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",

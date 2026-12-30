@@ -24,6 +24,7 @@ function answer(partial: Partial<Answer>): Answer {
     kind: "answer",
     text: "",
     citations: [],
+    provisional: [],
     sources: [],
     hits: [],
     fallback: null,

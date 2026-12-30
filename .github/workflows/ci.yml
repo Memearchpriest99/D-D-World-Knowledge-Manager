@@ -56,8 +56,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash scripts/run-script-tests.sh
 
-  # The npm checks of scripts/check.sh: versions, network allow-list, UI, installer and e2e-helper tests, the
-  # TypeScript build and that the production bundle has no e2e probe.
+  # The npm checks of scripts/check.sh: versions, network allow-list, test types, UI, installer and e2e-helper
+  # tests, the TypeScript build and that the production bundle has no e2e probe.
   ui:
     runs-on: windows-latest
     steps:
@@ -69,6 +69,7 @@ jobs:
       - run: npm ci
       - run: npm run check:versions
       - run: npm run check:network
+      - run: npm run check:test-types
       - run: npm run test:ui
       - run: npm run test:installer
       - run: npm run test:e2e-lib
