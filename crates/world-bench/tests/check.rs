@@ -505,33 +505,39 @@ fn a_type_that_adr_0033_does_not_have_is_refused_on_any_world() {
 }
 
 #[test]
-fn a_question_marked_secrets_off_is_counted_but_not_checked() {
+fn a_secret_question_marked_secrets_off_is_counted_but_not_checked() {
     let small: Vec<(&str, usize)> = ADR_COUNTS.iter().map(|c| (c.0, c.1)).collect();
     let mut facts = tiny_facts();
     facts["sizeClass"] = json!(300);
     let mut questions = mix(&small);
-    // Two of the `direct` ones, the first with a mistake that nobody needs to correct any more.
-    for place in [0, 1] {
+    let first = ADR_COUNTS.iter().take_while(|c| c.0 != "secret");
+    let first: usize = first.map(|c| c.1).sum();
+    // Two of the `secret` ones, the first with a mistake that nobody needs to correct any more. And a `direct` one,
+    // which is not skipped.
+    for place in [first, first + 1, 0] {
         questions[place]["secrets"] = json!(false);
     }
-    questions[0]["question"] = json!("Is Vare a city?");
+    questions[first]["question"] = json!("Is Vare a city?");
     let found = check_of(&facts, &questions);
     // The skipped ones still count for the mix of types, so a World from before the change stays valid.
     assert_eq!(found.problems, []);
     assert_eq!(found.skipped, 2);
     assert_eq!(found.questions.len(), 32);
     let text = found.to_string();
-    let top = "World case: no problems\nSkipped 2 questions marked as asked with secrets off.\n\ndirect-2 (direct)\n";
+    let top = "World case: no problems\nSkipped 2 secret questions marked as asked with secrets off.\n\ndirect-0 (direct)\n";
     assert!(text.starts_with(top), "{text}");
 
     // One, after the problems. None: no line, as the sheet of the fixture shows.
-    let wrong = who_rules_with("question", json!("Which city does Ilse rule?"));
+    // The mark alone does not spare a question of another type.
+    let mut wrong = who_rules_with("question", json!("Which city does Ilse rule?"));
+    wrong["secrets"] = json!(false);
     let mut off = who_rules_with("id", json!("c2"));
+    off["type"] = json!("secret");
     off["secrets"] = json!(false);
     let text = check_of(&tiny_facts(), &json!([wrong, off])).to_string();
     assert!(
         text.contains(
-            "\nSkipped 1 question marked as asked with secrets off.\n\nc1 (relationship)\n"
+            "\nSkipped 1 secret question marked as asked with secrets off.\n\nc1 (relationship)\n"
         ),
         "{text}"
     );
