@@ -78,7 +78,8 @@ async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<bool
 }
 
 async function waitForDebugPort(file: string, child: ChildProcess, logPath: string): Promise<number> {
-  const deadline = Date.now() + 30_000;
+  // An app normally answers in a second; now and then Windows holds its start up for half a minute.
+  const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     if (exited(child)) {
       throw new Error(`The app exited (code ${child.exitCode}) before its debugging port answered. Log: ${logPath}`);
@@ -91,7 +92,7 @@ async function waitForDebugPort(file: string, child: ChildProcess, logPath: stri
     }
     await sleep(100);
   }
-  throw new Error(`The app's debugging port did not answer within 30 seconds (${file}). Log: ${logPath}`);
+  throw new Error(`The app's debugging port did not answer within 60 seconds (${file}). Log: ${logPath}`);
 }
 
 async function firstAppPage(browser: Browser): Promise<Page> {
@@ -185,7 +186,8 @@ async function startApp(
   // A relaunch reuses the profile, so the previous app's port must not be read as this one's.
   const webviewDir = path.join(runDir, "webview");
   const debugPort = portFile(webviewDir);
-  rmSync(debugPort, { force: true, maxRetries: 20, retryDelay: 250 });
+  // Node retries a locked file only with recursive.
+  rmSync(debugPort, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   const log = createWriteStream(logPath, { flags: launchPlan(kind).logFlag });
   const child = spawn(APP_EXE, [], {
     env: {
@@ -262,12 +264,24 @@ async function relaunch(run: Run): Promise<void> {
   run.session.page = page;
 }
 
+/** The test's run folder, emptied. A repeat finds the folder of the one before it, and that app's WebView2 processes can
+ * hold files in it for half a minute after the app is stopped. Then a numbered folder beside it is used. */
+function freshRunDir(name: string, wipe: boolean): string {
+  for (let copy = 1; ; copy++) {
+    const dir = path.join(RUN_DIR, copy === 1 ? name : `${name}-${copy}`);
+    try {
+      if (wipe) rmSync(dir, { recursive: true, force: true });
+      return dir;
+    } catch (error) {
+      const locked = ["EPERM", "ENOTEMPTY", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "");
+      if (!locked || copy === 50) throw error;
+    }
+  }
+}
+
 async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
   const plan = launchPlan("first");
-  const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
-  // A repeat reuses the folder of the one before it. The app's WebView2 processes can still hold files in it for a moment
-  // after the app is stopped, so the wipe retries those lock errors (EPERM, ENOTEMPTY, EBUSY) for up to about 5 seconds.
-  if (plan.wipeRunDir) rmSync(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  const runDir = freshRunDir(runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")), plan.wipeRunDir);
   const dataDir = path.join(runDir, "data");
   const worldsDir = path.join(dataDir, "worlds");
   mkdirSync(worldsDir, { recursive: true });
