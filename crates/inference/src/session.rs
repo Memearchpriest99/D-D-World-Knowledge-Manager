@@ -59,5 +59,7 @@ pub fn suggest_session_proposals(
     let reply: AiSessionReply = ai
         .propose(&call, |reply| request.check(reply))
         .map_err(SessionSuggestError::Propose)?;
-    Ok(request.suggestions(&reply))
+    request
+        .suggestions(path, &reply)
+        .map_err(|e| SessionSuggestError::Engine(e.to_string()))
 }

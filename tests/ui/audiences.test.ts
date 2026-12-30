@@ -4,19 +4,12 @@ import {
   findNodeName,
   knowsName,
   pickerChoices,
-  toggleAudience,
   type AudienceNode,
 } from "../../src/audiences.ts";
 
 const cult: AudienceNode = { id: 4, title: "Cult of the Seven" };
 const merchants: AudienceNode = { id: 9, title: "Merchants" };
 const sapphire: AudienceNode = { id: 12, title: "Sapphire Empire" };
-
-test("toggling an Audience adds it, removes it again, and keeps the ids sorted and unique", () => {
-  assert.deepEqual(toggleAudience([], 9), [9]);
-  assert.deepEqual(toggleAudience([9], 4), [4, 9]);
-  assert.deepEqual(toggleAudience([4, 9], 9), [4]);
-});
 
 test("the picker lists the selected Nodes first, then the matches for the query", () => {
   const nodes = [merchants, sapphire, cult];

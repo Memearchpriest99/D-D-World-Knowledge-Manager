@@ -37,12 +37,6 @@ export function edgeKnownBy(
   };
 }
 
-/** The Audience ids after one Node is checked or unchecked: sorted, each id once. */
-export function toggleAudience(selected: number[], id: number): number[] {
-  const next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
-  return [...new Set(next)].sort((a, b) => a - b);
-}
-
 /**
  * The Nodes the picker lists: the selected ones first (in the order given), then the rest whose title contains the
  * query, ignoring case, until the limit. The selected Nodes are never cut off by the limit.
