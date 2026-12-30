@@ -14,15 +14,15 @@ use world_engine::{
     list_calendar_renames, list_checkpoints, list_dated, list_eras, list_hop_buttons, list_labels,
     list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced,
     neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
-    notations_for_date, open_world, pinned_context, read_calendar, recent_worlds,
-    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, repeat_occurrences,
-    repeat_occurrences_in_range, resolve_tiers, restore_checkpoint, reverse_edge, save_calendar,
-    save_eras, search_nodes, session_ai_request, session_proposals, set_checkpoint_dir,
-    set_edge_containment, set_node_dates, set_node_labels, set_node_repeat, set_node_text,
-    timeline_summary, tree_view, turn_off_calendar, turn_on_calendar, unassign_label_from_tier,
-    undo, update_node, world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
-    EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind, RenameInput, RenameKind,
-    Repeat, RestoreChats, TextField,
+    notations_for_date, open_world, pinned_context, pinned_context_without_secret_texts,
+    read_calendar, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
+    rename_label, repeat_occurrences, repeat_occurrences_in_range, resolve_tiers,
+    restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes, session_ai_request,
+    session_proposals, set_checkpoint_dir, set_edge_containment, set_node_dates, set_node_labels,
+    set_node_repeat, set_node_text, timeline_summary, tree_view, turn_off_calendar,
+    turn_on_calendar, unassign_label_from_tier, undo, update_node, world_revision, CalendarDate,
+    CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput, EraStart, HopLimit,
+    NodeContent, NotationKind, RenameInput, RenameKind, Repeat, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -252,6 +252,13 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 pinned_context(&f.path, 384).unwrap();
+            },
+        },
+        Command {
+            name: "pinned_context_without_secret_texts",
+            kind: Reads,
+            run: |f| {
+                pinned_context_without_secret_texts(&f.path, 384).unwrap();
             },
         },
         Command {

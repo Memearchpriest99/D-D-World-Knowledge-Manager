@@ -1,5 +1,6 @@
 //! A World Rule that is a secret Node (ADR 0027, ADR 0034 amendment of 2026-12-30): pinned like any other rule, with its
-//! secrets, in its place in the order and at its cost in the budget. Nobody is told who knows it.
+//! secrets, in its place in the order and at its cost in the budget. For a prompt with little space the rules are pinned without their secret texts, and
+//! still none of them is left out for being secret. Nobody is told who knows it.
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -7,8 +8,8 @@ use std::path::{Path, PathBuf};
 use support::label_id;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_node, create_world, pinned_context, set_node_knowers, set_node_labels, update_node,
-    NodeContent, SecretContent,
+    create_node, create_world, pinned_context, pinned_context_without_secret_texts,
+    set_node_knowers, set_node_labels, update_node, NodeContent, SecretContent,
 };
 
 const KNOWER: &str = "Zorvath Kreel";
@@ -97,4 +98,60 @@ fn a_secret_rule_is_pinned_with_its_secret_and_never_with_who_knows_it() {
         assert!(pinned.text.contains(sent), "{sent}: {}", pinned.text);
     }
     assert!(!format!("{pinned:?}").contains("Zorvath"), "{pinned:?}");
+}
+
+#[test]
+fn without_secret_texts_every_rule_is_still_pinned_with_its_title_hook_and_traits() {
+    let w = world();
+    let content = NodeContent {
+        title: "No spellcasting".into(),
+        hook: "Magic is not cast.".into(),
+        traits: vec!["Relics still work".into()],
+        secrets: vec![SecretContent {
+            text: "Relics are bones.".into(),
+            ..Default::default()
+        }],
+    };
+    update_node(&w.path, w.public, content, None).unwrap();
+
+    let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
+
+    assert!(short.left_out.is_empty(), "{:?}", short.left_out);
+    assert_eq!(short.ids(), [w.hidden, w.public]);
+    // Whole lines, so no part of a secret and no knower can be in them.
+    assert_eq!(
+        short.text.lines().skip(1).collect::<Vec<_>>(),
+        [
+            format!(
+                "- [{}] The Gods are dead: No prayer has been answered since the Sundering, and no priest admits it.",
+                w.hidden
+            ),
+            format!(
+                "- [{}] No spellcasting: Magic is not cast. Traits: Relics still work.",
+                w.public
+            ),
+        ]
+    );
+}
+
+#[test]
+fn without_secret_texts_the_rules_take_less_of_the_budget() {
+    let w = world();
+    let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
+
+    let fits = pinned_context_without_secret_texts(&w.path, short.tokens).unwrap();
+    assert_eq!(fits.ids(), [w.hidden, w.public]);
+    let whole = pinned_context(&w.path, short.tokens).unwrap();
+    assert_eq!(
+        whole.ids(),
+        [w.hidden],
+        "its secret takes the second rule's place"
+    );
+    let cut = pinned_context_without_secret_texts(&w.path, short.tokens - 1).unwrap();
+    assert_eq!(cut.ids(), [w.hidden]);
+    assert_eq!(
+        cut.left_out.len(),
+        1,
+        "named like any rule that does not fit"
+    );
 }

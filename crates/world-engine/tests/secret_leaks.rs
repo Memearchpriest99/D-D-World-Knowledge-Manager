@@ -8,9 +8,9 @@ use support::open;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, edges_of_node, get_node, keyword_search, list_labels,
-    pinned_context, rename_edge, session_ai_request, set_node_knowers, set_node_labels,
-    stale_embeddings, update_node, NodeContent, SecretContent, SECRET_LABEL, SESSION_LOG_LABEL,
-    WORLD_RULES_LABEL,
+    pinned_context, pinned_context_without_secret_texts, rename_edge, session_ai_request,
+    set_node_knowers, set_node_labels, stale_embeddings, update_node, NodeContent, SecretContent,
+    SECRET_LABEL, SESSION_LOG_LABEL, WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list.
@@ -92,6 +92,13 @@ fn no_pinned_rule_names_who_knows_its_secrets() {
 
     assert_names_no_knower(&text, "the pinned rules");
     assert!(text.contains(SECRET), "{text}");
+
+    let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
+    assert_names_no_knower(
+        &format!("{short:?}"),
+        "the pinned rules without secret texts",
+    );
+    assert!(!short.text.contains(SECRET), "{}", short.text);
 }
 
 #[test]
