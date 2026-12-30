@@ -1,16 +1,27 @@
-// Pins what the card's Edges list says about who knows an Edge, and whether the DM can change it there (ADR 0028, ADR 0034,
-// secrets-and-knowers ticket 06). A secret link follows its secret, so its knowers are text and never a picker.
+// Pins what the card's Edges list says about who knows an Edge, and whether the DM can change it there (ADR 0034, and its
+// amendment of 2026-12-30). A secret link follows its secret, so its knowers are text and never a picker.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { edgeKnownBy } from "../../src/audiences.ts";
+import type { KnownBy } from "../../src/knownBy.ts";
 
 const silas = { id: 4, title: "Silas Quint" };
 const ysra = { id: 9, title: "Lady Ysra" };
 const link = { secret: true };
 const road = { secret: false };
 
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const some = (beingHidden: boolean): KnownBy => ({
+  scope: "some",
+  beingHidden,
+  knowers: [silas, ysra],
+  level: beingHidden ? "secret" : "littleKnown",
+});
+
 test("a secret link has the badge of its secret and names its knowers, with nothing to edit", () => {
-  assert.deepEqual(edgeKnownBy(link, [silas, ysra]), {
+  // As before: that the secret is being hidden is said on the secret, not here.
+  assert.deepEqual(edgeKnownBy(link, some(true)), {
     badge: "Known by its secret",
     knowers: "Known by Silas Quint, Lady Ysra.",
     editable: false,
@@ -18,15 +29,21 @@ test("a secret link has the badge of its secret and names its knowers, with noth
 });
 
 test("a secret link nobody knows says nobody, never everyone", () => {
-  assert.deepEqual(edgeKnownBy(link, []), {
+  assert.deepEqual(edgeKnownBy(link, nobody), {
     badge: "Known by its secret",
     knowers: "Known by nobody in the World. Only you know this.",
     editable: false,
   });
 });
 
-test("an ordinary Edge keeps its badge and its picker, which names the Audiences itself", () => {
-  assert.deepEqual(edgeKnownBy(road, []), { badge: null, knowers: null, editable: true });
-  assert.deepEqual(edgeKnownBy(road, [silas]), { badge: "Known by Silas Quint", knowers: null, editable: true });
-  assert.deepEqual(edgeKnownBy(road, [silas, ysra]), { badge: "Known by 2 Nodes", knowers: null, editable: true });
+test("an ordinary Edge has its level as a badge, none when it is Public, and its field names the knowers itself", () => {
+  assert.deepEqual(edgeKnownBy(road, everyone), { badge: null, knowers: null, editable: true });
+  assert.deepEqual(edgeKnownBy(road, some(false)), { badge: "Little known", knowers: null, editable: true });
+  assert.deepEqual(edgeKnownBy(road, some(true)), { badge: "Secret", knowers: null, editable: true });
+  assert.deepEqual(edgeKnownBy(road, nobody), { badge: "Unknown", knowers: null, editable: true });
+});
+
+test("the badge is the engine's level, not one worked out from the scope and the switch", () => {
+  assert.equal(edgeKnownBy(road, { ...some(true), level: "littleKnown" }).badge, "Little known");
+  assert.equal(edgeKnownBy(road, { ...everyone, level: "unknown" }).badge, "Unknown");
 });
