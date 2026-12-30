@@ -1,4 +1,4 @@
-// One e2e run at a time on this machine: the app's debugging port is fixed, and all worktrees share the build folder.
+// One e2e run at a time on this machine: all worktrees share the build folder.
 // The lock is a named pipe (a socket file off Windows), so the operating system releases it when its holder dies.
 import net from "node:net";
 import { tmpdir } from "node:os";
