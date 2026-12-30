@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
-import { makeUnknown, selectNode } from "./helpers";
+import { makeUnknown, nodeKnownBy, selectNode } from "./helpers";
 
 const RTX = { name: "NVIDIA GeForce RTX 5060 Laptop GPU", totalMib: 7899, freeMib: 7131 };
 
@@ -101,6 +101,34 @@ test.describe("with AI on", () => {
     await selectNode(app.page, "Eldermarch");
     await makeUnknown(app.page);
     await askUntilCited(app, "Who rules Eldermarch?");
+  });
+});
+
+test.describe("who knows a fact", () => {
+  // Node 9 is the Wandering Shrine, which shares no word with the question and has no Edge to Eldermarch. A number becomes
+  // a citation only when the model was given a Node by that number, so the same reply shows whether it was named.
+  test.use({ fakeAi: { ...AI_ON, replies: { "assistant.answer": "Only [9] knows it, and hides it." } } });
+
+  test("the model is told who knows a Node, and its answer can cite them", async ({ app }) => {
+    const page = app.page;
+    await openAssistant(app);
+    await indexReady(app);
+    const answers = page.locator(".lore-assistant .assistant-turn:not([aria-busy]) .assistant-answer");
+    await ask(app, "Who rules Eldermarch?");
+    await expect(answers).toHaveText(["Only [9] knows it, and hides it."]);
+
+    await selectNode(page, "Eldermarch");
+    const known = nodeKnownBy(page);
+    await known.scope("Only these").click();
+    await known.knower("Wandering Shrine").click();
+    await expect(known.summary).toHaveText("Known by Wandering Shrine.");
+    await known.hiding.click();
+    await expect(known.badge).toHaveText("Secret");
+
+    await ask(app, "Who rules Eldermarch?");
+    await expect(answers).toHaveText(["Only [9] knows it, and hides it.", "Only Wandering Shrine knows it, and hides it."]);
+    await answers.last().getByRole("button", { name: "Wandering Shrine", exact: true }).click();
+    await expect(page.locator("#index-card .card-title")).toHaveValue("Wandering Shrine");
   });
 });
 
