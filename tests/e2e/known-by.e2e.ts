@@ -1,73 +1,228 @@
-// The "Known by" picker in the Edge editor (ADR 0028, ticket 01): the badge and summary show who knows an Edge, checking
-// a Node adds it, unchecking the last one returns the Edge to everyone.
+// The "Known by" field in the Edge editor (ADR 0034, amendment of 2026-12-30): Everyone, Only these or Nobody, and with
+// Only these whether they are hiding it. The Edges list, the Edge bar and the canvases say the level in words, Undo takes
+// one choice back, and View as follows it without saying the level.
 import { test, expect, openSeededWorld } from "./harness";
-import { selectNode } from "./helpers";
+import { readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/KnownByPicker.tsx" };
+const NOBODY = "Known by nobody in the World. Only you know this.";
+const PICK_SOMEONE = "Pick at least one Node. Nothing is saved until you do.";
 
 test.use({ scenario: "audiences" });
 
-// The "rules" Edge from Aldric to Harbour is known only by the Cult of the Seven in the seeded World.
-function rulesRow(page: Page) {
-  return page.locator('section[aria-label="Edges"] li', { hasText: "rules" });
+// The "rules" Edge from Aldric to Harbour is known only by the Cult of the Seven in the seeded World, and "trades at", to
+// Market, is known to everyone.
+function row(page: Page, predicate: string) {
+  return page.locator("#index-card .edge-row", { hasText: predicate });
 }
 
-function knownBy(page: Page) {
-  return rulesRow(page).getByRole("group", { name: "Known by" });
+/** The parts of one Edge's Known by field. */
+function field(page: Page, predicate: string) {
+  const edge = row(page, predicate);
+  const group = edge.getByRole("group", { name: "Known by", exact: true });
+  return {
+    badge: edge.locator(".audience-badge"),
+    group,
+    summary: group.locator("p.known-by-summary"),
+    scope: (words: string) => group.getByRole("radio", { name: new RegExp(`^${words}, edge \\d+$`) }),
+    hiding: group.getByRole("checkbox", { name: /^They are hiding it, edge \d+$/ }),
+    knower: (title: string) => group.getByRole("checkbox", { name: new RegExp(`^${title} knows edge \\d+$`) }),
+    knowers: group.getByRole("checkbox", { name: / knows edge \d+$/ }),
+  };
 }
 
-function summary(page: Page) {
-  return knownBy(page).locator("p.known-by-summary");
+/** The label a canvas draws for the Edge with this Predicate, on one line, or null when it is not drawn. */
+async function drawn(page: Page, predicate: string, kind: "graph" | "tree" = "graph"): Promise<string | null> {
+  const labels = ((await readCanvas(page, kind))?.edges ?? []).map((e) => e.label.replace(/\s+/g, " "));
+  return labels.find((label) => label.startsWith(predicate)) ?? null;
+}
+
+function viewAs(page: Page) {
+  return page.getByRole("group", { name: "View as", exact: true });
 }
 
 test.describe("Known by on an Edge", () => {
-  test("the Edge row shows the Audience as a badge and in the picker summary", { annotation: SOURCE }, async ({ app }) => {
+  test("an Edge goes through every level, and the list, the bar and the canvas say each one", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Aldric");
+    const known = field(page, "trades at");
+    const bar = page.getByRole("region", { name: "Selected Edge" });
 
-    await expect(rulesRow(page)).toContainText("[Known by Cult of the Seven]");
-    await expect(summary(page)).toHaveText("Known by Cult of the Seven.");
+    // Public: no badge anywhere, no switch and nobody to pick.
+    await expect(known.scope("Everyone")).toBeChecked();
+    await expect(known.summary).toHaveText("Known to everyone.");
+    await expect(known.badge).toHaveCount(0);
+    await expect(known.hiding).toHaveCount(0);
+    await expect(known.knowers).toHaveCount(0);
+    await expect.poll(() => drawn(page, "trades at")).toBe("trades at");
+    await tapEdge(page, "trades at");
+    await expect(bar).toContainText("trades at");
+    await expect(bar.locator(".audience-badge")).toHaveCount(0);
+
+    // Unknown.
+    await known.scope("Nobody").click();
+    await expect(known.scope("Nobody")).toBeChecked();
+    await expect(known.summary).toHaveText(NOBODY);
+    await expect(known.badge).toHaveText("[Unknown]");
+    await expect(known.hiding).toHaveCount(0);
+    await expect(known.knowers).toHaveCount(0);
+    await expect(bar.locator(".audience-badge")).toHaveText("[Unknown]");
+    await expect.poll(() => drawn(page, "trades at")).toBe("trades at (unknown)");
+
+    // Little known. Until someone is picked, the saved choice stands and the field says so.
+    await known.scope("Only these").click();
+    await expect(known.scope("Only these")).toBeChecked();
+    await expect(known.summary).toHaveText(PICK_SOMEONE);
+    await expect(known.badge).toHaveText("[Unknown]");
+    await known.knower("Market").click();
+    await expect(known.knower("Market")).toBeChecked();
+    await expect(known.summary).toHaveText("Known by Market.");
+    await expect(known.badge).toHaveText("[Little known]");
+    await expect(known.hiding).not.toBeChecked();
+    await expect(bar.locator(".audience-badge")).toHaveText("[Little known]");
+    await expect.poll(() => drawn(page, "trades at")).toBe("trades at (little known)");
+
+    // Secret.
+    await known.hiding.click();
+    await expect(known.hiding).toBeChecked();
+    await expect(known.summary).toHaveText("Known by Market. They are hiding it.");
+    await expect(known.badge).toHaveText("[Secret]");
+    await expect(bar.locator(".audience-badge")).toHaveText("[Secret]");
+    await expect.poll(() => drawn(page, "trades at")).toBe("trades at (secret)");
+
+    // The other Edge kept its own level, and the legend explains the mark.
+    await expect(field(page, "rules").badge).toHaveText("[Little known]");
+    await expect(page.getByRole("list", { name: "Legend" })).toContainText("Fine dashes, with the level in brackets: not known to everyone");
+
+    // Everyone again, and Only these starts afresh.
+    await known.scope("Everyone").click();
+    await expect(known.badge).toHaveCount(0);
+    await expect.poll(() => drawn(page, "trades at")).toBe("trades at");
+    await known.scope("Only these").click();
+    await expect(known.hiding).not.toBeChecked();
+    await expect(known.knower("Market")).not.toBeChecked();
   });
 
-  test("checking another Node adds it, and unchecking the Cult leaves only that Node", { annotation: SOURCE }, async ({ app }) => {
-    const page = app.page;
+  test("one Undo takes back one choice, a redo restores it, and the choice survives a restart", { annotation: SOURCE }, async ({ app }) => {
+    let page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Aldric");
+    let known = field(page, "rules");
+    await expect(known.badge).toHaveText("[Little known]");
+    await expect(known.summary).toHaveText("Known by Cult of the Seven.");
+    await known.hiding.click();
+    await expect(known.badge).toHaveText("[Secret]");
+    await known.scope("Nobody").click();
+    await expect(known.badge).toHaveText("[Unknown]");
 
-    // The box is controlled: it shows the saved list, so it changes only once the save has reloaded the Edge.
-    const market = knownBy(page).getByRole("checkbox", { name: /^Market knows edge/ });
-    await market.click();
-    await expect(market).toBeChecked();
-    await expect(summary(page)).toContainText("Market");
-    await expect(summary(page)).toContainText("Cult of the Seven");
+    await page.getByRole("button", { name: "Undo: Set who knows rules", exact: true }).click();
+    await expect(known.badge).toHaveText("[Secret]");
+    await expect(known.summary).toHaveText("Known by Cult of the Seven. They are hiding it.");
+    await expect(known.hiding).toBeChecked();
+    await page.getByRole("button", { name: "Undo: Set who knows rules", exact: true }).click();
+    await expect(known.badge).toHaveText("[Little known]");
+    await expect(known.hiding).not.toBeChecked();
+    await page.getByRole("button", { name: "Redo: Set who knows rules", exact: true }).click();
+    await expect(known.badge).toHaveText("[Secret]");
 
-    const cult = knownBy(page).getByRole("checkbox", { name: /^Cult of the Seven knows edge/ });
-    await cult.click();
-    await expect(cult).not.toBeChecked();
-    await expect(summary(page)).toHaveText("Known by Market.");
-    await expect(rulesRow(page)).toContainText("[Known by Market]");
+    await app.relaunch();
+    page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Aldric");
+    known = field(page, "rules");
+    await expect(known.badge).toHaveText("[Secret]");
+    await expect(known.summary).toHaveText("Known by Cult of the Seven. They are hiding it.");
   });
 
-  test("unchecking every Audience makes the Edge known to everyone", { annotation: SOURCE }, async ({ app }) => {
+  test("another Node can be picked, and taking the last one off saves nothing", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Aldric");
+    const known = field(page, "rules");
 
-    const cult = knownBy(page).getByRole("checkbox", { name: /^Cult of the Seven knows edge/ });
-    await cult.click();
-    await expect(cult).not.toBeChecked();
-    await expect(summary(page)).toHaveText("Known to everyone. Pick Nodes to limit who knows it.");
-    // The picker always shows its "Known by" legend; the badge in brackets is what goes.
-    await expect(rulesRow(page)).not.toContainText("[Known by");
+    // The boxes show what is saved, so each changes only once the save has reloaded the Edge.
+    await known.knower("Market").click();
+    await expect(known.knower("Market")).toBeChecked();
+    await expect(known.summary).toContainText("Market");
+    await expect(known.summary).toContainText("Cult of the Seven");
+    await known.knower("Cult of the Seven").click();
+    await expect(known.knower("Cult of the Seven")).not.toBeChecked();
+    await expect(known.summary).toHaveText("Known by Market.");
+
+    await known.knower("Market").click();
+    await expect(known.summary).toHaveText(PICK_SOMEONE);
+    await expect(known.badge).toHaveText("[Little known]");
+    await selectNode(page, "Market");
+    await selectNode(page, "Aldric");
+    await expect(known.summary).toHaveText("Known by Market.");
+    await expect(known.knower("Market")).toBeChecked();
+  });
+
+  test("View as leaves out an Edge nobody knows, and never says a level", { annotation: { type: "source", description: "src/EgoGraph.tsx" } }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await selectNode(page, "Aldric");
+    await field(page, "trades at").scope("Nobody").click();
+    await expect(field(page, "trades at").badge).toHaveText("[Unknown]");
+    await field(page, "rules").hiding.click();
+    await expect(field(page, "rules").badge).toHaveText("[Secret]");
+    const audience = viewAs(page).getByRole("combobox", { name: /^View as/ });
+
+    // The Cult knows `rules` alone, and is not told that it is hiding anything.
+    await audience.selectOption({ label: "Cult of the Seven" });
+    await expect(page.locator("#index-card .edge-row")).toHaveCount(1);
+    await expect.poll(() => drawn(page, "trades at")).toBeNull();
+    await expect.poll(() => drawn(page, "rules")).toBe("rules");
+    await expect(row(page, "rules").locator(".audience-badge")).toHaveCount(0);
+    await expect(field(page, "rules").group).toHaveCount(0);
+
+    // Ghosted draws what is left out, still without its level.
+    await viewAs(page).getByRole("radio", { name: /^Ghosted/ }).check();
+    await expect.poll(() => drawn(page, "trades at")).toBe("trades at");
+    await expect.poll(() => drawn(page, "rules")).toBe("rules");
+    await tapEdge(page, "trades at");
+    const bar = page.getByRole("region", { name: "Selected Edge" });
+    await expect(bar).toContainText("trades at");
+    await expect(bar.locator(".audience-badge")).toHaveCount(0);
+
+    // Market is the end of an Edge that nobody knows: it does not know that Edge either.
+    await viewAs(page).getByRole("radio", { name: "Hidden", exact: true }).check();
+    await audience.selectOption({ label: "Market" });
+    await expect(page.locator("#index-card .edge-row")).toHaveCount(0);
+  });
+});
+
+test.describe("Known by in Tree mode", () => {
+  test.use({ scenario: "audiences-tree" });
+
+  test("a containment link says its level to the DM and not in View as", { annotation: { type: "source", description: "src/TreeMode.tsx" } }, async ({ app }) => {
+    const page = app.page;
+    await openSeededWorld(app);
+    await page.getByRole("radio", { name: "Tree", exact: true }).click();
+    await page.getByRole("radio", { name: "All", exact: true }).click();
+    // Two links are `part of`: Market's, known to everyone, and Harbour's, known by the Cult.
+    const parts = async () =>
+      ((await readCanvas(page, "tree"))?.edges ?? [])
+        .map((e) => e.label.replace(/\s+/g, " "))
+        .filter((label) => label.startsWith("part of"))
+        .sort();
+    await expect.poll(parts).toEqual(["part of", "part of (little known)"]);
+    await expect(page.getByRole("list", { name: "Legend" })).toContainText("Fine dashes, with the level in brackets: not known to everyone");
+
+    await viewAs(page).getByRole("combobox", { name: /^View as/ }).selectOption({ label: "Cult of the Seven" });
+    await expect.poll(parts).toEqual(["part of", "part of"]);
+    await viewAs(page).getByRole("radio", { name: /^Ghosted/ }).check();
+    await expect.poll(parts).toEqual(["part of", "part of"]);
   });
 });
 
 test.describe("Known by on a card with 599 Edges", () => {
-  test.use({ scenario: "large" });
+  // Every Edge of the Hub is known only by Citizen 001, so each field lists Nodes to pick.
+  test.use({ scenario: "large-known-by" });
 
-  test("only the first pickers list their Nodes, the others keep the same room and fill in when scrolled to", { annotation: SOURCE }, async ({ app }) => {
+  test("only the first fields list their Nodes, the others keep the same room and fill in when scrolled to", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Hub");

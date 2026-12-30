@@ -3,6 +3,8 @@ export const SCENARIOS = {
   hierarchy: { worldName: "Eldermarch" },
   small: { worldName: "Small World" },
   large: { worldName: "Large World" },
+  // The large World with every Edge of the Hub known only by Citizen 001 (ADR 0034): each Known by field lists Nodes.
+  "large-known-by": { worldName: "Large World" },
   // World Rules over the pinned budget (ADR 0027): the Label catalogue names the rules left out.
   rules: { worldName: "Rules World" },
   // A calendar (ADR 0026) with an Edge dated 100 to 140, an Event in 500 and an undated Edge: the as-of view (ADR 0031).
