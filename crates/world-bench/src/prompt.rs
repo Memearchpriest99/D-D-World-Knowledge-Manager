@@ -209,6 +209,15 @@ fn join_parts(parts: &[&str]) -> String {
     filled.join("\n\n")
 }
 
+/// Adds the knowers that the pinned World Rules name to `citable`, each once.
+fn cite_knowers(citable: &mut Vec<i64>, pinned: &PinnedContext) {
+    for knower in &pinned.knowers {
+        if !citable.contains(&knower.id) {
+            citable.push(knower.id);
+        }
+    }
+}
+
 /// The timeline summary, within TIMELINE_BUDGET_TOKENS.
 fn timeline(world_file: &Path) -> Result<String, BenchError> {
     let summary = world_engine::timeline_summary(world_file, TIMELINE_BUDGET_TOKENS)?;
@@ -315,12 +324,12 @@ pub(crate) struct Fit {
 /// order), rebuilt to score the reply: `embeddings::ask` does not give it back. Never sent.
 ///
 /// The system message is `system_message`. The entries are `embeddings::lore_context(..).to_text()`, without the dates
-/// and Audiences that `lore_entries` adds: the Lore Assistant was not given those, so a reply that names one invents
-/// it. When `LoreContext::provisional` is not empty, the entries are followed by a blank line and the Lore
+/// that `lore_entries` adds: the Lore Assistant is not given dates, only who knows each fact. When
+/// `LoreContext::provisional` is not empty, the entries are followed by a blank line and the Lore
 /// Assistant's note (`embeddings::provisional_note`), without the note's final
 /// blank line, which `messages` adds.
 ///
-/// `citable` is `LoreContext::citable`, then the pinned World Rules. `given` is as for `build`.
+/// `citable` is `LoreContext::citable`, then the pinned World Rules and their knowers. `given` is as for `build`.
 pub(crate) fn assistant(
     world_file: &Path,
     pinned: &PinnedContext,
@@ -330,6 +339,7 @@ pub(crate) fn assistant(
     let lore = embeddings::lore_context(world_file, sources)?;
     let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
     citable.extend(pinned.ids());
+    cite_knowers(&mut citable, pinned);
     let timeline = timeline(world_file)?;
     let mut entries = lore.to_text();
     let note = provisional_note(&lore);
@@ -385,6 +395,7 @@ pub(crate) fn build(
     )?;
     let mut citable = lore.citable;
     citable.extend(pinned.ids());
+    cite_knowers(&mut citable, pinned);
     let timeline = timeline(world_file)?;
     let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
     let messages = messages(
