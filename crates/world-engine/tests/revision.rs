@@ -14,15 +14,15 @@ use world_engine::{
     list_calendar_renames, list_checkpoints, list_dated, list_eras, list_hop_buttons, list_labels,
     list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced,
     neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
-    notations_for_date, open_world, pinned_context, read_calendar, recent_worlds,
-    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, repeat_occurrences,
-    repeat_occurrences_in_range, resolve_tiers, restore_checkpoint, reverse_edge, save_calendar,
-    save_eras, search_nodes, session_ai_request, session_proposals, set_checkpoint_dir,
-    set_edge_containment, set_node_dates, set_node_labels, set_node_repeat, set_node_text,
-    timeline_summary, tree_view, turn_off_calendar, turn_on_calendar, unassign_label_from_tier,
-    undo, update_node, world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
-    EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind, RenameInput, RenameKind,
-    Repeat, RestoreChats, TextField,
+    notations_for_date, open_world, pinned_context, pinned_context_without_secret_texts,
+    read_calendar, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
+    rename_label, repeat_occurrences, repeat_occurrences_in_range, resolve_tiers,
+    restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes, session_ai_request,
+    session_proposals, set_checkpoint_dir, set_edge_containment, set_node_dates, set_node_labels,
+    set_node_repeat, set_node_text, timeline_summary, tree_view, turn_off_calendar,
+    turn_on_calendar, unassign_label_from_tier, undo, update_node, world_revision, CalendarDate,
+    CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput, EraStart, HopLimit,
+    NodeContent, NotationKind, RenameInput, RenameKind, Repeat, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
@@ -30,8 +30,7 @@ use world_engine::{
 };
 use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
-    embedding_progress, keyword_search, keyword_search_with_secrets, secret_node_ids,
-    secret_node_titles, semantic_search, stale_embeddings, store_embedding, VectorIndex,
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
     EMBEDDING_DIMENSIONS,
 };
 use world_engine::{save_card, CardContent, KnownByContent, KnownByScope, SecretEntry};
@@ -213,7 +212,6 @@ fn conversation() -> ConversationRecord {
         kind: ConversationKind::Assistant,
         title: "Who rules Harasia?".into(),
         turns: 1,
-        read_secrets: false,
         body: "{}".into(),
     }
 }
@@ -253,7 +251,14 @@ fn commands() -> Vec<Command> {
             name: "pinned_context",
             kind: Reads,
             run: |f| {
-                pinned_context(&f.path, false, 384).unwrap();
+                pinned_context(&f.path, 384).unwrap();
+            },
+        },
+        Command {
+            name: "pinned_context_without_secret_texts",
+            kind: Reads,
+            run: |f| {
+                pinned_context_without_secret_texts(&f.path, 384).unwrap();
             },
         },
         Command {
@@ -278,7 +283,6 @@ fn commands() -> Vec<Command> {
                 let stored = store_embedding(
                     &f.path,
                     job.node_id,
-                    job.index,
                     "model",
                     &job.content_hash,
                     &[0.5; EMBEDDING_DIMENSIONS],
@@ -291,14 +295,7 @@ fn commands() -> Vec<Command> {
             name: "semantic_search",
             kind: Reads,
             run: |f| {
-                semantic_search(
-                    &f.path,
-                    "model",
-                    &[0.5; EMBEDDING_DIMENSIONS],
-                    VectorIndex::Public,
-                    5,
-                )
-                .unwrap();
+                semantic_search(&f.path, "model", &[0.5; EMBEDDING_DIMENSIONS], 5).unwrap();
             },
         },
         Command {
@@ -306,27 +303,6 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 keyword_search(&f.path, "Harasia", 5).unwrap();
-            },
-        },
-        Command {
-            name: "keyword_search_with_secrets",
-            kind: Reads,
-            run: |f| {
-                keyword_search_with_secrets(&f.path, "Harasia", 5).unwrap();
-            },
-        },
-        Command {
-            name: "secret_node_ids",
-            kind: Reads,
-            run: |f| {
-                secret_node_ids(&f.path, &[f.cult]).unwrap();
-            },
-        },
-        Command {
-            name: "secret_node_titles",
-            kind: Reads,
-            run: |f| {
-                secret_node_titles(&f.path).unwrap();
             },
         },
         Command {
@@ -521,7 +497,7 @@ fn commands() -> Vec<Command> {
             name: "timeline_summary",
             kind: Reads,
             run: |f| {
-                timeline_summary(&f.path, true, 192).unwrap();
+                timeline_summary(&f.path, 192).unwrap();
             },
         },
         Command {

@@ -123,7 +123,7 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
             if question.expect.is_some() {
                 continue;
             }
-            let pinned = pinned_context(&file, true, budget)?;
+            let pinned = pinned_context(&file, budget)?;
             let pinned_keys = ids.keys(&pinned.ids());
             let context = prompt::facts_supplied(world, question, &pinned_keys);
             let prompt = prompt::build(

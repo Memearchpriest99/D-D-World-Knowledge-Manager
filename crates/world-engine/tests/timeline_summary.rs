@@ -1,5 +1,5 @@
 //! The timeline summary for the Lore Assistant (ADR 0031, ticket 13): present only with a calendar, names the Eras,
-//! hooks, Epoch labels and date ranges and the present date, gives a secret Era's DM Secret only with secrets on,
+//! hooks, Epoch labels and date ranges and the present date, gives a secret Era's DM Secret,
 //! and stays inside its token budget. Every test drives the public engine API against a real temporary World file.
 
 use tempfile::tempdir;
@@ -67,7 +67,7 @@ fn era(name: &str, start: Option<i64>) -> EraInput {
 fn a_world_without_a_calendar_gets_no_timeline_summary() {
     let (_dir, path) = new_world();
 
-    let summary = timeline_summary(&path, true, 400).unwrap();
+    let summary = timeline_summary(&path, 400).unwrap();
 
     assert_eq!(summary.text, "", "no calendar, no summary");
     assert_eq!(summary.tokens, 0);
@@ -77,7 +77,7 @@ fn a_world_without_a_calendar_gets_no_timeline_summary() {
 fn a_calendar_with_no_eras_still_gives_the_present_date() {
     let (_dir, path) = world_with_calendar();
 
-    let summary = timeline_summary(&path, false, 400).unwrap();
+    let summary = timeline_summary(&path, 400).unwrap();
 
     assert!(
         summary.text.contains("3 Thaw 1204"),
@@ -108,7 +108,7 @@ fn the_summary_names_each_era_its_hook_its_epoch_labels_and_its_date_range() {
     )
     .unwrap();
 
-    let summary = timeline_summary(&path, false, 400).unwrap();
+    let summary = timeline_summary(&path, 400).unwrap();
 
     let text = &summary.text;
     assert!(text.contains("Founding"), "the first Era: {text}");
@@ -129,7 +129,7 @@ fn the_summary_names_each_era_its_hook_its_epoch_labels_and_its_date_range() {
 }
 
 #[test]
-fn a_secret_eras_dm_secret_is_left_out_unless_secrets_are_included() {
+fn a_secret_era_is_given_with_its_dm_secret() {
     let (_dir, path) = world_with_calendar();
     let lost = EraInput {
         secret: true,
@@ -139,24 +139,15 @@ fn a_secret_eras_dm_secret_is_left_out_unless_secrets_are_included() {
     };
     save_eras(&path, vec![era("Founding", None), lost]).unwrap();
 
-    let public = timeline_summary(&path, false, 400).unwrap();
-    assert!(
-        public.text.contains("The Lost Century"),
-        "the name stays visible"
-    );
-    assert!(public.text.contains("A century nobody remembers."));
-    assert!(
-        !public.text.contains("The gods slept through it."),
-        "the DM Secret is not sent with secrets off: {}",
-        public.text
-    );
+    let text = timeline_summary(&path, 400).unwrap().text;
 
-    let full = timeline_summary(&path, true, 400).unwrap();
-    assert!(
-        full.text.contains("The gods slept through it."),
-        "the DM Secret is sent with secrets on: {}",
-        full.text
-    );
+    for part in [
+        "- The Lost Century (",
+        "A century nobody remembers.",
+        "Secret Era. DM Secret: The gods slept through it.",
+    ] {
+        assert!(text.contains(part), "no {part:?} in {text}");
+    }
 }
 
 #[test]
@@ -173,7 +164,7 @@ fn the_summary_stays_inside_its_token_budget_and_says_what_it_left_out() {
     }
     save_eras(&path, eras).unwrap();
 
-    let summary = timeline_summary(&path, false, 120).unwrap();
+    let summary = timeline_summary(&path, 120).unwrap();
 
     assert!(
         summary.tokens <= 120,

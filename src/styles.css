@@ -1599,11 +1599,7 @@ dialog.restore-dialog::backdrop {
   color: var(--accent-ink);
 }
 
-.lore-search .secrets-on {
-  color: var(--danger);
-}
-
-/* Lore assistant (ticket 05). Secrets included: the panel carries a danger edge as well as the marking. */
+/* Lore assistant (ticket 05). */
 .lore-assistant {
   margin: var(--space-2) 0;
   padding: var(--space-1) var(--space-2);
@@ -1611,17 +1607,8 @@ dialog.restore-dialog::backdrop {
   border-radius: var(--radius-lg);
 }
 
-.lore-assistant.secrets-included {
-  border-color: var(--danger);
-  border-left-width: 4px;
-}
-
 .lore-assistant h2 {
   margin: 0;
-}
-
-.lore-assistant .secrets-on {
-  color: var(--danger);
 }
 
 .assistant-off {

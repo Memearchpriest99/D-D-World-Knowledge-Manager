@@ -443,7 +443,6 @@ fn summary(out: &Path) -> Seeded<WorldInfo> {
             kind: ConversationKind::OnboardingSummary,
             title: "Conversational onboarding".into(),
             turns: 0,
-            read_secrets: false,
             body: SUMMARY_BODY.into(),
         },
     ))?;

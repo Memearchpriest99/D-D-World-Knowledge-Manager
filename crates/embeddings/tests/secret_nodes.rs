@@ -129,25 +129,18 @@ impl Rig {
         for job in stale_embeddings(&self.world, &model()).unwrap() {
             let vector = self.ai.embed(&job.text, Priority::Background).unwrap();
             let hash = &job.content_hash;
-            store_embedding(&self.world, job.node_id, job.index, &model(), hash, &vector).unwrap();
+            store_embedding(&self.world, job.node_id, &model(), hash, &vector).unwrap();
         }
     }
 
     /// The ids a retrieval returns, as the assistant asks for it.
     fn retrieved(&self, question: &str) -> Vec<i64> {
-        retrieve(
-            &self.ai,
-            &model(),
-            &self.world,
-            question,
-            true,
-            CONTEXT_NODES,
-        )
-        .unwrap()
-        .hits
-        .iter()
-        .map(|h| h.id)
-        .collect()
+        retrieve(&self.ai, &model(), &self.world, question, CONTEXT_NODES)
+            .unwrap()
+            .hits
+            .iter()
+            .map(|h| h.id)
+            .collect()
     }
 
     fn ask(&self, conversation: &Conversation, question: &str) -> Answer {
@@ -235,7 +228,7 @@ fn a_secret_node_its_secret_and_every_edge_that_touches_it_are_in_the_lore_conte
     rig.edge(rig.cult, rig.duke, "bankrolls in turn");
     rig.edge(rig.duke, mill, "owns");
 
-    let lore = lore_context(&rig.world, &[rig.duke, rig.cult], true).unwrap();
+    let lore = lore_context(&rig.world, &[rig.duke, rig.cult]).unwrap();
 
     assert_eq!(
         lore.nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
@@ -298,7 +291,7 @@ fn no_known_by_list_of_a_node_a_secret_or_an_edge_is_sent() {
     set_node_knowers(&rig.world, rule, &[rig.knower]).unwrap();
     rig.index();
 
-    let context = lore_context(&rig.world, &[rig.duke, rig.cult], true).unwrap();
+    let context = lore_context(&rig.world, &[rig.duke, rig.cult]).unwrap();
     let answer = rig.ask(&chat(), ABOUT_DUKE);
 
     let sent = rig.sent();
@@ -375,7 +368,6 @@ fn no_earlier_turn_is_left_out_because_it_is_about_a_secret_node() {
             turn("CITED-TURN", &[rig.duke], &[rig.duke, rig.cult]),
             turn("NAMED-TURN: he pays the QUIET hand.", &[rig.duke], &[]),
         ],
-        ..chat()
     };
 
     rig.ask(&conversation, ABOUT_DUKE);
@@ -396,7 +388,6 @@ fn a_chat_saved_with_the_old_switch_continues_with_every_turn_and_with_secrets()
                 turn("They meet beneath a mill.", &[rig.cult], &[rig.cult]),
                 turn("PUBLIC-TURN", &[rig.duke], &[rig.duke]),
             ],
-            ..chat()
         };
         let saved = save_chat(&rig.world, None, &told).unwrap();
         // What an older version wrote: the switch as it was left, and an answer that read secrets.
@@ -408,7 +399,6 @@ fn a_chat_saved_with_the_old_switch_continues_with_every_turn_and_with_secrets()
             kind: ConversationKind::Assistant,
             title: saved.title,
             turns: 2,
-            read_secrets: true,
             body: body.to_string(),
         };
         save_conversation(&rig.world, Some(&saved.id), &record).unwrap();

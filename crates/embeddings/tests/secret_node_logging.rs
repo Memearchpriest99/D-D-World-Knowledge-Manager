@@ -70,7 +70,7 @@ fn a_secret_node_is_logged_by_id_and_count_only() {
         for job in stale_embeddings(&world, &model).unwrap() {
             let vector = ai.embed(&job.text, Priority::Background).unwrap();
             let hash = &job.content_hash;
-            store_embedding(&world, job.node_id, job.index, &model, hash, &vector).unwrap();
+            store_embedding(&world, job.node_id, &model, hash, &vector).unwrap();
         }
     }
     save_chat(&world, None, &conversation).unwrap();

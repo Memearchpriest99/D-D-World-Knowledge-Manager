@@ -197,23 +197,6 @@ fn write_rows(tx: &Transaction, path: &Path, eras: &[Era]) -> Result<(), EngineE
     Ok(())
 }
 
-/// The text of an Era that may go into retrieval (the assistant's context, ADR 0012): its name and hook, and its
-/// DM Secret only when `include_secrets` is on. The DM Secret never appears otherwise.
-pub fn era_retrieval_text(era: &Era, include_secrets: bool) -> String {
-    let mut text = era.name.clone();
-    if let Some(hook) = &era.hook {
-        text.push_str(": ");
-        text.push_str(hook);
-    }
-    if include_secrets {
-        if let Some(secret) = &era.dm_secret {
-            text.push_str(" DM Secrets: ");
-            text.push_str(secret);
-        }
-    }
-    text
-}
-
 /// The Eras in order. Empty when the World has none.
 pub fn list_eras(path: &Path) -> Result<Vec<Era>, EngineError> {
     let conn = connect(path)?;
@@ -459,13 +442,8 @@ pub struct TimelineSummary {
 
 /// The timeline summary for the Lore Assistant's prompt (ADR 0031, ticket 13). Empty when the World has no calendar.
 /// The first line is the present date; then one line per Era in order, cut at the budget. Eras that do not fit are
-/// named by count, so the model knows the list is partial. A secret Era's DM Secret appears only when
-/// `include_secrets` is on (ADR 0012).
-pub fn timeline_summary(
-    path: &Path,
-    include_secrets: bool,
-    budget_tokens: usize,
-) -> Result<TimelineSummary, EngineError> {
+/// named by count, so the model knows the list is partial. A secret Era's DM Secret is always included (ADR 0034).
+pub fn timeline_summary(path: &Path, budget_tokens: usize) -> Result<TimelineSummary, EngineError> {
     let Some(calendar) = calendar::read_calendar(path)? else {
         return Ok(TimelineSummary {
             text: String::new(),
@@ -480,7 +458,7 @@ pub fn timeline_summary(
     )];
     let mut shown = 0;
     for index in 0..eras.len() {
-        let line = era_line(&calendar, &eras, index, include_secrets);
+        let line = era_line(&calendar, &eras, index);
         let mut candidate = format!("{}\n{line}", lines.join("\n"));
         if index + 1 < eras.len() {
             // Reserve the count line that follows if this is the last Era that fits.
@@ -508,9 +486,8 @@ fn not_shown(count: usize) -> String {
     format!("{count} later Eras are not shown.")
 }
 
-/// One Era as a line: its name, its date range, its hook, its Epoch labels and, for a secret Era with secrets on,
-/// its DM Secret.
-fn era_line(calendar: &Calendar, eras: &[Era], index: usize, include_secrets: bool) -> String {
+/// One Era as a line: its name, its date range, its hook, its Epoch labels and, for a secret Era, its DM Secret.
+fn era_line(calendar: &Calendar, eras: &[Era], index: usize) -> String {
     let era = &eras[index];
     let from = match era.start {
         Some(start) => format!("from {}", format_date(calendar, start)),
@@ -532,9 +509,9 @@ fn era_line(calendar: &Calendar, eras: &[Era], index: usize, include_secrets: bo
     }
     if era.secret {
         line.push_str(" Secret Era.");
-        if let (true, Some(secret)) = (include_secrets, &era.dm_secret) {
-            line.push_str(&format!(" DM Secret: {secret}."));
-        }
+    }
+    if let Some(secret) = &era.dm_secret {
+        line.push_str(&format!(" DM Secret: {secret}."));
     }
     line
 }

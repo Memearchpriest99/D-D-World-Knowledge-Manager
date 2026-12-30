@@ -22,7 +22,6 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::embeddings;
 use super::mentions::{self, MENTION_PREDICATE};
 use super::secrets;
 use super::undo::write_world;
@@ -508,7 +507,6 @@ pub fn create_historical_event(
                 params![event_id, SECRET_LABEL],
             )
             .map_err(|e| classify(path, e))?;
-            embeddings::drop_secret_public_vectors(tx, path, Some(event_id))?;
             let knowers = secrets::knower_ids_of(tx, path, session_node_id)?;
             secrets::write_node_knowers(tx, path, event_id, &knowers)?;
         }

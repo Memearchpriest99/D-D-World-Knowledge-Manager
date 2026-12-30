@@ -1,6 +1,7 @@
 //! World Rules as pinned context (ADR 0027) for the AI prompts. The engine builds the text (`world_engine::
-//! pinned_context`); this gives it the budget of the tier in use and puts it at the start of a prompt's system
-//! message, so every prompt that uses it opens with the same words.
+//! pinned_context`, or `pinned_context_without_secret_texts` for a prompt that must carry no secret text); this
+//! gives it the budget of the tier in use and puts it at the start of a prompt's system message, so every prompt
+//! that uses it opens with the same words.
 
 use std::path::Path;
 
@@ -11,13 +12,18 @@ use crate::ai::Ai;
 /// The budget when no tier is loaded: the Small class's figure in the tier file (ADR 0027).
 pub(crate) const NO_TIER_BUDGET_TOKENS: usize = 384;
 
-/// The pinned text for a World, within the budget of the tier in use.
-pub fn pinned_rules(
+/// The pinned text for a World, with each rule's DM Secrets, within the budget of the tier in use.
+pub fn pinned_rules(ai: &Ai, world: &Path) -> Result<PinnedContext, EngineError> {
+    world_engine::pinned_context(world, ai.pinned_rules_budget())
+}
+
+/// The pinned text for a World without any DM Secret text, within the budget of the tier in use (ADR 0034). The
+/// same rules as `pinned_rules`: it hides nothing except the secret texts.
+pub fn pinned_rules_without_secret_texts(
     ai: &Ai,
     world: &Path,
-    include_secrets: bool,
 ) -> Result<PinnedContext, EngineError> {
-    world_engine::pinned_context(world, include_secrets, ai.pinned_rules_budget())
+    world_engine::pinned_context_without_secret_texts(world, ai.pinned_rules_budget())
 }
 
 /// The system message with the pinned text in front, so every prompt that uses it opens with the same words.

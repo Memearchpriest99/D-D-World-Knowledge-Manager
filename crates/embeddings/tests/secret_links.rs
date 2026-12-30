@@ -87,7 +87,7 @@ impl Rig {
     }
 
     fn lore(&self) -> LoreContext {
-        lore_context(&self.world, &[self.duke, self.hand], true).unwrap()
+        lore_context(&self.world, &[self.duke, self.hand]).unwrap()
     }
 
     /// Embeds every stale vector, then asks about the Duke. The model answers with a citation of the Quiet Hand.
@@ -95,7 +95,7 @@ impl Rig {
         for job in stale_embeddings(&self.world, &model()).unwrap() {
             let vector = self.ai.embed(&job.text, Priority::Background).unwrap();
             let hash = &job.content_hash;
-            store_embedding(&self.world, job.node_id, job.index, &model(), hash, &vector).unwrap();
+            store_embedding(&self.world, job.node_id, &model(), hash, &vector).unwrap();
         }
         let reply = format!("He has a friend [{}].", self.hand);
         self.fake.set_reply(ASSISTANT_KIND, &reply);

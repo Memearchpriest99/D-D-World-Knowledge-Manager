@@ -42,12 +42,11 @@ fn new_world() -> World {
     World { _dir: dir, path }
 }
 
-fn record(title: &str, turns: u32, read_secrets: bool, body: &str) -> ConversationRecord {
+fn record(title: &str, turns: u32, body: &str) -> ConversationRecord {
     ConversationRecord {
         kind: ConversationKind::Assistant,
         title: title.to_string(),
         turns,
-        read_secrets,
         body: body.to_string(),
     }
 }
@@ -82,14 +81,13 @@ fn a_saved_conversation_is_listed_and_reopens_with_its_body() {
     let saved = save_conversation(
         &w.path,
         None,
-        &record("Who rules Eldermarch?", 1, false, r#"{"turns":[1]}"#),
+        &record("Who rules Eldermarch?", 1, r#"{"turns":[1]}"#),
     )
     .unwrap();
 
     assert!(!saved.id.is_empty());
     assert_eq!(saved.title, "Who rules Eldermarch?");
     assert_eq!(saved.turns, 1);
-    assert!(!saved.read_secrets);
     assert_eq!(
         list_conversations(&w.path, ConversationKind::Assistant).unwrap(),
         vec![saved.clone()]
@@ -97,18 +95,29 @@ fn a_saved_conversation_is_listed_and_reopens_with_its_body() {
     let loaded = load_conversation(&w.path, &saved.id).unwrap();
     assert_eq!(loaded.summary, saved);
     assert_eq!(loaded.body, r#"{"turns":[1]}"#);
+    // What the UI's list reads: no mark for a chat that read secrets.
+    let wire = serde_json::to_value(&saved).unwrap();
+    let keys: Vec<&str> = wire
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        ["createdMs", "id", "kind", "title", "turns", "updatedMs"]
+    );
 }
 
 #[test]
 fn saving_again_with_the_id_updates_that_conversation_and_lists_it_first() {
     let _guard = setup();
     let w = new_world();
-    let first = save_conversation(&w.path, None, &record("First", 1, false, "a")).unwrap();
-    let second = save_conversation(&w.path, None, &record("Second", 1, false, "b")).unwrap();
+    let first = save_conversation(&w.path, None, &record("First", 1, "a")).unwrap();
+    let second = save_conversation(&w.path, None, &record("Second", 1, "b")).unwrap();
     assert_ne!(first.id, second.id);
 
-    let updated =
-        save_conversation(&w.path, Some(&first.id), &record("First", 2, false, "a2")).unwrap();
+    let updated = save_conversation(&w.path, Some(&first.id), &record("First", 2, "a2")).unwrap();
 
     assert_eq!(updated.id, first.id);
     assert_eq!(updated.turns, 2);
@@ -123,21 +132,6 @@ fn saving_again_with_the_id_updates_that_conversation_and_lists_it_first() {
 }
 
 #[test]
-fn the_secrets_mark_stays_once_any_answer_read_secrets() {
-    let _guard = setup();
-    let w = new_world();
-    let saved = save_conversation(&w.path, None, &record("Q", 1, true, "a")).unwrap();
-    assert!(saved.read_secrets);
-
-    let later = save_conversation(&w.path, Some(&saved.id), &record("Q", 2, false, "b")).unwrap();
-
-    assert!(
-        later.read_secrets,
-        "a conversation that read secrets stays marked"
-    );
-}
-
-#[test]
 fn saving_and_deleting_a_conversation_neither_moves_the_revision_nor_records_undo() {
     let _guard = setup();
     let w = new_world();
@@ -145,8 +139,8 @@ fn saving_and_deleting_a_conversation_neither_moves_the_revision_nor_records_und
     let revision = world_revision(&w.path).unwrap();
     let labels = history_labels(&w.path).unwrap();
 
-    let saved = save_conversation(&w.path, None, &record("Q", 1, false, "a")).unwrap();
-    save_conversation(&w.path, Some(&saved.id), &record("Q", 2, false, "b")).unwrap();
+    let saved = save_conversation(&w.path, None, &record("Q", 1, "a")).unwrap();
+    save_conversation(&w.path, Some(&saved.id), &record("Q", 2, "b")).unwrap();
     delete_conversation(&w.path, &saved.id).unwrap();
 
     assert_eq!(world_revision(&w.path).unwrap(), revision);
@@ -157,7 +151,7 @@ fn saving_and_deleting_a_conversation_neither_moves_the_revision_nor_records_und
 fn undoing_a_lore_edit_leaves_conversations_alone() {
     let _guard = setup();
     let w = new_world();
-    let saved = save_conversation(&w.path, None, &record("Q", 1, false, "a")).unwrap();
+    let saved = save_conversation(&w.path, None, &record("Q", 1, "a")).unwrap();
     create_node(&w.path, "Harasia").unwrap();
 
     undo(&w.path).unwrap();
@@ -172,7 +166,7 @@ fn undoing_a_lore_edit_leaves_conversations_alone() {
 fn a_deleted_conversation_is_gone_and_a_second_delete_says_so() {
     let _guard = setup();
     let w = new_world();
-    let saved = save_conversation(&w.path, None, &record("Q", 1, false, "a")).unwrap();
+    let saved = save_conversation(&w.path, None, &record("Q", 1, "a")).unwrap();
 
     delete_conversation(&w.path, &saved.id).unwrap();
 
@@ -188,7 +182,7 @@ fn a_deleted_conversation_is_gone_and_a_second_delete_says_so() {
         Err(EngineError::ConversationNotFound(_))
     ));
     assert!(matches!(
-        save_conversation(&w.path, Some(&saved.id), &record("Q", 2, false, "b")),
+        save_conversation(&w.path, Some(&saved.id), &record("Q", 2, "b")),
         Err(EngineError::ConversationNotFound(_))
     ));
 }
@@ -199,9 +193,8 @@ fn deleting_overwrites_the_text_in_the_world_file() {
     let w = new_world();
     // Long enough to spill onto overflow pages, so those are checked too.
     let body = "The crown lies under Stonemere-QX7. ".repeat(400);
-    let keep = save_conversation(&w.path, None, &record("Other", 1, false, "kept")).unwrap();
-    let saved =
-        save_conversation(&w.path, None, &record("Stonemere-QX7?", 1, true, &body)).unwrap();
+    let keep = save_conversation(&w.path, None, &record("Other", 1, "kept")).unwrap();
+    let saved = save_conversation(&w.path, None, &record("Stonemere-QX7?", 1, &body)).unwrap();
     assert!(bytes_contain(&w.path, "Stonemere-QX7"));
 
     delete_conversation(&w.path, &saved.id).unwrap();
@@ -223,7 +216,7 @@ fn deleting_also_scrubs_the_conversation_from_every_checkpoint() {
     let saved = save_conversation(
         &w.path,
         None,
-        &record("Where is Stonemere-QX8?", 1, true, "Stonemere-QX8"),
+        &record("Where is Stonemere-QX8?", 1, "Stonemere-QX8"),
     )
     .unwrap();
     create_node(&w.path, "Harasia").unwrap();
@@ -262,14 +255,13 @@ fn keeping_the_current_chats_is_the_default_restore_choice() {
 fn restoring_keeps_the_conversations_the_world_has_now() {
     let _guard = setup();
     let w = new_world();
-    let old = save_conversation(&w.path, None, &record("Old", 1, false, "old")).unwrap();
+    let old = save_conversation(&w.path, None, &record("Old", 1, "old")).unwrap();
     create_node(&w.path, "Harasia").unwrap();
     checkpoint_on_open(&w.path);
     let target = list_checkpoints(&w.path).unwrap().remove(0).id;
     create_node(&w.path, "Khazan").unwrap();
-    let newer = save_conversation(&w.path, None, &record("Newer", 1, false, "new")).unwrap();
-    let old_updated =
-        save_conversation(&w.path, Some(&old.id), &record("Old", 2, false, "old2")).unwrap();
+    let newer = save_conversation(&w.path, None, &record("Newer", 1, "new")).unwrap();
+    let old_updated = save_conversation(&w.path, Some(&old.id), &record("Old", 2, "old2")).unwrap();
 
     restore_checkpoint(&w.path, &target, RestoreChats::KeepCurrent).unwrap();
 
@@ -293,7 +285,7 @@ fn restoring_keeps_the_conversations_the_world_has_now() {
 fn restoring_does_not_bring_back_a_deleted_conversation() {
     let _guard = setup();
     let w = new_world();
-    let gone = save_conversation(&w.path, None, &record("Gone", 1, false, "gone")).unwrap();
+    let gone = save_conversation(&w.path, None, &record("Gone", 1, "gone")).unwrap();
     create_node(&w.path, "Harasia").unwrap();
     checkpoint_on_open(&w.path);
     let target = list_checkpoints(&w.path).unwrap().remove(0).id;
@@ -310,13 +302,13 @@ fn restoring_does_not_bring_back_a_deleted_conversation() {
 fn restoring_chats_as_they_were_brings_back_that_versions_conversations_and_removes_newer_ones() {
     let _guard = setup();
     let w = new_world();
-    let old = save_conversation(&w.path, None, &record("Old", 1, false, "old")).unwrap();
+    let old = save_conversation(&w.path, None, &record("Old", 1, "old")).unwrap();
     create_node(&w.path, "Harasia").unwrap();
     checkpoint_on_open(&w.path);
     let target = list_checkpoints(&w.path).unwrap().remove(0).id;
     create_node(&w.path, "Khazan").unwrap();
-    save_conversation(&w.path, None, &record("Newer", 1, false, "new")).unwrap();
-    save_conversation(&w.path, Some(&old.id), &record("Old", 2, true, "old2")).unwrap();
+    save_conversation(&w.path, None, &record("Newer", 1, "new")).unwrap();
+    save_conversation(&w.path, Some(&old.id), &record("Old", 2, "old2")).unwrap();
 
     restore_checkpoint(&w.path, &target, RestoreChats::AsTheyWere).unwrap();
 
@@ -338,8 +330,8 @@ fn restoring_chats_as_they_were_brings_back_that_versions_conversations_and_remo
 fn restoring_chats_as_they_were_does_not_bring_back_a_chat_deleted_for_good() {
     let _guard = setup();
     let w = new_world();
-    let gone = save_conversation(&w.path, None, &record("Gone", 1, false, "gone")).unwrap();
-    let kept = save_conversation(&w.path, None, &record("Kept", 1, false, "kept")).unwrap();
+    let gone = save_conversation(&w.path, None, &record("Gone", 1, "gone")).unwrap();
+    let kept = save_conversation(&w.path, None, &record("Kept", 1, "kept")).unwrap();
     create_node(&w.path, "Harasia").unwrap();
     checkpoint_on_open(&w.path);
     let target = list_checkpoints(&w.path).unwrap().remove(0).id;

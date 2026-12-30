@@ -10,7 +10,7 @@ function progress(partial: Partial<IndexProgress>): IndexProgress {
 }
 
 function result(partial: Partial<LoreSearchResult>): LoreSearchResult {
-  return { mode: "semantic", fallback: null, includeSecrets: false, hits: [], ...partial };
+  return { mode: "semantic", fallback: null, hits: [], ...partial };
 }
 
 test("a backfill shows how many Nodes are indexed so far", () => {

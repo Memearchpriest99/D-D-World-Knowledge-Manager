@@ -129,15 +129,7 @@ impl Rig {
         let model = shared_embedding_model(&tiers()).unwrap();
         for job in stale_embeddings(world, &model).unwrap() {
             let vector = self.ai.embed(&job.text, Priority::Background).unwrap();
-            store_embedding(
-                world,
-                job.node_id,
-                job.index,
-                &model,
-                &job.content_hash,
-                &vector,
-            )
-            .unwrap();
+            store_embedding(world, job.node_id, &model, &job.content_hash, &vector).unwrap();
         }
         let conversation = Conversation::default();
         ask(
@@ -511,9 +503,7 @@ fn without_dates_and_audiences_the_entries_are_the_lore_assistants() {
 
     let (system, user) = &rig.prompts()[0];
     let world = rig.out().join("case.world");
-    let context = lore_context(&world, &entries(user), true)
-        .unwrap()
-        .to_text();
+    let context = lore_context(&world, &entries(user)).unwrap().to_text();
     assert_eq!(
         *user,
         format!("Lore entries:\n{context}\n\nQuestion: What is the hub?")

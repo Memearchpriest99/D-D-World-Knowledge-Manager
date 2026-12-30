@@ -80,10 +80,10 @@ fn every_secret_text_reaches_the_model_and_no_known_by_list_does() {
     for job in stale_embeddings(&world, &model).unwrap() {
         let vector = ai.embed(&job.text, Priority::Background).unwrap();
         let hash = &job.content_hash;
-        store_embedding(&world, job.node_id, job.index, &model, hash, &vector).unwrap();
+        store_embedding(&world, job.node_id, &model, hash, &vector).unwrap();
     }
 
-    let context = lore_context(&world, &[duke], true).unwrap();
+    let context = lore_context(&world, &[duke]).unwrap();
     // The whole value, so a list in any field shows, and the Nodes an answer may cite.
     let whole = format!("{context:?} {:?}", context.citable());
     assert_names_no_knower(&whole, "the lore context");

@@ -231,7 +231,7 @@ fn repair(
         return Ok((repaired, changed));
     }
 
-    let pinned = pinned_context(world_file, true, pinned_budget(record)?)?;
+    let pinned = pinned_context(world_file, pinned_budget(record)?)?;
     let mut keys = record.context.clone();
     for key in ids.keys(&pinned.ids()) {
         if !keys.contains(&key) {

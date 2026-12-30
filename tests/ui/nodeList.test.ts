@@ -27,7 +27,7 @@ function input(partial: Partial<NodeListInput>): NodeListInput {
 }
 
 function meaning(partial: Partial<LoreSearchResult>, hits: ListNode[] = []): LoreSearchResult {
-  return { mode: "semantic", fallback: null, includeSecrets: false, hits: hits as LoreSearchResult["hits"], ...partial };
+  return { mode: "semantic", fallback: null, hits: hits as LoreSearchResult["hits"], ...partial };
 }
 
 const ids = (rows: ListNode[]) => rows.map((r) => r.id);
@@ -190,16 +190,6 @@ test("a keyword fallback names its reason as a notice", () => {
   assert.equal(notIndexed.notices.length, 1);
   assert.equal(notIndexed.notices[0].kind, "fallback");
   assert.match(notIndexed.notices[0].text, /not indexed yet/);
-});
-
-// Every search reads secrets (ADR 0034, amendment of 2026-12-30), so the results do not remark on it.
-test("results say nothing about secrets, by meaning or by keyword", () => {
-  const notices = (partial: Partial<LoreSearchResult>) =>
-    nodeListView(
-      input({ mode: "meaning", query: "salt", meaningSearch: { query: "salt", result: meaning({ includeSecrets: true, ...partial }, [khazan]) } }),
-    ).notices.map((n) => n.kind);
-  assert.deepEqual(notices({}), []);
-  assert.deepEqual(notices({ mode: "keyword", fallback: "aiUnavailable" }), ["fallback"]);
 });
 
 test("a query is trimmed before results are matched to it", () => {

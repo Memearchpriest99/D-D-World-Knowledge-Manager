@@ -420,7 +420,7 @@ fn a_mention_in_an_upgraded_secret_still_follows_a_rename_and_keeps_its_edge() {
 
 #[test]
 fn the_upgrade_leaves_every_vector_fresh() {
-    // One secret reads in the full text as the old field did, so a World is not embedded again for the upgrade.
+    // One secret reads in the text as the old field did, so a World is not embedded again for the upgrade.
     let (_dir, path) = frozen(16);
     let duke = node_with_text(&path, "Duke Perrin", "He is a changeling.");
     for (kind, text) in [

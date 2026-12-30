@@ -303,7 +303,7 @@ function TurnView({ turn, onJump }: { turn: ChatTurn; onJump: (nodeId: number) =
       {answer.kind === "keyword" ? (
         <div className="assistant-answer">
           <p className="lore-fallback">
-            {fallbackNotice({ mode: "keyword", fallback: answer.fallback, includeSecrets: false, hits: answer.hits })}
+            {fallbackNotice({ mode: "keyword", fallback: answer.fallback, hits: answer.hits })}
           </p>
           {answer.hits.length === 0 ? (
             <p>Nothing in this World matches.</p>

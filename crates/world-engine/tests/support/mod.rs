@@ -339,15 +339,24 @@ const STEP_18_SECRET_EDGES: &str =
      );
      CREATE INDEX secret_edges_edge_id ON secret_edges(edge_id);";
 
-/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01 and 04): who knows an Edge or a secret and
-/// whether they are hiding it, as stored values. No rows are written: a frozen World gets its Edges and its secrets after
-/// it is built. Known-by ticket 06 extends this step for Nodes while the version is unreleased.
+/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01, 04 and 05): who knows an Edge or a secret
+/// and whether they are hiding it, as stored values; one vector per Node; and no "read secrets" mark on a chat. No rows
+/// are written: a frozen World gets its content after it is built. Known-by ticket 06 extends this step for Nodes while
+/// the version is unreleased.
 const STEP_19_KNOWN_BY: &str = "ALTER TABLE edges ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
          CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
      ALTER TABLE edges ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
      ALTER TABLE secrets ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'nobody'
          CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
-     ALTER TABLE secrets ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));";
+     ALTER TABLE secrets ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
+     DROP TABLE node_vectors;
+     CREATE TABLE node_vectors (
+         node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
+         model TEXT NOT NULL,
+         content_hash TEXT NOT NULL,
+         vector BLOB NOT NULL
+     );
+     ALTER TABLE conversations DROP COLUMN read_secrets;";
 
 /// The schema versions a frozen World can be built at.
 pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=19;

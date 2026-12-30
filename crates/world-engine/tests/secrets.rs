@@ -11,7 +11,7 @@ use world_engine::{
     create_node, create_world, delete_edge, delete_node, edges_of_node, get_node, keyword_search,
     list_labels, list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, pinned_context,
     semantic_search, set_node_labels, set_node_text, stale_embeddings, store_embedding,
-    update_node, EmbeddingJob, Node, NodeContent, Secret, SecretContent, TextField, VectorIndex,
+    update_node, EmbeddingJob, Node, NodeContent, Secret, SecretContent, TextField,
     EMBEDDING_DIMENSIONS,
 };
 
@@ -84,14 +84,7 @@ impl World {
     fn store(&self, job: &EmbeddingJob) {
         let mut vector = vec![0.0; EMBEDDING_DIMENSIONS];
         vector[0] = 1.0;
-        let stored = store_embedding(
-            &self.path,
-            job.node_id,
-            job.index,
-            MODEL,
-            &job.content_hash,
-            &vector,
-        );
+        let stored = store_embedding(&self.path, job.node_id, MODEL, &job.content_hash, &vector);
         assert!(stored.unwrap());
     }
 
@@ -101,19 +94,19 @@ impl World {
         }
     }
 
-    fn stale(&self) -> Vec<(i64, VectorIndex)> {
+    fn stale(&self) -> Vec<i64> {
         stale_embeddings(&self.path, MODEL)
             .unwrap()
             .iter()
-            .map(|j| (j.node_id, j.index))
+            .map(|j| j.node_id)
             .collect()
     }
 
-    fn vector_text(&self, id: i64, index: VectorIndex) -> String {
+    fn vector_text(&self, id: i64) -> String {
         stale_embeddings(&self.path, MODEL)
             .unwrap()
             .into_iter()
-            .find(|j| j.node_id == id && j.index == index)
+            .find(|j| j.node_id == id)
             .expect("the vector is not made yet")
             .text
     }
@@ -423,27 +416,23 @@ fn deleting_a_node_removes_its_secrets_and_who_knew_them() {
 // ---- vectors and search ------------------------------------------------------------------------
 
 #[test]
-fn the_full_text_has_a_line_for_each_secret_and_the_public_text_has_none() {
+fn the_vector_text_has_a_line_for_each_secret() {
     let (d, _guard) = duke_reporting_to_the_guard();
     d.w.set(d.id, TextField::Hook, "Lord of the marches.");
     d.w.set(d.id, TextField::Trait(0), "Rides a grey horse");
 
     // Whole texts, so nothing about who knows the secrets can be in them.
     assert_eq!(
-        d.w.vector_text(d.id, VectorIndex::Full),
+        d.w.vector_text(d.id),
         "Duke Perrin\nType: Unsorted\nHook: Lord of the marches.\n\
          DM Secrets: He is a changeling.\nDM Secrets: He reports to Boar Guard.\n\
          Traits:\n- Rides a grey horse"
-    );
-    assert_eq!(
-        d.w.vector_text(d.id, VectorIndex::Public),
-        "Duke Perrin\nType: Unsorted\nHook: Lord of the marches.\nTraits:\n- Rides a grey horse"
     );
 
     let mut list = as_list(&d.w.path, d.id);
     list.remove(0);
     d.w.save_secrets(d.id, list);
-    let text = d.w.vector_text(d.id, VectorIndex::Full);
+    let text = d.w.vector_text(d.id);
     assert!(
         text.contains("\nDM Secrets: He reports to Boar Guard.\n"),
         "a secret after a removed first one is still read: {text}"
@@ -451,10 +440,10 @@ fn the_full_text_has_a_line_for_each_secret_and_the_public_text_has_none() {
 }
 
 #[test]
-fn a_change_to_any_secret_makes_only_that_nodes_full_vector_stale() {
+fn a_change_to_any_secret_makes_only_that_nodes_vector_stale() {
     let d = duke();
     d.w.embed_all();
-    assert_eq!(d.w.stale(), []);
+    assert_eq!(d.w.stale(), Vec::<i64>::new());
 
     open(&d.w.path)
         .execute(
@@ -462,28 +451,27 @@ fn a_change_to_any_secret_makes_only_that_nodes_full_vector_stale() {
             [d.id],
         )
         .unwrap();
-    assert_eq!(d.w.stale(), [(d.id, VectorIndex::Full)], "the second");
+    assert_eq!(d.w.stale(), [d.id], "the second");
     let query = {
         let mut query = vec![0.0; EMBEDDING_DIMENSIONS];
         query[0] = 1.0;
         query
     };
-    let found = |index| -> Vec<i64> {
-        semantic_search(&d.w.path, MODEL, &query, index, 10)
+    let found = || -> Vec<i64> {
+        semantic_search(&d.w.path, MODEL, &query, 10)
             .unwrap()
             .iter()
             .map(|h| h.id)
             .collect()
     };
-    assert!(!found(VectorIndex::Full).contains(&d.id), "not searched");
-    assert!(found(VectorIndex::Public).contains(&d.id));
+    assert!(!found().contains(&d.id), "not searched");
 
     d.w.embed_all();
-    assert!(found(VectorIndex::Full).contains(&d.id));
+    assert!(found().contains(&d.id));
     let mut list = as_list(&d.w.path, d.id);
     list[0].text = "He is cursed.".into();
     d.w.save_secrets(d.id, list);
-    assert_eq!(d.w.stale(), [(d.id, VectorIndex::Full)], "the first");
+    assert_eq!(d.w.stale(), [d.id], "the first");
 }
 
 #[test]
@@ -495,7 +483,7 @@ fn who_knows_a_secret_is_not_embedded() {
         .execute("DELETE FROM secret_knowers", [])
         .unwrap();
 
-    assert_eq!(d.w.stale(), []);
+    assert_eq!(d.w.stale(), Vec::<i64>::new());
 }
 
 #[test]
@@ -510,12 +498,12 @@ fn keyword_search_finds_no_secret() {
 
 // ---- pinned World Rules ------------------------------------------------------------------------
 
-fn pinned(path: &Path, include_secrets: bool) -> String {
-    pinned_context(path, include_secrets, 10_000).unwrap().text
+fn pinned(path: &Path) -> String {
+    pinned_context(path, 10_000).unwrap().text
 }
 
 #[test]
-fn a_pinned_rule_gives_each_of_its_secrets_on_its_line_only_with_secrets_on() {
+fn a_pinned_rule_gives_each_of_its_secrets_on_its_line() {
     let w = world();
     let silas = w.node("Silas Quint");
     let gods = w.node("The Gods");
@@ -533,13 +521,9 @@ fn a_pinned_rule_gives_each_of_its_secrets_on_its_line_only_with_secrets_on() {
 
     // Whole lines, so nothing about who knows the secrets can be in them.
     assert_eq!(
-        pinned(&w.path, true).lines().skip(1).collect::<Vec<_>>(),
+        pinned(&w.path).lines().skip(1).collect::<Vec<_>>(),
         [format!(
             "- [{rule}] No spellcasting: Magic is not cast. DM Secrets: Relics are bones. DM Secrets: The Gods sleep."
         )]
-    );
-    assert_eq!(
-        pinned(&w.path, false).lines().skip(1).collect::<Vec<_>>(),
-        [format!("- [{rule}] No spellcasting: Magic is not cast.")]
     );
 }

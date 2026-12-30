@@ -41,7 +41,6 @@ fn a_saved_conversation_reopens_as_the_same_value() {
             turn("Who rules Eldermarch?", "The Duke [1]."),
             turn("And before him?", "His mother [1]."),
         ],
-        ..Conversation::default()
     };
 
     let saved = save_chat(&w, None, &conversation).unwrap();
@@ -60,7 +59,6 @@ fn a_long_first_question_is_cut_for_the_title() {
     let question = format!("  Tell me   about {}", "the salt roads ".repeat(20));
     let conversation = Conversation {
         turns: vec![turn(&question, "Nothing.")],
-        ..Conversation::default()
     };
 
     let saved = save_chat(&w, None, &conversation).unwrap();
@@ -101,14 +99,13 @@ fn save_old_chat(world: &std::path::Path, switch: bool) -> String {
         kind: ConversationKind::Assistant,
         title: "Where is the crown?".into(),
         turns: 2,
-        read_secrets: true,
         body: body.to_string(),
     };
     save_conversation(world, None, &record).unwrap().id
 }
 
 #[test]
-fn a_chat_saved_with_the_switch_on_or_off_opens_whole_and_reads_secrets_from_then_on() {
+fn a_chat_saved_with_the_switch_on_or_off_opens_whole_and_is_saved_without_it() {
     for switch in [true, false] {
         let (_dir, w) = world();
         let id = save_old_chat(&w, switch);
@@ -123,7 +120,6 @@ fn a_chat_saved_with_the_switch_on_or_off_opens_whole_and_reads_secrets_from_the
             ],
             "saved with the switch {switch}"
         );
-        assert!(chat.include_secrets, "saved with the switch {switch}");
 
         // It continues under the same id, and nothing of the switch is saved again.
         chat.turns.push(turn("Since when?", "For a century [1]."));
@@ -140,7 +136,6 @@ fn a_deleted_conversation_cannot_be_opened() {
     let (_dir, w) = world();
     let conversation = Conversation {
         turns: vec![turn("Q", "A")],
-        ..Conversation::default()
     };
     let saved = save_chat(&w, None, &conversation).unwrap();
 
@@ -163,7 +158,6 @@ fn an_onboarding_summary_is_not_an_assistant_chat() {
             kind: ConversationKind::OnboardingSummary,
             title: "Conversational onboarding".into(),
             turns: 0,
-            read_secrets: false,
             body: "{}".into(),
         },
     )

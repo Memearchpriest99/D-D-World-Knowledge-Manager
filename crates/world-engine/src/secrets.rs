@@ -450,14 +450,6 @@ pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineErr
     Ok(count as usize)
 }
 
-/// The SQL that selects the ids of Nodes carrying the built-in Secret Label, for a query to filter with, the Label's
-/// name bound to parameter `?param`. It is the rule `secret_ids_of` applies, so a filter in SQL and the batched check agree.
-pub(crate) fn secret_ids_sql(param: usize) -> String {
-    format!(
-        "SELECT nl.node_id FROM node_labels nl JOIN labels l ON l.id = nl.label_id WHERE l.name = ?{param}"
-    )
-}
-
 /// The Node ids among these that carry the built-in Secret Label (ADR 0034): the one rule for "this Node is secret".
 /// One query per chunk of ids, so a Node's Edges can be checked together and never one query each.
 pub(crate) fn secret_ids_of(
@@ -495,30 +487,6 @@ pub(crate) fn has_secret_label(
     node_id: i64,
 ) -> Result<bool, EngineError> {
     Ok(secret_ids_of(conn, path, &[node_id])?.contains(&node_id))
-}
-
-/// The ids, among these, of the Nodes that are secret (ADR 0034), for a caller outside the engine (the Lore Assistant).
-pub fn secret_node_ids(path: &Path, ids: &[i64]) -> Result<HashSet<i64>, EngineError> {
-    let conn = connect(path)?;
-    secret_ids_of(&conn, path, ids)
-}
-
-/// The id and title of every secret Node, lowest id first, for a caller outside the engine that reads titles.
-pub fn secret_node_titles(path: &Path) -> Result<Vec<(i64, String)>, EngineError> {
-    let conn = connect(path)?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT DISTINCT n.id, n.title FROM nodes n
-             JOIN node_labels nl ON nl.node_id = n.id
-             JOIN labels l ON l.id = nl.label_id
-             WHERE l.name = ?1 ORDER BY n.id",
-        )
-        .map_err(|e| classify(path, e))?;
-    let rows = stmt
-        .query_map(params![SECRET_LABEL], |row| Ok((row.get(0)?, row.get(1)?)))
-        .map_err(|e| classify(path, e))?;
-    rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
-        .map_err(|e| classify(path, e))
 }
 
 /// The Known by list of each of these Nodes, lowest id first. One query per chunk of ids.

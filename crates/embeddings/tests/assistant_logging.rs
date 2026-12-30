@@ -45,15 +45,7 @@ fn an_answer_is_logged_as_ids_lengths_and_timings_only() {
     update_node(&world, id, content, None).unwrap();
     for job in stale_embeddings(&world, &model).unwrap() {
         let v = ai.embed(&job.text, Priority::Background).unwrap();
-        store_embedding(
-            &world,
-            job.node_id,
-            job.index,
-            &model,
-            &job.content_hash,
-            &v,
-        )
-        .unwrap();
+        store_embedding(&world, job.node_id, &model, &job.content_hash, &v).unwrap();
     }
     let conversation = Conversation::default();
 

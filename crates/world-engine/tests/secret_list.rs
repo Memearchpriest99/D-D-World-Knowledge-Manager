@@ -12,7 +12,7 @@ use world_engine::{
     get_node, history_labels, list_checkpoints, list_labels, list_nodes, list_nodes_with_label,
     list_stubs, node_deletion_impact, node_known_by_count, restore_checkpoint, set_edge_audiences,
     set_node_labels, stale_embeddings, store_embedding, update_node, world_revision, EngineError,
-    Node, NodeContent, RestoreChats, SecretContent, VectorIndex, EMBEDDING_DIMENSIONS,
+    Node, NodeContent, RestoreChats, SecretContent, EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "model";
@@ -126,17 +126,15 @@ impl World {
         for job in stale_embeddings(&self.path, MODEL).unwrap() {
             let vector = [0.5; EMBEDDING_DIMENSIONS];
             let hash = &job.content_hash;
-            assert!(
-                store_embedding(&self.path, job.node_id, job.index, MODEL, hash, &vector).unwrap()
-            );
+            assert!(store_embedding(&self.path, job.node_id, MODEL, hash, &vector).unwrap());
         }
     }
 
-    fn stale(&self) -> Vec<(i64, VectorIndex)> {
+    fn stale(&self) -> Vec<i64> {
         stale_embeddings(&self.path, MODEL)
             .unwrap()
             .iter()
-            .map(|j| (j.node_id, j.index))
+            .map(|j| j.node_id)
             .collect()
     }
 }
@@ -413,7 +411,7 @@ fn a_mention_in_any_secret_makes_an_edge_that_goes_with_the_last_mention() {
 // ---- vectors -----------------------------------------------------------------------------------
 
 #[test]
-fn a_changed_added_or_removed_secret_makes_only_the_full_vector_stale() {
+fn a_changed_added_or_removed_secret_makes_only_that_nodes_vector_stale() {
     let w = world();
     let first = || kept(w.first, FIRST, &[]);
     for (change, list) in [
@@ -429,9 +427,9 @@ fn a_changed_added_or_removed_secret_makes_only_the_full_vector_stale() {
         ("removed", vec![first()]),
     ] {
         w.embed_all();
-        assert_eq!(w.stale(), []);
+        assert_eq!(w.stale(), Vec::<i64>::new());
         w.save(w.duke, list);
-        assert_eq!(w.stale(), [(w.duke, VectorIndex::Full)], "{change}");
+        assert_eq!(w.stale(), [w.duke], "{change}");
     }
 }
 
@@ -445,7 +443,7 @@ fn a_change_of_who_knows_a_secret_makes_no_vector_stale() {
         vec![kept(w.first, FIRST, &[w.duke]), kept(w.second, SECOND, &[])],
     );
 
-    assert_eq!(w.stale(), []);
+    assert_eq!(w.stale(), Vec::<i64>::new());
 }
 
 // ---- deleting a Node that knows secrets --------------------------------------------------------

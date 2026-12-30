@@ -96,7 +96,6 @@ impl Rig {
             store_embedding(
                 &self.world,
                 job.node_id,
-                job.index,
                 &model(),
                 &job.content_hash,
                 &vector,
@@ -138,18 +137,12 @@ fn sent(rig: &Rig) -> String {
 }
 
 #[test]
-fn a_new_conversation_has_no_turns_and_reads_secrets() {
-    let c = chat();
-    assert!(c.include_secrets);
-    assert!(c.turns.is_empty());
-}
-
-#[test]
-fn the_conversation_the_ui_sends_has_no_secrets_switch_and_reads_secrets() {
+fn a_conversation_is_its_turns_and_nothing_else() {
     let sent: Conversation = serde_json::from_str(r#"{"turns":[]}"#).unwrap();
-    assert!(sent.include_secrets);
+
+    assert_eq!(sent, chat());
     assert_eq!(
-        serde_json::to_value(&sent).unwrap(),
+        serde_json::to_value(chat()).unwrap(),
         serde_json::json!({ "turns": [] })
     );
 }
@@ -187,7 +180,7 @@ fn the_context_gives_each_node_its_one_hop_edges_and_its_secrets() {
     create_edge(&rig.world, duke, harasia, "rules", false).unwrap();
     create_edge(&rig.world, duke, far, "exiled to", false).unwrap();
 
-    let context = lore_context(&rig.world, &[harasia], true).unwrap();
+    let context = lore_context(&rig.world, &[harasia]).unwrap();
 
     let node = &context.nodes[0];
     assert_eq!(node.id, harasia);
@@ -233,7 +226,7 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_
         .unwrap();
     }
     drop(conn);
-    let text = || lore_context(&rig.world, &[duke], true).unwrap().to_text();
+    let text = || lore_context(&rig.world, &[duke]).unwrap().to_text();
 
     // Whole texts, so nothing about who knows the secrets can be in them.
     let public = format!("[{duke}] Duke Perrin (Unsorted)\nHook: Lord of the marches.");
@@ -472,7 +465,6 @@ fn earlier_turns_go_to_the_model_with_the_question() {
     };
     let conversation = Conversation {
         turns: vec![turn("FIRST-EARLIER"), turn("SECOND-EARLIER")],
-        ..chat()
     };
 
     rig.ask(&conversation, "What is Harasia?");
@@ -518,15 +510,7 @@ fn khazan_assistant() {
     world_engine::open_world(&world).unwrap();
     for job in stale_embeddings(&world, &model()).unwrap() {
         let vector = ai.embed(&job.text, Priority::Background).unwrap();
-        store_embedding(
-            &world,
-            job.node_id,
-            job.index,
-            &model(),
-            &job.content_hash,
-            &vector,
-        )
-        .unwrap();
+        store_embedding(&world, job.node_id, &model(), &job.content_hash, &vector).unwrap();
     }
     for node in world_engine::list_nodes(&world).unwrap() {
         eprintln!("node [{}] {} | {}", node.id, node.title, node.hook);

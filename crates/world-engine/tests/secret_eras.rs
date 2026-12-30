@@ -1,15 +1,14 @@
-//! Secret Eras (ADR 0026, ADR 0012, ticket 05): an Era's hook and DM Secret are stored, the DM Secret stays out of
-//! public retrieval text unless secrets are included, and the Nodes dated inside a secret Era are unaffected.
+//! Secret Eras (ADR 0026, ADR 0012, ticket 05): an Era's hook and DM Secret are stored, and the
+//! Nodes dated inside a secret Era are unaffected.
 //! Every test drives the public engine API against a real temporary World file.
 mod support;
 
 use support::use_temp_checkpoints;
 use tempfile::tempdir;
 use world_engine::{
-    checkpoint_on_open, create_node, create_world, era_of, era_retrieval_text, list_checkpoints,
-    list_eras, restore_checkpoint, save_calendar, save_eras, search_nodes, undo, CalendarDate,
-    CalendarInput, EngineError, Era, EraInput, EraStart, MonthInput, NotationKind, RestoreChats,
-    HOOK_LIMIT,
+    checkpoint_on_open, create_node, create_world, era_of, list_checkpoints, list_eras,
+    restore_checkpoint, save_calendar, save_eras, search_nodes, undo, CalendarDate, CalendarInput,
+    EngineError, Era, EraInput, EraStart, MonthInput, NotationKind, RestoreChats, HOOK_LIMIT,
 };
 
 fn new_world() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -112,23 +111,6 @@ fn lost_era() -> EraInput {
 fn secret_era_saved(path: &std::path::Path) -> Era {
     save_eras(path, vec![open_era("Age of Ash"), lost_era()]).unwrap();
     list_eras(path).unwrap().remove(1)
-}
-
-#[test]
-fn the_dm_secret_stays_out_of_public_retrieval_text_and_is_included_only_with_secrets() {
-    let (_dir, path) = world_with_calendar();
-    let era = secret_era_saved(&path);
-
-    let public = era_retrieval_text(&era, false);
-    assert!(public.contains("The Lost Century"), "text was: {public}");
-    assert!(
-        public.contains("A century nobody wrote down"),
-        "text was: {public}"
-    );
-    assert!(!public.contains("third winter"), "text was: {public}");
-
-    let full = era_retrieval_text(&era, true);
-    assert!(full.contains("third winter"), "text was: {full}");
 }
 
 #[test]
