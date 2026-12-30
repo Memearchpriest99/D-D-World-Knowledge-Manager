@@ -70,8 +70,8 @@ pub use conversations::{
 mod audiences;
 mod known_by;
 pub use known_by::{
-    edge_known_by_of_node, facts_left_to_nobody, set_edge_known_by, EdgeKnownBy, KnownBy, KnownByContent, KnownByLevel,
-    KnownByScope,
+    edge_known_by_of_node, facts_left_to_nobody, set_edge_known_by, EdgeKnownBy, KnownBy,
+    KnownByContent, KnownByLevel, KnownByScope,
 };
 mod secrets;
 pub use audiences::{

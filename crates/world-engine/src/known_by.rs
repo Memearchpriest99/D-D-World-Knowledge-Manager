@@ -248,7 +248,8 @@ pub(crate) fn write_known_by(
 }
 
 /// The ids of the Edges that only Node `?1` knows, and that stay when it is deleted.
-const SOLE_EDGES: &str = "SELECT e.id FROM edges e JOIN edge_audiences k ON k.edge_id = e.id AND k.node_id = ?1
+const SOLE_EDGES: &str =
+    "SELECT e.id FROM edges e JOIN edge_audiences k ON k.edge_id = e.id AND k.node_id = ?1
      WHERE e.secret = 0 AND e.known_by_scope = 'some' AND e.source <> ?1 AND e.target <> ?1
        AND NOT EXISTS (SELECT 1 FROM edge_audiences o WHERE o.edge_id = e.id AND o.node_id <> ?1)";
 
@@ -258,7 +259,8 @@ const SOLE_SECRETS: &str = "SELECT s.id FROM secrets s JOIN secret_knowers k ON 
        AND NOT EXISTS (SELECT 1 FROM secret_knowers o WHERE o.secret_id = s.id AND o.node_id <> ?1)";
 
 /// The ids of the Nodes that only Node `?1` knows, and that stay when it is deleted.
-const SOLE_NODES: &str = "SELECT n.id FROM nodes n JOIN node_knowers k ON k.node_id = n.id AND k.knower_id = ?1
+const SOLE_NODES: &str =
+    "SELECT n.id FROM nodes n JOIN node_knowers k ON k.node_id = n.id AND k.knower_id = ?1
      WHERE n.known_by_scope = 'some' AND n.id <> ?1
        AND NOT EXISTS (SELECT 1 FROM node_knowers o WHERE o.node_id = n.id AND o.knower_id <> ?1)";
 
@@ -282,8 +284,16 @@ pub fn facts_left_to_nobody(path: &Path, node_id: i64) -> Result<usize, EngineEr
 
 /// Sets every fact that only this Node knows to Nobody and clears its being-hidden flag, inside the write that
 /// deletes the Node. Nothing is widened to Everyone. The knower rows go with the Node by cascade.
-pub(crate) fn leave_to_nobody(tx: &Transaction, path: &Path, node_id: i64) -> Result<(), EngineError> {
-    for (table, sql) in [("edges", SOLE_EDGES), ("secrets", SOLE_SECRETS), ("nodes", SOLE_NODES)] {
+pub(crate) fn leave_to_nobody(
+    tx: &Transaction,
+    path: &Path,
+    node_id: i64,
+) -> Result<(), EngineError> {
+    for (table, sql) in [
+        ("edges", SOLE_EDGES),
+        ("secrets", SOLE_SECRETS),
+        ("nodes", SOLE_NODES),
+    ] {
         tx.execute(
             &format!(
                 "UPDATE {table} SET known_by_scope = 'nobody', being_hidden = 0 WHERE id IN ({sql})"
