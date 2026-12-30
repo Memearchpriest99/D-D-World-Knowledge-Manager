@@ -227,17 +227,16 @@ fn a_required_fact_the_needed_nodes_do_not_give_is_refused_even_when_a_distracto
 }
 
 #[test]
-fn a_dm_secret_is_told_only_to_a_question_with_secrets() {
-    let question = |secrets: bool| {
-        json!({ "id": "c1", "type": "secret", "secrets": secrets,
-            "question": "What lies beneath the palace in Vare?",
-            "facts": [["drowned bell"]], "cite": ["ilse"] })
-    };
-    assert!(reasons(question(true)).is_empty());
-    assert_one(
-        &reasons(question(false)),
-        &["drowned bell", "not in the Facts supplied context"],
-    );
+fn a_secret_is_told_to_every_question() {
+    let plain = json!({ "id": "c1", "type": "secret",
+        "question": "What lies beneath the palace in Vare?",
+        "facts": [["drowned bell"]], "cite": ["ilse"] });
+    let mut marked = plain.clone();
+    marked["secrets"] = json!(true);
+    for question in [plain, marked] {
+        let found = reasons(question);
+        assert!(found.is_empty(), "{found:?}");
+    }
 }
 
 #[test]
@@ -506,6 +505,46 @@ fn a_type_that_adr_0033_does_not_have_is_refused_on_any_world() {
 }
 
 #[test]
+fn a_secret_question_marked_secrets_off_is_counted_but_not_checked() {
+    let small: Vec<(&str, usize)> = ADR_COUNTS.iter().map(|c| (c.0, c.1)).collect();
+    let mut facts = tiny_facts();
+    facts["sizeClass"] = json!(300);
+    let mut questions = mix(&small);
+    let first = ADR_COUNTS.iter().take_while(|c| c.0 != "secret");
+    let first: usize = first.map(|c| c.1).sum();
+    // Two of the `secret` ones, the first with a mistake that nobody needs to correct any more. And a `direct` one,
+    // which is not skipped.
+    for place in [first, first + 1, 0] {
+        questions[place]["secrets"] = json!(false);
+    }
+    questions[first]["question"] = json!("Is Vare a city?");
+    let found = check_of(&facts, &questions);
+    // The skipped ones still count for the mix of types, so a World from before the change stays valid.
+    assert_eq!(found.problems, []);
+    assert_eq!(found.skipped, 2);
+    assert_eq!(found.questions.len(), 32);
+    let text = found.to_string();
+    let top = "World case: no problems\nSkipped 2 secret questions marked as asked with secrets off.\n\ndirect-0 (direct)\n";
+    assert!(text.starts_with(top), "{text}");
+
+    // One, after the problems. None: no line, as the sheet of the fixture shows.
+    // The mark alone does not spare a question of another type.
+    let mut wrong = who_rules_with("question", json!("Which city does Ilse rule?"));
+    wrong["secrets"] = json!(false);
+    let mut off = who_rules_with("id", json!("c2"));
+    off["type"] = json!("secret");
+    off["secrets"] = json!(false);
+    let text = check_of(&tiny_facts(), &json!([wrong, off])).to_string();
+    assert!(
+        text.contains(
+            "\nSkipped 1 secret question marked as asked with secrets off.\n\nc1 (relationship)\n"
+        ),
+        "{text}"
+    );
+    assert!(text.starts_with("World case: 1 problem\n- c1: "), "{text}");
+}
+
+#[test]
 fn a_size_class_other_than_300_700_or_1500_is_refused() {
     let mut facts = tiny_facts();
     facts["sizeClass"] = json!(500);
@@ -564,17 +603,15 @@ fn every_question_is_shown_with_the_nodes_it_needs() {
             ("b004", vec!["harrow", "vare", "beacon"]),
         ]
     );
-    // The entry is what the model gets: DM Secrets only when the question has them.
-    let (without, with) = (&found.questions[0].needed[0], &found.questions[4].needed[0]);
-    for node in [without, with] {
+    // The entry is what the model gets, secrets included, whether or not the question is marked with them.
+    for node in [&found.questions[0].needed[0], &found.questions[4].needed[0]] {
         assert!(
             node.entry.starts_with("[3] Queen Ilse (Person)\nHook: "),
             "{}",
             node.entry
         );
+        assert!(node.entry.contains("drowned bell"), "{}", node.entry);
     }
-    assert!(!without.entry.contains("drowned bell"));
-    assert!(with.entry.contains("drowned bell"));
 }
 
 #[test]
@@ -585,11 +622,11 @@ fn the_review_sheet_shows_problems_facts_wrong_values_and_needed_nodes() {
         "{good}"
     );
     for block in [
-        "\n\nq001 (relationship, secrets off)\nQuestion: Who rules Vare?\nFact: Queen Ilse / Ilse\n\
+        "\n\nq001 (relationship)\nQuestion: Who rules Vare?\nFact: Queen Ilse / Ilse\n\
          Wrong value: Aldric\nCite: ilse\nNeeds: ilse\n[3] Queen Ilse (Person)\n",
         "\nFact: Tam Oake / Tam\nFact: Mirren\nWrong value: Ilse\nCite: tam, mirren\nNeeds: tam, mirren\n",
-        "\n\nq004 (unanswerable, secrets off)\nQuestion: Who forged the crown of Vare?\n\
-         Answer: none, the model must refuse\n\nq005 (secret, secrets on)\n",
+        "\n\nq004 (unanswerable)\nQuestion: Who forged the crown of Vare?\n\
+         Answer: none, the model must refuse\n\nq005 (secret)\n",
     ] {
         assert!(good.contains(block), "no {block:?} in\n{good}");
     }
@@ -803,7 +840,7 @@ fn building_tasks_belong_on_the_300_node_world_only() {
 fn the_review_sheet_shows_what_a_building_task_expects() {
     let sheet = check(&tiny(), &tiers()).unwrap().to_string();
     for block in [
-        "\n\nb002 (building, secrets off)\n\
+        "\n\nb002 (building)\n\
          Request: Create a smith who lives in Vare and is a member of the Salt Guild.\n\
          Expect: createNode smith (Person) inside vare\nExpect: addEdge smith -> salt_guild\n\
          Needs: vare, salt_guild\n[1] Vare (City)\n",

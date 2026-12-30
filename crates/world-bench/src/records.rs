@@ -145,7 +145,8 @@ pub(crate) struct Contents {
 }
 
 /// Reads the records file at `path` without changing it; none when there is no file. Fails as `RecordFile::open`
-/// does on a line that is no record, and on a record of other content of one of `worlds`.
+/// does on a line that is no record, on a record of other content of one of `worlds`, and on a record from before the
+/// question set changed (no `Record::skipped`), which names no skipped count.
 pub(crate) fn read(path: &Path, worlds: &[WorldFolder]) -> Result<Contents, BenchError> {
     // Bytes, not text: a run killed in the middle of a multi-byte character leaves a last line that is not UTF-8,
     // and that line must be cut off, not fail the whole file.
@@ -171,6 +172,13 @@ pub(crate) fn read(path: &Path, worlds: &[WorldFolder]) -> Result<Contents, Benc
         }
         let record: Record =
             serde_json::from_str(line).map_err(|e| BenchError::Json(path.to_path_buf(), e))?;
+        if record.skipped.is_none() {
+            return Err(BenchError::World(format!(
+                "{}: a record was made before the question set changed (secrets are always on now, ADR 0034), so it \
+cannot be continued or scored with these. Use another output folder.",
+                path.display()
+            )));
+        }
         check_continues(&record, worlds)?;
         records.push(record);
     }

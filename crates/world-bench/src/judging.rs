@@ -29,7 +29,7 @@ struct Built {
 
 /// Reads one reply per line of `input`, judges it and writes one line per reply to `output`, flushed as it is written:
 /// first `{"ready": <number of Worlds>}`, once the Worlds are loaded, then per line
-/// `{"id", "correct", "failures", "invented", "leaks", "expected", "matched"}`. A line that cannot be judged gives
+/// `{"id", "correct", "failures", "invented", "expected", "matched"}`. A line that cannot be judged gives
 /// `{"error": "..."}` and the next line is read. Returns how many lines were judged or refused.
 ///
 /// A line is `{"world", "id", "reply", "context"}`: `world` is a folder of `folders` as given, `context` the keys of the
@@ -163,8 +163,7 @@ fn judge_one(
     } else {
         let key = (at, id.clone(), context.clone());
         if !built.contains_key(&key) {
-            let pinned =
-                pinned_context(file, question.secrets, budget).map_err(|e| e.to_string())?;
+            let pinned = pinned_context(file, true, budget).map_err(|e| e.to_string())?;
             let pinned_keys = ids.keys(&pinned.ids());
             let prompt = prompt::build(
                 file,
@@ -187,7 +186,7 @@ fn judge_one(
             );
         }
         let entry = &built[&key];
-        judge(&mut record, world, ids, &entry.prompt, reply.clone());
+        judge(&mut record, ids, &entry.prompt, reply.clone());
         if harness {
             let mut entries = context.clone();
             entries.extend(entry.pinned_keys.iter().cloned());
@@ -214,7 +213,6 @@ fn verdict(id: &str, record: &Record, expected: usize, matched: usize) -> Value 
         "correct": record.correct(),
         "failures": record.failures,
         "invented": record.invented,
-        "leaks": record.leaks,
         "expected": expected,
         "matched": matched,
     })

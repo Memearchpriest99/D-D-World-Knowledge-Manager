@@ -209,10 +209,9 @@ fn join_parts(parts: &[&str]) -> String {
     filled.join("\n\n")
 }
 
-/// The timeline summary with the question's secrets setting, within TIMELINE_BUDGET_TOKENS.
-fn timeline(world_file: &Path, question: &Question) -> Result<String, BenchError> {
-    let summary =
-        world_engine::timeline_summary(world_file, question.secrets, TIMELINE_BUDGET_TOKENS)?;
+/// The timeline summary with secrets on, within TIMELINE_BUDGET_TOKENS.
+fn timeline(world_file: &Path) -> Result<String, BenchError> {
+    let summary = world_engine::timeline_summary(world_file, true, TIMELINE_BUDGET_TOKENS)?;
     Ok(summary.text)
 }
 
@@ -268,7 +267,7 @@ pub(crate) fn fitting(
     answering: Answering,
     compact: &[String],
 ) -> Result<Fit, BenchError> {
-    let timeline = timeline(world_file, question)?;
+    let timeline = timeline(world_file)?;
     let compact_ids: Vec<i64> = compact.iter().filter_map(|key| ids.id(key)).collect();
     let mut kept = Vec::new();
     let mut entries = String::new();
@@ -276,14 +275,8 @@ pub(crate) fn fitting(
         let id = ids
             .id(key)
             .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))?;
-        let entry = lore_entries(
-            world_file,
-            &[id],
-            question.secrets,
-            &compact_ids,
-            answering.edges_first,
-        )?
-        .text;
+        let entry =
+            lore_entries(world_file, &[id], true, &compact_ids, answering.edges_first)?.text;
         // A secret Node with secrets off has no entry, so it is not part of the context.
         if entry.is_empty() {
             continue;
@@ -339,10 +332,10 @@ pub(crate) fn assistant(
     sources: &[i64],
     question: &Question,
 ) -> Result<Prompt, BenchError> {
-    let lore = embeddings::lore_context(world_file, sources, question.secrets)?;
+    let lore = embeddings::lore_context(world_file, sources, true)?;
     let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
     citable.extend(pinned.ids());
-    let timeline = timeline(world_file, question)?;
+    let timeline = timeline(world_file)?;
     let mut entries = lore.to_text();
     let note = provisional_note(&lore);
     if !note.is_empty() {
@@ -392,13 +385,13 @@ pub(crate) fn build(
     let lore = lore_entries(
         world_file,
         &context_ids,
-        question.secrets,
+        true,
         &compact_ids,
         answering.edges_first,
     )?;
     let mut citable = lore.citable;
     citable.extend(pinned.ids());
-    let timeline = timeline(world_file, question)?;
+    let timeline = timeline(world_file)?;
     let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
     let messages = messages(
         pinned, &timeline, &lore.text, question, wording, variant, answering,

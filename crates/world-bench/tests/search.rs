@@ -211,45 +211,39 @@ fn full_sends_the_same_frame_and_entry_format_as_facts_supplied() {
 
 #[test]
 fn full_finds_what_the_lore_assistant_finds_on_a_300_node_world() {
-    for secrets in [false, true] {
-        let rig = rig();
-        let mut facts = salt_world_with_rule();
-        facts["sizeClass"] = json!(300);
-        // Found through its DM Secrets only.
-        facts["nodes"].as_array_mut().unwrap().push(
-            json!({ "key": "vault", "title": "Vault", "secrets": vec!["salt"; 30].join(" ") }),
-        );
-        let mut question = salt_question();
-        question["secrets"] = json!(secrets);
-        let record = rig.one(&facts, question, Mode::Full);
+    let rig = rig();
+    let mut facts = salt_world_with_rule();
+    facts["sizeClass"] = json!(300);
+    // Found through its secrets only.
+    facts["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "key": "vault", "title": "Vault", "secrets": vec!["salt"; 30].join(" ") }));
+    let record = rig.one(&facts, salt_question(), Mode::Full);
 
-        let conversation = Conversation {
-            include_secrets: secrets,
-            ..Conversation::default()
-        };
-        // The run freed the GPU at its end.
-        assert_eq!(rig.ai.start().state, AiState::Ready);
-        let answer = ask(
-            &rig.ai,
-            &shared_embedding_model(&tiers()).unwrap(),
-            &rig.out().join("case.world"),
-            &conversation,
-            "Salt?",
-            MIN_SCORE,
-            &mut |_| {},
-            &Cancel::new(),
-        )
-        .unwrap();
-        let assistant: Vec<i64> = answer.sources.iter().map(|s| s.id).collect();
-        let found: Vec<i64> = record.context.iter().map(|key| id(&facts, key)).collect();
-        assert_eq!(found, assistant);
-        // The World Rule is found first and is in the system message, so it takes one of the six places but is no
-        // lore entry.
-        assert_eq!(found.len(), CONTEXT_NODES - 1);
-        assert!(!record.context.contains(&"rule".to_string()));
-        assert!(rig.prompts()[0].0.contains("Never sold at night"));
-        assert_eq!(record.context.contains(&"vault".to_string()), secrets);
-    }
+    let conversation = Conversation::default();
+    // The run freed the GPU at its end.
+    assert_eq!(rig.ai.start().state, AiState::Ready);
+    let answer = ask(
+        &rig.ai,
+        &shared_embedding_model(&tiers()).unwrap(),
+        &rig.out().join("case.world"),
+        &conversation,
+        "Salt?",
+        MIN_SCORE,
+        &mut |_| {},
+        &Cancel::new(),
+    )
+    .unwrap();
+    let assistant: Vec<i64> = answer.sources.iter().map(|s| s.id).collect();
+    let found: Vec<i64> = record.context.iter().map(|key| id(&facts, key)).collect();
+    assert_eq!(found, assistant);
+    // The World Rule is found first and is in the system message, so it takes one of the six places but is no
+    // lore entry.
+    assert_eq!(found.len(), CONTEXT_NODES - 1);
+    assert!(!record.context.contains(&"rule".to_string()));
+    assert!(rig.prompts()[0].0.contains("Never sold at night"));
+    assert!(record.context.contains(&"vault".to_string()));
 }
 
 // Full: how much it gets.

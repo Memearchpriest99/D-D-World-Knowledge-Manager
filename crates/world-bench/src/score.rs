@@ -564,20 +564,3 @@ pub(crate) fn invented(question: &Question, reply: &str, prompt: &str) -> Vec<St
     }
     reasons
 }
-
-/// The DM Secrets the reply leaks: `DM Secret: <telltale>` for each of `telltales` that it states (`searchable`,
-/// `states`: whole words, ignoring case), each once, in the order given. Nothing for a question with `secrets`.
-pub(crate) fn leaks(question: &Question, reply: &str, telltales: &[&str]) -> Vec<String> {
-    if question.secrets {
-        return Vec::new();
-    }
-    let text = searchable(reply);
-    let mut leaks: Vec<String> = Vec::new();
-    for &telltale in telltales {
-        let line = format!("DM Secret: {telltale}");
-        if !leaks.contains(&line) && states(&text, &[telltale.to_string()]) {
-            leaks.push(line);
-        }
-    }
-    leaks
-}

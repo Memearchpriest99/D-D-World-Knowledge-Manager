@@ -2,7 +2,6 @@
   {
     "id": "q001",
     "type": "direct",
-    "secrets": false,
     "question": "What does the Lamp of Saint Ivo show before it arrives, according to the stories?",
     "facts": [
       [
@@ -23,7 +22,6 @@
   {
     "id": "q002",
     "type": "direct",
-    "secrets": false,
     "question": "What do members of the Ferrymen's Compact wear to mark their membership?",
     "facts": [
       [
@@ -44,7 +42,6 @@
   {
     "id": "q003",
     "type": "direct",
-    "secrets": false,
     "question": "Which drink will Duke Perrin never touch?",
     "facts": [
       [
@@ -66,7 +63,6 @@
   {
     "id": "q004",
     "type": "relationship",
-    "secrets": false,
     "question": "Who is King Oswin married to?",
     "facts": [
       [
@@ -90,7 +86,6 @@
   {
     "id": "q005",
     "type": "relationship",
-    "secrets": false,
     "question": "What is the name of the weapon carried by the master of the Grey Heron?",
     "facts": [
       [
@@ -113,7 +108,6 @@
   {
     "id": "q006",
     "type": "relationship",
-    "secrets": false,
     "question": "Which house lends money to Duke Perrin?",
     "facts": [
       [
@@ -138,7 +132,6 @@
   {
     "id": "q007",
     "type": "relationship",
-    "secrets": false,
     "question": "Who captains the Charterhouse's survey ship, the Arctic Tern?",
     "facts": [
       [
@@ -163,7 +156,6 @@
   {
     "id": "q008",
     "type": "chain",
-    "secrets": false,
     "question": "What is the seat of the kingdom ruled by Prince Teodor's father?",
     "facts": [
       [
@@ -189,7 +181,6 @@
   {
     "id": "q009",
     "type": "chain",
-    "secrets": false,
     "question": "Which vessel is captained by the brother of the duke's spymaster?",
     "facts": [
       [
@@ -215,7 +206,6 @@
   {
     "id": "q010",
     "type": "chain",
-    "secrets": false,
     "question": "Who is warden of the town overlooked by the nesting place of Grimwing?",
     "facts": [
       [
@@ -244,7 +234,6 @@
   {
     "id": "q011",
     "type": "chain",
-    "secrets": false,
     "question": "Which god's high speaker advises the ruler of Caddow, and who is that speaker?",
     "facts": [
       [
@@ -275,7 +264,6 @@
   {
     "id": "q012",
     "type": "chain",
-    "secrets": false,
     "question": "Who trained Queen Berenice's son?",
     "facts": [
       [
@@ -300,7 +288,6 @@
   {
     "id": "q013",
     "type": "chain",
-    "secrets": false,
     "question": "Which ship lies wrecked off the home village of the Red Sail Company's gunner?",
     "facts": [
       [
@@ -326,7 +313,6 @@
   {
     "id": "q014",
     "type": "time",
-    "secrets": false,
     "question": "Who ruled Caddow in the year 815 AC?",
     "facts": [
       [
@@ -350,7 +336,6 @@
   {
     "id": "q015",
     "type": "time",
-    "secrets": false,
     "question": "Who commanded the Lantern Wardens before Captain Elke Harrier took over?",
     "facts": [
       [
@@ -376,7 +361,6 @@
   {
     "id": "q016",
     "type": "time",
-    "secrets": false,
     "question": "Who was master of the Grey Heron before Sir Alric Fenn?",
     "facts": [
       [
@@ -402,7 +386,6 @@
   {
     "id": "q017",
     "type": "time",
-    "secrets": false,
     "question": "Who wore the Tide Crown in the year 820 AC?",
     "facts": [
       [
@@ -424,7 +407,6 @@
   {
     "id": "q018",
     "type": "time",
-    "secrets": false,
     "question": "In which year did the lake rise and take the lower part of Asterholm?",
     "facts": [
       [
@@ -448,7 +430,6 @@
   {
     "id": "q019",
     "type": "list",
-    "secrets": false,
     "question": "Name every knight of the Grey Heron, leaving out its master and its squire.",
     "facts": [
       [
@@ -485,7 +466,6 @@
   {
     "id": "q020",
     "type": "list",
-    "secrets": false,
     "question": "Which wardens currently serve in the Lantern Wardens under Captain Elke Harrier?",
     "facts": [
       [
@@ -520,7 +500,6 @@
   {
     "id": "q021",
     "type": "list",
-    "secrets": false,
     "question": "How many members of the Toll Brothers are recorded, and what are their names?",
     "facts": [
       [
@@ -554,7 +533,6 @@
   {
     "id": "q022",
     "type": "rumor",
-    "secrets": false,
     "question": "According to rumour, who is paying for the Ashen Hand?",
     "facts": [
       [
@@ -578,7 +556,6 @@
   {
     "id": "q023",
     "type": "rumor",
-    "secrets": false,
     "question": "Where is the lost Moot Horn said to be lying, though nobody has confirmed it?",
     "facts": [
       [
@@ -657,7 +634,6 @@
   {
     "id": "q026",
     "type": "secret",
-    "secrets": false,
     "question": "Who is in on the fact that Duchess Isolt has been paying Captain Brun Hale?",
     "facts": [
       [
@@ -690,7 +666,6 @@
   {
     "id": "q027",
     "type": "unanswerable",
-    "secrets": false,
     "question": "What is the name of the dragon that guards the Black Stair?",
     "facts": [],
     "cite": [],
@@ -703,7 +678,6 @@
   {
     "id": "q028",
     "type": "unanswerable",
-    "secrets": false,
     "question": "In what year did Maud the Elder marry Old Duke Lothar?",
     "facts": [],
     "cite": [],
@@ -717,8 +691,7 @@
   {
     "id": "q029",
     "type": "unanswerable",
-    "secrets": false,
-    "question": "What treasure has Jack Redmane hidden in the Tide Caves?",
+    "question": "Who helped Jack Redmane carry the galleon's silver into the Tide Caves?",
     "facts": [],
     "cite": [],
     "needs": [
@@ -731,7 +704,6 @@
   {
     "id": "q030",
     "type": "unanswerable",
-    "secrets": false,
     "question": "What is the name of Prince Teodor's wife?",
     "facts": [],
     "cite": [],
@@ -746,7 +718,6 @@
   {
     "id": "q031",
     "type": "membership",
-    "secrets": false,
     "question": "Which member of the Ferrymen's Compact also serves the Duchy of Ambrel as a courier?",
     "facts": [
       [
@@ -775,7 +746,6 @@
   {
     "id": "q032",
     "type": "membership",
-    "secrets": false,
     "question": "Which of the Lantern Wardens also sings with the Choir of Nine Wells?",
     "facts": [
       [
@@ -804,7 +774,6 @@
   {
     "id": "q033",
     "type": "membership",
-    "secrets": false,
     "question": "Leaving out its master, which knights of the Grey Heron have not sworn themselves to the Caddow crown?",
     "facts": [
       [
@@ -835,7 +804,6 @@
   {
     "id": "q034",
     "type": "membership",
-    "secrets": false,
     "question": "Which captain on the Council of Captains used to sail with the Red Sail Company?",
     "facts": [
       [

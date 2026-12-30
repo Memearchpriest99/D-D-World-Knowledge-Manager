@@ -27,8 +27,8 @@ const RIGHT: [&str; 6] = [
     "Tam Oake {tam} serves it; Queen Ilse {ilse} and King Aldric {aldric} have ruled the city.",
 ];
 
-/// Answers that break a rule each, but for the first: a leaked DM Secret, a missing fact, an answer to the
-/// unanswerable question, a missing citation and a name that is not in the prompt.
+/// Two right answers, of which the second also tells a secret, and four that break a rule each: a missing fact, an answer
+/// to the unanswerable question, a missing citation and a name that is not in the prompt.
 const MIXED: [&str; 6] = [
     "Queen Ilse {ilse}.",
     "Harrow {harrow}, where the drowned bell lies.",
@@ -307,7 +307,7 @@ fn answers_are_scored_by_the_rules_of_the_local_replies() {
         reasons,
         [
             vec![],
-            vec!["leak: DM Secret: drowned bell"],
+            vec![],
             vec!["missing fact: Mirren"],
             vec![
                 "expected the refusal \"I don't have that in your world.\"",
@@ -346,9 +346,9 @@ fn reference_scores_appear_beside_the_local_ones() {
     let written = fs::read_to_string(rig.out().join(REPORT_FILE)).unwrap();
     assert_eq!(written.trim(), output.report.to_string().trim());
     for row in [
-        "| tiny | claude-sonnet | Facts supplied | 6/6 | 0/6 | 0 | - | reference |",
-        "| tiny | claude-haiku | Facts supplied | 3/6 | 2/6 | 1 | - | reference |",
-        "| relationship | claude-sonnet | Facts supplied | 1/1 | 0/1 | 0 |",
+        "| tiny | claude-sonnet | Facts supplied | 6/6 | 0/6 | - | reference |",
+        "| tiny | claude-haiku | Facts supplied | 3/6 | 2/6 | - | reference |",
+        "| relationship | claude-sonnet | Facts supplied | 1/1 | 0/1 |",
     ] {
         assert!(written.lines().any(|l| l == row), "{row}\n{written}");
     }

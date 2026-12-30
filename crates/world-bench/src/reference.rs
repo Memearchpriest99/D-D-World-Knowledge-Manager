@@ -123,7 +123,7 @@ fn generate_prompts(folders: &[PathBuf]) -> Result<Generated, BenchError> {
             if question.expect.is_some() {
                 continue;
             }
-            let pinned = pinned_context(&file, question.secrets, budget)?;
+            let pinned = pinned_context(&file, true, budget)?;
             let pinned_keys = ids.keys(&pinned.ids());
             let context = prompt::facts_supplied(world, question, &pinned_keys);
             let prompt = prompt::build(
@@ -313,12 +313,11 @@ pub fn score_answers(
         let reply = file.answers[&asked.id].clone();
         judge(
             &mut record,
-            world,
             &generated.ids[asked.world],
             &asked.prompt,
             reply,
         );
         records.push(record)?;
     }
-    finish(records, out)
+    finish(records, out, &generated.worlds)
 }
