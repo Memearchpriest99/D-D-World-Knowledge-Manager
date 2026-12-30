@@ -75,16 +75,28 @@ export function levelBadge(level: KnownByLevel | null): string | null {
 }
 
 /** Who knows the fact, with no word about hiding: "Known to everyone.", "Known by A, B." or nobody. */
-export function knownByWho(knownBy: KnownBy): string {
+export function knownByWho(knownBy: Omit<KnownBy, "level">): string {
   if (knownBy.scope === "everyone") return "Known to everyone.";
   if (knownBy.scope === "nobody" || knownBy.knowers.length === 0) return NOBODY_SENTENCE;
   return `Known by ${knownBy.knowers.map((k) => k.title).join(", ")}.`;
 }
 
 /** The sentence under the field: who knows it, and that they are hiding it when they are. */
-export function knownBySentence(knownBy: KnownBy): string {
+export function knownBySentence(knownBy: Omit<KnownBy, "level">): string {
   const who = knownByWho(knownBy);
   return knownBy.scope === "some" && knownBy.beingHidden ? `${who} ${HIDING_WORDS}.` : who;
+}
+
+/**
+ * The sentence for a choice in the field, with the titles as they are now. The knowers are named in the order of the
+ * choice. A choice that cannot be saved yet says so, as the field does.
+ */
+export function contentSentence(content: KnownByContent, nodes: AudienceNode[]): string {
+  if (!isComplete(content)) return PICK_SOMEONE;
+  const knowers = content.knowerIds
+    .map((id) => nodes.find((n) => n.id === id))
+    .filter((n): n is AudienceNode => n !== undefined);
+  return knownBySentence({ scope: content.scope, beingHidden: content.beingHidden, knowers });
 }
 
 /** Whether a Node is one the fact is known to. Everyone knows it, nobody does not, and the knowers are named. */
