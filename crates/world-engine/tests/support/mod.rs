@@ -194,6 +194,17 @@ fn seed_needs_detail_v14(conn: &Connection) {
     .unwrap();
 }
 
+/// Schema version 15 (in-world calendar, ADR 0026): the built-in date Labels, given as rows only.
+fn seed_date_labels_v15(conn: &Connection) {
+    for name in ["Event", "Period"] {
+        conn.execute(
+            "INSERT INTO labels (name, builtin) VALUES (?1, 1)",
+            params![name],
+        )
+        .unwrap();
+    }
+}
+
 /// Schema version 15 (in-world calendar, ADR 0026): the calendar (one row when on), its months and its
 /// weekday names. A World with no calendar has no rows here.
 const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
@@ -425,7 +436,10 @@ fn apply_step(conn: &Connection, to: u32) {
         12 => conn.execute_batch(STEP_12_CONVERSATION_KIND).unwrap(),
         13 => seed_world_rules_v13(conn),
         14 => seed_needs_detail_v14(conn),
-        15 => conn.execute_batch(STEP_15_CALENDAR).unwrap(),
+        15 => {
+            conn.execute_batch(STEP_15_CALENDAR).unwrap();
+            seed_date_labels_v15(conn);
+        }
         16 => conn.execute_batch(STEP_16_EDGE_AUDIENCES).unwrap(),
         17 => {
             conn.execute_batch(STEP_17_SECRETS).unwrap();

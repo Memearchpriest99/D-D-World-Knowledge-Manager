@@ -651,7 +651,7 @@ fn the_secret_label_goes_and_a_node_left_with_no_label_gets_unsorted() {
     open_world(&w.path).unwrap();
 
     assert!(secret_label(&w.path).is_empty(), "no such Label is left");
-    assert_eq!(w.labels(w.cult), ["Family", "Faction"]);
+    assert_eq!(w.labels(w.cult), ["Faction", "Family"]);
     assert_eq!(w.labels(w.harasia), ["Unsorted"]);
     assert_eq!(w.labels(w.kazan), ["City"]);
     assert_sound(&w.path);
