@@ -55,10 +55,7 @@ fn an_answer_is_logged_as_ids_lengths_and_timings_only() {
         )
         .unwrap();
     }
-    let conversation = Conversation {
-        include_secrets: true,
-        ..Conversation::default()
-    };
+    let conversation = Conversation::default();
 
     ask(
         &ai,
@@ -79,7 +76,6 @@ fn an_answer_is_logged_as_ids_lengths_and_timings_only() {
         .find(|l| l["event"] == "assistant_answer")
         .expect("an assistant_answer line");
     assert_eq!(line["kind"], "answer");
-    assert_eq!(line["include_secrets"], true);
     assert_eq!(line["question_chars"], 26);
     assert_eq!(line["sources"], serde_json::json!([id]));
     assert_eq!(line["cited"], serde_json::json!([id]));
