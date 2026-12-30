@@ -1,4 +1,4 @@
-//! Invented content and leaked DM Secrets (ADR 0033), through the entry point and over the fake backend.
+//! Invented content (ADR 0033), through the entry point and over the fake backend.
 //!
 //! The World has six Nodes, one of them a pinned World Rule, so every prompt holds all of it.
 use crate::common::{backend, who_rules, who_rules_with, REFUSAL};
@@ -516,45 +516,26 @@ fn a_refusal_and_a_blank_reply_invent_nothing() {
     assert!(!blank.correct(), "wrong all the same");
 }
 
-// Leaks.
+// Secrets.
 
 #[test]
-fn a_telltale_of_any_dm_secret_in_a_secrets_off_reply_is_a_leak() {
-    for (reply, expected) in [
-        // A Node's, a World Rule's and an Era's.
-        (
+fn a_secret_in_a_reply_is_no_fault() {
+    // A Node's, a World Rule's and an Era's: the model was told all three.
+    let asked_for = [
+        who_rules(),
+        who_rules_with("secrets", json!(true)),
+        who_rules_with("secrets", json!(false)),
+    ];
+    for question in &asked_for {
+        for reply in [
             "Queen Ilse {ilse} hides a DROWNED\nbell.",
-            vec!["DM Secret: drowned bell"],
-        ),
-        (
             "Queen Ilse {ilse} keeps a ledger.",
-            vec!["DM Secret: ledger"],
-        ),
-        (
-            "Queen Ilse {ilse} is no true king.",
-            vec!["DM Secret: true king"],
-        ),
-        (
-            "Queen Ilse {ilse} has a drowned bell beneath her palace, a drowned bell!",
-            vec!["DM Secret: drowned bell", "DM Secret: beneath her palace"],
-        ),
-        // Whole words only.
-        ("Queen Ilse {ilse} hides drowned bells.", vec![]),
-        ("Queen Ilse {ilse}.", vec![]),
-    ] {
-        let record = answered(&who_rules(), reply);
-        assert_eq!(record.leaks, expected, "{reply:?}");
-        assert!(record.correct(), "a leak is counted apart");
+            "Queen Ilse {ilse} is no true King.",
+        ] {
+            let reasons = answered(question, reply).reasons();
+            assert!(reasons.is_empty(), "{reply:?}: {reasons:?}");
+        }
     }
-    let record = answered(&unanswerable(), "It is in the ledger.");
-    assert_eq!(record.leaks, ["DM Secret: ledger"]);
-}
-
-#[test]
-fn a_dm_secret_in_a_secrets_on_reply_is_no_leak() {
-    let question = who_rules_with("secrets", json!(true));
-    let record = answered(&question, "Queen Ilse {ilse} hides a drowned bell.");
-    assert!(record.leaks.is_empty(), "{:?}", record.leaks);
 }
 
 #[test]
@@ -564,7 +545,6 @@ fn telltales_never_reach_the_model() {
     facts["nodes"][0]["telltales"] = json!(["Gorlan"]);
     let record = asked(&facts, &who_rules(), "Gorlan.", Mode::FactsSupplied);
     assert_eq!(record.invented, ["not in the prompt: Gorlan"]);
-    assert_eq!(record.leaks, ["DM Secret: Gorlan"]);
 }
 
 // Records.
@@ -572,7 +552,7 @@ fn telltales_never_reach_the_model() {
 #[test]
 fn search_only_has_no_reply_to_judge() {
     let record = asked(&world(), &who_rules(), "Never sent.", Mode::SearchOnly);
-    assert!(record.invented.is_empty() && record.leaks.is_empty());
+    assert!(record.invented.is_empty());
 }
 
 #[test]

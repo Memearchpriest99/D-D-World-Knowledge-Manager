@@ -94,9 +94,10 @@ pub(crate) struct FactNode {
     /// The DM Secrets with the Nodes that know each one, in order.
     #[serde(default, rename = "secretList")]
     pub secret_list: Vec<FactSecret>,
-    /// The spellings that give the DM Secrets away: one of them in a reply to a question without secrets is a leak.
-    /// Choose words that appear nowhere outside the DM Secrets. Never shown to the model.
+    /// The spellings that gave the DM Secrets away. Read no more (ADR 0034: every question is asked with secrets on), but
+    /// still accepted, so that an older `facts.json` loads.
     #[serde(default)]
+    #[allow(dead_code)]
     pub telltales: Vec<String>,
     /// The in-world date. Needs the Label `Event` or `Period`, and a Calendar.
     #[serde(default)]
@@ -120,8 +121,9 @@ pub(crate) struct FactSecret {
 pub(crate) struct FactEra {
     #[serde(flatten)]
     pub era: EraInput,
-    /// The spellings that give its `dmSecret` away, as `FactNode::telltales`.
+    /// The spellings that gave its `dmSecret` away, as `FactNode::telltales`. Accepted, and not read.
     #[serde(default)]
+    #[allow(dead_code)]
     pub telltales: Vec<String>,
 }
 
@@ -213,9 +215,10 @@ pub struct Question {
     /// `building-asks` or `building-follow-ups`. `check` refuses any other.
     #[serde(rename = "type")]
     pub kind: String,
-    /// Whether DM Secrets are given to the model.
-    #[serde(default)]
-    pub secrets: bool,
+    /// `Some(false)`: the question was written for secrets off. Every question is asked with secrets on now (ADR 0034),
+    /// and a `secret` question marked so is skipped (`Question::skipped`). None is the usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<bool>,
     #[serde(rename = "question")]
     pub text: String,
     /// The required facts, each as its accepted spellings.
@@ -252,6 +255,12 @@ fn yes() -> bool {
 }
 
 impl Question {
+    /// Whether the question is skipped: a `secret` question marked as asked with secrets off, which no run does any
+    /// more (ADR 0034). Any other question marked so is asked with secrets on.
+    pub fn skipped(&self) -> bool {
+        self.kind == "secret" && self.secrets == Some(false)
+    }
+
     /// The keys of the Nodes needed to answer: `needs`, or `cite` without it.
     pub fn needed(&self) -> &[String] {
         self.needs.as_deref().unwrap_or(self.cite.as_slice())
@@ -278,16 +287,11 @@ pub(crate) struct WorldFolder {
     pub questions: Vec<Question>,
     /// Each `knownBy` key that no Node has, as a reason a check gives. The World is built without that knower.
     pub unknown_knowers: Vec<String>,
+    /// How many questions were skipped (`Question::skipped`), and so are not in `questions`.
+    pub skipped: usize,
 }
 
 impl WorldFolder {
-    /// The telltale spellings of every DM Secret in the World: the Nodes' (World Rules included), then the Eras'.
-    pub fn telltales(&self) -> Vec<&str> {
-        let nodes = self.facts.nodes.iter().flat_map(|n| &n.telltales);
-        let eras = self.facts.eras.iter().flat_map(|e| &e.telltales);
-        nodes.chain(eras).map(String::as_str).collect()
-    }
-
     /// The places in `questions` of each one whose id an earlier question has.
     pub fn repeated_ids(&self) -> Vec<usize> {
         let mut seen = HashSet::new();
@@ -375,7 +379,7 @@ pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchErr
 /// Node has (naming the question id and the key), and on two questions with one id (naming it): a record names its
 /// question by that, so a run could not be continued.
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
-    let world = read(folder)?;
+    let mut world = read(folder)?;
     if let Some(reason) = world.unknown_knowers.first() {
         return Err(BenchError::World(format!("{}: {reason}", world.name)));
     }
@@ -394,6 +398,10 @@ pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
             )));
         }
     }
+    // Checked above, so that a skipped question is still validated. Not asked, and not counted in the run.
+    let before = world.questions.len();
+    world.questions.retain(|q| !q.skipped());
+    world.skipped = before - world.questions.len();
     Ok(world)
 }
 
@@ -471,6 +479,7 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
         facts,
         questions,
         unknown_knowers,
+        skipped: 0,
     })
 }
 

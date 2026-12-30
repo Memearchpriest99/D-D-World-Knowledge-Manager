@@ -145,11 +145,10 @@ fn assert_clean(record: &Record) {
     assert_eq!(record.reasons(), Vec::<String>::new());
 }
 
-/// Asserts the `failures` and the `invented` of a record that leaks nothing.
+/// Asserts the `failures` and the `invented` of a record.
 fn assert_wrong(record: &Record, failures: &[&str], invented: &[&str]) {
     assert_eq!(record.failures, failures, "failures");
     assert_eq!(record.invented, invented, "invented");
-    assert_eq!(record.leaks, Vec::<String>::new());
     assert_eq!(record.error, None);
     assert_eq!(record.correct(), failures.is_empty());
 }
@@ -539,17 +538,13 @@ fn a_new_node_that_an_existing_one_already_is_is_a_duplicate() {
 }
 
 #[test]
-fn a_dm_secret_anywhere_in_the_reply_is_a_leak_unless_the_task_has_secrets() {
+fn a_secret_in_the_reply_is_no_fault() {
     let expect = actions(json!([{ "do": "editNode", "node": "ilse" }]));
     let mut step = edit(id("ilse"));
     step["value"] = json!("She hides a Drowned Bell.");
     let reply = json!({ "found": [], "reply": "Done.", "steps": [step] }).to_string();
-    let mut task = task(expect);
-    let record = replied(task.clone(), &reply);
-    assert_eq!(record.leaks, ["DM Secret: drowned bell"]);
-    assert!(record.correct() && record.invented.is_empty());
-    task["secrets"] = json!(true);
-    assert_clean(&replied(task, &reply));
+    // A task with no secrets setting is asked with secrets on, so the model was told of the bell.
+    assert_clean(&replied(task(expect), &reply));
 }
 
 // Asks.
@@ -651,7 +646,7 @@ fn an_unreadable_reply_is_wrong_invents_nothing_and_the_run_goes_on() {
             "{:?}",
             record.failures
         );
-        assert!(record.invented.is_empty() && record.leaks.is_empty() && record.cited.is_empty());
+        assert!(record.invented.is_empty() && record.cited.is_empty());
         assert_eq!(record.error, None);
     }
     assert_eq!(records[0].reply, cut);
@@ -733,7 +728,7 @@ fn ten(building: bool, temperature: f64, correct: usize, invented: usize) -> Vec
                 "world": "one", "control": false, "sizeClass": 300, "model": "large",
                 "generation": "qwen3.5-4b-q4_k_m", "mode": "full", "temperature": temperature,
                 "question": question, "context": [], "reply": "A reply.", "cited": [],
-                "failures": failures, "invented": made_up, "ms": 1000
+                "failures": failures, "invented": made_up, "skipped": 0, "ms": 1000
             }))
             .unwrap()
         })
@@ -802,32 +797,19 @@ fn building_tasks_change_nothing_in_the_scores_of_the_questions() {
 }
 
 #[test]
-fn building_passes_at_80_percent_correct_5_percent_invented_and_no_leak_on_its_one_world() {
+fn building_passes_at_80_percent_correct_5_percent_invented_on_its_one_world() {
     // Twenty tasks at one temperature: 16 are 80%, and 1 is 5%.
-    for (correct, invented, leaks, passed) in [
-        (16, 1, 0, true),
-        (15, 0, 0, false),
-        (20, 2, 0, false),
-        (20, 0, 1, false),
-    ] {
+    for (correct, invented, passed) in [(16, 1, true), (15, 0, false), (20, 2, false)] {
         let mut records = ten(true, 0.0, 10, 0);
         records.extend(ten(true, 0.0, correct - 10, invented));
         for (i, record) in records.iter_mut().enumerate() {
             record.question.id = format!("b{i}");
         }
-        if leaks > 0 {
-            records[0].leaks.push("DM Secret: ledger".into());
-        }
         let verdicts = report(&records).building.verdicts;
         assert_eq!(verdicts.len(), 1);
         let verdict = &verdicts[0];
-        let counts = (
-            verdict.asked,
-            verdict.correct,
-            verdict.invented,
-            verdict.leaks,
-        );
-        assert_eq!(counts, (20, correct as f64, invented as f64, leaks));
+        let counts = (verdict.asked, verdict.correct, verdict.invented);
+        assert_eq!(counts, (20, correct as f64, invented as f64));
         assert_eq!(verdict.passed, passed, "{counts:?}");
         assert!(
             !verdict.partial,
@@ -887,15 +869,15 @@ fn the_text_reports_building_in_a_section_of_its_own() {
     let (before, rest) = text.split_once("\n## Building tasks\n").expect("a section");
     let (section, _) = rest.split_once("\n## Failed\n").expect("Failed follows");
     for part in [
-        "Judged on their own, in Full mode. The bar: at least 80% correct, at most 5% invented, no leak.",
-        "- large (qwen3.5-4b-q4_k_m) at 0.6: PASS. Correct 8/10 (80.0%), invented 0/10 (0.0%), leaks 0.\n  \
+        "Judged on their own, in Full mode. The bar: at least 80% correct, at most 5% invented.",
+        "- large (qwen3.5-4b-q4_k_m) at 0.6: PASS. Correct 8/10 (80.0%), invented 0/10 (0.0%).\n  \
          Within 45 s: 9/10 (90.0%), speed FAIL.",
         "\n### Temperature\n",
         "\n- large: 0.6\n",
-        "\n| large | 0.6 | 1 | 8/10 (80.0%) | 0/10 (0.0%) | 0 | yes |\n",
+        "\n| large | 0.6 | 1 | 8/10 (80.0%) | 0/10 (0.0%) | yes |\n",
         "\n### Scores\n",
-        "\n| World | Model | Mode | Correct | Invented | Leaks | Within 45 s | Notes |\n",
-        "\n| one | large | Full | 8/10 | 0/10 | 0 | 9/10 | at 0.6 |\n",
+        "\n| World | Model | Mode | Correct | Invented | Within 45 s | Notes |\n",
+        "\n| one | large | Full | 8/10 | 0/10 | 9/10 | at 0.6 |\n",
     ] {
         assert!(section.contains(part), "no {part:?} in\n{section}");
     }

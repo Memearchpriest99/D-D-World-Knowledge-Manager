@@ -798,8 +798,8 @@ fn a_sweep_of_models_that_make_no_sense_is_refused() {
 // A run after the sweep.
 
 /// Writes a sweep of another World to the records of the rig: two questions in Full mode at 0 and at 0.3 by `large`,
-/// best at 0.3, and at 0.6 alone by `small`. With `leaks`, no temperature qualifies.
-fn write_sweep(rig: &Rig, leaks: bool) {
+/// best at 0.3, and at 0.6 alone by `small`. With `invents`, no temperature qualifies.
+fn write_sweep(rig: &Rig, invents: bool) {
     let mut lines = String::new();
     for (model, temperature, correct) in [("large", 0.0, 1), ("large", 0.3, 2), ("small", 0.6, 2)] {
         for i in 0..2 {
@@ -808,15 +808,15 @@ fn write_sweep(rig: &Rig, leaks: bool) {
             } else {
                 json!(["missing fact: Queen Ilse"])
             };
-            let leaked = if leaks {
-                json!(["DM Secret: ledger"])
+            let invented = if invents {
+                json!(["wrong value: Mirren"])
             } else {
                 json!([])
             };
             let record = json!({
                 "world": "sweep", "control": false, "sizeClass": 300, "question": question(&format!("s{i}")),
                 "model": model, "generation": model, "mode": "full", "temperature": temperature, "context": [],
-                "reply": "A reply.", "cited": [], "failures": failures, "leaks": leaked, "ms": 1000
+                "reply": "A reply.", "cited": [], "failures": failures, "invented": invented, "skipped": 0, "ms": 1000
             });
             lines.push_str(&format!("{record}\n"));
         }
@@ -837,9 +837,9 @@ fn temperatures_of(records: &[Record], model: &str) -> Vec<Option<f64>> {
 #[test]
 fn without_temperatures_a_run_uses_the_one_chosen_for_each_model() {
     // Also when none qualifies: the most correct is still named, and the verdict is at it.
-    for leaks in [false, true] {
+    for invents in [false, true] {
         let rig = rig();
-        write_sweep(&rig, leaks);
+        write_sweep(&rig, invents);
         let plan = RunPlan {
             aids: Vec::new(),
             building_only: false,
