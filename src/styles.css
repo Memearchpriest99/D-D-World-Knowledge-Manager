@@ -675,6 +675,11 @@ body.pane-dragging .pane {
   width: auto;
 }
 
+/* A Known by list that is not filled in yet keeps the room its rows will take: a checkbox label's height and margin. */
+.known-by-waiting {
+  height: calc(var(--choices) * (28px + var(--space-2)));
+}
+
 .edge-state-controls {
   display: inline-flex;
   flex-wrap: wrap;
