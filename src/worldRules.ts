@@ -7,8 +7,8 @@ export interface PinnedRule {
 }
 
 /**
- * The pinned text and how it fits its budget: the engine's PinnedContext from the shell's world_rules_status (public
- * text, as the prompts send it).
+ * The pinned text and how it fits its budget: the engine's PinnedContext from the shell's world_rules_status (with their
+ * secret texts, as the Lore Assistant gets them).
  */
 export interface WorldRulesStatus {
   text: string;

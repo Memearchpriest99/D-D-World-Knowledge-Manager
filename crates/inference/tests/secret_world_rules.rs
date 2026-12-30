@@ -27,7 +27,7 @@ fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_and_sends_no_secret_
         id
     };
     let hidden = node("The Gods are dead", &["World Rules", "Secret"]);
-    let knower = node("Zorvath Kreel", &[]);
+    let knower = node("Zorvath Kreel", &["Person"]);
     let content = NodeContent {
         title: "The Gods are dead".into(),
         hook: "No prayer has been answered since the Sundering.".into(),
