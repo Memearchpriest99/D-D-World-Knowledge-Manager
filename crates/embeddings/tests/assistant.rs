@@ -1,6 +1,6 @@
 //! The lore assistant over the fake backend: answers from the top retrieved Nodes and their Edges, citations
-//! limited to the Nodes it was given, the refusal when retrieval is weak, the per-conversation secrets
-//! toggle, keyword results without AI, streaming with Cancel, and earlier turns in the conversation.
+//! limited to the Nodes it was given, the refusal when retrieval is weak, every secret used without a switch (ADR 0034,
+//! amendment of 2026-12-30), keyword results without AI, streaming with Cancel, and earlier turns in the conversation.
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -125,22 +125,33 @@ impl Rig {
     }
 }
 
-fn public() -> Conversation {
+/// A new conversation, as the app starts one.
+fn chat() -> Conversation {
     Conversation::default()
 }
 
-fn with_secrets() -> Conversation {
-    Conversation {
-        include_secrets: true,
-        ..Conversation::default()
-    }
+/// Every message of the last prompt.
+fn sent(rig: &Rig) -> String {
+    let request = rig.fake.requests().pop().expect("the model was asked");
+    let messages = request.messages.iter().map(|m| m.content.as_str());
+    messages.collect::<Vec<_>>().join("\n")
 }
 
 #[test]
-fn a_conversation_starts_with_secrets_off_and_no_turns() {
-    let c = Conversation::default();
-    assert!(!c.include_secrets);
+fn a_new_conversation_has_no_turns_and_reads_secrets() {
+    let c = chat();
+    assert!(c.include_secrets);
     assert!(c.turns.is_empty());
+}
+
+#[test]
+fn the_conversation_the_ui_sends_has_no_secrets_switch_and_reads_secrets() {
+    let sent: Conversation = serde_json::from_str(r#"{"turns":[]}"#).unwrap();
+    assert!(sent.include_secrets);
+    assert_eq!(
+        serde_json::to_value(&sent).unwrap(),
+        serde_json::json!({ "turns": [] })
+    );
 }
 
 #[test]
@@ -152,7 +163,7 @@ fn the_answer_draws_on_at_most_the_top_six_nodes() {
     rig.node("The Gilded Flagon", "A tavern by the docks.", "");
     rig.index();
 
-    let answer = rig.ask(&public(), "Where is salt sold?");
+    let answer = rig.ask(&chat(), "Where is salt sold?");
 
     assert_eq!(answer.kind, AnswerKind::Answer);
     assert_eq!(answer.sources.len(), CONTEXT_NODES);
@@ -164,7 +175,7 @@ fn the_answer_draws_on_at_most_the_top_six_nodes() {
 }
 
 #[test]
-fn the_context_gives_each_node_its_one_hop_edges_and_secrets_only_when_included() {
+fn the_context_gives_each_node_its_one_hop_edges_and_its_secrets() {
     let rig = rig(vec![rtx()]);
     let harasia = rig.node(
         "Harasia",
@@ -176,10 +187,9 @@ fn the_context_gives_each_node_its_one_hop_edges_and_secrets_only_when_included(
     create_edge(&rig.world, duke, harasia, "rules", false).unwrap();
     create_edge(&rig.world, duke, far, "exiled to", false).unwrap();
 
-    let public = lore_context(&rig.world, &[harasia], false).unwrap();
-    let full = lore_context(&rig.world, &[harasia], true).unwrap();
+    let context = lore_context(&rig.world, &[harasia], true).unwrap();
 
-    let node = &public.nodes[0];
+    let node = &context.nodes[0];
     assert_eq!(node.id, harasia);
     assert_eq!(
         node.edges.len(),
@@ -190,14 +200,12 @@ fn the_context_gives_each_node_its_one_hop_edges_and_secrets_only_when_included(
     assert_eq!(node.edges[0].predicate, "rules");
     assert_eq!(node.edges[0].other_id, duke);
     assert_eq!(node.edges[0].other_title, "Duke Arvel");
-    assert!(node.secrets.is_none());
-    assert!(!public.to_text().contains("hollow"));
     assert_eq!(
-        full.nodes[0].secrets,
+        node.secrets,
         Some(vec!["The walls are hollow.".to_string()])
     );
-    assert!(full.to_text().contains("hollow"));
-    assert!(public.to_text().contains("Duke Arvel"));
+    assert!(context.to_text().contains("hollow"));
+    assert!(context.to_text().contains("Duke Arvel"));
 }
 
 #[test]
@@ -224,17 +232,12 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_
         .unwrap();
     }
     drop(conn);
-    let text = |include_secrets: bool| {
-        lore_context(&rig.world, &[duke], include_secrets)
-            .unwrap()
-            .to_text()
-    };
+    let text = || lore_context(&rig.world, &[duke], true).unwrap().to_text();
 
     // Whole texts, so nothing about who knows the secrets can be in them.
     let public = format!("[{duke}] Duke Perrin (Unsorted)\nHook: Lord of the marches.");
-    assert_eq!(text(false), public);
     assert_eq!(
-        text(true),
+        text(),
         format!(
             "{public}\nDM Secrets: He is a changeling.\nDM Secrets: He reports to the Boar Guard."
         )
@@ -260,7 +263,7 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_and_never_who_knows_
     };
     update_node(&rig.world, duke, blank_first, None).unwrap();
     assert_eq!(
-        text(true),
+        text(),
         format!("{public}\nDM Secrets: He reports to the Boar Guard.")
     );
 }
@@ -278,7 +281,7 @@ fn citations_are_the_cited_nodes_that_were_in_the_context() {
         &format!("Harasia is a walled city [{harasia}] ruled by [{duke}]. See also [{flagon}] and [999]. Again [{harasia}]."),
     );
 
-    let answer = rig.ask(&public(), "What is Harasia?");
+    let answer = rig.ask(&chat(), "What is Harasia?");
 
     assert_eq!(answer.kind, AnswerKind::Answer);
     assert_eq!(
@@ -305,7 +308,7 @@ fn weak_retrieval_says_so_without_asking_the_model() {
     rig.node("The Gilded Flagon", "A tavern by the docks.", "");
     rig.index();
 
-    let answer = rig.ask(&public(), "What do dragons eat?");
+    let answer = rig.ask(&chat(), "What do dragons eat?");
 
     assert_eq!(answer.kind, AnswerKind::NotInWorld);
     assert_eq!(answer.text, NOT_IN_WORLD);
@@ -340,15 +343,8 @@ fn a_stale_node_is_left_out_of_the_assistant_and_the_search_box_alike() {
     )
     .unwrap();
 
-    let answer = rig.ask(&public(), "Who poisoned queen Ysolde?");
-    let found = search(
-        &rig.ai,
-        &model(),
-        &rig.world,
-        "Who poisoned queen Ysolde?",
-        false,
-    )
-    .unwrap();
+    let answer = rig.ask(&chat(), "Who poisoned queen Ysolde?");
+    let found = search(&rig.ai, &model(), &rig.world, "Who poisoned queen Ysolde?").unwrap();
 
     assert!(
         answer.sources.iter().all(|s| s.id != duke),
@@ -372,14 +368,14 @@ fn a_model_that_finds_nothing_in_the_context_gives_the_refusal_without_citations
         &format!("I don't have that in your world. [{harasia}]"),
     );
 
-    let answer = rig.ask(&public(), "Who founded Harasia?");
+    let answer = rig.ask(&chat(), "Who founded Harasia?");
 
     assert_eq!(answer.kind, AnswerKind::NotInWorld);
     assert!(answer.citations.is_empty());
 }
 
 #[test]
-fn secrets_are_searched_only_when_the_conversation_includes_them() {
+fn a_question_is_answered_from_a_secret_text_without_a_switch() {
     let rig = rig(vec![rtx()]);
     let duke = rig.node(
         "Duke Arvel",
@@ -389,14 +385,11 @@ fn secrets_are_searched_only_when_the_conversation_includes_them() {
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
 
-    let without = rig.ask(&public(), "Who poisoned queen Ysolde?");
-    let with = rig.ask(&with_secrets(), "Who poisoned queen Ysolde?");
+    let answer = rig.ask(&chat(), "Who poisoned queen Ysolde?");
 
-    assert_eq!(without.kind, AnswerKind::NotInWorld);
-    assert!(!without.include_secrets);
-    assert_eq!(with.kind, AnswerKind::Answer);
-    assert!(with.include_secrets);
-    assert_eq!(with.sources.first().map(|s| s.id), Some(duke));
+    assert_eq!(answer.kind, AnswerKind::Answer);
+    assert_eq!(answer.sources.first().map(|s| s.id), Some(duke));
+    assert!(sent(&rig).contains("He poisoned queen Ysolde."));
 }
 
 #[test]
@@ -410,14 +403,10 @@ fn without_ai_the_answer_is_keyword_results_and_no_generation() {
         "Secret cellar.",
     );
 
-    let answer = rig.ask(&with_secrets(), "where is the flagon");
+    let answer = rig.ask(&chat(), "where is the flagon");
 
     assert_eq!(answer.kind, AnswerKind::Keyword);
     assert_eq!(answer.fallback, Some(FallbackReason::AiUnavailable));
-    assert!(
-        !answer.include_secrets,
-        "keyword results never read secrets"
-    );
     assert_eq!(
         answer.hits.first().map(|h| h.title.as_str()),
         Some("The Gilded Flagon")
@@ -444,7 +433,7 @@ fn the_reply_streams_and_cancel_stops_it() {
         &rig.ai,
         &model(),
         &rig.world,
-        &public(),
+        &chat(),
         "What is Harasia?",
         MIN,
         &mut |piece| {
@@ -463,33 +452,31 @@ fn the_reply_streams_and_cancel_stops_it() {
 }
 
 #[test]
-fn earlier_turns_go_to_the_model_but_secret_ones_only_while_secrets_are_on() {
+fn earlier_turns_go_to_the_model_with_the_question() {
     let rig = rig(vec![rtx()]);
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
-    let turn = |answer: &str, include_secrets: bool| ChatTurn {
+    let turn = |answer: &str| ChatTurn {
         question: "Tell me about Harasia".into(),
         answer: Answer {
             kind: AnswerKind::Answer,
             text: answer.into(),
-            include_secrets,
             ..Answer::default()
         },
     };
     let conversation = Conversation {
-        include_secrets: false,
-        turns: vec![turn("PUBLIC-EARLIER", false), turn("SECRET-EARLIER", true)],
+        turns: vec![turn("FIRST-EARLIER"), turn("SECOND-EARLIER")],
+        ..chat()
     };
 
     rig.ask(&conversation, "What is Harasia?");
 
-    let request = rig.fake.requests().pop().unwrap();
-    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
-    assert!(sent.contains("PUBLIC-EARLIER"));
-    assert!(
-        !sent.contains("SECRET-EARLIER"),
-        "a turn that read secrets stays out once they are off"
-    );
+    let sent = sent(&rig);
+    let first = sent.find("FIRST-EARLIER").expect("the first turn is sent");
+    let second = sent
+        .find("SECOND-EARLIER")
+        .expect("the second turn is sent");
+    assert!(first < second, "in the order they were asked: {sent}");
 }
 
 /// Khazan, the DM's test World, over the real models: prints the top retrieval scores for questions the World
@@ -542,7 +529,7 @@ fn khazan_assistant() {
         .map(|q| q.split('|').map(str::to_string).collect())
         .unwrap_or_default();
     for question in &questions {
-        let found = embeddings::search(&ai, &model(), &world, question, false).unwrap();
+        let found = embeddings::search(&ai, &model(), &world, question).unwrap();
         let top: Vec<String> = found
             .hits
             .iter()
@@ -557,7 +544,7 @@ fn khazan_assistant() {
             &ai,
             &model(),
             &world,
-            &public(),
+            &chat(),
             question,
             min,
             &mut |_| {},
@@ -574,16 +561,21 @@ fn khazan_assistant() {
     ai.shutdown();
 }
 
-/// A World Rules Node: its public hook is pinned at the start of every answer's system message (ADR 0027).
-fn world_rule(rig: &Rig, title: &str, hook: &str) -> i64 {
-    let id = rig.node(title, hook, "");
+/// Gives a Node this built-in Label and no other.
+fn set_label(rig: &Rig, id: i64, name: &str) {
     let label = world_engine::list_labels(&rig.world)
         .unwrap()
         .into_iter()
-        .find(|l| l.name == world_engine::WORLD_RULES_LABEL)
-        .expect("the built-in World Rules Label")
+        .find(|l| l.name == name)
+        .expect("a built-in Label")
         .id;
     world_engine::set_node_labels(&rig.world, id, &[label]).unwrap();
+}
+
+/// A World Rules Node: its hook is pinned at the start of every answer's system message (ADR 0027).
+fn world_rule(rig: &Rig, title: &str, hook: &str) -> i64 {
+    let id = rig.node(title, hook, "");
+    set_label(rig, id, world_engine::WORLD_RULES_LABEL);
     id
 }
 
@@ -594,7 +586,7 @@ fn the_pinned_rules_open_the_answer_s_system_message_before_the_assistant_instru
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
 
-    rig.ask(&public(), "What is Harasia?");
+    rig.ask(&chat(), "What is Harasia?");
 
     let request = rig.fake.requests().pop().unwrap();
     let system = &request.messages[0].content;
@@ -613,7 +605,7 @@ fn a_rule_that_retrieval_also_finds_is_sent_once() {
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
 
-    let answer = rig.ask(&public(), "What is No spellcasting?");
+    let answer = rig.ask(&chat(), "What is No spellcasting?");
 
     assert!(
         !answer.sources.iter().any(|s| s.id == rule),
@@ -630,13 +622,7 @@ fn a_rule_that_retrieval_also_finds_is_sent_once() {
 
 /// Gives a Node the built-in Needs detail Label, so it is provisional (ADR 0030).
 fn mark_needs_detail(rig: &Rig, id: i64) {
-    let label = world_engine::list_labels(&rig.world)
-        .unwrap()
-        .into_iter()
-        .find(|l| l.name == world_engine::NEEDS_DETAIL_LABEL)
-        .expect("the built-in Needs detail Label")
-        .id;
-    world_engine::set_node_labels(&rig.world, id, &[label]).unwrap();
+    set_label(rig, id, world_engine::NEEDS_DETAIL_LABEL);
 }
 
 #[test]
@@ -646,7 +632,7 @@ fn an_answer_resting_on_a_needs_detail_node_says_so_to_the_dm_and_to_the_model()
     mark_needs_detail(&rig, god);
     rig.index();
 
-    let answer = rig.ask(&public(), "Who is the god of storms?");
+    let answer = rig.ask(&chat(), "Who is the god of storms?");
 
     assert_eq!(answer.kind, AnswerKind::Answer);
     assert_eq!(
@@ -668,7 +654,7 @@ fn an_answer_without_a_needs_detail_node_has_no_provisional_note() {
     rig.node("The god of storms", "Vaelor, the storm god.", "");
     rig.index();
 
-    let answer = rig.ask(&public(), "Who is the god of storms?");
+    let answer = rig.ask(&chat(), "Who is the god of storms?");
 
     assert!(answer.provisional.is_empty());
     let request = rig.fake.requests().pop().unwrap();
@@ -739,7 +725,7 @@ fn a_calendar_puts_the_present_date_and_the_eras_in_the_system_message_after_the
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
 
-    rig.ask(&public(), "What is Harasia?");
+    rig.ask(&chat(), "What is Harasia?");
 
     let request = rig.fake.requests().pop().unwrap();
     let system = &request.messages[0].content;
@@ -765,7 +751,7 @@ fn a_world_without_a_calendar_sends_no_timeline_to_the_model() {
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
 
-    rig.ask(&public(), "What is Harasia?");
+    rig.ask(&chat(), "What is Harasia?");
 
     let request = rig.fake.requests().pop().unwrap();
     let system = &request.messages[0].content;
@@ -776,29 +762,35 @@ fn a_world_without_a_calendar_sends_no_timeline_to_the_model() {
 }
 
 #[test]
-fn a_secret_eras_dm_secret_reaches_the_model_only_when_secrets_are_included() {
+fn a_secret_eras_secret_reaches_the_model() {
     let rig = rig(vec![rtx()]);
     dated_world(&rig);
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
 
-    rig.ask(&public(), "What is Harasia?");
-    let request = rig.fake.requests().pop().unwrap();
-    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
-    assert!(
-        sent.contains("The Lost Century"),
-        "the name stays visible: {sent}"
-    );
-    assert!(
-        !sent.contains("The gods slept through it."),
-        "secrets off: {sent}"
-    );
+    rig.ask(&chat(), "What is Harasia?");
 
-    rig.ask(&with_secrets(), "What is Harasia?");
-    let request = rig.fake.requests().pop().unwrap();
-    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
-    assert!(
-        sent.contains("The gods slept through it."),
-        "secrets on: {sent}"
+    let sent = sent(&rig);
+    assert!(sent.contains("The Lost Century"), "{sent}");
+    assert!(sent.contains("The gods slept through it."), "{sent}");
+}
+
+#[test]
+fn a_world_rules_secret_reaches_the_model() {
+    let rig = rig(vec![rtx()]);
+    let rule = rig.node(
+        "No spellcasting",
+        "Magic is not cast by anyone.",
+        "Relics are the bones of gods.",
     );
+    set_label(&rig, rule, world_engine::WORLD_RULES_LABEL);
+    rig.node("Harasia", "A walled city on the river.", "");
+    rig.index();
+
+    rig.ask(&chat(), "What is Harasia?");
+
+    let request = rig.fake.requests().pop().unwrap();
+    let system = &request.messages[0].content;
+    assert!(system.contains("Magic is not cast by anyone."), "{system}");
+    assert!(system.contains("Relics are the bones of gods."), "{system}");
 }

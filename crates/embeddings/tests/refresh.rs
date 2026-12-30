@@ -9,7 +9,7 @@ use inference::{Ai, AiState, Cancel, FakeBackend, GenerateRequest, Gpu, Message}
 use tempfile::TempDir;
 use world_engine::{
     create_node, create_world, embedding_progress, parse_model_tiers, stale_embeddings,
-    update_node, ModelTiers, NodeContent,
+    update_node, ModelTiers, NodeContent, SecretContent,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -279,14 +279,10 @@ fn closing_the_world_stops_the_refresh() {
 fn without_ai_search_falls_back_to_keywords_over_titles_and_hooks() {
     let rig = rig(vec![tiny_gpu()], &["Harasia", "The Gilded Flagon"]);
 
-    let result = search(&rig.ai, &model(), &rig.world, "where is the flagon", true).unwrap();
+    let result = search(&rig.ai, &model(), &rig.world, "where is the flagon").unwrap();
 
     assert_eq!(result.mode, SearchMode::Keyword);
     assert_eq!(result.fallback, Some(FallbackReason::AiUnavailable));
-    assert!(
-        !result.include_secrets,
-        "a keyword search never reads secrets"
-    );
     assert_eq!(
         result.hits.first().map(|h| h.title.as_str()),
         Some("The Gilded Flagon")
@@ -298,31 +294,36 @@ fn without_ai_search_falls_back_to_keywords_over_titles_and_hooks() {
 fn before_anything_is_indexed_search_falls_back_to_keywords() {
     let rig = rig(vec![rtx()], &["Harasia"]);
 
-    let result = search(&rig.ai, &model(), &rig.world, "Harasia", false).unwrap();
+    let result = search(&rig.ai, &model(), &rig.world, "Harasia").unwrap();
 
     assert_eq!(result.mode, SearchMode::Keyword);
     assert_eq!(result.fallback, Some(FallbackReason::NotIndexed));
 }
 
 #[test]
-fn with_ai_and_an_index_search_is_by_meaning_over_the_chosen_index() {
-    let rig = rig(vec![rtx()], &["Harasia", "Duke Arvel"]);
+fn with_ai_and_an_index_search_is_by_meaning_and_finds_a_secret_text() {
+    let rig = rig(vec![rtx()], &["Harasia"]);
+    let duke = create_node(&rig.world, "Duke Arvel").unwrap().id;
+    let content = NodeContent {
+        title: "Duke Arvel".into(),
+        hook: "Lord of the river lands.".into(),
+        secrets: vec![SecretContent {
+            text: "He poisoned queen Ysolde.".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    update_node(&rig.world, duke, content, None).unwrap();
     let (r, _) = refresher(&rig, &model());
     r.open(&rig.world);
     wait_for("the backfill", || fully_embedded(&r, 2));
 
-    let public = search(&rig.ai, &model(), &rig.world, "Who rules the city?", false).unwrap();
-    let full = search(&rig.ai, &model(), &rig.world, "Who rules the city?", true).unwrap();
+    let found = search(&rig.ai, &model(), &rig.world, "Who poisoned queen Ysolde?").unwrap();
 
-    assert_eq!(public.mode, SearchMode::Semantic);
-    assert_eq!(public.fallback, None);
-    assert!(!public.include_secrets && full.include_secrets);
-    assert!(public
-        .hits
-        .iter()
-        .chain(&full.hits)
-        .all(|h| h.score.is_some()));
-    let _ = &rig.dir;
+    assert_eq!(found.mode, SearchMode::Semantic);
+    assert_eq!(found.fallback, None);
+    assert_eq!(found.hits.first().map(|h| h.id), Some(duke));
+    assert!(found.hits.iter().all(|h| h.score.is_some()));
 }
 
 /// Khazan, the DM's test World, end to end. Local only: set DM_WORLD_KHAZAN to the World file (the test works
@@ -379,7 +380,7 @@ fn khazan_backfills_end_to_end() {
         "Who rules the dwarves?",
         "Where can the party rest and drink?",
     ] {
-        let result = search(&rig.ai, &model(), &world, query, false).unwrap();
+        let result = search(&rig.ai, &model(), &world, query).unwrap();
         assert_eq!(result.mode, SearchMode::Semantic);
         let top: Vec<String> = result
             .hits

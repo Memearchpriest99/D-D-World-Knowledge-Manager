@@ -116,10 +116,9 @@ export function Nodes({
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
   // The has secrets filter (ticket 08): only Nodes with a saved DM Secret are listed and drawn. Off during View as.
   const [secretsOnly, setSecretsOnly] = useState(false);
-  // The one search field: its text, its mode, the Include DM Secrets switch (meaning mode only) and the last results.
+  // The one search field: its text, its mode and the last results.
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<SearchMode>("title");
-  const [includeSecrets, setIncludeSecrets] = useState(false);
   const [titleSearch, setTitleSearch] = useState<TitleSearch | null>(null);
   const [meaningSearch, setMeaningSearch] = useState<MeaningSearch | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -180,9 +179,9 @@ export function Nodes({
   async function searchByMeaning() {
     const asked = query;
     const mine = ++latestMeaning.current;
-    logUi("lore.search", { includeSecrets });
+    logUi("lore.search");
     try {
-      const result = await invoke<LoreSearchResult>("search_lore", { worldPath, query: asked, includeSecrets });
+      const result = await invoke<LoreSearchResult>("search_lore", { worldPath, query: asked });
       if (mine !== latestMeaning.current) return;
       setMeaningSearch({ query: asked, result });
       setSearchError("");
@@ -191,10 +190,9 @@ export function Nodes({
     }
   }
 
-  // Switching mode keeps the text and clears the results; Include DM Secrets goes back to off.
+  // Switching mode keeps the text and clears the results.
   function changeMode(next: SearchMode) {
     setMode(next);
-    setIncludeSecrets(false);
     setTitleSearch(null);
     setMeaningSearch(null);
   }
@@ -353,8 +351,6 @@ export function Nodes({
           mode={mode}
           onModeChange={changeMode}
           onSubmitMeaning={() => void searchByMeaning()}
-          includeSecrets={includeSecrets}
-          onIncludeSecrets={setIncludeSecrets}
           labels={labels}
           labelId={filterLabelId}
           onLabel={setFilterLabelId}
@@ -684,10 +680,9 @@ function NodeCard({
   );
 }
 
-// The class of a notice above the list: a fallback is a warning, a secrets note is marked, a truncation is quiet text.
+// The class of a notice above the list: a fallback is a warning, a truncation is quiet text.
 function noticeClass(kind: Notice["kind"]): string {
   if (kind === "fallback") return "lore-fallback";
-  if (kind === "secrets") return "secrets-on";
   return "muted";
 }
 

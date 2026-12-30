@@ -1,4 +1,4 @@
-//! Who knows a secret never reaches the model (ADR 0034, decision 1), nor the log (ADR 0021): with secrets on the
+//! Who knows a secret never reaches the model (ADR 0034, decision 1), nor the log (ADR 0021): the
 //! assistant gets the text of every secret and no Known by list. One test: the log is process-wide.
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ fn assert_names_no_knower(text: &str, what: &str) {
 }
 
 #[test]
-fn no_known_by_list_reaches_the_lore_context_in_any_mode() {
+fn every_secret_text_reaches_the_model_and_no_known_by_list_does() {
     let dir = tempfile::tempdir().unwrap();
     let logger = Logger::open(LogConfig::new(dir.path().join("logs"))).unwrap();
     install_global(logger.clone());
@@ -82,41 +82,35 @@ fn no_known_by_list_reaches_the_lore_context_in_any_mode() {
         store_embedding(&world, job.node_id, job.index, &model, hash, &vector).unwrap();
     }
 
-    for include_secrets in [false, true] {
-        let context = lore_context(&world, &[duke], include_secrets).unwrap();
-        // The whole value, so a list in any field shows, and the Nodes an answer may cite.
-        let whole = format!("{context:?} {:?}", context.citable());
-        assert_names_no_knower(&whole, "the lore context");
+    let context = lore_context(&world, &[duke], true).unwrap();
+    // The whole value, so a list in any field shows, and the Nodes an answer may cite.
+    let whole = format!("{context:?} {:?}", context.citable());
+    assert_names_no_knower(&whole, "the lore context");
 
-        let conversation = Conversation {
-            include_secrets,
-            ..Conversation::default()
-        };
-        let answer = ask(
-            &ai,
-            &model,
-            &world,
-            &conversation,
-            QUESTION,
-            0.1,
-            &mut |_| {},
-            &Cancel::new(),
-        )
-        .unwrap();
-        assert_ne!(answer.kind, AnswerKind::Keyword);
-        assert_names_no_knower(&format!("{answer:?}"), "the answer");
+    let answer = ask(
+        &ai,
+        &model,
+        &world,
+        &Conversation::default(),
+        QUESTION,
+        0.1,
+        &mut |_| {},
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_ne!(answer.kind, AnswerKind::Keyword);
+    assert_names_no_knower(&format!("{answer:?}"), "the answer");
 
-        let request = fake.requests().pop().expect("the model was asked");
-        let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
-        assert_names_no_knower(&sent, "the prompt");
-        for secret in [
-            "He is a changeling.",
-            "He gambles at night.",
-            "Relics are bones.",
-            "The gods sleep.",
-        ] {
-            assert_eq!(sent.contains(secret), include_secrets, "{secret}: {sent}");
-        }
+    let request = fake.requests().pop().expect("the model was asked");
+    let sent: String = request.messages.iter().map(|m| m.content.clone()).collect();
+    assert_names_no_knower(&sent, "the prompt");
+    for secret in [
+        "He is a changeling.",
+        "He gambles at night.",
+        "Relics are bones.",
+        "The gods sleep.",
+    ] {
+        assert!(sent.contains(secret), "{secret}: {sent}");
     }
 
     let log = std::fs::read_to_string(logger.current_path()).unwrap();

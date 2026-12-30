@@ -70,18 +70,11 @@ impl LoreSearch {
     }
 }
 
-/// Searches the World for `query`. With the embedding model on, the query is embedded (foreground
-/// priority) and matched against the public index, or the full index when `include_secrets`; otherwise
-/// the result is a keyword search over titles and hooks, which reads no secret text. With secrets off a
-/// secret Node is never a hit (ADR 0034).
-pub fn search(
-    ai: &Ai,
-    model: &str,
-    world: &Path,
-    query: &str,
-    include_secrets: bool,
-) -> Result<LoreSearch, EngineError> {
-    let result = retrieve(ai, model, world, query, include_secrets, SEARCH_LIMIT)?;
+/// Searches the World for `query`, secret Nodes included (ADR 0034, amendment of 2026-12-30). With the embedding
+/// model on, the query is embedded (foreground priority) and matched against the full index; otherwise the
+/// result is a keyword search over the titles and hooks of every Node.
+pub fn search(ai: &Ai, model: &str, world: &Path, query: &str) -> Result<LoreSearch, EngineError> {
+    let result = retrieve(ai, model, world, query, true, SEARCH_LIMIT)?;
     log(
         Level::Info,
         Origin::Engine,
@@ -89,7 +82,6 @@ pub fn search(
         json!({
             "mode": result.mode,
             "fallback": result.fallback,
-            "include_secrets": result.include_secrets,
             "query_chars": query.chars().count(),
             "hits": result.hits.len(),
         }),

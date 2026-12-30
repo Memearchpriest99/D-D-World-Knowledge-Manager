@@ -81,26 +81,19 @@ pub fn embedding_status(state: State<LoreShell>) -> Option<Progress> {
     state.refresher.progress()
 }
 
-/// Searches by meaning (public index, or the full index with `include_secrets`), or by keyword over titles
-/// and hooks when the embedding model is unavailable.
+/// Searches by meaning over every Node, secret ones included, or by keyword over titles and hooks when
+/// the embedding model is unavailable.
 #[tauri::command]
 pub async fn search_lore(
     state: State<'_, LoreShell>,
     world_path: String,
     query: String,
-    include_secrets: bool,
 ) -> Result<LoreSearch, String> {
     crate::diag::tracked("search_lore", async move {
         let ai = state.ai.clone();
         let model = state.model.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            embeddings::search(
-                &ai,
-                &model,
-                &PathBuf::from(world_path),
-                &query,
-                include_secrets,
-            )
+            embeddings::search(&ai, &model, &PathBuf::from(world_path), &query)
         })
         .await
         .map_err(|e| e.to_string())?
@@ -110,8 +103,7 @@ pub async fn search_lore(
 }
 
 /// Answers a question about the World in a conversation (the UI holds it), streaming the reply over
-/// `on_token`. Retrieval uses the full index only when the conversation includes secrets; without AI the
-/// answer is keyword results. Reads the World; writes nothing.
+/// `on_token`. Without AI the answer is keyword results. Reads the World; writes nothing.
 #[tauri::command]
 pub async fn ask_lore(
     state: State<'_, LoreShell>,

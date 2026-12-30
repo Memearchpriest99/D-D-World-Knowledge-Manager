@@ -49,7 +49,7 @@ export interface NodeListInput {
 }
 
 export interface Notice {
-  kind: "fallback" | "secrets" | "truncated";
+  kind: "fallback" | "truncated";
   text: string;
 }
 
@@ -74,7 +74,6 @@ export function fallbackNotice(result: LoreSearchResult): string | null {
   }
 }
 
-const SECRETS_NOTICE = "These results searched DM Secrets too.";
 const TRUNCATED_NOTICE = `Search by meaning returns at most ${MEANING_LIMIT} matches, and the Label filter only applies to those. Other matches with this Label may be missing.`;
 // The most matches the engine returns for one title search (crates/world-engine/src/search.rs SEARCH_LIMIT).
 export const TITLE_LIMIT = 20;
@@ -141,7 +140,6 @@ export function nodeListView(input: NodeListInput): NodeListView {
   const notices: Notice[] = [];
   const fallback = fallbackNotice(result);
   if (fallback !== null) notices.push({ kind: "fallback", text: fallback });
-  if (result.includeSecrets) notices.push({ kind: "secrets", text: SECRETS_NOTICE });
   // The engine cannot filter by Label or secrets, so the chip and the filter apply to its top matches only: say so when it may have cut some.
   if ((labelId !== null || secretsOnly) && result.hits.length >= MEANING_LIMIT) {
     const text =

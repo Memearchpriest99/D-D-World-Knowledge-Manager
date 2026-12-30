@@ -1,7 +1,6 @@
 //! Saved assistant conversations (ticket 10, ADR 0023): the World Engine stores each one as JSON in the World
 //! file; this turns a Conversation into that record and back. The title is the first question, cut to
-//! TITLE_CHARS. A conversation is marked as having read DM Secrets once any of its answers did, whatever its
-//! toggle says now. The log gets counts, flags and lengths only.
+//! TITLE_CHARS. The log gets counts and lengths only.
 
 use std::path::Path;
 
@@ -61,7 +60,7 @@ pub fn save_chat(
         kind: ConversationKind::Assistant,
         title: title_of(conversation),
         turns: u32::try_from(conversation.turns.len()).unwrap_or(u32::MAX),
-        read_secrets: conversation.turns.iter().any(|t| t.answer.include_secrets),
+        read_secrets: false,
         body,
     };
     let saved = save_conversation(world, id, &record)?;
@@ -72,8 +71,6 @@ pub fn save_chat(
         json!({
             "new": id.is_none(),
             "turns": saved.turns,
-            "read_secrets": saved.read_secrets,
-            "include_secrets": conversation.include_secrets,
             "title_chars": saved.title.chars().count(),
             "body_chars": record.body.chars().count(),
         }),
@@ -100,7 +97,6 @@ pub fn open_saved_conversation(world: &Path, id: &str) -> Result<SavedConversati
         "conversation_opened",
         json!({
             "turns": conversation.turns.len(),
-            "read_secrets": stored.summary.read_secrets,
         }),
     );
     Ok(SavedConversation {
