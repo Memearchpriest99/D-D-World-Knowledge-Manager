@@ -339,12 +339,15 @@ const STEP_18_SECRET_EDGES: &str =
      );
      CREATE INDEX secret_edges_edge_id ON secret_edges(edge_id);";
 
-/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by ticket 01): who knows an Edge and whether they are
-/// hiding it, as stored values. No rows are written: a frozen World gets its Edges after it is built. The later known-by
-/// tickets extend this step for secrets and Nodes while the version is unreleased.
+/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01 and 04): who knows an Edge or a secret and
+/// whether they are hiding it, as stored values. No rows are written: a frozen World gets its Edges and its secrets after
+/// it is built. Known-by ticket 06 extends this step for Nodes while the version is unreleased.
 const STEP_19_KNOWN_BY: &str = "ALTER TABLE edges ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
          CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
-     ALTER TABLE edges ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));";
+     ALTER TABLE edges ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
+     ALTER TABLE secrets ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'nobody'
+         CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
+     ALTER TABLE secrets ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));";
 
 /// The schema versions a frozen World can be built at.
 pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=19;
@@ -569,7 +572,8 @@ pub struct StoredSecret {
 }
 
 /// Stores a secret on a Node and returns its id. For the states the text-field commands cannot make: a second
-/// secret, and knowers. Moves the revision on, as a write does, so no cached graph outlives it.
+/// secret, and knowers. From version 19 on, a secret with knowers is one they are hiding, as the upgrade makes it.
+/// Moves the revision on, as a write does, so no cached graph outlives it.
 pub fn add_secret(path: &Path, node_id: i64, position: i64, text: &str, knowers: &[i64]) -> i64 {
     let conn = open(path);
     conn.execute(
@@ -582,6 +586,20 @@ pub fn add_secret(path: &Path, node_id: i64, position: i64, text: &str, knowers:
         conn.execute(
             "INSERT INTO secret_knowers (secret_id, node_id) VALUES (?1, ?2)",
             params![id, knower],
+        )
+        .unwrap();
+    }
+    let stores_a_scope: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('secrets') WHERE name = 'known_by_scope'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if stores_a_scope == 1 && !knowers.is_empty() {
+        conn.execute(
+            "UPDATE secrets SET known_by_scope = 'some', being_hidden = 1 WHERE id = ?1",
+            params![id],
         )
         .unwrap();
     }

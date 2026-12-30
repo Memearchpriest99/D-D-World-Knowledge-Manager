@@ -124,6 +124,8 @@ fn a_new_world_is_written_at_the_current_schema_with_the_secret_tables_and_no_te
             "secrets.node_id INTEGER not_null=1",
             "secrets.position INTEGER not_null=1",
             "secrets.text TEXT not_null=1",
+            "secrets.known_by_scope TEXT not_null=1",
+            "secrets.being_hidden INTEGER not_null=1",
         ]
     );
     assert!(!has_column(&path, "nodes.secrets"));

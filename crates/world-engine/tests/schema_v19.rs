@@ -1,20 +1,25 @@
-//! Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by ticket 01): who knows an Edge is stored as a scope with
-//! a being-hidden flag. An Edge with Audiences becomes Only these, not hidden, because the file does not say that they
-//! hide it. One without becomes Everyone. The later known-by tickets extend this version, and this file, for secrets
-//! and Nodes.
+//! Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01 and 04): who knows an Edge or a secret is
+//! stored as a scope with a being-hidden flag. An Edge with Audiences becomes Only these, not hidden, because the file
+//! does not say that they hide it. One without becomes Everyone. A secret with knowers becomes Only these and hidden,
+//! which is what a DM Secret meant until now. One without becomes Nobody. Known-by ticket 06 extends this version, and
+//! this file, for Nodes.
 mod support;
 
 use std::path::{Path, PathBuf};
 
-use support::links::{assert_known_by, assert_public, known_by, viewers};
+use support::links::{
+    assert_known, assert_known_by, assert_public, entries, everyone, hidden_by, known_by, nobody,
+    only, viewers,
+};
 use support::{
     add_edge, add_node, add_secret, assert_sound, columns, content, frozen_world, meta, open, rows,
     use_temp_checkpoints,
 };
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_world, list_checkpoints, open_world, restore_checkpoint, set_edge_known_by,
-    KnownByContent, KnownByLevel, KnownByScope, RestoreChats, CURRENT_SCHEMA_VERSION,
+    create_world, get_node, list_checkpoints, open_world, restore_checkpoint, save_card,
+    set_edge_known_by, CardContent, KnownByContent, KnownByLevel, KnownByScope, RestoreChats,
+    CURRENT_SCHEMA_VERSION,
 };
 
 /// A frozen World of four Nodes. Harasia and Kazan are the ends of every Edge. The Cult and the Merchants may know them.
@@ -93,6 +98,31 @@ impl Old {
     }
 }
 
+/// Each secret of a Node as stored: its text, its scope, whether it is being hidden, and its knowers.
+fn stored_known_by(path: &Path, node: i64) -> Vec<(String, String, i64, Vec<i64>)> {
+    let conn = open(path);
+    let knowers = |secret: i64| -> Vec<i64> {
+        conn.prepare("SELECT node_id FROM secret_knowers WHERE secret_id = ?1 ORDER BY node_id")
+            .unwrap()
+            .query_map([secret], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    let mut read = conn
+        .prepare(
+            "SELECT id, text, known_by_scope, being_hidden FROM secrets
+             WHERE node_id = ?1 ORDER BY position",
+        )
+        .unwrap();
+    let rows = read
+        .query_map([node], |r| {
+            Ok((r.get(1)?, r.get(2)?, r.get(3)?, knowers(r.get(0)?)))
+        })
+        .unwrap();
+    rows.map(|r| r.unwrap()).collect()
+}
+
 /// An Edge that is Only these, not hidden, and known by exactly these Nodes.
 #[track_caller]
 fn assert_little_known(path: &Path, edge: i64, knowers: &[i64]) {
@@ -117,13 +147,15 @@ fn a_new_world_is_written_at_version_nineteen_with_the_known_by_columns() {
     assert_eq!(meta(&path, "schema_version"), "19");
     let made: Vec<String> = columns(&path)
         .into_iter()
-        .filter(|c| c.starts_with("edges.known_by_scope ") || c.starts_with("edges.being_hidden "))
+        .filter(|c| c.contains(".known_by_scope ") || c.contains(".being_hidden "))
         .collect();
     assert_eq!(
         made,
         [
             "edges.known_by_scope TEXT not_null=1",
             "edges.being_hidden INTEGER not_null=1",
+            "secrets.known_by_scope TEXT not_null=1",
+            "secrets.being_hidden INTEGER not_null=1",
         ]
     );
 }
@@ -142,6 +174,48 @@ fn an_edge_with_audiences_becomes_only_these_and_one_without_becomes_everyone() 
     assert_little_known(&w.path, one, &[w.cult]);
     assert_little_known(&w.path, two, &[w.cult, w.merchants]);
     assert_public(&w.path, open_to_all);
+}
+
+#[test]
+fn a_secret_with_knowers_becomes_hidden_by_them_and_one_without_becomes_known_to_nobody() {
+    let w = old(18);
+    add_secret(&w.path, w.harasia, 0, "It is built on bones.", &[w.cult]);
+    add_secret(&w.path, w.harasia, 1, "Its well is dry.", &[]);
+    let both = [w.cult, w.merchants];
+    add_secret(&w.path, w.harasia, 2, "Its gate is never shut.", &both);
+
+    assert_eq!(open_world(&w.path).unwrap().schema_version, 19);
+
+    let row = |text: &str, scope: &str, hidden: i64, knowers: &[i64]| {
+        (
+            text.to_string(),
+            scope.to_string(),
+            hidden,
+            knowers.to_vec(),
+        )
+    };
+    assert_eq!(
+        stored_known_by(&w.path, w.harasia),
+        [
+            row("It is built on bones.", "some", 1, &[w.cult]),
+            row("Its well is dry.", "nobody", 0, &[]),
+            row("Its gate is never shut.", "some", 1, &both),
+        ]
+    );
+    let read: Vec<_> = get_node(&w.path, w.harasia)
+        .unwrap()
+        .secrets
+        .into_iter()
+        .map(|s| s.known_by.unwrap().level)
+        .collect();
+    assert_eq!(
+        read,
+        [
+            KnownByLevel::Secret,
+            KnownByLevel::Unknown,
+            KnownByLevel::Secret
+        ]
+    );
 }
 
 #[test]
@@ -166,10 +240,12 @@ fn the_step_changes_nothing_but_the_new_columns() {
     let rest = |path: &Path| {
         let mut found: Vec<_> = content(path)
             .into_iter()
-            .filter(|(table, _)| table != "edges")
+            .filter(|(table, _)| table != "edges" && table != "secrets")
             .collect();
         let sql = "SELECT id, source, target, predicate, containment, from_mention, time_state, certainty, secret FROM edges";
         found.push(("edges".into(), rows(&open(path), sql)));
+        let sql = "SELECT id, node_id, position, text FROM secrets";
+        found.push(("secrets".into(), rows(&open(path), sql)));
         found
     };
     let before = rest(&w.path);
@@ -218,6 +294,30 @@ fn running_the_step_twice_changes_nothing_the_dm_did_since() {
 }
 
 #[test]
+fn running_the_step_twice_changes_no_secret_the_dm_set_since() {
+    let w = old(18);
+    let link = w.secret_link(&[w.merchants]);
+    open_world(&w.path).unwrap();
+    for sent in [everyone(), only(&[w.cult]), nobody(), hidden_by(&[w.cult])] {
+        let mut secrets = entries(&w.path, w.harasia);
+        secrets[0].known_by = sent.clone();
+        let card = CardContent {
+            title: "Harasia".into(),
+            hook: String::new(),
+            traits: vec![],
+            secrets,
+        };
+        save_card(&w.path, w.harasia, card, None).unwrap();
+        let since = content(&w.path);
+
+        w.run_the_step_again();
+
+        assert_eq!(content(&w.path), since, "{sent:?}");
+        assert_known(&w.path, link, &sent);
+    }
+}
+
+#[test]
 fn a_checkpoint_is_taken_first_and_restoring_it_upgrades_it_again() {
     let w = old(18);
     let edge = w.edge("rules", &[w.cult]);
@@ -254,6 +354,16 @@ fn older_worlds_go_all_the_way_up() {
         assert_public(&w.path, open_to_all);
         assert_sound(&w.path);
     }
+    // Version 17 is the first with knowers of a secret, and it had no secret links yet.
+    let w = old(17);
+    let text = format!("It pays @[Kazan](node:{}).", w.kazan);
+    add_secret(&w.path, w.harasia, 0, &text, &[w.cult]);
+    let link = w.edge("is mentioned", &[]);
+    open(&w.path)
+        .execute("UPDATE edges SET from_mention = 1 WHERE id = ?1", [link])
+        .unwrap();
+    assert_eq!(open_world(&w.path).unwrap().schema_version, 19);
+    assert_known(&w.path, link, &hidden_by(&[w.cult]));
 }
 
 #[test]
@@ -285,6 +395,26 @@ fn new_upgraded_and_frozen_worlds_have_the_same_shape() {
             ("UPDATE edges SET known_by_scope = 'nobody'", true),
             ("UPDATE edges SET known_by_scope = 'secret'", false),
             ("UPDATE edges SET being_hidden = 2", false),
+        ] {
+            assert_eq!(conn.execute(sql, []).is_ok(), fits, "{sql}");
+        }
+
+        let insert = "INSERT INTO secrets (node_id, position, text) VALUES (?1, 0, 'A secret.')";
+        conn.execute(insert, [a]).unwrap();
+        let start: (String, i64) = conn
+            .query_row(
+                "SELECT known_by_scope, being_hidden FROM secrets WHERE node_id = ?1",
+                [a],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(start, ("nobody".to_string(), 0), "{}", path.display());
+        for (sql, fits) in [
+            ("UPDATE secrets SET known_by_scope = 'some'", true),
+            ("UPDATE secrets SET known_by_scope = 'everyone'", true),
+            ("UPDATE secrets SET known_by_scope = 'secret'", false),
+            ("UPDATE secrets SET being_hidden = 1", true),
+            ("UPDATE secrets SET being_hidden = 2", false),
         ] {
             assert_eq!(conn.execute(sql, []).is_ok(), fits, "{sql}");
         }
