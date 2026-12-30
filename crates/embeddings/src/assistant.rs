@@ -14,7 +14,7 @@ use inference::{with_pinned_rules, Ai, AiError, Cancel, GenerateRequest, Message
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use world_engine::{
-    edge_known_by_of_node, edges_of_node, get_node, known_by_words, knowers_named, visible_text,
+    edge_known_by_of_node, edges_of_node, get_node, knowers_named, known_by_words, visible_text,
     Certainty, EngineError, KnownBy, PinnedContext, TimeState, NEEDS_DETAIL_LABEL,
 };
 
