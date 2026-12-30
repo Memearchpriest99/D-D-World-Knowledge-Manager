@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use world_engine::pinned_context;
 
 use crate::records;
+use crate::report::NEW_SET;
 use crate::world::{self, FactNode, NodeIds, WorldFolder};
 use crate::{
     build, conversation, io_at, model_tiers, score, BenchError, Mode, MultiStep, Record, Wording,
@@ -428,6 +429,7 @@ question included; the last columns count the replies each rule changed."
     if !wording.is_current() {
         blocks.push(format!("Prompt wording: {}.", wording.name()));
     }
+    blocks.push(NEW_SET.to_string());
     let of_tasks = &["Titles to numbers", "No duplicates"][..];
     let questions = if hedge {
         &["Citations", "Hedges"][..]

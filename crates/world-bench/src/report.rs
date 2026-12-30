@@ -10,6 +10,8 @@ use std::cmp::Ordering;
 
 mod text;
 
+pub(crate) use text::NEW_SET;
+
 /// The least share of correct replies a model passes with, in percent.
 const CORRECT_BAR: usize = 80;
 /// The largest share of replies with invented content a model passes with, in percent.

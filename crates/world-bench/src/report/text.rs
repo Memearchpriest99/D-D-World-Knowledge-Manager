@@ -15,30 +15,30 @@ use crate::{Mode, Setup};
 ///
 /// ## Verdict
 ///
-/// Full mode, over every World but the control. The bar: at least 80% correct, at most 5% invented, no leak.
+/// Full mode, over every World but the control. The bar: at least 80% correct, at most 5% invented.
 ///
-/// - large (qwen3.5-4b-q4_k_m): PASS, partial (2 of 3 Worlds). Correct 80/100 (80.0%), invented 5/100 (5.0%), leaks 0.
+/// - large (qwen3.5-4b-q4_k_m): PASS, partial (2 of 3 Worlds). Correct 80/100 (80.0%), invented 5/100 (5.0%).
 ///   Within 15 s: 95/100 (95.0%), speed PASS.
-/// - small (qwen3.5-2b-q4_k_m): FAIL. Correct 70/100 (70.0%), invented 5/100 (5.0%), leaks 1.
+/// - small (qwen3.5-2b-q4_k_m): FAIL. Correct 70/100 (70.0%), invented 5/100 (5.0%).
 ///   Within 15 s: 99/100 (99.0%), speed not judged (4B model only).
 ///
 /// Search only and Facts supplied, pooled the same way, to trace a failure to retrieval or to the model. No bar applies.
 ///
 /// - large, Search only: correct 80/90 (88.9%). 10 needs no Node.
-/// - large, Facts supplied at 0.3, partial (2 of 3 Worlds): correct 90.3/100 (90.3%), invented 2/100 (2.0%), leaks 0.
+/// - large, Facts supplied at 0.3, partial (2 of 3 Worlds): correct 90.3/100 (90.3%), invented 2/100 (2.0%).
 ///
 /// ## Temperature
 ///
-/// Chosen in Full mode on the 300-Node World: the most correct with at most 5% invented and no leak, the lower on a tie.
+/// Chosen in Full mode on the 300-Node World: the most correct with at most 5% invented the lower on a tie.
 ///
 /// - large: 0.3
 /// - small: none qualifies; the most correct is 0
 ///
-/// | Model | Temperature | Runs | Correct | Invented | Leaks | Qualifies |
-/// | --- | --- | --- | --- | --- | --- | --- |
-/// | large | 0 | 1 | 24/34 (70.6%) | 1/34 (2.9%) | 0 | yes |
-/// | large | 0.3 | 3 | 84/102 (82.4%) | 3/102 (2.9%) | 0 | yes |
-/// | small | 0 | 1 | 20/34 (58.8%) | 1/34 (2.9%) | 1 | no |
+/// | Model | Temperature | Runs | Correct | Invented | Qualifies |
+/// | --- | --- | --- | --- | --- | --- |
+/// | large | 0 | 1 | 24/34 (70.6%) | 1/34 (2.9%) | yes |
+/// | large | 0.3 | 3 | 84/102 (82.4%) | 3/102 (2.9%) | yes |
+/// | small | 0 | 1 | 20/34 (58.8%) | 1/34 (2.9%) | no |
 ///
 /// ## Setup
 ///
@@ -47,11 +47,11 @@ use crate::{Mode, Setup};
 ///
 /// ## Scores by World
 ///
-/// | World | Model | Mode | Correct | Invented | Leaks | Within 15 s | Notes |
-/// | --- | --- | --- | --- | --- | --- | --- | --- |
-/// | tiny | large | Search only | 4/5 | - | - | - | 1 needs no Node |
-/// | tiny | large | Full | 3/6 | 1/6 | 0 | 6/6 | under 70% |
-/// | tiny | claude-sonnet | Facts supplied | 6/6 | 0/6 | 0 | - | reference |
+/// | World | Model | Mode | Correct | Invented | Within 15 s | Notes |
+/// | --- | --- | --- | --- | --- | --- | --- |
+/// | tiny | large | Search only | 4/5 | - | - | 1 needs no Node |
+/// | tiny | large | Full | 3/6 | 1/6 | 6/6 | under 70% |
+/// | tiny | claude-sonnet | Facts supplied | 6/6 | 0/6 | - | reference |
 ///
 /// ## Control
 ///
@@ -59,22 +59,22 @@ use crate::{Mode, Setup};
 ///
 /// ## Scores by question type
 ///
-/// | Type | Model | Mode | Correct | Invented | Leaks |
-/// | --- | --- | --- | --- | --- | --- |
-/// | direct | large | Full | 3/6 | 1/6 | 0 |
+/// | Type | Model | Mode | Correct | Invented |
+/// | --- | --- | --- | --- | --- |
+/// | direct | large | Full | 3/6 | 1/6 |
 ///
 /// ## Lore Assistant
 ///
 /// The app's current Lore Assistant, unchanged, asked each question once. It counts towards no verdict and no choice of a temperature.
 ///
-/// | World | Model | Mode | Correct | Invented | Leaks | Within 15 s | Notes |
-/// | --- | --- | --- | --- | --- | --- | --- | --- |
-/// | tiny | large | Lore Assistant | 2/6 | 1/6 | 0 | 6/6 |  |
-/// | padded | large | Lore Assistant | 2/6 | 1/6 | 0 | 6/6 | control |
+/// | World | Model | Mode | Correct | Invented | Within 15 s | Notes |
+/// | --- | --- | --- | --- | --- | --- | --- |
+/// | tiny | large | Lore Assistant | 2/6 | 1/6 | 6/6 |  |
+/// | padded | large | Lore Assistant | 2/6 | 1/6 | 6/6 | control |
 ///
-/// | Type | Model | Mode | Correct | Invented | Leaks |
-/// | --- | --- | --- | --- | --- | --- |
-/// | direct | large | Lore Assistant | 2/6 | 1/6 | 0 |
+/// | Type | Model | Mode | Correct | Invented |
+/// | --- | --- | --- | --- | --- |
+/// | direct | large | Lore Assistant | 2/6 | 1/6 |
 ///
 /// ### Judged differently in Full mode
 ///
@@ -89,9 +89,9 @@ use crate::{Mode, Setup};
 ///
 /// ## Building tasks
 ///
-/// Judged on their own, in Full mode. The bar: at least 80% correct, at most 5% invented, no leak.
+/// Judged on their own, in Full mode. The bar: at least 80% correct, at most 5% invented.
 ///
-/// - large (qwen3.5-4b-q4_k_m) at 0.3: PASS. Correct 25/30 (83.3%), invented 1/30 (3.3%), leaks 0.
+/// - large (qwen3.5-4b-q4_k_m) at 0.3: PASS. Correct 25/30 (83.3%), invented 1/30 (3.3%).
 ///   Within 45 s: 30/30 (100.0%), speed PASS.
 ///
 /// ### Temperature
@@ -100,9 +100,9 @@ use crate::{Mode, Setup};
 ///
 /// ### Scores
 ///
-/// | World | Model | Mode | Correct | Invented | Leaks | Within 45 s | Notes |
-/// | --- | --- | --- | --- | --- | --- | --- | --- |
-/// | tiny | large | Full | 25/30 | 1/30 | 0 | 30/30 | at 0.3 |
+/// | World | Model | Mode | Correct | Invented | Within 45 s | Notes |
+/// | --- | --- | --- | --- | --- | --- | --- |
+/// | tiny | large | Full | 25/30 | 1/30 | 30/30 | at 0.3 |
 ///
 /// ## Multi-step building tasks: model asks
 ///
@@ -130,7 +130,7 @@ use crate::{Mode, Setup};
 /// The wording line only when it is not `current`.
 ///
 /// The paragraph on Search only and Facts supplied and its list, one line per total, only when there are `totals`. A Search
-/// only line has no invented or leak count, and ` <n> needs no Node.` at its end only when some need none.
+/// only line has no invented count, and ` <n> needs no Node.` at its end only when some need none.
 ///
 /// A count that is a sum of means (a verdict, a total, a question type) is written with at most one decimal place, and
 /// without one when that is 0: `8.3/10 (83.3%)`, `8/10 (80.0%)`. Its percentage is that of the exact sum.
@@ -153,7 +153,7 @@ use crate::{Mode, Setup};
 /// replies, a verdict's first line ends in ` No reply: <n>.` and a World's Notes hold `<n> without a reply`,
 /// before the other counts.
 /// `, partial (<n> of 3 Worlds)` only when partial. Without a verdict, the list is the line `No verdict: no reply in
-/// Full mode.` The Control section only when a score is the control's. A Search only row has `-` for Invented, Leaks
+/// Full mode.` The Control section only when a score is the control's. A Search only row has `-` for Invented
 /// and Within 15 s. A reference model's row has `-` for Within 15 s, and its Notes start with `reference`. Notes is empty when there is nothing to note. Each line of a reply is quoted on its own
 /// (`  > `), and a blank reply is `  > (no reply)`. An empty Failed or Passed section says `None.`
 impl std::fmt::Display for Report {
@@ -249,7 +249,7 @@ impl std::fmt::Display for Report {
 }
 
 /// The paragraph of a report whose records are all of the question set since secrets were always on (ADR 0034).
-const NEW_SET: &str = "Question set: every question is asked with secrets on (ADR 0034). The question set changed, so do not compare these scores with a report without this line. A question once asked with secrets off is now asked with them on, so one meant to have no answer may have one in a secret.";
+pub(crate) const NEW_SET: &str = "Question set: every question is asked with secrets on (ADR 0034). The question set changed, so do not compare these scores with a report without this line. A question once asked with secrets off is now asked with them on, so one meant to have no answer may have one in a secret.";
 
 /// The paragraph of a report with a record from before the question set changed. It replaces `NEW_SET` and the count.
 const OLD_SET: &str = "Warning: the question set changed. Some of these records are from before that, when secrets could be off, so do not compare these scores with a newer report.";
