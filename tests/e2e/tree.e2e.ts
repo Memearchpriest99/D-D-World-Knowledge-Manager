@@ -1,5 +1,5 @@
 import { test, expect, openSeededWorld } from "./harness";
-import { readCanvas, selectNode } from "./helpers";
+import { pointOnCanvas, readCanvas, selectNode } from "./helpers";
 
 const SOURCE = { type: "source", description: "src/TreeMode.tsx" };
 
@@ -93,8 +93,8 @@ test.describe("tree mode structure", () => {
     expect(sable.classes).toContain("mismatch");
     const edge = canvas!.edges.find((e) => e.source === sable.id && e.target === ashford.id)!;
     expect(edge.label).toContain("located in");
-    const stage = await page.getByTestId("tree-canvas").boundingBox();
-    await page.mouse.click(stage!.x + (edge.box.x1 + edge.box.x2) / 2, stage!.y + (edge.box.y1 + edge.box.y2) / 2);
+    const at = await pointOnCanvas(page, "tree", (c) => c.edges.find((e) => e.id === edge.id)?.box);
+    await page.mouse.click(at.x, at.y);
 
     const bar = page.getByRole("region", { name: "Selected Edge" });
     await expect(bar).toContainText("located in");

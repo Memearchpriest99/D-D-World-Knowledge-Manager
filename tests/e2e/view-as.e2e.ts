@@ -3,7 +3,7 @@
 // secret Node goes with its Edges, the card hides what the Audience does not know, and so does the Timeline (ADR 0034). The
 // DM's Tree marks a secret Node in words.
 import { test, expect, openSeededWorld } from "./harness";
-import { addLabel, middleOf, readCanvas, selectNode, tapEdge } from "./helpers";
+import { addLabel, pointOnCanvas, readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
 
 const SOURCE = { type: "source", description: "src/ViewAsPicker.tsx" };
@@ -38,9 +38,7 @@ test.describe("View as in Graph mode", () => {
     await openSeededWorld(app);
     await selectNode(page, "Aldric");
     // The pointer rests on Harbour, so its tooltip is open when the View changes.
-    await expect.poll(async () => (await readCanvas(page, "graph"))?.animating ?? true).toBe(false);
-    const harbour = (await readCanvas(page, "graph"))!.nodes.find((n) => n.title === "Harbour")!;
-    const at = await middleOf(page, harbour.box);
+    const at = await pointOnCanvas(page, "graph", (c) => c.nodes.find((n) => n.title === "Harbour")?.box);
     await page.mouse.move(at.x - 5, at.y - 5);
     await page.mouse.move(at.x, at.y, { steps: 4 });
     await expect(page.getByRole("tooltip")).toContainText("Harbour");
