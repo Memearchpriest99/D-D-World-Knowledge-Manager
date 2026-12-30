@@ -7,6 +7,7 @@ mod common;
 mod conversation;
 mod harness;
 mod knowers;
+mod levels;
 mod reference;
 mod report;
 mod requests;
