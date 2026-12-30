@@ -52,21 +52,15 @@ pub fn set_edge_audiences(
     })
 }
 
-/// Who knows a suggested Edge, as the call names it.
-enum Knowers<'a> {
-    /// The Node titled this, or nobody when None (`accept_session_edge`).
-    Titled(Option<String>),
-    /// These Nodes. With none, `everyone` makes the Edge known to everyone (`accept_session_edge_known_by`).
-    Chosen { ids: &'a [i64], everyone: bool },
-}
-
 /// Accepts a session Proposal's new Edge with an optional Audience (ticket 03, ADR 0028). The Edge is made as
 /// `create_edge` makes it (current, canon, not containment). The Audience is the Node whose title matches
 /// `audience` (case ignored); when no Node has that title, a Stub with that title is created to be it. When more
 /// than one Node has the title, nothing is saved and the refusal names the candidates, so the DM picks by renaming
-/// or merging them. A missing or blank Audience makes a plain Edge, unless one end is a Secret Node: then nothing is
-/// saved and the refusal is `AudienceNeeded` (ADR 0034). All of it is one write, so one undo removes the Edge and
-/// any Stub it created.
+/// or merging them. The Edge is known by that Node only, and not hidden. A missing or blank Audience makes the Edge
+/// known as the start of the pair is (ADR 0034, amendment of 2026-12-30). All of it is one write, so one undo removes
+/// the Edge and any Stub it created.
+///
+/// Nothing in the product calls this any more, nor its Tauri command; ticket 12 removes both.
 pub fn accept_session_edge(
     path: &Path,
     source: i64,
@@ -78,86 +72,76 @@ pub fn accept_session_edge(
         Some(title) => Some(validate_title(title)?),
         None => None,
     };
-    accept_suggested_edge(path, source, target, predicate, Knowers::Titled(audience))
+    accept_suggested_edge(path, source, target, predicate, None, move |tx| match &audience {
+        Some(title) => Ok(KnownByContent {
+            scope: KnownByScope::Some,
+            being_hidden: false,
+            knower_ids: vec![audience_node(tx, path, title)?],
+        }),
+        None => start_of_pair(tx, path, source, target),
+    })
 }
 
-/// Accepts a session Proposal's new Edge with the Nodes the DM chose as its Audience (ADR 0034). Duplicate ids are
-/// stored once. Chosen Nodes win over `everyone`; with none chosen, `everyone` makes the Edge known to everyone, and
-/// without it an end that is a Secret Node is refused with `AudienceNeeded`, naming that Node. One undo step.
+/// Accepts a session Proposal's new Edge with the Known by the DM chose in the review (ADR 0034). What is saved is
+/// `known_by` as sent: the engine does not work the start out again. `new_knower` is a title no Node has yet: a Stub is
+/// made for it, as a knower of the Edge. It is dropped unless the scope is `some`, so no Stub is made for Everyone or
+/// Nobody. One undo step; nothing is saved when refused.
 pub fn accept_session_edge_known_by(
     path: &Path,
     source: i64,
     target: i64,
     predicate: &str,
-    audience_ids: &[i64],
-    everyone: bool,
+    known_by: KnownByContent,
+    new_knower: Option<&str>,
 ) -> Result<Edge, EngineError> {
-    accept_suggested_edge(
-        path,
-        source,
-        target,
-        predicate,
-        Knowers::Chosen {
-            ids: audience_ids,
-            everyone,
-        },
-    )
+    let new_knower = new_knower
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && known_by.scope == KnownByScope::Some);
+    accept_suggested_edge(path, source, target, predicate, new_knower, move |_| {
+        Ok(known_by.clone())
+    })
 }
 
-/// The one write behind both accept calls. Nothing is saved when it is refused. An Edge with Audiences is Only these, not
-/// hidden; one without is Everyone.
+/// The Known by a suggested Edge starts as: what both its ends share (ADR 0034). Read inside the write.
+fn start_of_pair(
+    tx: &Transaction,
+    path: &Path,
+    source: i64,
+    target: i64,
+) -> Result<KnownByContent, EngineError> {
+    let ends = crate::secrets::known_by_of_nodes(tx, path, &[source, target])?;
+    let start = known_by::shared_known_by([&ends[&source], &ends[&target]]);
+    Ok(KnownByContent {
+        scope: start.scope,
+        being_hidden: start.being_hidden,
+        knower_ids: start.knowers.iter().map(|k| k.id).collect(),
+    })
+}
+
+/// The one write behind both accept calls. Nothing is saved when it is refused, a new Stub included. `known_by` gives
+/// the Known by to save; `new_knower` is a title made into a knower as a Stub when no Node has it.
 fn accept_suggested_edge(
     path: &Path,
     source: i64,
     target: i64,
     predicate: &str,
-    knowers: Knowers,
+    new_knower: Option<&str>,
+    known_by: impl FnOnce(&Transaction) -> Result<KnownByContent, EngineError>,
 ) -> Result<Edge, EngineError> {
     let predicate = validate_predicate(predicate)?;
     if source == target {
         return Err(EngineError::SelfLoop);
     }
-    let everyone = matches!(knowers, Knowers::Chosen { everyone: true, .. });
-    let named = match &knowers {
-        Knowers::Titled(title) => title.is_some(),
-        Knowers::Chosen { ids, .. } => !ids.is_empty(),
-    };
+    let new_knower = new_knower.map(validate_title).transpose()?;
     write_world(path, None, |tx| {
         require_node(tx, path, source)?;
         require_node(tx, path, target)?;
-        let mut ids: Vec<i64> = Vec::new();
-        match &knowers {
-            Knowers::Titled(Some(title)) => ids.push(audience_node(tx, path, title)?),
-            Knowers::Titled(None) => {}
-            Knowers::Chosen { ids: chosen, .. } => {
-                let unique: BTreeSet<i64> = chosen.iter().copied().collect();
-                for &id in &unique {
-                    require_node(tx, path, id)?;
-                }
-                ids.extend(unique);
-            }
-        }
-        if !named && !everyone {
-            let secret = crate::secrets::secret_ids_of(tx, path, &[source, target])?;
-            if let Some(&end) = [source, target].iter().find(|id| secret.contains(*id)) {
-                return Err(EngineError::AudienceNeeded(end));
-            }
+        let mut content = known_by(tx)?;
+        if let Some(title) = &new_knower {
+            content.knower_ids.push(audience_node(tx, path, title)?);
         }
         let made = insert_edge(tx, path, source, target, &predicate, false)?;
-        if !ids.is_empty() {
-            tx.execute(
-                "UPDATE edges SET known_by_scope = 'some' WHERE id = ?1",
-                params![made.id],
-            )
-            .map_err(|e| classify(path, e))?;
-        }
-        for id in ids {
-            tx.execute(
-                "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
-                params![made.id, id],
-            )
-            .map_err(|e| classify(path, e))?;
-        }
+        write_known_by(tx, path, made.id, &content)?;
         let edge = load_edge(tx, path, made.id)?;
         Ok((edge, format!("Create Edge {predicate}")))
     })

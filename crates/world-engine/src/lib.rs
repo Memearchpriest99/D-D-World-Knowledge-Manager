@@ -241,9 +241,6 @@ pub enum EngineError {
     },
     /// Known by is set to Only these with nobody picked. Nothing is saved (ADR 0034, known-by ticket 01).
     NoKnowers,
-    /// A suggested Edge has a Secret Node at one end and no Audience was chosen, so it would be public by accident.
-    /// Carries the secret end's id. Nothing is saved (ADR 0034).
-    AudienceNeeded(i64),
     /// An Edge needs a Predicate.
     InvalidPredicate,
     /// A Time State word that is neither `current` nor `past`.
@@ -344,7 +341,6 @@ impl EngineError {
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
             EngineError::SecretEdge { .. } => "SecretEdge",
             EngineError::NoKnowers => "NoKnowers",
-            EngineError::AudienceNeeded(_) => "AudienceNeeded",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
             EngineError::UnknownCertainty(_) => "UnknownCertainty",
@@ -446,10 +442,6 @@ impl fmt::Display for EngineError {
             EngineError::NodeNeedsLabel => {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
             }
-            EngineError::AudienceNeeded(id) => write!(
-                f,
-                "Node {id} is not known to everyone, so this Edge would be public by accident. Pick who knows it, or tick Known by everyone. Nothing was saved."
-            ),
             EngineError::SecretEdge { edge_id, secrets } => match secrets.as_slice() {
                 [] => write!(
                     f,

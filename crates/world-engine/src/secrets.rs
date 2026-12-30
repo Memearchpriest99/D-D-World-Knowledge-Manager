@@ -8,7 +8,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::types::Value;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
@@ -536,32 +535,6 @@ fn stored_scopes(
         for row in rows {
             let (id, value) = row.map_err(|e| classify(path, e))?;
             found.insert(id, value);
-        }
-    }
-    Ok(found)
-}
-
-/// The Node ids among these that are not known to everyone (ADR 0034, amendment of 2026-12-30): the one rule for "this
-/// Node is secret" in the View as filter. One query per chunk of ids, so a Node's Edges can be checked together.
-pub(crate) fn secret_ids_of(
-    conn: &Connection,
-    path: &Path,
-    ids: &[i64],
-) -> Result<HashSet<i64>, EngineError> {
-    let mut found = HashSet::new();
-    for chunk in ids.chunks(CHUNK) {
-        let marks = vec!["?"; chunk.len()].join(",");
-        let sql =
-            format!("SELECT id FROM nodes WHERE known_by_scope <> 'everyone' AND id IN ({marks})");
-        let args: Vec<Value> = chunk.iter().map(|id| Value::Integer(*id)).collect();
-        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
-                row.get::<_, i64>(0)
-            })
-            .map_err(|e| classify(path, e))?;
-        for row in rows {
-            found.insert(row.map_err(|e| classify(path, e))?);
         }
     }
     Ok(found)
