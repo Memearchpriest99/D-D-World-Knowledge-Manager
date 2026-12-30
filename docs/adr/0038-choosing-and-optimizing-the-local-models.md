@@ -1,6 +1,8 @@
 # Models are chosen by one score, then trained and pruned only if that is not enough
 
-status: accepted (DM decision, 2026-12-25). Not built yet. Changes the pass bar of ADR 0033.
+status: accepted (DM decision, 2026-12-25), in progress. Changes the pass bar of ADR 0033.
+
+**Where it stands (DM, 2026-12-30).** Both tiers have a supervised model, and no building score passes. The work is not finished: training, benchmarking and fine-tuning continue later, so the limit of two rounds per tier no longer applies. The World Agent uses the trained models, and may ship them: the question about Claude's part below is settled. The trained 2B is poor at picking who a description means (ADR 0039), so whether it can do the reading step of ADR 0036 is measured first. If it cannot, the Small tier ships with search and citations only, until it is trained again.
 
 This decides which local models the World Agent uses, how we improve them, and how we know an improvement is real. It covers research on invented Worlds. Nothing here changes what the app ships until a model wins.
 
@@ -62,6 +64,17 @@ Any model may compete if it is Apache-2.0 or MIT (ADR 0013) and runs in our pinn
 **Choosing.** For each memory size, take the best building score among models that pass answering and ADR 0033's time limits. Within 0.05, the smaller model wins. Only chosen models are trained or pruned, and each tier uses one model for both jobs.
 
 **Memory.** ADR 0010's limits (4 GiB, and half of the free video memory) do not limit this research. They stay in the app as they are. They are reconsidered at deployment, together with whether a Huge tier is worth adding. That needs a model that beats Large by 0.05.
+
+### 2. Settings: a compressed cache for a longer context
+
+Not run yet. This is the next model work (DM, 2026-12-30), because every share in ADR 0035 depends on it.
+
+- llama.cpp can store the context cache in 8 bits (`--cache-type-k q8_0 --cache-type-v q8_0`), which needs flash attention switched on (`-fa on`). The app uses neither today.
+- By calculation, the 4B model then fits about 14,000 tokens in the memory it may use now, against about 7,600 without. Nothing is measured. Only every fourth layer has a cache that can shrink.
+- **First,** the same context of 4,096 with and without the 8-bit cache, to see what compression costs in quality.
+- **Then** longer contexts: 8,192, and about 14,000 on the 4B model. More room does not have to help: the 2B model invents more as its prompt grows (ADR 0035).
+- For each: DM_Score and invented answers on the 300 and 700-Node Worlds, time per answer, and measured memory, on CUDA and on Vulkan.
+- The winner changes a tier's row, not the code. ADR 0010's memory limits stay.
 
 ### 3. Fine-tuning
 

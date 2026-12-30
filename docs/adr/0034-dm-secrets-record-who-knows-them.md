@@ -1,6 +1,41 @@
 # DM Secrets record who knows them, and a whole Node can be secret
 
-status: built (DM decision, 2026-12-25; secrets-and-knowers tickets 01 to 10, 2026-12-30). "What does X know" answers wait for ADR 0036. Built first of ADRs 0034 to 0036, which rely on it. Changes the DM Secret of ADR 0012 and adds knowers to it in the way ADR 0028 does for Edges.
+status: amended 2026-12-30, amendment not built yet (see the next section; where it disagrees with the rest, it wins). The rest is built (DM decision, 2026-12-25; secrets-and-knowers tickets 01 to 10, 2026-12-30). "What does X know" answers wait for ADR 0036. Built first of ADRs 0034 to 0036, which rely on it. Changes the DM Secret of ADR 0012 and adds knowers to it in the way ADR 0028 does for Edges.
+
+## Amendment (DM, 2026-12-30): a secret is something its knowers hide, and nothing is hidden from the DM
+
+The DM is the app's only user, so hiding lore from the DM, or from the AI that answers the DM, protects nobody and makes the answers worse. A secret is now a fact about the World: who knows it, and whether they are hiding it.
+
+| Who knows it | Being hidden | Called |
+|---|---|---|
+| Everyone | - | Public |
+| Some | No | Little known |
+| Some | Yes | **Secret** |
+| Nobody | Nobody can hide it | Unknown |
+
+- **"Being hidden" is one switch per fact,** not one per knower.
+- **The AI always sees everything.** The "Include DM Secrets" switch goes, and with it every rule that depends on it: the "Include secrets" section below, leaving out secret Nodes and links "with secrets off", earlier chat turns dropped because they read secrets, and World Rules or Era secrets sent only with the switch on. Session Log processing may read secrets too.
+- **One search index per Node,** over its full text (this ends the two embeddings of ADR 0012).
+- **The agent says that something is a secret when asked.** It does not have to point it out otherwise.
+- **"What does X know" is still limited to what X knows.** That is about a correct answer, not about hiding. The rule that such an answer never shows who else knows also stays.
+- **View as stays,** as a planning aid.
+- **One "Known by" field** on Edges, secrets and Nodes: Everyone, Only these, or Nobody, with the "being hidden" switch for Only these. It replaces the empty list, which meant everyone on an Edge and nobody on a secret. An Edge can now be Unknown.
+- **The `Secret` Label is no longer built in.** A Node's own Known by field does its job, because the name would be wrong for a Node that is Unknown or Little known. The app shows a badge for the level.
+- "DM Secret" is renamed "Secret".
+- **Upgrade (schema 19).** Secrets, secret Nodes and secret links with knowers become Secret, and those without become Unknown. An Edge with Audiences becomes Little known, because the file does not say whether they hide it.
+- It is built before the World Agent, which relies on it.
+
+Details approved with the spec (DM, 2026-12-30):
+
+- **Deleting the only knower** makes the fact Unknown, on Edges too. ADR 0028 refused that delete because an empty list would have widened to everyone, which can no longer happen.
+- **A link made by several secrets** is being hidden only if every one of those secrets that has knowers is.
+- **The `Secret` Label is taken off every Node and deleted on upgrade.** A Node left with no Label gets `Unsorted`. If a height band uses the Label, it stays as an ordinary one. Nodes can be filtered by level instead.
+- **The current Lore Assistant is given levels and knowers now,** without waiting for the reading step. "What does X know" stays unreliable until ADR 0036 is built.
+- **An Edge suggested from a Session Log** starts as Everyone when both ends are Public, and otherwise with the knowers both ends share, or Nobody. The DM can change it before accepting, and Accept is no longer blocked.
+- **Session Log prompts do not include secret texts,** although they may: the prompt does not need them and its space is small.
+- **Benchmark questions asked "with secrets off" are skipped,** and the secret-leak check goes. Old scores cannot be compared with new ones, so the Lore Assistant is scored again as the baseline for the gate in ADR 0036.
+
+## Why secrets have knowers
 
 A DM Secret was one block of hidden text on a Node, with nothing about who in the World knows it. So the World Agent could not answer "what does Silas know?" without either leaving secrets out or claiming that Silas knows them all.
 

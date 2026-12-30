@@ -36,7 +36,7 @@ _Avoid_: Status, lifecycle
 Whether an Edge is established lore (`canon`) or unconfirmed (`rumor`). Independent of Time State.
 _Avoid_: Status, confidence
 
-**DM Secret**:
+**DM Secret** (to become **Secret**, ADR 0034 as amended: a fact that only some in the World know and are hiding. Little known: some know it and do not hide it. Unknown: nobody in the World knows it):
 Hidden truth or plot hook on a Node, kept apart from the Node's public traits. A Node may hold several, each with its own **Known by** list; an empty list means nobody in the World knows it, only the DM. A mention in a DM Secret makes a secret link.
 _Avoid_: Spoiler, private note
 
@@ -79,8 +79,16 @@ A switch the DM turns on for one World Agent chat or one MCP connection, so its 
 _Avoid_: Trusted mode, direct edits
 
 **Ask** (planned, ADRs 0032 and 0036):
-A World Agent action that asks the DM one question with two to four options, one of which may be marked recommended. The options are numbered in the chat; the DM types a number or answers in their own words (ADR 0036). It changes nothing.
+A World Agent action that asks the DM one question with two to four options, to settle what a message means. The options are numbered in the chat; the DM types a number or answers in their own words (ADR 0036). It changes nothing.
 _Avoid_: Prompt, clarification
+
+**Reading step** (planned, ADR 0036):
+The World Agent's first look at a message, before it finds the lore: it restates the question so it stands alone and works out whether it asks what someone knows, and who.
+_Avoid_: Intent detection, classification
+
+**Compaction** (planned, ADR 0036):
+Replacing the older part of a long chat with a short summary, in what the model is sent. The saved chat keeps every message.
+_Avoid_: Trimming, truncation
 
 **Stub**:
 A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.

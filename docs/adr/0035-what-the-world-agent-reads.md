@@ -17,14 +17,14 @@ Nodes are taken in this order until the lore share of the context is full:
 3. **One step:** Nodes one Edge away from those.
 4. **Two steps:** Nodes two Edges away.
 
-Pinned World Rules (ADR 0027) and the timeline summary (ADR 0031) are always sent, and a rule is not sent twice. Secrets and knowers are filtered as ADR 0034 says, before any of this reaches the model. With secrets off, a secret Edge is not followed in steps 3 and 4.
+Pinned World Rules (ADR 0027) and the timeline summary (ADR 0031) are always sent, and a rule is not sent twice. Secrets are part of the lore like anything else (ADR 0034, amended 2026-12-30). Only a question about what X knows is filtered, before any of this reaches the model, and then an Edge that X does not know is not followed in steps 3 and 4.
 
 ## How an entry is written
 
 As the Lore Assistant writes it, with two additions, in the benchmark's format:
 
 - **Dates** on Nodes and Edges: `(past, since 820 AC)`.
-- **Audiences** on Edges, and on secrets when they are on: `(known only to The Ashen Hand [41])`. They are left out of a question about what X knows, because X does not know who else knows (ADR 0034).
+- **Who knows it**, on Edges and secrets, and whether it is being hidden: `(known only to The Ashen Hand [41])`. They are left out of a question about what X knows, because X does not know who else knows (ADR 0034).
 
 No "as of" filter is applied to a question about a date. The dates are shown and the model works it out. If time questions stay weak in the benchmark, the existing "as of" filter (ADR 0031) is the next step.
 
