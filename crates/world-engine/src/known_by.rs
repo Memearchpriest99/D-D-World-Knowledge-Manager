@@ -6,13 +6,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::audiences::predicate_and_secret_of;
 use crate::secrets::AudienceNode;
 use crate::undo::write_world;
-use crate::{classify, connect, load_nodes, require_node, EngineError, Node};
+use crate::{classify, connect, load_nodes, require_node, EngineError, Node, DEFAULT_LABEL};
 
 /// Who knows a fact. `Some` means only the knowers named (lowest id first); the wire word is `some`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -550,6 +550,21 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
          WHERE known_by_scope = 'nobody' AND id IN (SELECT secret_id FROM secret_knowers);",
     )
     .map_err(|e| classify(path, e))?;
+    if !has_column("nodes", "known_by_scope")? {
+        tx.execute_batch(
+            "ALTER TABLE nodes ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
+                 CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));",
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    if !has_column("nodes", "being_hidden")? {
+        tx.execute_batch(
+            "ALTER TABLE nodes ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0
+                 CHECK (being_hidden IN (0, 1));",
+        )
+        .map_err(|e| classify(path, e))?;
+    }
+    retire_secret_label(tx, path)?;
     if has_column("node_vectors", "kind")? {
         tx.execute_batch(
             "CREATE TABLE node_vectors_new (
@@ -569,5 +584,67 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
         tx.execute_batch("ALTER TABLE conversations DROP COLUMN read_secrets;")
             .map_err(|e| classify(path, e))?;
     }
+    Ok(())
+}
+
+/// Retires the built-in Secret Label (ADR 0034, amendment of 2026-12-30, known-by ticket 06). The Label's Nodes take the
+/// Known by its marks meant: Only these and hidden where a secret-marked Node has knowers, Nobody where it has none. Then
+/// a Label a height band uses stays on its Nodes as an ordinary one. Any other loses the Label, and a Node left with no
+/// Label gets `Unsorted`. Only a built-in Label is read, so a Label the DM named later is left alone, and a second run
+/// changes nothing.
+fn retire_secret_label(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+    let label: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM labels WHERE name = 'Secret' AND builtin = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| classify(path, e))?;
+    let Some(label) = label else {
+        return Ok(());
+    };
+    tx.execute(
+        "UPDATE nodes SET known_by_scope = 'some', being_hidden = 1
+         WHERE id IN (SELECT node_id FROM node_labels WHERE label_id = ?1)
+           AND id IN (SELECT node_id FROM node_knowers)",
+        params![label],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute(
+        "UPDATE nodes SET known_by_scope = 'nobody'
+         WHERE id IN (SELECT node_id FROM node_labels WHERE label_id = ?1)
+           AND id NOT IN (SELECT node_id FROM node_knowers)",
+        params![label],
+    )
+    .map_err(|e| classify(path, e))?;
+    let in_a_tier: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM tier_labels WHERE label_id = ?1",
+            params![label],
+            |row| row.get(0),
+        )
+        .map_err(|e| classify(path, e))?;
+    if in_a_tier > 0 {
+        tx.execute(
+            "UPDATE labels SET builtin = 0 WHERE id = ?1",
+            params![label],
+        )
+        .map_err(|e| classify(path, e))?;
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT INTO node_labels (node_id, label_id)
+         SELECT nl.node_id, d.id FROM node_labels nl
+         JOIN labels d ON d.name = ?2 COLLATE NOCASE
+         WHERE nl.label_id = ?1
+           AND NOT EXISTS (SELECT 1 FROM node_labels o WHERE o.node_id = nl.node_id AND o.label_id <> ?1)",
+        params![label, DEFAULT_LABEL],
+    )
+    .map_err(|e| classify(path, e))?;
+    tx.execute("DELETE FROM node_labels WHERE label_id = ?1", params![label])
+        .map_err(|e| classify(path, e))?;
+    tx.execute("DELETE FROM labels WHERE id = ?1", params![label])
+        .map_err(|e| classify(path, e))?;
     Ok(())
 }

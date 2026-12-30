@@ -38,7 +38,14 @@ struct TableSpec {
 const JOURNALED: [TableSpec; 18] = [
     TableSpec {
         name: "nodes",
-        columns: &["id", "title", "hook", "traits"],
+        columns: &[
+            "id",
+            "title",
+            "hook",
+            "traits",
+            "known_by_scope",
+            "being_hidden",
+        ],
         key: &["id"],
     },
     TableSpec {

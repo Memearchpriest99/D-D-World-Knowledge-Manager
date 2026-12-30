@@ -21,6 +21,10 @@ use crate::{classify, connect, load_node, require_node, EngineError, Node, SECRE
 /// Ids per query, the same chunk size `load_nodes` uses.
 const CHUNK: usize = 500;
 
+/// The name of the Label that used to mark a Node as secret (ADR 0034). Only the upgrades read it: version 17 takes it over
+/// and version 19 retires it.
+pub(crate) const OLD_SECRET_LABEL: &str = "Secret";
+
 /// Schema version 17: the secrets, who knows them, and who knows a secret Node (ADR 0034). Takes over a custom Label
 /// named Secret, adds the built-in one, copies each Node's `secrets` text that is not blank into a secret of its own at
 /// position 0, exactly as stored, with no knowers, then drops the column. Each step is idempotent: the tables are
@@ -202,7 +206,7 @@ fn take_over_secret_label(tx: &Transaction, path: &Path) -> Result<Vec<String>, 
     let custom: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM labels WHERE name = ?1 COLLATE NOCASE AND builtin = 0",
-            params![SECRET_LABEL],
+            params![OLD_SECRET_LABEL],
             |row| row.get(0),
         )
         .map_err(|e| classify(path, e))?;
@@ -213,20 +217,20 @@ fn take_over_secret_label(tx: &Transaction, path: &Path) -> Result<Vec<String>, 
             "SELECT COUNT(DISTINCT nl.node_id) FROM node_labels nl
              JOIN labels l ON l.id = nl.label_id
              WHERE l.name = ?1 COLLATE NOCASE AND l.builtin = 0",
-            params![SECRET_LABEL],
+            params![OLD_SECRET_LABEL],
             |row| row.get(0),
         )
         .map_err(|e| classify(path, e))?
     };
     tx.execute(
         "UPDATE labels SET name = ?1, builtin = 1 WHERE name = ?1 COLLATE NOCASE",
-        params![SECRET_LABEL],
+        params![OLD_SECRET_LABEL],
     )
     .map_err(|e| classify(path, e))?;
     tx.execute(
         "INSERT INTO labels (name, builtin)
          SELECT ?1, 1 WHERE NOT EXISTS (SELECT 1 FROM labels WHERE name = ?1 COLLATE NOCASE)",
-        params![SECRET_LABEL],
+        params![OLD_SECRET_LABEL],
     )
     .map_err(|e| classify(path, e))?;
     Ok(match marked {
