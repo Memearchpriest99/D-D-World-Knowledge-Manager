@@ -13,8 +13,6 @@ export function NodeSearch({
   mode,
   onModeChange,
   onSubmitMeaning,
-  includeSecrets,
-  onIncludeSecrets,
   labels,
   labelId,
   onLabel,
@@ -25,8 +23,6 @@ export function NodeSearch({
   mode: SearchMode;
   onModeChange: (mode: SearchMode) => void;
   onSubmitMeaning: () => void;
-  includeSecrets: boolean;
-  onIncludeSecrets: (on: boolean) => void;
   labels: { id: number; name: string }[];
   labelId: number | null;
   onLabel: (labelId: number | null) => void;
@@ -86,12 +82,6 @@ export function NodeSearch({
             meaning
           </label>
         </fieldset>
-        {mode === "meaning" && (
-          <label className={includeSecrets ? "secrets-on" : undefined}>
-            <input type="checkbox" checked={includeSecrets} onChange={(e) => onIncludeSecrets(e.target.checked)} /> Include
-            DM Secrets
-          </label>
-        )}
       </form>
       {mode === "meaning" && (
         <>
