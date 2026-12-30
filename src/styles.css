@@ -672,9 +672,24 @@ body.pane-dragging .pane {
   border-bottom: 1px solid var(--border);
 }
 
-.edge-row input {
+.edge-row input:not([type="checkbox"], [type="radio"]) {
   flex: 1 1 140px;
   width: auto;
+}
+
+/* A scope of the Known by field: the radio and its word on one line, as a checkbox label has. */
+.known-by label:has(> input[type="radio"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+}
+
+.known-by input[type="radio"] {
+  flex: none;
+  width: 16px;
+  min-height: 0;
+  margin: 0;
 }
 
 /* A Known by list that is not filled in yet keeps the room its rows will take: a checkbox label's height and margin. */
