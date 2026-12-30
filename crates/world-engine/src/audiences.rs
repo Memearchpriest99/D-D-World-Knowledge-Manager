@@ -72,14 +72,21 @@ pub fn accept_session_edge(
         Some(title) => Some(validate_title(title)?),
         None => None,
     };
-    accept_suggested_edge(path, source, target, predicate, None, move |tx| match &audience {
-        Some(title) => Ok(KnownByContent {
-            scope: KnownByScope::Some,
-            being_hidden: false,
-            knower_ids: vec![audience_node(tx, path, title)?],
-        }),
-        None => start_of_pair(tx, path, source, target),
-    })
+    accept_suggested_edge(
+        path,
+        source,
+        target,
+        predicate,
+        None,
+        move |tx| match &audience {
+            Some(title) => Ok(KnownByContent {
+                scope: KnownByScope::Some,
+                being_hidden: false,
+                knower_ids: vec![audience_node(tx, path, title)?],
+            }),
+            None => start_of_pair(tx, path, source, target),
+        },
+    )
 }
 
 /// Accepts a session Proposal's new Edge with the Known by the DM chose in the review (ADR 0034). What is saved is

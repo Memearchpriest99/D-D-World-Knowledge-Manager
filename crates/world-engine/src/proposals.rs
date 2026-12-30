@@ -22,8 +22,8 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::mentions::{self, MENTION_PREDICATE};
 use super::known_by::{shared_known_by, KnownBy};
+use super::mentions::{self, MENTION_PREDICATE};
 use super::secrets;
 use super::undo::write_world;
 use super::{

@@ -160,7 +160,10 @@ pub(crate) fn shared_known_by(ends: [&KnownBy; 2]) -> KnownBy {
     let shared = first
         .knowers
         .iter()
-        .filter(|k| rest.iter().all(|end| end.knowers.iter().any(|o| o.id == k.id)))
+        .filter(|k| {
+            rest.iter()
+                .all(|end| end.knowers.iter().any(|o| o.id == k.id))
+        })
         .cloned()
         .collect();
     let being_hidden = limiting.iter().any(|k| k.being_hidden);
