@@ -1,5 +1,5 @@
-//! Embeddings (ticket 04, ADR 0012): two vectors per Node in a derived table, staleness by model and
-//! content hash, the public and full indexes, keyword fallback, undo exclusion and Checkpoints. The
+//! Embeddings (ADR 0012, ADR 0034 amendment of 2026-12-30): one vector per Node over its full text in a derived table,
+//! staleness by model and content hash, search by meaning, keyword fallback, undo exclusion and Checkpoints. The
 //! vectors here come from a bag-of-words stand-in, so the tests need no model.
 mod support;
 
@@ -11,8 +11,7 @@ use world_engine::{
     checkpoint_on_open, create_label, create_node, create_world, delete_node, embedding_progress,
     history_labels, keyword_search, list_checkpoints, restore_checkpoint, semantic_search,
     set_node_labels, stale_embeddings, store_embedding, undo, update_node, world_revision,
-    EmbeddingJob, EngineError, NodeContent, RestoreChats, SecretContent, VectorIndex,
-    EMBEDDING_DIMENSIONS,
+    EmbeddingJob, EngineError, NodeContent, RestoreChats, SecretContent, EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "qwen3-embedding-0.6b-q5_k_m";
@@ -84,7 +83,6 @@ fn store(path: &Path, model: &str, job: &EmbeddingJob) -> bool {
     store_embedding(
         path,
         job.node_id,
-        job.index,
         model,
         &job.content_hash,
         &bag_of_words(&job.text),
@@ -92,47 +90,45 @@ fn store(path: &Path, model: &str, job: &EmbeddingJob) -> bool {
     .unwrap()
 }
 
-fn job_for(path: &Path, id: i64, index: VectorIndex) -> EmbeddingJob {
+fn job_for(path: &Path, id: i64) -> EmbeddingJob {
     stale_embeddings(path, MODEL)
         .unwrap()
         .into_iter()
-        .find(|j| j.node_id == id && j.index == index)
-        .unwrap_or_else(|| panic!("node {id} has no stale {index:?} vector"))
+        .find(|j| j.node_id == id)
+        .unwrap_or_else(|| panic!("node {id} has no stale vector"))
 }
 
 fn ids(hits: &[world_engine::SemanticHit]) -> Vec<i64> {
     hits.iter().map(|h| h.id).collect()
 }
 
-#[test]
-fn a_new_node_needs_a_public_and_a_full_vector() {
-    let w = world();
-    let id = node(
-        &w.path,
-        "The Gilded Flagon",
-        "A tavern by the docks",
-        &[],
-        "",
-    );
-
-    let jobs = stale_embeddings(&w.path, MODEL).unwrap();
-
-    let mut kinds: Vec<(i64, VectorIndex)> = jobs.iter().map(|j| (j.node_id, j.index)).collect();
-    kinds.sort();
-    assert_eq!(
-        kinds,
-        vec![(id, VectorIndex::Public), (id, VectorIndex::Full)]
-    );
+/// The Nodes whose vector is missing or stale, one entry per vector.
+fn stale(path: &Path) -> Vec<i64> {
+    stale_embeddings(path, MODEL)
+        .unwrap()
+        .iter()
+        .map(|j| j.node_id)
+        .collect()
 }
 
 #[test]
-fn the_public_text_has_title_labels_hook_and_traits_but_never_secrets() {
+fn every_node_needs_one_vector_oldest_first() {
+    let w = world();
+    let first = node(&w.path, "Harasia", "A city", &[], "");
+    let second = node(&w.path, "Duke Arvel", "Ruler", &[], "He is a lich");
+
+    assert_eq!(stale(&w.path), [first, second]);
+}
+
+// The order matters: a Node whose text did not change must not be indexed again after the upgrade to version 19.
+#[test]
+fn the_text_is_the_title_labels_hook_secrets_then_traits() {
     let w = world();
     let id = node(
         &w.path,
         "Duke Arvel",
         "Ruler of the river city",
-        &["Collects old maps"],
+        &["Collects old maps", "Sleeps by day"],
         "He is secretly a lich",
     );
     let person = world_engine::list_labels(&w.path)
@@ -143,25 +139,10 @@ fn the_public_text_has_title_labels_hook_and_traits_but_never_secrets() {
         .id;
     set_node_labels(&w.path, id, &[person]).unwrap();
 
-    let public = job_for(&w.path, id, VectorIndex::Public).text;
-    let full = job_for(&w.path, id, VectorIndex::Full).text;
-
-    for part in [
-        "Duke Arvel",
-        "Person",
-        "Ruler of the river city",
-        "Collects old maps",
-    ] {
-        assert!(public.contains(part), "public text has {part}: {public}");
-        assert!(full.contains(part), "full text has {part}: {full}");
-    }
-    assert!(
-        !public.contains("lich"),
-        "public text leaks a secret: {public}"
-    );
-    assert!(
-        full.contains("He is secretly a lich"),
-        "full text has the secrets: {full}"
+    assert_eq!(
+        job_for(&w.path, id).text,
+        "Duke Arvel\nType: Person\nHook: Ruler of the river city\nDM Secrets: He is secretly a lich\n\
+         Traits:\n- Collects old maps\n- Sleeps by day"
     );
 }
 
@@ -177,17 +158,17 @@ fn mentions_are_embedded_as_the_title_they_show() {
         "",
     );
 
-    let public = job_for(&w.path, id, VectorIndex::Public).text;
+    let text = job_for(&w.path, id).text;
 
-    assert!(public.contains("Rules Harasia"), "{public}");
-    assert!(!public.contains("node:"), "{public}");
+    assert!(text.contains("Rules Harasia"), "{text}");
+    assert!(!text.contains("node:"), "{text}");
 }
 
 #[test]
 fn stored_vectors_are_fresh_until_the_node_changes() {
     let w = world();
     let id = node(&w.path, "The Gilded Flagon", "A tavern", &[], "");
-    assert_eq!(embed_all(&w.path, MODEL), 2);
+    assert_eq!(embed_all(&w.path, MODEL), 1);
     assert!(stale_embeddings(&w.path, MODEL).unwrap().is_empty());
 
     update_node(
@@ -202,20 +183,11 @@ fn stored_vectors_are_fresh_until_the_node_changes() {
     )
     .unwrap();
 
-    let stale: Vec<(i64, VectorIndex)> = stale_embeddings(&w.path, MODEL)
-        .unwrap()
-        .iter()
-        .map(|j| (j.node_id, j.index))
-        .collect();
-    assert_eq!(
-        stale.len(),
-        2,
-        "both vectors are stale after a hook edit: {stale:?}"
-    );
+    assert_eq!(stale(&w.path), [id], "after a hook edit");
 }
 
 #[test]
-fn a_secrets_edit_only_makes_the_full_vector_stale() {
+fn a_secrets_edit_makes_the_vector_stale() {
     let w = world();
     let id = node(&w.path, "Duke Arvel", "Ruler", &[], "");
     embed_all(&w.path, MODEL);
@@ -236,12 +208,7 @@ fn a_secrets_edit_only_makes_the_full_vector_stale() {
     )
     .unwrap();
 
-    let stale: Vec<VectorIndex> = stale_embeddings(&w.path, MODEL)
-        .unwrap()
-        .iter()
-        .map(|j| j.index)
-        .collect();
-    assert_eq!(stale, vec![VectorIndex::Full]);
+    assert_eq!(stale(&w.path), [id]);
 }
 
 #[test]
@@ -256,7 +223,7 @@ fn a_different_embedding_model_makes_every_vector_stale() {
         stale_embeddings(&w.path, "another-embedding-model")
             .unwrap()
             .len(),
-        4,
+        2,
         "vectors from another model are stale"
     );
 }
@@ -265,7 +232,7 @@ fn a_different_embedding_model_makes_every_vector_stale() {
 fn a_vector_for_content_that_changed_meanwhile_is_not_stored() {
     let w = world();
     let id = node(&w.path, "Harasia", "A city", &[], "");
-    let job = job_for(&w.path, id, VectorIndex::Public);
+    let job = job_for(&w.path, id);
     update_node(
         &w.path,
         id,
@@ -282,18 +249,14 @@ fn a_vector_for_content_that_changed_meanwhile_is_not_stored() {
         !store(&w.path, MODEL, &job),
         "the out-of-date vector is refused"
     );
-    assert_eq!(
-        job_for(&w.path, id, VectorIndex::Public).node_id,
-        id,
-        "still stale"
-    );
+    assert_eq!(stale(&w.path), [id], "still stale");
 }
 
 #[test]
 fn a_vector_for_a_deleted_node_is_not_stored() {
     let w = world();
     let id = node(&w.path, "Harasia", "A city", &[], "");
-    let job = job_for(&w.path, id, VectorIndex::Public);
+    let job = job_for(&w.path, id);
     delete_node(&w.path, id).unwrap();
 
     assert!(!store(&w.path, MODEL, &job));
@@ -303,17 +266,9 @@ fn a_vector_for_a_deleted_node_is_not_stored() {
 fn a_vector_of_the_wrong_length_is_refused() {
     let w = world();
     let id = node(&w.path, "Harasia", "A city", &[], "");
-    let job = job_for(&w.path, id, VectorIndex::Public);
+    let job = job_for(&w.path, id);
 
-    let err = store_embedding(
-        &w.path,
-        id,
-        VectorIndex::Public,
-        MODEL,
-        &job.content_hash,
-        &[1.0; 3],
-    )
-    .unwrap_err();
+    let err = store_embedding(&w.path, id, MODEL, &job.content_hash, &[1.0; 3]).unwrap_err();
 
     assert!(
         matches!(err, EngineError::InvalidVector { length: 3, .. }),
@@ -322,22 +277,20 @@ fn a_vector_of_the_wrong_length_is_refused() {
 }
 
 #[test]
-fn progress_counts_nodes_whose_two_vectors_are_fresh() {
+fn progress_counts_one_vector_per_node() {
     let w = world();
     let a = node(&w.path, "Harasia", "A city", &[], "");
-    node(&w.path, "Duke Arvel", "Ruler", &[], "");
+    let b = node(&w.path, "Duke Arvel", "Ruler", &[], "He is a lich");
+    let counts = || {
+        let progress = embedding_progress(&w.path, MODEL).unwrap();
+        (progress.nodes, progress.embedded)
+    };
 
-    let before = embedding_progress(&w.path, MODEL).unwrap();
-    assert_eq!((before.nodes, before.embedded), (2, 0));
-
-    store(&w.path, MODEL, &job_for(&w.path, a, VectorIndex::Public));
-    assert_eq!(
-        embedding_progress(&w.path, MODEL).unwrap().embedded,
-        0,
-        "one vector is not enough"
-    );
-    store(&w.path, MODEL, &job_for(&w.path, a, VectorIndex::Full));
-    assert_eq!(embedding_progress(&w.path, MODEL).unwrap().embedded, 1);
+    assert_eq!(counts(), (2, 0));
+    store(&w.path, MODEL, &job_for(&w.path, a));
+    assert_eq!(counts(), (2, 1));
+    store(&w.path, MODEL, &job_for(&w.path, b));
+    assert_eq!(counts(), (2, 2));
 }
 
 #[test]
@@ -359,14 +312,7 @@ fn semantic_search_ranks_nodes_by_cosine_similarity() {
     );
     embed_all(&w.path, MODEL);
 
-    let hits = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("where can I drink ale"),
-        VectorIndex::Public,
-        5,
-    )
-    .unwrap();
+    let hits = semantic_search(&w.path, MODEL, &bag_of_words("where can I drink ale"), 5).unwrap();
 
     assert_eq!(hits[0].id, tavern);
     assert!(
@@ -378,7 +324,7 @@ fn semantic_search_ranks_nodes_by_cosine_similarity() {
 }
 
 #[test]
-fn a_phrase_only_in_secrets_is_found_only_through_the_full_index() {
+fn a_node_is_found_by_its_secret_text_and_by_its_public_text() {
     let w = world();
     let duke = node(
         &w.path,
@@ -387,22 +333,13 @@ fn a_phrase_only_in_secrets_is_found_only_through_the_full_index() {
         &[],
         "He is secretly a lich who drinks souls",
     );
-    node(&w.path, "Harasia", "A walled city", &[], "");
+    node(&w.path, "Harasia", "A walled town", &[], "");
     embed_all(&w.path, MODEL);
-    let query = bag_of_words("lich souls");
 
-    let public = semantic_search(&w.path, MODEL, &query, VectorIndex::Public, 10).unwrap();
-    let full = semantic_search(&w.path, MODEL, &query, VectorIndex::Full, 10).unwrap();
-
-    assert!(
-        !ids(&public).contains(&duke),
-        "the public index found a secret: {public:?}"
-    );
-    assert_eq!(
-        ids(&full).first(),
-        Some(&duke),
-        "the full index finds it: {full:?}"
-    );
+    for query in ["lich souls", "river ruler"] {
+        let hits = semantic_search(&w.path, MODEL, &bag_of_words(query), 10).unwrap();
+        assert_eq!(ids(&hits), [duke], "{query}: once, by its one vector");
+    }
 }
 
 #[test]
@@ -417,14 +354,7 @@ fn semantic_search_ignores_vectors_from_another_model() {
     );
     embed_all(&w.path, "old-model");
 
-    let hits = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("ale tavern"),
-        VectorIndex::Public,
-        5,
-    )
-    .unwrap();
+    let hits = semantic_search(&w.path, MODEL, &bag_of_words("ale tavern"), 5).unwrap();
 
     assert!(hits.is_empty(), "{hits:?}");
 }
@@ -503,78 +433,45 @@ fn undoing_an_edit_leaves_the_vector_stale_rather_than_restoring_it() {
 
     undo(&w.path).unwrap();
 
-    assert_eq!(
-        stale_embeddings(&w.path, MODEL).unwrap().len(),
-        2,
-        "the hook went back, so both vectors are stale"
-    );
+    assert_eq!(stale(&w.path), [id], "the hook went back");
 }
 
 #[test]
-fn a_sentence_moved_into_secrets_leaves_search_before_the_refresh_runs() {
+fn a_changed_node_is_not_found_by_its_old_text_before_the_refresh_runs() {
     let w = world();
     let duke = node(
         &w.path,
         "Duke Arvel",
-        "Ruler of the river city who drinks souls",
+        "Ruler of the river city",
         &[],
-        "",
+        "He drinks souls",
     );
     let harasia = node(&w.path, "Harasia", "A walled city", &[], "");
     embed_all(&w.path, MODEL);
 
-    // The DM moves the sentence from the hook into DM Secrets. The re-embed has not run yet.
+    // The DM deletes the secret. The re-embed has not run yet.
     update_node(
         &w.path,
         duke,
         NodeContent {
             title: "Duke Arvel".into(),
             hook: "Ruler of the river city".into(),
-            traits: vec![],
-            secrets: vec![SecretContent {
-                text: "He drinks souls".into(),
-                ..Default::default()
-            }],
+            ..Default::default()
         },
         None,
     )
     .unwrap();
 
-    let public = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("drinks souls"),
-        VectorIndex::Public,
-        10,
-    )
-    .unwrap();
-    let full = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("drinks souls"),
-        VectorIndex::Full,
-        10,
-    )
-    .unwrap();
-    assert!(
-        !ids(&public).contains(&duke),
-        "the old public vector still matched the moved sentence: {public:?}"
-    );
-    assert!(
-        !ids(&full).contains(&duke),
-        "the old full vector still matched the moved sentence: {full:?}"
-    );
-
+    let found = |query: &str| {
+        let hits = semantic_search(&w.path, MODEL, &bag_of_words(query), 10).unwrap();
+        ids(&hits)
+    };
+    assert!(found("drinks souls").is_empty(), "by its old text");
     // A stale Node is skipped, and the fresh Nodes still come back.
-    let walled = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("walled"),
-        VectorIndex::Public,
-        10,
-    )
-    .unwrap();
-    assert_eq!(ids(&walled), vec![harasia]);
+    assert_eq!(found("walled city"), [harasia]);
+
+    embed_all(&w.path, MODEL);
+    assert_eq!(found("river ruler"), [duke]);
 }
 
 #[test]
@@ -591,14 +488,7 @@ fn deleting_a_node_removes_its_vectors() {
 
     delete_node(&w.path, id).unwrap();
 
-    let hits = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("tavern ale"),
-        VectorIndex::Full,
-        5,
-    )
-    .unwrap();
+    let hits = semantic_search(&w.path, MODEL, &bag_of_words("tavern ale"), 5).unwrap();
     assert!(hits.is_empty());
     assert_eq!(embedding_progress(&w.path, MODEL).unwrap().nodes, 0);
 }
@@ -621,24 +511,8 @@ fn a_restore_marks_every_vector_stale_until_refreshed() {
 
     restore_checkpoint(&w.path, &id, RestoreChats::KeepCurrent).unwrap();
 
-    let stale: Vec<(i64, VectorIndex)> = stale_embeddings(&w.path, MODEL)
-        .unwrap()
-        .iter()
-        .map(|j| (j.node_id, j.index))
-        .collect();
-    assert_eq!(
-        stale.len(),
-        2,
-        "a restore leaves both vectors of every Node stale: {stale:?}"
-    );
-    let before = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("tavern ale"),
-        VectorIndex::Public,
-        5,
-    )
-    .unwrap();
+    assert_eq!(stale(&w.path), [tavern]);
+    let before = semantic_search(&w.path, MODEL, &bag_of_words("tavern ale"), 5).unwrap();
     assert!(
         before.is_empty(),
         "stale vectors stay out of search: {before:?}"
@@ -646,19 +520,12 @@ fn a_restore_marks_every_vector_stale_until_refreshed() {
 
     embed_all(&w.path, MODEL);
 
-    let hits = semantic_search(
-        &w.path,
-        MODEL,
-        &bag_of_words("tavern ale"),
-        VectorIndex::Public,
-        5,
-    )
-    .unwrap();
+    let hits = semantic_search(&w.path, MODEL, &bag_of_words("tavern ale"), 5).unwrap();
     assert_eq!(ids(&hits), vec![tavern]);
 }
 
 #[test]
-fn a_label_change_makes_the_vectors_stale() {
+fn a_label_change_makes_the_vector_stale() {
     let w = world();
     let id = node(&w.path, "Harasia", "A city", &[], "");
     embed_all(&w.path, MODEL);
@@ -666,5 +533,5 @@ fn a_label_change_makes_the_vectors_stale() {
 
     set_node_labels(&w.path, id, &[ruin]).unwrap();
 
-    assert_eq!(stale_embeddings(&w.path, MODEL).unwrap().len(), 2);
+    assert_eq!(stale(&w.path), [id]);
 }
