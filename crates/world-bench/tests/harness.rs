@@ -181,6 +181,11 @@ fn rescore_writes_its_own_report_and_leaves_the_run_as_it_is() {
         report.contains("| large | Facts supplied at 0 | 1 | 0 | 1 |"),
         "{report}"
     );
+    // The same line as in the run's report: these scores are of the new question set too.
+    assert!(
+        report.contains("\n\nQuestion set: every question is asked with secrets on"),
+        "{report}"
+    );
 }
 
 #[test]
