@@ -13,12 +13,20 @@ const TOKIO_NET_FEATURES = ["net", "full"];
 
 const FORBIDDEN_SOURCE = /(?<![\w$])(fetch\s*\(|XMLHttpRequest\b|WebSocket\b|EventSource\b)/g;
 
-/** Forbidden browser network calls in one source text, as the matched snippets. */
+/**
+ * Forbidden browser network calls in one source text, as the matched snippets.
+ * @param {string} text
+ * @returns {string[]}
+ */
 export function findForbiddenSourceCalls(text) {
   return [...text.matchAll(FORBIDDEN_SOURCE)].map((m) => m[1]);
 }
 
-/** Network client dependencies declared in one Cargo.toml text. */
+/**
+ * Network client dependencies declared in one Cargo.toml text.
+ * @param {string} toml
+ * @returns {string[]}
+ */
 export function findNetworkCrates(toml) {
   const found = [];
   const lines = toml.split(/\r?\n/);
@@ -69,7 +77,11 @@ function* walk(dir, skip) {
   }
 }
 
-/** Problems found under `root`: forbidden calls in src/ and network crates outside the allow-list. */
+/**
+ * Problems found under `root`: forbidden calls in src/ and network crates outside the allow-list.
+ * @param {string} root
+ * @returns {string[]}
+ */
 export function checkNetwork(root) {
   const problems = [];
   const src = path.join(root, "src");

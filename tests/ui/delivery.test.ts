@@ -22,6 +22,9 @@ function unavailable(kind: string): AiStatus {
     device: null,
     budgetBytes: null,
     notices: [],
+    backend: null,
+    backends: [],
+    benchmark: null,
   };
 }
 
@@ -42,6 +45,7 @@ const offer: DownloadOffer = {
       { name: "Qwen3-Embedding-0.6B-Q5_K_M.gguf", licences: ["Apache-2.0"] },
     ],
   },
+  benchmark: null,
 };
 
 test("a download is offered when a model or the engine is missing or damaged", () => {

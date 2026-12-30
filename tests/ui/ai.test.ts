@@ -42,6 +42,7 @@ function status(partial: Partial<AiStatus>): AiStatus {
     notices: [],
     backend: null,
     backends: [],
+    benchmark: null,
     ...partial,
   };
 }

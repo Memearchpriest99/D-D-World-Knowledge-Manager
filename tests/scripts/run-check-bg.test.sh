@@ -77,6 +77,8 @@ FAKE_FAIL="test:ui" run_bg --ui-only
 expect_rc "failing step: exit" 1
 expect_last "failing step: RESULT names the step" "RESULT: FAIL (npm run test:ui) [ui only, no e2e]"
 expect_one_result "failing step: one RESULT line"
+FAKE_FAIL="check:test-types" run_bg --ui-only
+expect_last "test type errors: RESULT names the step" "RESULT: FAIL (npm run check:test-types) [ui only, no e2e]"
 
 # 3. Early failure: --fail-fast stops after the first failing step and the RESULT line says so.
 FAKE_FAIL="fmt" run_bg --rust-only --fail-fast

@@ -30,10 +30,12 @@ test("buildReport lists each failing test, its assertion, its source and its sna
     failures: [
       {
         title: "Graph mode > labels stay inside the canvas",
+        path: "graph.e2e.ts > Graph mode > labels stay inside the canvas",
         file: "tests/e2e/graph.e2e.ts:12",
         source: "src/EgoGraph.tsx",
         messages: ["Expected no label problems\n  e1 overlaps Node 1"],
         slug: "graph-mode-labels-stay-inside-the-canvas",
+        scenario: "graph",
         files: ["full-page.png", "geometry.json"],
       },
     ],

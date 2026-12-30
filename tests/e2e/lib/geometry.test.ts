@@ -22,7 +22,8 @@ test("labelProblems reports a label that overlaps a Node or another label, and o
     height: 600,
     zoom: 1,
     pan: { x: 0, y: 0 },
-    nodes: [{ id: "1", title: "A", classes: [], box: box(100, 100, 120, 120) }],
+    animating: false,
+    nodes: [{ id: "1", title: "A", classes: [], band: null, box: box(100, 100, 120, 120) }],
     edges: [
       { id: "e1", source: "1", target: "2", label: "a", classes: [], box: box(0, 0, 1, 1), labelBox: box(105, 105, 130, 115) },
       { id: "e2", source: "1", target: "3", label: "b", classes: [], box: box(0, 0, 1, 1), labelBox: box(300, 300, 320, 310) },
@@ -39,7 +40,7 @@ test("labelProblems reports a label that overlaps a Node or another label, and o
 });
 
 test("labelProblems is empty for a clear canvas", () => {
-  assert.deepEqual(labelProblems({ width: 800, height: 600, zoom: 1, pan: { x: 0, y: 0 }, nodes: [], edges: [] }), []);
+  assert.deepEqual(labelProblems({ width: 800, height: 600, zoom: 1, pan: { x: 0, y: 0 }, animating: false, nodes: [], edges: [] }), []);
 });
 
 test("contains and segmentCrossesBox", () => {

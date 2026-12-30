@@ -37,6 +37,8 @@ export interface ProbeCanvas {
   height: number;
   zoom: number;
   pan: Point;
+  /** True while the viewport or a Node is mid-animation. */
+  animating: boolean;
   nodes: ProbeNode[];
   edges: ProbeEdge[];
 }
