@@ -1,16 +1,16 @@
-//! A secret Node and search (ADR 0034, amendment of 2026-12-30): it is indexed and found like any other, by meaning, by
-//! keyword and by title. The Secret Label is one more word of its text, so changing it makes the vector stale and no
-//! more. The lore sent to the model is in `crates/embeddings/tests/secret_nodes.rs`.
+//! A Node that not everyone knows, and search (ADR 0034, amendment of 2026-12-30): it is indexed and found like any other,
+//! by meaning, by keyword and by title. Who knows it is no part of its text, so a change of that makes no vector stale. The lore sent to the model is in `crates/embeddings/tests/secret_nodes.rs`.
 mod support;
 
 use std::path::{Path, PathBuf};
 
 use support::label_id;
+use support::links::{hidden_by, nobody, only};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_node, create_world, embedding_progress, get_node, keyword_search, redo, search_nodes,
-    semantic_search, set_node_labels, stale_embeddings, store_embedding, undo, update_node,
-    NodeContent, SecretContent, EMBEDDING_DIMENSIONS,
+    create_node, create_world, embedding_progress, keyword_search, redo, search_nodes,
+    semantic_search, set_node_known_by, set_node_labels, stale_embeddings, store_embedding, undo,
+    update_node, NodeContent, SecretContent, EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "model";
@@ -106,7 +106,7 @@ impl World {
 #[test]
 fn a_secret_node_has_one_vector_and_is_found_like_any_other() {
     let w = world();
-    w.set_labels(w.cult, &["Faction", "Secret"]);
+    set_node_known_by(&w.path, w.cult, nobody()).unwrap();
 
     assert_eq!(w.stale(), [w.cult, w.duke]);
     w.refresh();
@@ -124,7 +124,7 @@ fn a_secret_node_takes_the_place_its_match_gives_it() {
     let w = world();
     let mill = node(&w.path, "A mill by the brook in the vale", "", &[]);
     let hidden = node(&w.path, "Mill", "Mill mill.", &[]);
-    w.set_labels(hidden, &["Secret"]);
+    set_node_known_by(&w.path, hidden, nobody()).unwrap();
     w.refresh();
 
     assert_eq!(w.by_keyword("mill", 10), [hidden, mill], "best match first");
@@ -136,11 +136,23 @@ fn a_secret_node_takes_the_place_its_match_gives_it() {
 }
 
 #[test]
-fn adding_the_label_makes_the_vector_stale_and_undo_makes_it_right_again() {
+fn who_knows_a_node_is_no_part_of_its_vector() {
     let w = world();
     w.refresh();
 
-    w.set_labels(w.cult, &["Faction", "Secret"]);
+    for sent in [only(&[w.duke]), hidden_by(&[w.duke]), nobody()] {
+        set_node_known_by(&w.path, w.cult, sent).unwrap();
+        assert!(w.stale().is_empty(), "its text did not change");
+        assert!(w.found(w.cult));
+    }
+}
+
+#[test]
+fn a_label_change_makes_the_vector_stale_and_undo_makes_it_right_again() {
+    let w = world();
+    w.refresh();
+
+    w.set_labels(w.cult, &["Faction", "Family"]);
     assert_eq!(w.stale(), [w.cult], "the Label is part of the text");
     assert_eq!(w.by_keyword("Quiet", 10), [w.cult]);
 
@@ -150,7 +162,7 @@ fn adding_the_label_makes_the_vector_stale_and_undo_makes_it_right_again() {
     assert!(w.found(w.cult));
 
     redo(&w.path).unwrap();
-    assert!(get_node(&w.path, w.cult).unwrap().secret);
+    assert_eq!(w.stale(), [w.cult]);
     assert_eq!(w.by_keyword("Quiet", 10), [w.cult]);
     w.refresh();
     assert!(w.found(w.cult));
@@ -166,9 +178,10 @@ fn a_word_that_is_only_in_a_secret_text_is_no_keyword() {
 #[test]
 fn the_dms_title_search_and_so_the_mention_list_still_find_a_secret_node() {
     let w = world();
-    w.set_labels(w.cult, &["Faction", "Secret"]);
+    w.set_labels(w.cult, &["Faction"]);
+    set_node_known_by(&w.path, w.cult, nobody()).unwrap();
 
-    for label in [None, Some("Secret"), Some("Faction")] {
+    for label in [None, Some("Faction")] {
         let label = label.map(|name| label_id(&w.path, name));
         let hits = search_nodes(&w.path, "quiet", label).unwrap();
         assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [w.cult]);
