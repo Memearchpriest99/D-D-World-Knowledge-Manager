@@ -25,7 +25,6 @@ fn onboarding_summaries_are_logged_without_their_text() {
             kind: ConversationKind::OnboardingSummary,
             title: "Gloamwise onboarding".into(),
             turns: 0,
-            read_secrets: false,
             body: json!({
                 "mode": "gloamwise",
                 "modeName": "Gloamwise",

@@ -66,7 +66,7 @@ fn the_session_prompt_opens_with_the_pinned_rules_before_the_session_instruction
     rig.fake.push_reply(Scripted::Reply(
         json!({ "edges": [], "flips": [] }).to_string(),
     ));
-    let rules = pinned_rules(&ai, &path, false).unwrap();
+    let rules = pinned_rules(&ai, &path).unwrap();
 
     suggest_session_proposals(&ai, &path, session).unwrap();
 
