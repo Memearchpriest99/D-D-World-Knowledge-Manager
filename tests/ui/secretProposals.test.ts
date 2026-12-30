@@ -1,23 +1,33 @@
-// Session Log suggestions and Nodes that are not Public (ADR 0034, secrets-and-knowers ticket 07, known-by ticket 06): who a
-// suggested Edge to such a Node is known by, when it may be accepted, the review's warning, and the switch of the conversion.
-// A "secret" Node here is one at any level but Public.
+// Session Log suggestions and who knows them (ADR 0034, known-by tickets 06 and 09): what a suggested Edge's row shows as its
+// Known by, when it may be accepted and what is sent, the review's warning, and the switch of the conversion. The engine
+// works out the start; the row shows it, so no test here says which start two Nodes give.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   EVENT_KNOWN_BY_NOTE,
-  acceptKnownByArgs,
+  NEW_KNOWER_ID,
+  acceptEdgeArgs,
   canAccept,
-  chooseAudiences,
-  chooseEveryone,
   createEventArgs,
   currentKnownBy,
-  knownByLine,
+  knowerChoices,
   sessionLogWarning,
-  startingAudiences,
+  startingKnownBy,
   type EdgeDraft,
+  type NamedKnownBy,
+  type RowKnownBy,
 } from "../../src/proposals.ts";
 import type { AudienceNode } from "../../src/audiences.ts";
-import type { KnownBy } from "../../src/knownBy.ts";
+import {
+  contentSentence,
+  NOBODY_SENTENCE,
+  PICK_SOMEONE,
+  withBeingHidden,
+  withKnower,
+  withScope,
+  type KnownBy,
+  type KnownByContent,
+} from "../../src/knownBy.ts";
 import { publicMentionWarning } from "../../src/secretNodes.ts";
 
 const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
@@ -32,93 +42,115 @@ const nodes = [
   { ...ysra, known_by: everyone },
   { id: 3, title: "The Cult", known_by: hiddenBy(silas, ysra) },
   { id: 4, title: "The Vault", known_by: only(ysra) },
-  { id: 5, title: "The Cellar", known_by: nobody },
-  { id: 6, title: "The Heir", known_by: hiddenBy(silas) },
 ];
-const between = (sourceId: number, targetId: number): EdgeDraft => ({
-  sourceId,
-  sourceTitle: `Node ${sourceId}`,
-  targetId,
-  targetTitle: `Node ${targetId}`,
-});
-const nobodyChosen = { audiences: [], everyone: false };
+const draft: EdgeDraft = { sourceId: 1, sourceTitle: "Silas Quint", targetId: 3, targetTitle: "The Cult" };
+const some = (beingHidden: boolean, ...knowerIds: number[]): KnownByContent => ({ scope: "some", beingHidden, knowerIds });
+const row = (content: KnownByContent, newKnower: string | null = null): RowKnownBy => ({ content, newKnower });
+const NOBODY: KnownByContent = { scope: "nobody", beingHidden: false, knowerIds: [] };
+const EVERYONE: KnownByContent = { scope: "everyone", beingHidden: false, knowerIds: [] };
 
-test("a suggested Edge starts with the knowers of its secret end, whichever end that is", () => {
-  assert.deepEqual(startingAudiences(between(1, 3), nodes), [silas, ysra]);
-  assert.deepEqual(startingAudiences(between(3, 1), nodes), [silas, ysra]);
-  assert.deepEqual(startingAudiences(between(1, 5), nodes), []);
-  assert.deepEqual(startingAudiences(between(1, 4), nodes), [ysra], "one that is not being hidden counts too");
-});
+// ---- what the row shows ------------------------------------------------------------------------
 
-test("between two secret Nodes it starts with those who know both", () => {
-  assert.deepEqual(startingAudiences(between(3, 4), nodes), [ysra]);
-  assert.deepEqual(startingAudiences(between(4, 6), nodes), []);
-  assert.deepEqual(startingAudiences(between(3, 5), nodes), []);
-});
-
-test("between two public Nodes there is nothing to choose", () => {
-  assert.equal(startingAudiences(between(1, 2), nodes), null);
+test("a row starts with the engine's start, and may be accepted as it is at every level", () => {
+  for (const [start, content] of [
+    [everyone, EVERYONE],
+    [only(silas, ysra), some(false, 1, 2)],
+    [hiddenBy(ysra), some(true, 2)],
+    [nobody, NOBODY],
+  ] as const) {
+    const shown = currentKnownBy(startingKnownBy(start, null), nodes);
+    assert.deepEqual(shown, row(content));
+    assert.equal(canAccept("funds", shown.content), true, start.level);
+  }
 });
 
-test("an end that is not in the loaded list may be secret, so the DM is asked", () => {
-  assert.deepEqual(startingAudiences(between(1, 99), nodes), []);
+test("an Audience the notes name takes the start's place while the pair still starts the same", () => {
+  const named: NamedKnownBy = { from: hiddenBy(silas, ysra), knownBy: hiddenBy(silas), newKnower: null };
+  assert.deepEqual(startingKnownBy(hiddenBy(silas, ysra), named), row(some(true, 1)));
+  // Another title of the same Node is the same start.
+  assert.deepEqual(startingKnownBy(hiddenBy(silas, { id: 2, title: "Ysra" }), named), row(some(true, 1)));
+  // An end changed since the model answered: its answer could be known to more than the new start allows.
+  for (const start of [nobody, hiddenBy(ysra), only(silas, ysra), everyone]) {
+    assert.deepEqual(startingKnownBy(start, named), startingKnownBy(start, null), start.level);
+  }
 });
 
-test("the choice follows the secret Node until the DM changes it, and ends when no end is secret", () => {
-  const edited = { audiences: [ysra], everyone: false };
-  assert.deepEqual(currentKnownBy(null, [silas]), { audiences: [silas], everyone: false });
-  assert.deepEqual(currentKnownBy(edited, [silas]), edited);
-  // The DM cleared the list: it does not go back to the start.
-  assert.deepEqual(currentKnownBy(nobodyChosen, [silas]), nobodyChosen);
-  assert.equal(currentKnownBy(null, null), null);
-  assert.equal(currentKnownBy(edited, null), null);
+test("a named Audience with no Node is ticked as a new Stub, and the DM can take it off and put it back", () => {
+  const named: NamedKnownBy = { from: everyone, knownBy: only(), newKnower: "Ashen Cult" };
+  const start = currentKnownBy(startingKnownBy(everyone, named), nodes);
+  assert.deepEqual(start, row(some(false, NEW_KNOWER_ID), "Ashen Cult"));
+
+  const choices = knowerChoices(nodes, start.newKnower);
+  assert.deepEqual(choices.map((n) => n.title), ["Ashen Cult (new Stub)", "Silas Quint", "Lady Ysra", "The Cult", "The Vault"]);
+  assert.equal(choices[0].id, NEW_KNOWER_ID);
+  assert.equal(contentSentence(start.content, choices), "Known by Ashen Cult (new Stub).");
+
+  const off = currentKnownBy(row(withKnower(start.content, NEW_KNOWER_ID), start.newKnower), nodes);
+  assert.deepEqual(off, row(some(false), "Ashen Cult"), "still offered");
+  assert.deepEqual(knowerChoices(nodes, null), nodes, "and nothing is offered when the notes name nobody new");
 });
 
-test("picking Nodes and ticking everyone each take the other's place", () => {
-  assert.deepEqual(chooseAudiences([2, 1], nodes), { audiences: [ysra, silas], everyone: false });
-  assert.deepEqual(chooseEveryone(true), { audiences: [], everyone: true });
-  // Clearing the list, or unticking everyone, leaves nobody chosen. Neither falls back to the other.
-  assert.deepEqual(chooseAudiences([], nodes), nobodyChosen);
-  assert.deepEqual(chooseEveryone(false), nobodyChosen);
+test("no Node of the World has the id that stands for a new knower", () => {
+  assert.ok(NEW_KNOWER_ID < 0);
 });
 
-test("Accept waits until somebody or everyone is chosen, and still needs a Predicate", () => {
-  assert.equal(canAccept("funds", nobodyChosen), false);
-  assert.equal(canAccept("funds", { audiences: [silas], everyone: false }), true);
-  assert.equal(canAccept("funds", chooseEveryone(true)), true);
-  assert.equal(canAccept("  ", { audiences: [silas], everyone: false }), false);
-  assert.equal(canAccept("  ", chooseEveryone(true)), false);
-  // No secret end: the Predicate alone decides, as before.
-  assert.equal(canAccept("funds", null), true);
-  assert.equal(canAccept(" ", null), false);
+test("a new knower that has become a Node is that Node", () => {
+  const cult = { id: 9, title: "ashen cult" };
+  const shown = currentKnownBy(row(some(true, NEW_KNOWER_ID, 2), "Ashen Cult"), [...nodes, cult]);
+  assert.deepEqual(shown, row(some(true, 2, 9)));
+  // Not ticked: it is only no longer offered as new.
+  assert.deepEqual(currentKnownBy(row(some(false, 2), "Ashen Cult"), [...nodes, cult]), row(some(false, 2)));
 });
 
-test("the line under the picker says who will know the Edge, or that it would otherwise be public", () => {
-  assert.equal(
-    knownByLine(nobodyChosen),
-    "Pick who knows this Edge, or tick Known by everyone. The link would otherwise be public.",
-  );
-  assert.equal(knownByLine({ audiences: [silas, ysra], everyone: false }), "Known by Silas Quint, Lady Ysra.");
-  assert.equal(knownByLine(chooseEveryone(true)), "Known to everyone.");
+test("a knower that is gone is left out, and with none left nobody knows it", () => {
+  assert.deepEqual(currentKnownBy(row(some(true, 1, 99)), nodes), row(some(true, 1)));
+  assert.deepEqual(currentKnownBy(row(some(true, 99)), nodes), row(NOBODY));
 });
 
-test("accepting sends the chosen Nodes, or says everyone", () => {
-  const draft = between(1, 3);
-  assert.deepEqual(acceptKnownByArgs(draft, " funds ", { audiences: [silas, ysra], everyone: false }), {
-    source: 1,
-    target: 3,
-    predicate: "funds",
-    audienceIds: [1, 2],
-    everyone: false,
-  });
-  assert.deepEqual(acceptKnownByArgs(draft, "funds", chooseEveryone(true)), {
-    source: 1,
-    target: 3,
-    predicate: "funds",
-    audienceIds: [],
-    everyone: true,
-  });
+test("the DM may choose anything, wider than the start too, and an unfinished choice stays as it is", () => {
+  const start = startingKnownBy(nobody, null).content;
+  const open = withScope(start, "some");
+  assert.deepEqual(currentKnownBy(row(open), nodes), row(some(false)), "not turned back into Nobody");
+  assert.deepEqual(currentKnownBy(row(withBeingHidden(withKnower(open, 2), true)), nodes), row(some(true, 2)));
+  assert.deepEqual(currentKnownBy(row(withScope(start, "everyone")), nodes), row(EVERYONE));
 });
+
+test("the row's sentence is the card's, with the titles as they are now", () => {
+  assert.equal(contentSentence(EVERYONE, nodes), "Known to everyone.");
+  assert.equal(contentSentence(some(false, 1, 2), nodes), "Known by Silas Quint, Lady Ysra.");
+  // In the order of the choice, as on a card, however the Nodes list is sorted.
+  assert.equal(contentSentence(some(false, 1, 2), [...nodes].reverse()), "Known by Silas Quint, Lady Ysra.");
+  assert.equal(contentSentence(some(true, 2), nodes), "Known by Lady Ysra. They are hiding it.");
+  assert.equal(contentSentence(NOBODY, nodes), NOBODY_SENTENCE);
+  assert.equal(contentSentence(some(true), nodes), PICK_SOMEONE);
+});
+
+// ---- accepting ---------------------------------------------------------------------------------
+
+test("only an unfinished choice of the DM's own holds Accept back, and a Predicate is still needed", () => {
+  assert.equal(canAccept("funds", some(false)), false);
+  assert.equal(canAccept("funds", some(false, 1)), true);
+  assert.equal(canAccept("funds", some(false, NEW_KNOWER_ID)), true);
+  assert.equal(canAccept("funds", NOBODY), true);
+  assert.equal(canAccept(" ", NOBODY), false);
+});
+
+test("accepting sends exactly what the row shows", () => {
+  const sent = (shown: RowKnownBy) => {
+    const { knownBy, newKnower } = acceptEdgeArgs(draft, "funds", shown);
+    return { knownBy, newKnower };
+  };
+  for (const content of [EVERYONE, NOBODY, some(false, 1, 2), some(true, 2)]) {
+    assert.deepEqual(sent(row(content)), { knownBy: content, newKnower: null });
+  }
+  // A new knower goes by its title, never by the id that stands for it, and only while it is ticked.
+  assert.deepEqual(sent(row(some(true, NEW_KNOWER_ID, 2), "Ashen Cult")), { knownBy: some(true, 2), newKnower: "Ashen Cult" });
+  assert.deepEqual(sent(row(some(false, NEW_KNOWER_ID), "Ashen Cult")), { knownBy: some(false), newKnower: "Ashen Cult" });
+  assert.deepEqual(sent(row(some(false, 2), "Ashen Cult")), { knownBy: some(false, 2), newKnower: null });
+  assert.deepEqual(sent(row(NOBODY, "Ashen Cult")), { knownBy: NOBODY, newKnower: null });
+});
+
+// ---- the warning and the conversion ------------------------------------------------------------
 
 test("the review warns when any line of the log names a Node that is not Public, in the card's words", () => {
   const traits = ["Rain.", "Met @[Silas Quint](node:1).", "Fled @[The Cult](node:3)."];
