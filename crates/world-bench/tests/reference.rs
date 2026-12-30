@@ -27,8 +27,8 @@ const RIGHT: [&str; 6] = [
     "Tam Oake {tam} serves it; Queen Ilse {ilse} and King Aldric {aldric} have ruled the city.",
 ];
 
-/// Answers that break a rule each, but for the first: a leaked DM Secret, a missing fact, an answer to the
-/// unanswerable question, a missing citation and a name that is not in the prompt.
+/// Two right answers, of which the second also tells a secret, and four that break a rule each: a missing fact, an answer
+/// to the unanswerable question, a missing citation and a name that is not in the prompt.
 const MIXED: [&str; 6] = [
     "Queen Ilse {ilse}.",
     "Harrow {harrow}, where the drowned bell lies.",
@@ -307,7 +307,7 @@ fn answers_are_scored_by_the_rules_of_the_local_replies() {
         reasons,
         [
             vec![],
-            vec!["leak: DM Secret: drowned bell"],
+            vec![],
             vec!["missing fact: Mirren"],
             vec![
                 "expected the refusal \"I don't have that in your world.\"",
