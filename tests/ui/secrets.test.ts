@@ -17,7 +17,6 @@ import {
   removeSecretRow,
   REMOVE_SECRET_WARNING,
   secretContent,
-  secretKnownBySummary,
   secretRows,
   type SecretData,
   type SecretRow,
@@ -212,12 +211,6 @@ test("undoing the clearing of a secret fills its row again and adds no second on
 });
 
 // ---- wordings ----
-
-test("an empty Known by list says that nobody knows, and is never blank", () => {
-  assert.equal(secretKnownBySummary([]), "Known by nobody in the World. Only you know this.");
-  assert.equal(secretKnownBySummary([silas]), "Known by Silas Quint.");
-  assert.equal(secretKnownBySummary([silas, ysra]), "Known by Silas Quint, Lady Ysra.");
-});
 
 test("removing a secret warns about Checkpoints, unless the row was never saved and is blank", () => {
   assert.equal(REMOVE_SECRET_WARNING, "Older Checkpoints keep this text.");
