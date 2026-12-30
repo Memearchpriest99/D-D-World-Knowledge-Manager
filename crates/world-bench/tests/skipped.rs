@@ -1,5 +1,5 @@
-//! The secrets setting is gone (ADR 0034): a question marked `"secrets": false` was written for "secrets off", so it is
-//! never asked. It is counted, and records and reports say when they are of the question set from before that.
+//! The secrets setting is gone (ADR 0034): a question of type `secret` marked `"secrets": false` tested "secrets off", so
+//! it is never asked. Any other question with that mark is asked with secrets on. What is skipped is counted, and records and reports say when they are of the question set from before that.
 use crate::common::{backend, tiers, tiny, who_rules};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,8 @@ use world_bench::{
 
 /// What every report of the new question set says, whatever was skipped.
 const NEW_SET: &str = "Question set: every question is asked with secrets on (ADR 0034). The question set changed, so \
-                       do not compare these scores with a report without this line.";
+                       do not compare these scores with a report without this line. A question once asked with secrets off is now \
+                       asked with them on, so one meant to have no answer may have one in a secret.";
 /// What a report says instead when any of its records is from before the change.
 const OLD_SET: &str =
     "Warning: the question set changed. Some of these records are from before that, when secrets \
@@ -98,15 +99,22 @@ fn task(id: &str) -> Value {
             "expect": { "actions": [{ "do": "editNode", "node": "vare" }] } })
 }
 
-/// Two questions to ask, `c1` and `c3`, a building task to ask, `b1`, and three entries to skip.
+/// A question of type `secret`.
+fn secret(id: &str) -> Value {
+    json!({ "id": id, "type": "secret", "question": "What lies beneath the palace in Vare?",
+            "facts": [["drowned bell"]], "cite": ["ilse"] })
+}
+
+/// Each type and mark. Skipped are `c4` and `c6` alone: of type `secret`, and marked as asked with secrets off.
 fn mixed() -> Value {
     json!([
         question("c1"),
         marked(question("c2"), false),
-        marked(question("c3"), true),
-        marked(question("c4"), false),
-        task("b1"),
-        marked(task("b2"), false),
+        marked(secret("c3"), true),
+        marked(secret("c4"), false),
+        secret("c5"),
+        marked(secret("c6"), false),
+        marked(task("b1"), false),
     ])
 }
 
@@ -144,7 +152,7 @@ fn make_old(out: &Path) -> String {
 // Skipping.
 
 #[test]
-fn a_question_marked_secrets_off_is_not_asked_in_any_mode() {
+fn only_a_secret_question_marked_secrets_off_is_not_asked_in_any_mode() {
     let rig = rig();
     let folder = rig.folder("case", &mixed());
     let modes = [
@@ -165,14 +173,14 @@ fn a_question_marked_secrets_off_is_not_asked_in_any_mode() {
             .filter(|r| r.mode == mode && r.question.expect.is_none())
             .cloned()
             .collect();
-        assert_eq!(ids(&of_mode), ["c1", "c3"], "{mode:?}");
+        assert_eq!(ids(&of_mode), ["c1", "c2", "c3", "c5"], "{mode:?}");
     }
     assert!(output
         .records
         .iter()
-        .all(|r| !["c2", "c4", "b2"].contains(&r.question.id.as_str())));
+        .all(|r| !["c4", "c6"].contains(&r.question.id.as_str())));
     assert!(output.records.iter().any(|r| r.question.id == "b1"));
-    assert!(output.records.iter().all(|r| r.skipped == Some(3)));
+    assert!(output.records.iter().all(|r| r.skipped == Some(2)));
 }
 
 #[test]
@@ -185,13 +193,13 @@ fn a_run_counts_what_it_skipped_in_its_records_and_its_report() {
     let output = rig.run(&folders, &plan());
     assert_eq!(
         output.report.skipped,
-        [("case".to_string(), 3), ("plain".to_string(), 0)]
+        [("case".to_string(), 2), ("plain".to_string(), 0)]
     );
     assert!(!output.report.old_question_set);
     let text = rig.report_file();
     let block = format!(
         "# Lore benchmark\n\n{NEW_SET}\n\n\
-         Skipped 3 questions marked as asked with secrets off: case 3.\n\n## Verdict\n"
+         Skipped 2 secret questions marked as asked with secrets off: case 2.\n\n## Verdict\n"
     );
     assert!(text.starts_with(&block), "{text}");
     // Kept in the file, a zero included, so that the report can be made again from the records.
@@ -203,7 +211,7 @@ fn a_run_counts_what_it_skipped_in_its_records_and_its_report() {
 #[test]
 fn a_world_whose_questions_are_all_skipped_is_still_counted() {
     let rig = rig();
-    let off = json!([marked(question("c1"), false), marked(question("c2"), false)]);
+    let off = json!([marked(secret("c1"), false), marked(secret("c2"), false)]);
     let folders = [
         rig.folder("case", &json!([question("c1")])),
         rig.folder("off", &off),
@@ -214,7 +222,7 @@ fn a_world_whose_questions_are_all_skipped_is_still_counted() {
         output.report.skipped,
         [("case".to_string(), 0), ("off".to_string(), 2)]
     );
-    let line = "Skipped 2 questions marked as asked with secrets off: off 2.";
+    let line = "Skipped 2 secret questions marked as asked with secrets off: off 2.";
     assert!(rig.report_file().contains(line), "{}", rig.report_file());
 
     // Alone, it needs no model at all.
@@ -238,8 +246,8 @@ fn the_sweep_skips_too() {
     )
     .unwrap();
     // Two modes, seven runs each: one at temperature 0 and three at each of 0.3 and 0.6.
-    assert_eq!(output.records.len(), 3 * 2 * 7);
-    assert_eq!(output.report.skipped, [("case".to_string(), 3)]);
+    assert_eq!(output.records.len(), 5 * 2 * 7);
+    assert_eq!(output.report.skipped, [("case".to_string(), 2)]);
 }
 
 #[test]
@@ -248,16 +256,17 @@ fn a_skipped_question_has_no_reference_prompt_and_needs_no_answer() {
     let folders = [rig.folder("case", &mixed())];
     let prompts = export(&folders, &rig.out()).unwrap();
     let named: Vec<&str> = prompts.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(named, ["case/c1", "case/c3"]);
+    assert_eq!(named, ["case/c1", "case/c2", "case/c3", "case/c5"]);
 
     let answers = rig.dir.path().join("answers.json");
     let replies = json!({ "model": "claude-sonnet",
-        "answers": { "case/c1": "Queen Ilse [3].", "case/c3": "Queen Ilse [3]." } });
+        "answers": { "case/c1": "Queen Ilse [3].", "case/c2": "Queen Ilse [3].",
+                     "case/c3": "A drowned bell [3].", "case/c5": "A drowned bell [3]." } });
     fs::write(&answers, replies.to_string()).unwrap();
     let lock = rig.dir.path().join("run.lock");
     let output = score_answers(&folders, &answers, &rig.out(), &lock).unwrap();
-    assert_eq!(ids(&output.records), ["c1", "c3"]);
-    assert_eq!(output.report.skipped, [("case".to_string(), 3)]);
+    assert_eq!(ids(&output.records), ["c1", "c2", "c3", "c5"]);
+    assert_eq!(output.report.skipped, [("case".to_string(), 2)]);
 }
 
 #[test]
@@ -279,9 +288,9 @@ fn a_skipped_question_has_no_request_line_and_cannot_be_judged() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     let named: Vec<&str> = written.iter().map(|l| l["id"].as_str().unwrap()).collect();
-    assert_eq!(named, ["c1", "c3", "b1"]);
+    assert_eq!(named, ["c1", "c2", "c3", "c5", "b1"]);
 
-    let input = json!({ "world": "case", "id": "c2", "reply": "Queen Ilse [3]." });
+    let input = json!({ "world": "case", "id": "c4", "reply": "A drowned bell [3]." });
     let mut output = Vec::new();
     judge_lines(
         &folders,
@@ -291,10 +300,34 @@ fn a_skipped_question_has_no_request_line_and_cannot_be_judged() {
     )
     .unwrap();
     let output = String::from_utf8(output).unwrap();
-    assert!(output.contains("has no question c2"), "{output}");
+    assert!(output.contains("has no question c4"), "{output}");
 }
 
 // Every request has secrets on.
+
+#[test]
+fn each_question_that_is_asked_has_the_secrets_in_its_prompt() {
+    for question in [
+        secret("c1"),
+        marked(secret("c1"), true),
+        question("c1"),
+        marked(question("c1"), false),
+    ] {
+        let rig = rig();
+        let folder = rig.folder("case", &json!([question]));
+        rig.run(&[folder], &plan());
+        let sent: Vec<_> = rig
+            .fake
+            .requests()
+            .into_iter()
+            .filter(|r| r.kind == BENCH_KIND)
+            .collect();
+        assert_eq!(sent.len(), 1, "{question}");
+        let (system, user) = (&sent[0].messages[0].content, &sent[0].messages[1].content);
+        assert!(user.contains("A drowned bell lies"), "{question}: {user}");
+        assert!(system.contains("kept in a ledger"), "{question}: {system}");
+    }
+}
 
 #[test]
 fn every_request_has_the_secrets_of_the_world_rules_and_the_eras() {
@@ -336,15 +369,15 @@ fn the_text_counts_the_skipped_questions_per_world() {
     let cases = [
         (
             vec![("one", 0), ("two", 0)],
-            "Skipped 0 questions marked as asked with secrets off.",
+            "Skipped 0 secret questions marked as asked with secrets off.",
         ),
         (
             vec![("one", 1), ("two", 0)],
-            "Skipped 1 question marked as asked with secrets off: one 1.",
+            "Skipped 1 secret question marked as asked with secrets off: one 1.",
         ),
         (
             vec![("one", 3), ("two", 0), ("three", 1)],
-            "Skipped 4 questions marked as asked with secrets off: one 3, three 1.",
+            "Skipped 4 secret questions marked as asked with secrets off: one 3, three 1.",
         ),
     ];
     for (worlds, line) in cases {
@@ -460,7 +493,9 @@ fn world_file(world: &str, file: &str) -> Value {
 fn verrin_reach_skips_nothing_and_its_control_asks_the_same_questions() {
     let questions = world_file("verrin-reach", "questions.json");
     let questions = questions.as_array().unwrap();
-    assert!(questions.iter().all(|q| q["secrets"] != json!(false)));
+    assert!(questions
+        .iter()
+        .all(|q| q["type"] != "secret" || q["secrets"] != json!(false)));
     let without_tasks: Vec<Value> = questions
         .iter()
         .filter(|q| q.get("expect").is_none())

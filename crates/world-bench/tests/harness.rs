@@ -186,6 +186,9 @@ fn rescore_writes_its_own_report_and_leaves_the_run_as_it_is() {
         report.contains("\n\nQuestion set: every question is asked with secrets on"),
         "{report}"
     );
+    let warning = "A question once asked with secrets off is now asked with them on, so one meant to have no answer \
+                   may have one in a secret.\n\n";
+    assert!(report.contains(warning), "{report}");
 }
 
 #[test]

@@ -582,8 +582,12 @@ fn a_long_timeline_is_cut_where_the_lore_assistant_cuts_it() {
 
 #[test]
 fn every_prompt_has_the_secrets_of_its_nodes_the_world_rules_and_the_eras() {
-    // With the mark of a question asked with secrets on, and without any.
-    for question in [who_rules(), who_rules_with("secrets", json!(true))] {
+    // Without a mark, and with either: only a question of type `secret` can be skipped.
+    for question in [
+        who_rules(),
+        who_rules_with("secrets", json!(true)),
+        who_rules_with("secrets", json!(false)),
+    ] {
         let rig = rig();
         let folder = rig.folder(json!([question]));
         rig.run(&folder);

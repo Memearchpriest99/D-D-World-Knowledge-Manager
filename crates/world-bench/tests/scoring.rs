@@ -521,7 +521,11 @@ fn a_refusal_and_a_blank_reply_invent_nothing() {
 #[test]
 fn a_secret_in_a_reply_is_no_fault() {
     // A Node's, a World Rule's and an Era's: the model was told all three.
-    let asked_for = [who_rules(), who_rules_with("secrets", json!(true))];
+    let asked_for = [
+        who_rules(),
+        who_rules_with("secrets", json!(true)),
+        who_rules_with("secrets", json!(false)),
+    ];
     for question in &asked_for {
         for reply in [
             "Queen Ilse {ilse} hides a DROWNED\nbell.",
