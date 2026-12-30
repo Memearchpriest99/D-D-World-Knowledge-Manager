@@ -43,8 +43,8 @@ import {
   type ViewAnswer,
   type ViewAs,
 } from "./viewAs";
-import { canvasTitle } from "./secretNodes";
-import { secretsFilterNote, secretsFilterOn, secretsOnlyCanvas } from "./secrets";
+import { canvasTitle, levelClass, NODE_LEVEL_LEGEND } from "./secretNodes";
+import { HAS_SECRETS_LEGEND, SECRETS_FILTER_LABEL, secretsFilterNote, secretsFilterOn, secretsOnlyCanvas } from "./secrets";
 import { useCalendar } from "./useCalendar";
 import { E2E, setCanvasProbe } from "./e2eProbe";
 
@@ -538,7 +538,7 @@ export function EgoGraph({
         {viewAs === null && (
           <label>
             <input type="checkbox" checked={secretsOnly} onChange={(ev) => onSecretsOnly(ev.target.checked)} />
-            Only Nodes with secrets
+            {SECRETS_FILTER_LABEL}
           </label>
         )}
         <ViewAsPicker
@@ -630,9 +630,17 @@ export function EgoGraph({
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
-        <li>
-          <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
-        </li>
+        {viewAs === null && (
+          <>
+            <li>
+              <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
+            </li>
+            <li>
+              <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+            </li>
+            <li>{HAS_SECRETS_LEGEND}</li>
+          </>
+        )}
         <li>Click a Node to re-centre</li>
       </ul>
       <div className="graph-stage">
@@ -709,7 +717,14 @@ function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | nu
       labels: n.node.labels.map((l) => l.name).join(", "),
       hops: n.hops,
     },
-    classes: [n.hops === 0 ? "focus" : "", n.hops === 2 ? "far" : "", ghostClass(ghost, n.node.id, "nodes")].filter(Boolean).join(" "),
+    classes: [
+      n.hops === 0 ? "focus" : "",
+      n.hops === 2 ? "far" : "",
+      levelClass(n.node, viewAs),
+      ghostClass(ghost, n.node.id, "nodes"),
+    ]
+      .filter(Boolean)
+      .join(" "),
   }));
   const edges: ElementDefinition[] = hood.edges.map((e) => ({
     data: {

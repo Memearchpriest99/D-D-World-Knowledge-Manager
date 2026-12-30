@@ -18,6 +18,8 @@ import { useLabelHighlight } from "./LabelHighlight";
 import { labelFilterAfter, type LabelFilterRequest } from "./settingsSections";
 import {
   keepLabelFilter,
+  keepLevelFilter,
+  levelFilterFor,
   nodeListView,
   type ListNode,
   type MeaningSearch,
@@ -43,11 +45,12 @@ import {
   secretsInView,
   showsKnownBy,
 } from "./secretNodes";
-import { levelBadge, type KnownBy } from "./knownBy";
+import { LEVELS, levelBadge, levelWords, type KnownBy, type KnownByLevel } from "./knownBy";
 import { DM_EVERYTHING, type ViewAs } from "./viewAs";
 import type { AudienceNode } from "./audiences";
 import {
   HAS_SECRETS,
+  HAS_SECRETS_NOTE,
   addSecretRow,
   badgedIds,
   editSecretText,
@@ -117,6 +120,8 @@ export function Nodes({
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
   // The has secrets filter (ticket 08): only Nodes with a saved DM Secret are listed and drawn. Off during View as.
   const [secretsOnly, setSecretsOnly] = useState(false);
+  // The level filter (known-by ticket 07): only Nodes at this level are listed, or every level when null. Off during View as.
+  const [level, setLevel] = useState<KnownByLevel | null>(null);
   // The one search field: its text, its mode and the last results.
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<SearchMode>("title");
@@ -228,12 +233,14 @@ export function Nodes({
   useEffect(() => {
     setViewAs(DM_EVERYTHING);
     setSecretsOnly(false);
+    setLevel(null);
   }, [worldPath]);
-  // What the list shows: the Node list, or the results of the search, both narrowed by the Label chip and the secrets filter.
+  // What the list shows: the Node list, or the results of the search, narrowed by the Label chip, the level and the secrets filter.
   const view = nodeListView({
     nodes: allNodes,
     labelId: filterLabelId,
     secretsOnly: secretsFilterOn(secretsOnly, viewAs),
+    level: levelFilterFor(level, viewAs),
     query,
     mode,
     titleSearch,
@@ -260,6 +267,7 @@ export function Nodes({
     setFilterLabelId(null);
     const target = allNodes.find((n) => n.id === id);
     if (!target || !holdsSecrets(target)) setSecretsOnly(false);
+    setLevel((current) => keepLevelFilter(current, target));
   }
 
   // A jump to a Node's card: clears the Label filter so the Node is listed, then scrolls to the card.
@@ -322,7 +330,7 @@ export function Nodes({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, selectedVisible, childOpen, filterLabelId]);
+  }, [selectedId, selectedVisible, childOpen, filterLabelId, allNodes]);
 
   return (
     <>
@@ -356,6 +364,21 @@ export function Nodes({
           labelId={filterLabelId}
           onLabel={setFilterLabelId}
         />
+        {viewAs === null && (
+          <div className="label-chips" role="group" aria-label="Filter by level">
+            {LEVELS.map((l) => (
+              <button
+                key={l}
+                type="button"
+                className="chip chip-filter"
+                aria-pressed={level === l}
+                onClick={() => setLevel(level === l ? null : l)}
+              >
+                {levelWords(l)}
+              </button>
+            ))}
+          </div>
+        )}
         {searchError && <p role="alert">{searchError}</p>}
         {listShowsFirstStep({ nodeCount: allNodes.length, showingResults: view.showingResults }) ? (
           <FirstStepPrompt onCreate={focusNewNode} />
@@ -378,7 +401,11 @@ export function Nodes({
                 <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
                   {n.title}
                 </button>
-                {badged.has(n.id) && <span className="chip chip-has-secrets">{HAS_SECRETS}</span>}
+                {badged.has(n.id) && (
+                  <span className="chip chip-has-secrets" title={HAS_SECRETS_NOTE}>
+                    {HAS_SECRETS}
+                  </span>
+                )}
                 {n.stub && <VocabHint term="Stub" className="chip chip-stub">Stub</VocabHint>}
                 {n.labels.map((l) => (
                   <span key={l.id} className="chip">
@@ -631,7 +658,11 @@ function NodeCard({
       {/* The card is headed by the Node's own title, live as the DM types. */}
       <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
       {levelChip && <span className="chip chip-level">{levelChip}</span>}
-      {showsHasSecrets(node, viewAs) && <span className="chip chip-has-secrets">{HAS_SECRETS}</span>}
+      {showsHasSecrets(node, viewAs) && (
+        <span className="chip chip-has-secrets" title={HAS_SECRETS_NOTE}>
+          {HAS_SECRETS}
+        </span>
+      )}
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <label>
@@ -645,7 +676,7 @@ function NodeCard({
         </p>
       )}
       {hookWarning && (
-        <p role="note" aria-label="Secret Nodes named in the hook">
+        <p role="note" aria-label="Nodes that are not Public, named in the hook">
           {hookWarning}
         </p>
       )}
@@ -658,7 +689,7 @@ function NodeCard({
         excludeId={node.id}
       />
       {traitsWarning && (
-        <p role="note" aria-label="Secret Nodes named in the traits">
+        <p role="note" aria-label="Nodes that are not Public, named in the traits">
           {traitsWarning}
         </p>
       )}
