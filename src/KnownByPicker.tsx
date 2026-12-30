@@ -36,8 +36,8 @@ export function KnownByPicker({
   const selected = audiences.map((a) => a.id);
   const choices = pickerChoices(nodes, selected, query);
   const list = useRef<HTMLUListElement>(null);
-  // Once filled in, a list stays.
-  const [reached, setReached] = useState(false);
+  // Once filled in, a list stays, also when its row moves down past the first ones.
+  const [reached, setReached] = useState(!waits);
   const waiting = waits && !reached;
 
   useEffect(() => {

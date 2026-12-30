@@ -20,7 +20,7 @@ Shared preamble for test writers and implementers. Your task brief names your ro
 4. Merge the integration tip into your branch.
 5. Run only fast scoped checks (see Slow CI seam), fix what they show, then report in the shape below.
 
-Process steps for the whole spec (overlap check, review gate, worktree removal, the `RESULT:` line) are in `docs/agents/implement-spec.md`, the tracked copy of the implement-spec skill.
+Process steps for the whole spec (overlap check, review gate, worktree removal, the `RESULT:` line) are in `docs/agents/implement-spec.md`.
 
 ## Seams are pre-agreed
 
@@ -53,7 +53,7 @@ Raising the World schema takes these steps and no others:
 
 Only the orchestrating (main) Claude runs `cargo test`, `scripts/check.sh` and `npm run e2e`. You write the tests, including e2e specs, and run only fast scoped checks:
 
-- UI logic: `node --test tests/ui/<file>.test.ts`; typecheck: `npm run build`.
+- UI logic: `node --test tests/ui/<file>.test.ts`; typecheck: `npm run build` for `src/`, `npm run check:test-types` for `tests/`.
 - Rust: `cargo check -p <crate>` and `cargo clippy -p <crate> --all-targets -- -D warnings` on the crates you touched.
 
 Tests you wrote but could not run are reported as such. The orchestrator's first CI run is their first run, so write them with that in mind. When the orchestrator sends you a failure, follow `docs/agents/ui-failures.md`.
@@ -75,7 +75,7 @@ In your report, name each test as red-first (you saw it fail), written after the
 
 ## Build cache
 
-Rust builds are slow when cold. Before the first cargo command, run the `export CARGO_TARGET_DIR=...` line that `scripts/new-worktree.sh` printed, so all worktrees share one target directory. When a check is piped through `tee` or `grep`, run `set -o pipefail` first so a failing check still fails.
+Rust builds are slow when cold. Before the first cargo command, run the `export CARGO_TARGET_DIR=...` line that `scripts/new-worktree.sh` printed, so all worktrees share one target directory. If your brief names another directory, use that one. When a check is piped through `tee` or `grep`, run `set -o pipefail` first so a failing check still fails.
 
 ## Removing worktrees
 
