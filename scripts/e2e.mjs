@@ -96,6 +96,14 @@ if (!(await acquireRunLock())) {
   console.error("e2e: another e2e run holds the lock. Not starting. Wait for it to finish, then rerun.");
   process.exit(1);
 }
+// An earlier run's last app can have left its browser process on the port.
+for (let tries = 0; tries < 5 && (await debugPortBusy(DEBUG_PORT)); tries++) {
+  const { stopLeftover } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "leftover.ts")).href);
+  const stopped = stopLeftover(DEBUG_PORT);
+  if (!stopped) break;
+  console.log(`e2e: ${stopped}`);
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+}
 if (await debugPortBusy(DEBUG_PORT)) {
   console.error(`e2e: port ${DEBUG_PORT} is in use, so an open app or another e2e run holds it. Not starting. Close it, then rerun.`);
   process.exit(1);

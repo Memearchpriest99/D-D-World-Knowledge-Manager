@@ -17,6 +17,7 @@ import { SCENARIOS, type Scenario } from "./scenarios";
 import { APP_EXE, DEBUG_PORT, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
 import { runFolderFor, slugFor, type FailureRecord } from "./lib/bundle";
 import { requestedWindowSize } from "./lib/launch";
+import { stopLeftover } from "./lib/leftover";
 import { launchPlan, type LaunchKind } from "./lib/relaunch";
 import { teardownProblems, type Allowed } from "./lib/teardown";
 
@@ -199,8 +200,15 @@ async function startApp(
   // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
   // program on this port, would answer instead of this run's app.
   const port = DEBUG_PORT;
-  // The previous app can still be releasing the port for a moment, so wait before calling it taken.
-  for (let waited = 0; waited < 15_000 && (await freePort(port)) !== port; waited += 250) await sleep(250);
+  // The previous app can still be releasing the port for a moment, so wait before calling it taken. After 2 seconds
+  // its browser process is stopped, when that is what holds the port.
+  for (let waited = 0; waited < 15_000 && (await freePort(port)) !== port; waited += 250) {
+    if (waited % 4_000 === 2_000) {
+      const stopped = stopLeftover(port);
+      if (stopped) console.log(`[harness] ${stopped}`);
+    }
+    await sleep(250);
+  }
   if ((await freePort(port)) !== port) {
     throw new Error(`Port ${port} is in use; the e2e app needs it for its debugging port. Close the program using it.`);
   }
