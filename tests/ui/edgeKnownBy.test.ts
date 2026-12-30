@@ -36,6 +36,14 @@ test("a secret link nobody knows says nobody, never everyone", () => {
   });
 });
 
+test("a secret link everyone knows says so, and still has nothing to edit", () => {
+  assert.deepEqual(edgeKnownBy(link, everyone), {
+    badge: "Known by its secret",
+    knowers: "Known to everyone.",
+    editable: false,
+  });
+});
+
 test("an ordinary Edge has its level as a badge, none when it is Public, and its field names the knowers itself", () => {
   assert.deepEqual(edgeKnownBy(road, everyone), { badge: null, knowers: null, editable: true });
   assert.deepEqual(edgeKnownBy(road, some(false)), { badge: "Little known", knowers: null, editable: true });
