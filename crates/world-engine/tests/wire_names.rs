@@ -4,13 +4,12 @@
 
 use tempfile::tempdir;
 use world_engine::{
-    calendar_preset, create_edge, create_node, create_world, delete_node_refusal,
-    edge_audiences_of_node, edge_known_by_of_node, edges_of_node, hidden_in_view, list_dated,
-    list_labels, neighbourhood_page, repeat_occurrences_in_range, save_calendar, save_card,
-    set_edge_audiences, set_edge_known_by, set_node_dates, set_node_known_by, set_node_labels,
-    set_node_repeat, update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, CardContent,
-    DateEntry, DatePrecision, EdgeFilter, EngineError, HopLimit, KnownByContent, NodeContent,
-    Repeat, SecretContent,
+    calendar_preset, create_edge, create_node, create_world, edge_audiences_of_node,
+    edge_known_by_of_node, edges_of_node, hidden_in_view, list_dated, list_labels,
+    neighbourhood_page, repeat_occurrences_in_range, save_calendar, save_card, set_edge_audiences,
+    set_edge_known_by, set_node_dates, set_node_known_by, set_node_labels, set_node_repeat,
+    update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, CardContent, DateEntry,
+    DatePrecision, EdgeFilter, HopLimit, KnownByContent, NodeContent, Repeat, SecretContent,
 };
 
 /// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
@@ -195,23 +194,6 @@ fn a_proposal_carries_its_audience_as_a_named_field() {
         "a predicate suggestion (the Proposal's Audience)",
     );
     assert_eq!(value["audience"], "The Cult");
-}
-
-#[test]
-fn the_sole_audience_delete_refusal_serialises_with_the_keys_the_dialog_reads() {
-    let refusal = delete_node_refusal(EngineError::SoleAudience {
-        name: "The Cult".to_string(),
-        count: 1,
-        edge_ids: vec![4],
-        edge_names: vec!["Harasia —rules→ Kazan".to_string()],
-    });
-    let value = serde_json::to_value(&refusal).unwrap();
-    assert_keys(
-        &value,
-        &["kind", "message", "name", "count", "edge_ids", "edge_names"],
-        "the sole-Audience delete refusal",
-    );
-    assert_eq!(value["kind"], "sole_audience");
 }
 
 #[test]

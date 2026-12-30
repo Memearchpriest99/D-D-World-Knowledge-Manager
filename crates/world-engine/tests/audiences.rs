@@ -9,7 +9,7 @@ use support::use_temp_checkpoints;
 use tempfile::tempdir;
 use world_engine::{
     accept_session_edge, checkpoint_on_open, create_edge, create_node, create_world, delete_node,
-    edge_audiences_of_node, get_node, list_checkpoints, list_unplaced, neighbourhood_page, redo,
+    edge_audiences_of_node, list_checkpoints, list_unplaced, neighbourhood_page, redo,
     restore_checkpoint, set_edge_audiences, set_node_text, undo, EdgeFilter, EngineError, HopLimit,
     RestoreChats, TextField,
 };
@@ -174,7 +174,7 @@ fn a_containment_loop_is_refused_the_same_way_whatever_the_audiences() {
 }
 
 #[test]
-fn deleting_the_only_audience_of_a_surviving_edge_is_refused_and_lists_the_edges() {
+fn an_edge_whose_only_audience_is_deleted_is_listed_with_nobody() {
     let (_dir, path) = world();
     let harasia = node(&path, "Harasia");
     let cult = node(&path, "Cult of the Seven");
@@ -184,39 +184,17 @@ fn deleting_the_only_audience_of_a_surviving_edge_is_refused_and_lists_the_edges
         .id;
     set_edge_audiences(&path, edge, &[cult]).unwrap();
 
-    match delete_node(&path, cult) {
-        Err(EngineError::SoleAudience {
-            name,
-            count,
-            edge_ids,
-            edge_names,
-        }) => {
-            assert_eq!(name, "Cult of the Seven");
-            assert_eq!(count, 1);
-            assert_eq!(edge_ids, vec![edge]);
-            assert_eq!(edge_names, vec!["Harasia —hides→ Relic".to_string()]);
-        }
-        other => panic!("expected the sole-Audience refusal, got {other:?}"),
-    }
-    assert_eq!(get_node(&path, cult).unwrap().title, "Cult of the Seven");
-    assert_eq!(
-        edge_audiences_of_node(&path, harasia).unwrap()[0].edge_id,
-        edge
-    );
-
-    // Another Audience first, and the delete goes through: the Edge stays known to someone.
-    let merchants = node(&path, "Merchants");
-    set_edge_audiences(&path, edge, &[cult, merchants]).unwrap();
     delete_node(&path, cult).unwrap();
-    let left = &edge_audiences_of_node(&path, harasia).unwrap()[0];
-    assert_eq!(
-        left.audiences.iter().map(|n| n.id).collect::<Vec<_>>(),
-        vec![merchants]
-    );
+
+    // Not left out of the list: that would mean everyone knows it.
+    let listed = edge_audiences_of_node(&path, harasia).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].edge_id, edge);
+    assert!(listed[0].audiences.is_empty());
 }
 
 #[test]
-fn an_edge_that_the_deleted_node_ends_is_removed_with_it_and_is_not_refused() {
+fn an_edge_that_the_deleted_node_ends_is_removed_with_it() {
     let (_dir, path) = world();
     let cult = node(&path, "Cult of the Seven");
     let relic = node(&path, "Relic");

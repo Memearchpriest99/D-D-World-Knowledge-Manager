@@ -7,8 +7,8 @@ mod support;
 use std::path::Path;
 
 use support::links::{
-    assert_known_by, assert_public, cards, choice, everyone, hidden_by, known_by, nobody, only,
-    secret, viewers, Cards,
+    assert_known, assert_known_by, assert_public, cards, choice, everyone, hidden_by, known_by,
+    nobody, only, secret, viewers, Cards,
 };
 use support::{as_list, assert_sound, content, open};
 use world_engine::{
@@ -602,7 +602,7 @@ fn an_edge_accepted_from_a_session_log_is_little_known_or_public() {
 }
 
 #[test]
-fn deleting_one_of_the_knowers_leaves_the_rest_and_the_only_one_is_still_refused() {
+fn deleting_one_of_the_knowers_leaves_the_rest_and_deleting_the_last_leaves_nobody() {
     let (w, edge) = rules();
     set_edge_known_by(&w.path, edge, hidden_by(&[w.silas, w.ysra])).unwrap();
 
@@ -611,9 +611,8 @@ fn deleting_one_of_the_knowers_leaves_the_rest_and_the_only_one_is_still_refused
     let known = known_by(&w.path, edge);
     assert_eq!(ids(&known), [w.ysra]);
     assert_eq!(known.level, KnownByLevel::Secret);
-    assert!(matches!(
-        delete_node(&w.path, w.ysra),
-        Err(EngineError::SoleAudience { .. })
-    ));
-    assert_eq!(known_by(&w.path, edge), known);
+
+    delete_node(&w.path, w.ysra).unwrap();
+
+    assert_known(&w.path, edge, &nobody());
 }

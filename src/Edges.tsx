@@ -60,7 +60,7 @@ export function Edges({
   onToggle: () => void;
 }) {
   const { revision, mutate } = useWorldRevision();
-  const { blockedEdges, audienceEdges } = useLabelHighlight();
+  const { blockedEdges } = useLabelHighlight();
   const [edges, setEdges] = useState<EdgeData[]>([]);
   const [error, setError] = useState("");
   // Read once for the whole list; each Edge's date fields get it as a prop.
@@ -166,7 +166,6 @@ export function Edges({
             onDelete={() => run("delete_edge", { id: e.id })}
             onContainmentChange={(on) => run("set_edge_containment", { id: e.id, containment: on })}
             blocked={blockedEdges.has(e.id)}
-            blockedByDelete={audienceEdges.has(e.id)}
             known={knownByEdge?.get(e.id) ?? null}
             secrets={secretsByEdge?.get(e.id) ?? []}
             knownBy={edgeKnownByShown(viewAs, knownByEdge)}
@@ -227,7 +226,6 @@ function EdgeRow({
   onDelete,
   onContainmentChange,
   blocked,
-  blockedByDelete,
   known,
   secrets,
   knownBy,
@@ -245,8 +243,6 @@ function EdgeRow({
   onContainmentChange: (containment: boolean) => Promise<boolean>;
   // True when a refused calendar edit would break this Edge's dates (ticket 14).
   blocked: boolean;
-  // True when a refused Node delete would leave this Edge with no Audience (ADR 0028).
-  blockedByDelete: boolean;
   // Who knows this Edge (ADR 0034), or null until read.
   known: KnownBy | null;
   // The secrets a secret link comes from, named by the engine. Empty for an ordinary Edge.
@@ -265,13 +261,12 @@ function EdgeRow({
   const view = known && knownBy ? edgeKnownBy(edge, known, secrets) : null;
 
   return (
-    <li className={blocked || blockedByDelete ? "edge-row blocked-by-calendar" : "edge-row"}>
+    <li className={blocked ? "edge-row blocked-by-calendar" : "edge-row"}>
       <span>{outgoing ? "Outgoing" : "Incoming"}: </span>
       <span>
         {from} —{edge.predicate}→ {to}
       </span>
       {blocked && <span> [Blocks calendar edit]</span>}
-      {blockedByDelete && <span> [Blocks delete]</span>}
       {view?.badge && <span className="audience-badge"> [{view.badge}]</span>}
       {view?.knowers && <span> {view.knowers}</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}

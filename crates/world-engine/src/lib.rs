@@ -70,13 +70,13 @@ pub use conversations::{
 mod audiences;
 mod known_by;
 pub use known_by::{
-    edge_known_by_of_node, set_edge_known_by, EdgeKnownBy, KnownBy, KnownByContent, KnownByLevel,
-    KnownByScope,
+    edge_known_by_of_node, facts_left_to_nobody, set_edge_known_by, EdgeKnownBy, KnownBy,
+    KnownByContent, KnownByLevel, KnownByScope,
 };
 mod secrets;
 pub use audiences::{
-    accept_session_edge, accept_session_edge_known_by, delete_node_refusal, edge_audiences_of_node,
-    set_edge_audiences, DeleteNodeRefusal, EdgeAudiences,
+    accept_session_edge, accept_session_edge_known_by, edge_audiences_of_node, set_edge_audiences,
+    EdgeAudiences,
 };
 pub use secrets::{
     node_known_by_count, secret_texts, set_node_known_by, AudienceNode, CardContent, Secret,
@@ -220,15 +220,6 @@ pub enum EngineError {
         count: usize,
         node_ids: Vec<i64>,
     },
-    /// A Node that is the only Audience of some Edges cannot be deleted while those Edges would stay (ADR 0028).
-    /// Carries the Node's title, how many Edges it would leave unknown to anyone else, each Edge id, and each Edge
-    /// as "Source —predicate→ Target" in the same order.
-    SoleAudience {
-        name: String,
-        count: usize,
-        edge_ids: Vec<i64>,
-        edge_names: Vec<String>,
-    },
     /// A session Edge names an Audience title that more than one Node has, so the engine will not pick one. Carries
     /// the title and the candidate Node ids, lowest first.
     AmbiguousAudience {
@@ -348,7 +339,6 @@ impl EngineError {
             EngineError::NotDatable(_) => "NotDatable",
             EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
-            EngineError::SoleAudience { .. } => "SoleAudience",
             EngineError::AmbiguousAudience { .. } => "AmbiguousAudience",
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
@@ -442,13 +432,6 @@ impl fmt::Display for EngineError {
                 f,
                 "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
                 if *count == 1 { "Node" } else { "Nodes" }
-            ),
-            EngineError::SoleAudience { name, count, edge_names, .. } => write!(
-                f,
-                "\"{name}\" is the only Audience of {count} {}: {}. Give {} another Audience or clear it first. Nothing was saved.",
-                if *count == 1 { "Edge" } else { "Edges" },
-                edge_names.join("; "),
-                if *count == 1 { "that Edge" } else { "those Edges" }
             ),
             EngineError::AmbiguousAudience { title, node_ids } => {
                 let ids: Vec<String> = node_ids.iter().map(|id| format!("Node {id}")).collect();
@@ -1482,10 +1465,12 @@ fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize
 
 /// Deletes a Node. Its Edges and Label assignments go with it (ON DELETE CASCADE),
 /// and its full-text entry is removed by trigger. Returns how many Edges were removed.
+/// A fact that only this Node knows (an Edge, a secret or the Node itself) is set to Nobody in the same write, so
+/// the delete is never refused for that reason and nothing becomes known to everyone.
 pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     write_world(path, None, |tx| {
         let title = title_of(tx, path, id)?;
-        audiences::refuse_sole_audience(tx, path, id, &title)?;
+        known_by::leave_to_nobody(tx, path, id)?;
         let removed = count_edges_touching(tx, path, id)?;
         mentions::show_as_plain_text(tx, path, id, &title)?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])

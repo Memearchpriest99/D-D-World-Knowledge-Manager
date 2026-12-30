@@ -790,6 +790,13 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "facts_left_to_nobody",
+            kind: Reads,
+            run: |f| {
+                world_engine::facts_left_to_nobody(&f.path, f.a).unwrap();
+            },
+        },
+        Command {
             name: "node_deletion_impact",
             kind: Reads,
             run: |f| {

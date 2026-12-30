@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
-import { soleAudienceRefusal, soleAudienceRows, soleAudienceText } from "./soleAudience";
+import { soleKnowerText } from "./soleAudience";
 import { knownByLossText } from "./secrets";
 
 // Deleting a Node is two steps: the engine reports how many Edges would go with it,
@@ -18,21 +18,25 @@ export function DeleteNode({
   onDeleted: () => Promise<void>;
 }) {
   const { mutate } = useWorldRevision();
-  const { highlight, blocked, reportSoleAudience, soleAudience } = useLabelHighlight();
+  const { highlight, blocked } = useLabelHighlight();
   const [edgeCount, setEdgeCount] = useState<number | null>(null);
   // The Known by entries on secrets that deleting the Node removes with it.
   const [knownBy, setKnownBy] = useState(0);
+  // The facts that only this Node knows, which deleting it leaves known to nobody.
+  const [leftToNobody, setLeftToNobody] = useState(0);
   const [error, setError] = useState("");
 
   async function askFirst() {
     try {
       setError("");
-      const [edges, entries] = await Promise.all([
+      const [edges, entries, sole] = await Promise.all([
         invoke<number>("node_deletion_impact", { worldPath, id: node.id }),
         invoke<number>("node_known_by_count", { worldPath, id: node.id }),
+        invoke<number>("facts_left_to_nobody", { worldPath, id: node.id }),
       ]);
       setEdgeCount(edges);
       setKnownBy(entries);
+      setLeftToNobody(sole);
     } catch (e) {
       setError(String(e));
     }
@@ -42,13 +46,9 @@ export function DeleteNode({
     try {
       await mutate<number>("delete_node", { id: node.id });
       setEdgeCount(null);
-      reportSoleAudience(null);
       await onDeleted();
     } catch (e) {
-      // A sole-Audience refusal names the Edges it would leave unknown; they are marked in the Edge list.
-      const refusal = soleAudienceRefusal(e);
-      reportSoleAudience(refusal);
-      setError(soleAudienceText(e));
+      setError(String(e));
     }
   }
 
@@ -78,24 +78,15 @@ export function DeleteNode({
       <p>
         Delete &quot;{node.title}&quot;? {edgeText}
         {labelText}
-        {knownByLossText(knownBy) ? ` ${knownByLossText(knownBy)}` : ""} This cannot be undone.
+        {knownByLossText(knownBy) ? ` ${knownByLossText(knownBy)}` : ""}
+        {soleKnowerText(leftToNobody) ? ` ${soleKnowerText(leftToNobody)}` : ""}
       </p>
-      {soleAudience && soleAudienceRows(soleAudience).length > 0 && (
-        <ul aria-label="Edges that would lose their only Audience">
-          {soleAudienceRows(soleAudience).map((row) => (
-            <li key={row.key}>{row.text}</li>
-          ))}
-        </ul>
-      )}
       <button type="button" className="danger" onClick={() => void confirm()}>
         Yes, Delete Node
       </button>{" "}
       <button
         type="button"
-        onClick={() => {
-          setEdgeCount(null);
-          reportSoleAudience(null);
-        }}
+        onClick={() => setEdgeCount(null)}
       >
         Cancel
       </button>
