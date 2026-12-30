@@ -39,6 +39,13 @@ export const HIDING_WORDS = "They are hiding it";
 export const PICK_SOMEONE = "Pick at least one Node. Nothing is saved until you do.";
 export const NOBODY_SENTENCE = "Known by nobody in the World. Only you know this.";
 
+/**
+ * Whether everyone knows the fact. A level the engine did not say (null, in an answer for an Audience) is not public.
+ */
+export function isPublic(knownBy: KnownBy | null): boolean {
+  return knownBy?.level === "public";
+}
+
 /** The visible words of a scope. */
 export function scopeWords(scope: KnownByScope): string {
   return { everyone: "Everyone", some: "Only these", nobody: "Nobody" }[scope];

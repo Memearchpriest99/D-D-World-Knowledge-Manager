@@ -1,6 +1,7 @@
 // Session Log proposals (ticket 29): the wire shapes the World Engine returns and the pure rules the
 // Proposals section uses. No DOM or Tauri imports, so these run under node --test.
 import type { AudienceNode } from "./audiences.ts";
+import { isPublic, type KnownBy as NodeKnownBy } from "./knownBy.ts";
 import { publicMentionWarning } from "./secretNodes.ts";
 
 // The World Engine's session proposals view, camelCase as the Tauri command returns it. The engine decides
@@ -79,32 +80,33 @@ export function createEdgeArgs(draft: EdgeDraft, predicate: string) {
   return { source: draft.sourceId, target: draft.targetId, predicate: predicate.trim(), containment: false };
 }
 
-// Who knows a suggested Edge with a Secret Node at one end: the Nodes the DM picked, or everyone (ADR 0034).
+// Who knows a suggested Edge with a Node that is not Public at one end: the Nodes the DM picked, or everyone (ADR 0034).
 export interface KnownBy {
   audiences: AudienceNode[];
   everyone: boolean;
 }
 
-// A Node as the Session Log rules read it: its Secret Label and its Known by list (from list_nodes).
+// A Node as the Session Log rules read it: its title and its Known by (from list_nodes). Known by is null only in an
+// answer for an Audience, which the review never gets.
 export interface KnownByNode {
   id: number;
   title: string;
-  secret: boolean;
-  knowers: AudienceNode[];
+  known_by: NodeKnownBy | null;
 }
 
-export const SECRET_EVENT_NOTE = "On: only those who know this Session Log know the Event. Off: the Event is public.";
+export const EVENT_KNOWN_BY_NOTE =
+  "On: the Event is known to those who know this Session Log, and hidden if the log is. Off: everyone knows the Event.";
 
 const NOBODY: KnownBy = { audiences: [], everyone: false };
 
-// The Known by choice for a suggested Edge, or null when neither end is secret (nothing to choose). An end that is
-// not in the loaded list may be secret, so it counts as secret with nobody known. Between two secret Nodes it starts
+// The Known by choice for a suggested Edge, or null when both ends are Public (nothing to choose). An end that is not in
+// the loaded list may not be Public, so it counts as known to nobody. Between two Nodes that are not Public it starts
 // with those who know both; with one, with that Node's knowers.
 export function startingAudiences(draft: EdgeDraft, nodes: KnownByNode[]): AudienceNode[] | null {
   const ends = [draft.sourceId, draft.targetId].map((id) => nodes.find((n) => n.id === id));
-  const secretish = ends.filter((n) => n === undefined || n.secret);
-  if (secretish.length === 0) return null;
-  const lists = secretish.map((n) => (n === undefined ? [] : n.knowers));
+  const limiting = ends.filter((n) => n === undefined || !isPublic(n.known_by));
+  if (limiting.length === 0) return null;
+  const lists = limiting.map((n) => n?.known_by?.knowers ?? []);
   return lists.reduce((common, list) => common.filter((k) => list.some((x) => x.id === k.id)), lists[0]);
 }
 
@@ -157,20 +159,20 @@ export function acceptKnownByArgs(draft: EdgeDraft, predicate: string, knownBy: 
 
 // The review's warning when a line of the Session Log names a secret Node. A secret log gives none.
 export function sessionLogWarning(
-  session: { secret: boolean; traits: string[] },
+  session: { known_by: NodeKnownBy | null; traits: string[] },
   nodes: KnownByNode[],
 ): string | null {
-  return publicMentionWarning(session.traits.join("\n"), { secret: session.secret }, nodes, null);
+  return publicMentionWarning(session.traits.join("\n"), { known_by: session.known_by }, nodes, null);
 }
 
-// The create_historical_event arguments: the title trimmed (null when blank, so the log's own is used), and secret
-// only when the log is secret and the switch is on.
-export function createEventArgs(session: { id: number; secret: boolean }, title: string, keepSecret: boolean) {
+// The create_historical_event arguments: the title trimmed (null when blank, so the log's own is used), and the log's
+// Known by kept only when the log is not Public and the switch is on.
+export function createEventArgs(session: { id: number; known_by: NodeKnownBy | null }, title: string, keepKnownBy: boolean) {
   const named = title.trim();
   return {
     sessionNodeId: session.id,
     title: named === "" ? null : named,
-    secret: session.secret && keepSecret,
+    keepKnownBy: !isPublic(session.known_by) && keepKnownBy,
   };
 }
 

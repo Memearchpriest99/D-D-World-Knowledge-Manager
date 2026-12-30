@@ -34,7 +34,7 @@ import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
 import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 import { CardSecrets } from "./CardSecrets";
-import { SecretNode } from "./SecretNode";
+import { NodeKnownBy } from "./NodeKnownBy";
 import {
   hiddenFocusText,
   hiddenFromView,
@@ -43,6 +43,7 @@ import {
   secretsInView,
   showsKnownBy,
 } from "./secretNodes";
+import { levelBadge, type KnownBy } from "./knownBy";
 import { DM_EVERYTHING, type ViewAs } from "./viewAs";
 import type { AudienceNode } from "./audiences";
 import {
@@ -81,9 +82,8 @@ export interface NodeData {
   over_trait_nudge: boolean;
   // True when the World Engine sees the Session Log Label (ignoring case).
   is_session_log: boolean;
-  // True when the Node carries the Secret Label, and the Nodes that know it (ADR 0034). Empty means nobody.
-  secret: boolean;
-  knowers: AudienceNode[];
+  // Who knows the Node, with its level (ADR 0034). Null only in an answer for an Audience (View as).
+  known_by: KnownBy | null;
 }
 
 // Edits save on their own this long after the DM stops typing.
@@ -616,6 +616,8 @@ function NodeCard({
   const allNodes = [node, ...others];
   const hookWarning = publicMentionWarning(hook, node, allNodes, viewAs);
   const traitsWarning = publicMentionWarning(traits, node, allNodes, viewAs);
+  // The level of the Node on its card: none for Public, and none during View as (the level would say who knows it).
+  const levelChip = showsKnownBy(viewAs) ? levelBadge(node.known_by?.level ?? null) : null;
 
   return (
     <article
@@ -628,7 +630,7 @@ function NodeCard({
     >
       {/* The card is headed by the Node's own title, live as the DM types. */}
       <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
-      {node.secret && <span className="chip chip-secret-node">Secret</span>}
+      {levelChip && <span className="chip chip-level">{levelChip}</span>}
       {showsHasSecrets(node, viewAs) && <span className="chip chip-has-secrets">{HAS_SECRETS}</span>}
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
@@ -679,8 +681,8 @@ function NodeCard({
       />
       <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
       <InWorldDateSection node={node} worldPath={worldPath} />
-      {node.secret && showsKnownBy(viewAs) && (
-        <SecretNode nodeId={node.id} knowers={node.knowers} candidates={[node, ...others]} />
+      {node.known_by && showsKnownBy(viewAs) && (
+        <NodeKnownBy nodeId={node.id} knownBy={node.known_by} candidates={[node, ...others]} />
       )}
       <CardSecrets
         worldPath={worldPath}

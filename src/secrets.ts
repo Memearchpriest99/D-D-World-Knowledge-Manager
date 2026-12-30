@@ -39,8 +39,6 @@ const NEW_KNOWN_BY: KnownBy = { scope: "nobody", beingHidden: false, knowers: []
 
 export const REMOVE_SECRET_WARNING = "Older Checkpoints keep this text.";
 
-const NOBODY = "Known by nobody in the World. Only you know this.";
-
 // The engine trims with Rust, which removes the Unicode White_Space characters. JS trim() differs: it also removes
 // U+FEFF and keeps U+0085. A row that one side calls blank and the other does not would shift every id after it
 // when a save is merged, so blank is decided by Rust's set.
@@ -161,12 +159,6 @@ export function removalNeedsWarning(row: SecretRow): boolean {
   return row.id !== null || !isBlank(row.text);
 }
 
-/** The line under a secret's picker: who knows it, or that nobody does. */
-export function secretKnownBySummary(knowers: AudienceNode[]): string {
-  if (knowers.length === 0) return NOBODY;
-  return `Known by ${knowers.map((k) => k.title).join(", ")}.`;
-}
-
 /** The delete confirmation's line for the Known by entries that go with a Node. Nothing at zero. */
 export function knownByLossText(count: number): string {
   if (count === 0) return "";
@@ -177,7 +169,7 @@ export function knownByLossText(count: number): string {
 /** The badge a Node with at least one saved DM Secret shows. It is not a Label. */
 export const HAS_SECRETS = "Has secrets";
 
-/** Whether a Node holds at least one saved DM Secret. The Secret Label alone does not count. */
+/** Whether a Node holds at least one saved DM Secret. */
 export function holdsSecrets(node: { secrets?: readonly unknown[] }): boolean {
   return (node.secrets?.length ?? 0) > 0;
 }

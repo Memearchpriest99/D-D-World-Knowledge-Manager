@@ -1,39 +1,36 @@
-// Secret Nodes in the UI (ADR 0034, secrets-and-knowers ticket 04). Pure: no DOM or Tauri, so node --test can pin it.
-// The engine decides what an Audience may see, but the canvas, the card and the Timeline read unfiltered lists, so they
-// apply the same rule here: a secret Node is hidden from an Audience that is not on its Known by list. An empty list
-// means nobody. Filtering here changes what is drawn, never what is saved.
-import type { AudienceNode } from "./audiences";
+// Secret Nodes in the UI (ADR 0034, secrets-and-knowers ticket 04; known-by ticket 06). Pure: no DOM or Tauri, so node
+// --test can pin it. The engine decides what an Audience may see, but the canvas, the card and the Timeline read unfiltered
+// lists, so they apply the same rule here: a Node is hidden from an Audience that does not know it. A Node whose Known by
+// is not said is hidden too, never taken as public. Filtering here changes what is drawn, never what is saved.
 import type { ViewAs } from "./viewAs";
 import { HAS_SECRETS, holdsSecrets } from "./secrets.ts";
-import { knownTo, type KnownBy } from "./knownBy.ts";
-
-export const SECRET_NODE_NOTE = "Hidden from everyone except those who know it.";
+import { isPublic, knownTo, type KnownBy } from "./knownBy.ts";
 
 /** The part of a Node these rules read. */
 export interface SecretNodeLike {
   id: number;
   title: string;
-  secret: boolean;
-  knowers: AudienceNode[];
+  known_by: KnownBy | null;
 }
 
 /**
- * A Node's title on the DM's canvas: a secret Node says so in words, and a Node with a DM Secret says "has secrets" (ticket
- * 08). Both marks can show together. The has secrets mark is drawn only when the DM is the viewer (null), never during View
- * as and never when no viewer is named.
+ * A Node's title on the DM's canvas: a Node that is not Public says so in words (one mark for all three levels, until
+ * known-by ticket 07), and a Node with a DM Secret says "has secrets" (ticket 08). Both marks can show together. For an
+ * Audience (View as) and where no viewer is named the title is drawn alone: the canvas never says who knows a Node.
  */
-export function canvasTitle(node: { title: string; secret: boolean; secrets?: readonly unknown[] }, viewer?: ViewAs): string {
-  const marks = [node.secret ? "secret" : "", viewer === null && holdsSecrets(node) ? HAS_SECRETS : ""].filter((m) => m !== "");
+export function canvasTitle(node: { title: string; known_by: KnownBy | null; secrets?: readonly unknown[] }, viewer?: ViewAs): string {
+  if (viewer !== null) return node.title;
+  const marks = [isPublic(node.known_by) ? "" : "secret", holdsSecrets(node) ? HAS_SECRETS : ""].filter((m) => m !== "");
   return marks.length === 0 ? node.title : `${node.title} (${marks.map((m) => m.toLowerCase()).join(", ")})`;
 }
 
-/** Whether the Audience does not see this Node: it is secret and the Audience is not on its list. */
-export function hiddenFromView(node: Pick<SecretNodeLike, "secret" | "knowers">, viewer: number): boolean {
-  return node.secret && !node.knowers.some((k) => k.id === viewer);
+/** Whether the Audience does not see this Node: it does not know it, or the engine did not say who does (null). */
+export function hiddenFromView(node: Pick<SecretNodeLike, "known_by">, viewer: number): boolean {
+  return node.known_by === null || !knownTo(node.known_by, viewer);
 }
 
 /** The Nodes an Audience sees, in the order given. With no Audience (the DM) every Node is shown. */
-export function nodesInView<T extends Pick<SecretNodeLike, "secret" | "knowers">>(nodes: T[], viewer: ViewAs): T[] {
+export function nodesInView<T extends Pick<SecretNodeLike, "known_by">>(nodes: T[], viewer: ViewAs): T[] {
   return viewer === null ? nodes : nodes.filter((n) => !hiddenFromView(n, viewer));
 }
 
@@ -66,7 +63,7 @@ export function proposalsShown(isSessionLog: boolean, viewer: ViewAs): boolean {
 }
 
 /** The ids of the Nodes an Audience sees, from the loaded list. Empty for nobody; with no Audience every id is listed. */
-export function visibleNodeIds(nodes: Pick<SecretNodeLike, "id" | "secret" | "knowers">[], viewer: ViewAs): Set<number> {
+export function visibleNodeIds(nodes: Pick<SecretNodeLike, "id" | "known_by">[], viewer: ViewAs): Set<number> {
   return new Set(nodesInView(nodes, viewer).map((n) => n.id));
 }
 
@@ -93,7 +90,7 @@ export function cardEdgesInView<T extends { id: number; other_id: number }>(
  * A dated entry with no Node in the list is left out for an Audience, and kept for the DM. */
 export function datedInView<T extends { nodeId: number }>(
   dated: T[],
-  nodes: Pick<SecretNodeLike, "id" | "secret" | "knowers">[],
+  nodes: Pick<SecretNodeLike, "id" | "known_by">[],
   viewer: ViewAs,
 ): T[] {
   if (viewer === null) return dated;
@@ -134,19 +131,19 @@ export function mentionedNodeIds(text: string): number[] {
   return ids;
 }
 
-/** The warning under a public text (a hook or the traits) that names a secret Node (ADR 0034). It names the Node by its
- * title today, and it is not shown during View as or on a secret Node's own card, where none of its text is sent. It blocks
- * nothing: the text saves as written, and the title then reaches the assistant while DM Secrets are off. */
+/** The warning under a public text (a hook or the traits) that names a Node that is not Public (ADR 0034). It names the
+ * Node by its title today, and it is not shown during View as or on a card that is not Public, where none of its text is
+ * public. It blocks nothing: the text saves as written, and the title then reaches the assistant. */
 export function publicMentionWarning(
   text: string,
-  card: { secret: boolean },
-  nodes: Pick<SecretNodeLike, "id" | "title" | "secret">[],
+  card: { known_by: KnownBy | null },
+  nodes: Pick<SecretNodeLike, "id" | "title" | "known_by">[],
   viewer: ViewAs,
 ): string | null {
-  if (viewer !== null || card.secret) return null;
+  if (viewer !== null || !isPublic(card.known_by)) return null;
   const titles = mentionedNodeIds(text)
     .map((id) => nodes.find((n) => n.id === id))
-    .filter((n): n is Pick<SecretNodeLike, "id" | "title" | "secret"> => n !== undefined && n.secret)
+    .filter((n): n is Pick<SecretNodeLike, "id" | "title" | "known_by"> => n !== undefined && !isPublic(n.known_by))
     .map((n) => n.title);
   if (titles.length === 0) return null;
   if (titles.length === 1) {
