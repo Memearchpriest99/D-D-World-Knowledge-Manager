@@ -5,6 +5,7 @@ import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import dagre from "cytoscape-dagre";
 import type { NodeData } from "./Nodes";
 import { restyleWhenFontsLoad, treeStyle, watchTheme } from "./theme";
+import { followCanvasPlacement } from "./canvasPlacement";
 import { useWorldRevision } from "./WorldRevision";
 import { markBlocked, useLabelHighlight } from "./LabelHighlight";
 import { VocabHint } from "./VocabHint";
@@ -394,6 +395,7 @@ export function TreeMode({
     if (E2E) setCanvasProbe("tree", cy, model.bandIndexOf);
     cyRef.current = cy;
     restyleWhenFontsLoad(cy, treeStyle);
+    const stopFollowing = followCanvasPlacement(cy);
     moveTo(cy, targetsFor(cy, layout.rowOf), false);
     cy.fit(cy.elements(), FIT_PADDING_PX);
 
@@ -451,6 +453,7 @@ export function TreeMode({
 
     return () => {
       clearTimeout(resetTimer);
+      stopFollowing();
       controlsRef.current = null;
       if (E2E) setCanvasProbe("tree", null);
       cyRef.current = null;

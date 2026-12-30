@@ -12,7 +12,6 @@
 // "ignore") runs nothing and says so.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -22,7 +21,6 @@ const exe = path.join(target, "debug", "dm-world-app.exe");
 const seedExe = path.join(target, "debug", "examples", "seed_world.exe");
 const { isCurrentBuild, sourceStamp } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "buildStamp.ts")).href);
 const { acquireRunLock } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "runLock.ts")).href);
-const { DEBUG_PORT } = await import(pathToFileURL(path.join(root, "tests", "e2e", "paths.ts")).href);
 const { runsOnHiddenDesktop } = await import(pathToFileURL(path.join(root, "tests", "e2e", "lib", "launch.ts")).href);
 const started = Date.now();
 
@@ -45,17 +43,6 @@ function changedPaths(base) {
   const diff = git(["diff", "--name-only", mergeBase.stdout.trim()]);
   const untracked = git(["ls-files", "--others", "--exclude-standard"]);
   return [...diff.stdout.split("\n"), ...untracked.stdout.split("\n")].map((line) => line.trim()).filter(Boolean);
-}
-
-/** True when something already listens on the app's fixed debugging port: another e2e run, or an app left open. */
-function debugPortBusy(port) {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: "127.0.0.1", port });
-    socket.setTimeout(1000);
-    socket.once("connect", () => (socket.destroy(), resolve(true)));
-    socket.once("timeout", () => (socket.destroy(), resolve(false)));
-    socket.once("error", () => resolve(false));
-  });
 }
 
 /** The spec files --affected runs, as paths for Playwright. An empty list means the whole suite. */
@@ -91,13 +78,9 @@ if (affectedMode) {
   if (dryRun) process.exit(0);
 }
 
-// Held until this process ends, so a second run cannot build over this one's app or take its port.
+// Held until this process ends, so a second run cannot build over this one's app.
 if (!(await acquireRunLock())) {
   console.error("e2e: another e2e run holds the lock. Not starting. Wait for it to finish, then rerun.");
-  process.exit(1);
-}
-if (await debugPortBusy(DEBUG_PORT)) {
-  console.error(`e2e: port ${DEBUG_PORT} is in use, so an open app or another e2e run holds it. Not starting. Close it, then rerun.`);
   process.exit(1);
 }
 

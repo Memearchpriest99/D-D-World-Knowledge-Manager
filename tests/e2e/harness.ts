@@ -5,16 +5,15 @@
 // Relaunch: session.relaunch() closes the app window as the X button does, waits for the process to exit, then starts a
 // new app process on the same data folder, World file and WebView2 profile, as a person quitting and opening the app
 // would. Nothing in memory survives it, so a test that reads something back after a relaunch proves it was saved in
-// the World file or the data folder. It runs inside the same test, so it is still one app at a time on the debugging
-// port, and npm run e2e still runs it on the hidden desktop (the child process inherits that desktop).
+// the World file or the data folder. It runs inside the same test, so it is still one app at a time,
+// and npm run e2e still runs it on the hidden desktop (the child process inherits that desktop).
 import { test as base, chromium, expect, type Browser, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
-import { appendFileSync, copyFileSync, createWriteStream, mkdirSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
+import { appendFileSync, copyFileSync, createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
 import path from "node:path";
 import { SCENARIOS, type Scenario } from "./scenarios";
-import { APP_EXE, DEBUG_PORT, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
+import { APP_EXE, portFile, REPO, RUN_DIR, SEED_DIR, SNAPSHOT_DIR } from "./paths";
 import { runFolderFor, slugFor, type FailureRecord } from "./lib/bundle";
 import { requestedWindowSize } from "./lib/launch";
 import { launchPlan, type LaunchKind } from "./lib/relaunch";
@@ -64,19 +63,6 @@ function noteExit(run: Run): void {
   if (!run.unexpectedExits.includes(note)) run.unexpectedExits.push(note);
 }
 
-/** A free local port: the given one when it is free (otherwise another, so the caller can tell), or any free one. */
-function freePort(preferred = 0): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.on("error", () => (preferred ? freePort(0).then(resolve, reject) : reject(new Error("no free port"))));
-    server.listen(preferred, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -91,21 +77,22 @@ async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<bool
   return exited(child);
 }
 
-async function waitForDebugPort(port: number, child: ChildProcess, logPath: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
+async function waitForDebugPort(file: string, child: ChildProcess, logPath: string): Promise<number> {
+  // An app normally answers in a second; now and then Windows holds its start up for half a minute.
+  const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     if (exited(child)) {
       throw new Error(`The app exited (code ${child.exitCode}) before its debugging port answered. Log: ${logPath}`);
     }
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (response.ok) return;
+      const port = Number(readFileSync(file, "utf8").split("\n")[0]);
+      if (port > 0 && (await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return port;
     } catch {
-      // Not listening yet.
+      // Not written, or not listening, yet.
     }
-    await sleep(250);
+    await sleep(100);
   }
-  throw new Error(`The app's debugging port ${port} did not answer within 30 seconds. Log: ${logPath}`);
+  throw new Error(`The app's debugging port did not answer within 60 seconds (${file}). Log: ${logPath}`);
 }
 
 async function firstAppPage(browser: Browser): Promise<Page> {
@@ -186,8 +173,8 @@ export const DEFAULT_FAKE_AI: FakeAi = {
   devices: [{ name: "Fake Discrete GPU", totalMib: 8192, freeMib: 7600 }],
 };
 
-/** Starts one app process on the debugging port and connects Playwright to its window. Used by the first launch and
- * by every relaunch, so both get the same port guard, environment and console capture. */
+/** Starts one app process and connects Playwright to its window. Used by the first launch and
+ * by every relaunch, so both get the same environment and console capture. */
 async function startApp(
   kind: LaunchKind,
   dataDir: string,
@@ -196,14 +183,10 @@ async function startApp(
   logPath: string,
   consoleLines: string[],
 ) {
-  // The port is baked into the app at build time, so it must be free: a previous app still shutting down, or another
-  // program on this port, would answer instead of this run's app.
-  const port = DEBUG_PORT;
-  // The previous app can still be releasing the port for a moment, so wait before calling it taken.
-  for (let waited = 0; waited < 15_000 && (await freePort(port)) !== port; waited += 250) await sleep(250);
-  if ((await freePort(port)) !== port) {
-    throw new Error(`Port ${port} is in use; the e2e app needs it for its debugging port. Close the program using it.`);
-  }
+  // A relaunch reuses the profile, so the previous app's port must not be read as this one's.
+  const webviewDir = path.join(runDir, "webview");
+  const debugPort = portFile(webviewDir);
+  rmSync(debugPort, { force: true });
   const log = createWriteStream(logPath, { flags: launchPlan(kind).logFlag });
   const child = spawn(APP_EXE, [], {
     env: {
@@ -212,7 +195,7 @@ async function startApp(
       DM_WORLD_FAKE_AI: fakeAiPath,
       // Overrides the release baseUrl the build carries (crates/model-delivery BASE_URL_ENV).
       DM_WORLD_MODEL_BASE_URL: await modelServer.baseUrl(),
-      WEBVIEW2_USER_DATA_FOLDER: path.join(runDir, "webview"),
+      WEBVIEW2_USER_DATA_FOLDER: webviewDir,
     },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
@@ -224,7 +207,7 @@ async function startApp(
   let context: BrowserContext;
   let tracing = false;
   try {
-    await waitForDebugPort(port, child, logPath);
+    const port = await waitForDebugPort(debugPort, child, logPath);
     const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 30_000 });
     page = await firstAppPage(browser);
     // Lays the page out at that size inside the app's window, which stays where and as large as it is.
@@ -280,12 +263,24 @@ async function relaunch(run: Run): Promise<void> {
   run.session.page = page;
 }
 
+/** The test's run folder, emptied. A repeat finds the folder of the one before it, and that app's WebView2 processes can
+ * hold files in it for half a minute after the app is stopped. Then a numbered folder beside it is used. */
+function freshRunDir(name: string, wipe: boolean): string {
+  for (let copy = 1; ; copy++) {
+    const dir = path.join(RUN_DIR, copy === 1 ? name : `${name}-${copy}`);
+    try {
+      if (wipe) rmSync(dir, { recursive: true, force: true });
+      return dir;
+    } catch (error) {
+      const locked = ["EPERM", "ENOTEMPTY", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "");
+      if (!locked || copy === 50) throw error;
+    }
+  }
+}
+
 async function launch(scenario: Scenario, testInfo: TestInfo, previousRunCrashed: boolean, fakeAi: FakeAi): Promise<Run> {
   const plan = launchPlan("first");
-  const runDir = path.join(RUN_DIR, runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")));
-  // A repeat reuses the folder of the one before it. The app's WebView2 processes can still hold files in it for a moment
-  // after the app is stopped, so the wipe retries those lock errors (EPERM, ENOTEMPTY, EBUSY) for up to about 5 seconds.
-  if (plan.wipeRunDir) rmSync(runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  const runDir = freshRunDir(runFolderFor(testInfo.titlePath.filter(Boolean).join(" ")), plan.wipeRunDir);
   const dataDir = path.join(runDir, "data");
   const worldsDir = path.join(dataDir, "worlds");
   mkdirSync(worldsDir, { recursive: true });

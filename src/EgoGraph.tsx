@@ -15,6 +15,7 @@ import {
 } from "./predicateLayout";
 import { labelsClear, type Box } from "./labelClearance";
 import { attachCollapse, OPEN_MIN_ZOOM } from "./collapseCanvas";
+import { followCanvasPlacement } from "./canvasPlacement";
 import { HopSwitcher } from "./HopSwitcher";
 import { CanvasControls } from "./CanvasControls";
 import { ModeToggle } from "./ModeToggle";
@@ -358,6 +359,7 @@ export function EgoGraph({
     if (E2E) setCanvasProbe("graph", cy);
     cyRef.current = cy;
     restyleWhenFontsLoad(cy, graphStyle);
+    const stopFollowing = followCanvasPlacement(cy);
 
     // The room between rings comes from the longest label on any ring, so every label fits; the widening
     // loop below adds room while a label still touches a Node, a Node title or another label.
@@ -494,6 +496,7 @@ export function EgoGraph({
 
     return () => {
       activeLayout?.stop();
+      stopFollowing();
       controlsRef.current = null;
       if (E2E) setCanvasProbe("graph", null);
       cyRef.current = null;

@@ -20,7 +20,7 @@ A local-first, DM-only desktop app for D&D worldbuilding: lore is a temporal kno
 - `scripts/check.sh` on a branch: set `INTEGRATION=<integration branch>` first. The commit-trailer step checks the commits since it, and unset means `main`. `scripts/new-worktree.sh` does not set it; it only reads it as the default base.
 - UI checks: `npm run e2e` drives the real app. On failure, follow `docs/agents/ui-failures.md`.
 - e2e runs must happen in the background and never appear on the user's screen. Always start them with `npm run e2e` (or `scripts/check.sh --e2e`), which runs the suite on a hidden Windows desktop. Never run `npx playwright test` directly or launch the app by hand for a test, and never set `E2E_SHOW_WINDOW` unless the user asks to watch a run.
-- Only one e2e run at a time on this machine: the app's debugging port is fixed.
+- Only one e2e run at a time on this machine: worktrees can share the build folder, and a busy machine makes waits time out.
 - Preview `.exe` for the user: `scripts/build-preview.sh "<label>"`. It builds, copies to the Desktop and deletes older previews, so only the newest stays.
 
 ## Commands
