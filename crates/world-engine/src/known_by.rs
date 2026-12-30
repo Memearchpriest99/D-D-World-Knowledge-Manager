@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::audiences::predicate_and_secret_of;
-use crate::secrets::AudienceNode;
+use crate::secrets::{effective_known_by, AudienceNode};
 use crate::undo::write_world;
 use crate::{classify, connect, load_nodes, require_node, EngineError, Node, DEFAULT_LABEL};
 
@@ -144,6 +144,27 @@ pub(crate) fn known_by_columns(alias: &str) -> String {
 /// The SQL that gives the level word of a secret link (see `SECRET_LEVEL_SQL`), for the Edge row named `alias`.
 pub(crate) fn secret_level_sql(alias: &str) -> String {
     SECRET_LEVEL_SQL.replace("{alias}", alias)
+}
+
+/// Who a suggested Edge starts as known by (ADR 0034, amendment of 2026-12-30): what both ends share. An end that is
+/// Everyone does not limit the Edge. Otherwise the Edge is known by the knowers both limiting ends name, or by Nobody when
+/// they share none. It is being hidden if a limiting end is.
+pub(crate) fn shared_known_by(ends: [&KnownBy; 2]) -> KnownBy {
+    let limiting: Vec<&KnownBy> = ends
+        .into_iter()
+        .filter(|k| k.scope != KnownByScope::Everyone)
+        .collect();
+    let Some((first, rest)) = limiting.split_first() else {
+        return effective_known_by(KnownByScope::Everyone, false, Vec::new());
+    };
+    let shared = first
+        .knowers
+        .iter()
+        .filter(|k| rest.iter().all(|end| end.knowers.iter().any(|o| o.id == k.id)))
+        .cloned()
+        .collect();
+    let being_hidden = limiting.iter().any(|k| k.being_hidden);
+    effective_known_by(KnownByScope::Some, being_hidden, shared)
 }
 
 /// Sets who knows an Edge (ADR 0034). One Undo step. `Some` needs at least one knower, and each knower must be a Node.

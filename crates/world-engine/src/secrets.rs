@@ -454,32 +454,6 @@ pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineErr
     Ok(count as usize)
 }
 
-/// The Node ids among these that are not known to everyone (ADR 0034, amendment of 2026-12-30): the one rule for "this
-/// Node is secret" in the View as filter. One query per chunk of ids, so a Node's Edges can be checked together.
-pub(crate) fn secret_ids_of(
-    conn: &Connection,
-    path: &Path,
-    ids: &[i64],
-) -> Result<HashSet<i64>, EngineError> {
-    let mut found = HashSet::new();
-    for chunk in ids.chunks(CHUNK) {
-        let marks = vec!["?"; chunk.len()].join(",");
-        let sql =
-            format!("SELECT id FROM nodes WHERE known_by_scope <> 'everyone' AND id IN ({marks})");
-        let args: Vec<Value> = chunk.iter().map(|id| Value::Integer(*id)).collect();
-        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
-        let rows = stmt
-            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
-                row.get::<_, i64>(0)
-            })
-            .map_err(|e| classify(path, e))?;
-        for row in rows {
-            found.insert(row.map_err(|e| classify(path, e))?);
-        }
-    }
-    Ok(found)
-}
-
 /// The Known by list of each of these Nodes, lowest id first. One query per chunk of ids.
 fn knowers_of_many(
     conn: &Connection,
@@ -565,6 +539,50 @@ fn stored_scopes(
         }
     }
     Ok(found)
+}
+
+/// The Node ids among these that are not known to everyone (ADR 0034, amendment of 2026-12-30): the one rule for "this
+/// Node is secret" in the View as filter. One query per chunk of ids, so a Node's Edges can be checked together.
+pub(crate) fn secret_ids_of(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashSet<i64>, EngineError> {
+    let mut found = HashSet::new();
+    for chunk in ids.chunks(CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql =
+            format!("SELECT id FROM nodes WHERE known_by_scope <> 'everyone' AND id IN ({marks})");
+        let args: Vec<Value> = chunk.iter().map(|id| Value::Integer(*id)).collect();
+        let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(args.iter()), |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| classify(path, e))?;
+        for row in rows {
+            found.insert(row.map_err(|e| classify(path, e))?);
+        }
+    }
+    Ok(found)
+}
+
+/// The Known by of each of these Nodes, as the engine reads it. A Node that is gone has no entry. One query per chunk of
+/// ids for the scopes, and one for the knowers.
+pub(crate) fn known_by_of_nodes(
+    conn: &Connection,
+    path: &Path,
+    ids: &[i64],
+) -> Result<HashMap<i64, KnownBy>, EngineError> {
+    let scopes = stored_scopes(conn, path, ids)?;
+    let mut who_knows = knowers_of_many(conn, path, ids)?;
+    Ok(scopes
+        .into_iter()
+        .map(|(id, (scope, being_hidden))| {
+            let named = who_knows.remove(&id).unwrap_or_default();
+            (id, effective_known_by(scope, being_hidden, named))
+        })
+        .collect())
 }
 
 /// The Known by a Node has, as the engine reads it: its stored scope and flag with the Nodes that know it.
