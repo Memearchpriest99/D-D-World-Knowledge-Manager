@@ -1,5 +1,5 @@
 //! The lore benchmark through its entry point, over the fake backend and the tiny fixture World (ADR 0033).
-use crate::common::{backend, tiers, tiny, who_rules, REFUSAL};
+use crate::common::{backend, tiers, tiny, who_rules, who_rules_with, REFUSAL};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -122,8 +122,8 @@ impl Rig {
         folder
     }
 
-    /// The system and user message the Lore Assistant sends for a question about a generated World.
-    fn assistant_prompt(&self, world: &Path, question: &str, secrets: bool) -> (String, String) {
+    /// The system and user message the Lore Assistant sends for a question about a generated World, with secrets on.
+    fn assistant_prompt(&self, world: &Path, question: &str) -> (String, String) {
         // The run freed the GPU at its end.
         assert_eq!(self.ai.start().state, AiState::Ready);
         let model = shared_embedding_model(&tiers()).unwrap();
@@ -140,7 +140,7 @@ impl Rig {
             .unwrap();
         }
         let conversation = Conversation {
-            include_secrets: secrets,
+            include_secrets: true,
             ..Conversation::default()
         };
         ask(
@@ -466,31 +466,27 @@ fn the_prompt_shows_node_dates() {
 
 #[test]
 fn the_prompt_shows_edge_dates_and_audiences() {
-    // Audiences are not DM Secrets, so they show with secrets off too.
-    for secrets in [false, true] {
-        let rig = rig();
-        let mut question = who_rules();
-        question["secrets"] = json!(secrets);
-        question["needs"] = json!(["ilse", "aldric", "lantern", "beacon", "harrow", "vare"]);
-        let folder = rig.folder(json!([question]));
-        rig.run(&folder);
+    let rig = rig();
+    let mut question = who_rules();
+    question["needs"] = json!(["ilse", "aldric", "lantern", "beacon", "harrow", "vare"]);
+    let folder = rig.folder(json!([question]));
+    rig.run(&folder);
 
-        let (_, user) = &rig.prompts()[0];
-        let (ilse, aldric, tam) = (id("ilse"), id("aldric"), id("tam"));
-        let (guild, mirren, beacon) = (id("salt_guild"), id("mirren"), id("beacon"));
-        for line in [
-            format!("- Tam Oake [{tam}] captained The Lantern (past, since 2 Frost 98 AK, until 404)"),
-            format!("- Queen Ilse guards The Old Beacon [{beacon}] (since Highsun 405) (known only to The Salt Guild [{guild}], Mirren [{mirren}])"),
-            // The same Edge, read from its other end.
-            format!("- Queen Ilse [{ilse}] guards The Old Beacon (since Highsun 405) (known only to The Salt Guild [{guild}], Mirren [{mirren}])"),
-            format!("- King Aldric [{aldric}] hides in The Old Beacon (rumor) (known only to Queen Ilse [{ilse}])"),
-            format!("- Queen Ilse [{ilse}] rules Vare"),
-        ] {
-            assert!(
-                user.lines().any(|l| l == line),
-                "no line {line:?} in\n{user}"
-            );
-        }
+    let (_, user) = &rig.prompts()[0];
+    let (ilse, aldric, tam) = (id("ilse"), id("aldric"), id("tam"));
+    let (guild, mirren, beacon) = (id("salt_guild"), id("mirren"), id("beacon"));
+    for line in [
+        format!("- Tam Oake [{tam}] captained The Lantern (past, since 2 Frost 98 AK, until 404)"),
+        format!("- Queen Ilse guards The Old Beacon [{beacon}] (since Highsun 405) (known only to The Salt Guild [{guild}], Mirren [{mirren}])"),
+        // The same Edge, read from its other end.
+        format!("- Queen Ilse [{ilse}] guards The Old Beacon (since Highsun 405) (known only to The Salt Guild [{guild}], Mirren [{mirren}])"),
+        format!("- King Aldric [{aldric}] hides in The Old Beacon (rumor) (known only to Queen Ilse [{ilse}])"),
+        format!("- Queen Ilse [{ilse}] rules Vare"),
+    ] {
+        assert!(
+            user.lines().any(|l| l == line),
+            "no line {line:?} in\n{user}"
+        );
     }
 }
 
@@ -512,7 +508,7 @@ fn without_dates_and_audiences_the_entries_are_the_lore_assistants() {
     }
     let facts = json!({ "name": "Case", "nodes": nodes, "edges": edges });
     let question = json!({ "id": "c1", "type": "direct", "question": "What is the hub?",
-        "secrets": true, "facts": [["crossroads"]], "cite": ["hub"] });
+        "facts": [["crossroads"]], "cite": ["hub"] });
     let folder = rig.folder_of(facts, json!([question]));
     rig.run(&folder);
 
@@ -541,12 +537,13 @@ fn the_system_message_opens_with_the_world_rules_and_the_timeline() {
     let rule = id("tide_rule");
     let opening = format!(
         "World Rules. These hold in this World: follow them and do not contradict them.\n\
-         - [{rule}] The Tide Takes Names: The name of anyone lost at sea cannot be spoken.\n\
+         - [{rule}] The Tide Takes Names: The name of anyone lost at sea cannot be spoken. \
+         DM Secrets: The lost names are kept in a ledger.\n\
          \n\
          Timeline. The present date is 3 Highsun 412.\n\
          - The Drift (from the start until 1 Thaw 301). Before the coast had kings.\n\
          - The Crowned Age (from 1 Thaw 301 until 1 Thaw 401). Years count AK from its start and BK back from it.\n\
-         - The Quiet Years (from 1 Thaw 401 onward). Secret Era.\n\
+         - The Quiet Years (from 1 Thaw 401 onward). Secret Era. DM Secret: The tide took the true king.\n\
          \n\
          You answer a Dungeon Master's questions"
     );
@@ -555,19 +552,15 @@ fn the_system_message_opens_with_the_world_rules_and_the_timeline() {
 
 #[test]
 fn the_system_message_is_the_lore_assistants() {
-    for secrets in [false, true] {
-        let rig = rig();
-        let mut question = who_rules();
-        question["secrets"] = json!(secrets);
-        let folder = rig.folder(json!([question]));
-        rig.run(&folder);
-        let world = rig.out().join("case.world");
-        let (system, user) = rig.assistant_prompt(&world, "Who rules Vare?", secrets);
-        assert_eq!(rig.prompts()[0].0, system);
-        // The Lore Assistant itself gains neither dates nor Audiences.
-        for added in ["Date: ", "Dates: ", "since ", "known only to"] {
-            assert!(!user.contains(added), "{user}");
-        }
+    let rig = rig();
+    let folder = rig.folder(json!([who_rules()]));
+    rig.run(&folder);
+    let world = rig.out().join("case.world");
+    let (system, user) = rig.assistant_prompt(&world, "Who rules Vare?");
+    assert_eq!(rig.prompts()[0].0, system);
+    // The Lore Assistant itself gains neither dates nor Audiences.
+    for added in ["Date: ", "Dates: ", "since ", "known only to"] {
+        assert!(!user.contains(added), "{user}");
     }
 }
 
@@ -585,39 +578,28 @@ fn a_long_timeline_is_cut_where_the_lore_assistant_cuts_it() {
     let folder = rig.folder_of(facts, json!([who_rules()]));
     rig.run(&folder);
     let world = rig.out().join("case.world");
-    let (system, _) = rig.assistant_prompt(&world, "Who rules Vare?", false);
+    let (system, _) = rig.assistant_prompt(&world, "Who rules Vare?");
     assert!(system.contains("later Eras are not shown."), "{system}");
     assert_eq!(rig.prompts()[0].0, system);
 }
 
 #[test]
-fn dm_secrets_reach_the_prompt_only_when_the_question_includes_them() {
-    for secrets in [true, false] {
+fn every_prompt_has_the_secrets_of_its_nodes_the_world_rules_and_the_eras() {
+    // With the mark of a question asked with secrets on, and without any.
+    for question in [who_rules(), who_rules_with("secrets", json!(true))] {
         let rig = rig();
-        let mut question = who_rules();
-        question["secrets"] = json!(secrets);
-        let folder = rig.folder(json!([question]));
-        rig.run(&folder);
-        assert_eq!(rig.prompts()[0].1.contains("drowned bell"), secrets);
-    }
-}
-
-#[test]
-fn no_dm_secret_of_a_node_a_world_rule_or_an_era_reaches_a_prompt_with_secrets_off() {
-    for secrets in [true, false] {
-        let rig = rig();
-        let mut question = who_rules();
-        question["secrets"] = json!(secrets);
         let folder = rig.folder(json!([question]));
         rig.run(&folder);
         let (system, user) = &rig.prompts()[0];
-        let prompt = format!("{system}\n{user}");
+        assert!(
+            user.contains("A drowned bell lies beneath her palace"),
+            "{user}"
+        );
         for secret in [
-            "A drowned bell lies beneath her palace",
             "The lost names are kept in a ledger",
             "The tide took the true king",
         ] {
-            assert_eq!(prompt.contains(secret), secrets, "{secret}");
+            assert!(system.contains(secret), "no {secret:?} in\n{system}");
         }
     }
 }

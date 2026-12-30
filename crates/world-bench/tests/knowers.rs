@@ -339,42 +339,30 @@ fn the_lore_of_a_node_lists_each_secret_and_no_knower() {
 }
 
 #[test]
-fn the_prompts_and_lore_of_the_tiny_world_are_unchanged() {
-    let entry = |secret: &str| {
-        format!(
-            "[3] Queen Ilse (Person)\nHook: A patient ruler who never sails.\n{secret}Edges:\n\
-             - Queen Ilse rules Vare [1]\n\
-             - Queen Ilse funds The Night Market [9] (rumor)\n\
-             - King Aldric [4] betrothed to Queen Ilse (past, rumor)\n\
-             - Queen Ilse guards The Old Beacon [10] (since Highsun 405) \
-             (known only to The Salt Guild [5], Mirren [7])"
-        )
-    };
-    let without = entry("");
-    let with = entry("DM Secrets: A drowned bell lies beneath her palace.\n");
+fn the_prompts_and_lore_of_the_tiny_world_hold_its_secrets() {
+    let entry = "[3] Queen Ilse (Person)\nHook: A patient ruler who never sails.\n\
+         DM Secrets: A drowned bell lies beneath her palace.\nEdges:\n\
+         - Queen Ilse rules Vare [1]\n\
+         - Queen Ilse funds The Night Market [9] (rumor)\n\
+         - King Aldric [4] betrothed to Queen Ilse (past, rumor)\n\
+         - Queen Ilse guards The Old Beacon [10] (since Highsun 405) \
+         (known only to The Salt Guild [5], Mirren [7])";
 
     let found = check(&tiny(), &tiers()).unwrap();
-    // q001 has secrets off and q005 has them on. Both need Queen Ilse alone.
-    assert_eq!(found.questions[0].needed[0].entry, without);
-    assert_eq!(found.questions[4].needed[0].entry, with);
+    // Both need Queen Ilse alone. Only q005 is marked as asked with secrets on, which changes nothing.
+    assert_eq!(found.questions[0].needed[0].entry, entry);
+    assert_eq!(found.questions[4].needed[0].entry, entry);
 
     let dir = tempfile::tempdir().unwrap();
     let prompts = export(&[tiny()], &dir.path().join("out")).unwrap();
-    let (off, on) = (&prompts[0], &prompts[4]);
-    assert_eq!(
-        (off.id.as_str(), on.id.as_str()),
-        ("tiny/q001", "tiny/q005")
-    );
-    assert!(off.text.contains(&without), "{}", off.text);
-    assert!(!off.text.contains("DM Secrets: "), "{}", off.text);
-    assert!(on.text.contains(&with), "{}", on.text);
-    // The World Rule in the system message.
-    assert!(
-        on.text
-            .contains("DM Secrets: The lost names are kept in a ledger."),
-        "{}",
-        on.text
-    );
+    for (place, id) in [(0, "tiny/q001"), (4, "tiny/q005")] {
+        let prompt = &prompts[place];
+        assert_eq!(prompt.id, id);
+        assert!(prompt.text.contains(entry), "{}", prompt.text);
+        // The World Rule in the system message.
+        let rule = "DM Secrets: The lost names are kept in a ledger.";
+        assert!(prompt.text.contains(rule), "{}", prompt.text);
+    }
 }
 
 #[test]
@@ -395,13 +383,11 @@ fn knowers_change_no_prompt_no_review_and_no_score() {
     });
     assert_eq!(exported[0], exported[1]);
 
-    // A leak in every reply to a question, so that the telltales are compared too.
     let replies = ["Queen Ilse [3] keeps a drowned bell."; 10];
     let plain = run_in(&plain_dir, &plain, &replies);
     let known = run_in(&known_dir, &known, &replies);
     assert_eq!(plain.sent.len(), 10, "six questions and four tasks");
     assert_eq!(plain.sent, known.sent);
-    assert_eq!(plain.records[0].leaks, ["DM Secret: drowned bell"]);
     // Only the facts file and the clock differ.
     let scored = |ran: &Ran| -> Vec<Record> {
         let records = ran.records.iter().cloned();
@@ -451,29 +437,29 @@ fn linked() -> Value {
 }
 
 /// A question about the Duke. It needs as many Nodes as a prompt holds, so no other Node is in the lore.
-fn about_corvin(id: &str, secrets: bool) -> Value {
-    json!({ "id": id, "type": "direct", "secrets": secrets, "question": "What does Duke Corvin own?",
+fn about_corvin() -> Value {
+    json!({ "id": "q001", "type": "direct", "question": "What does Duke Corvin own?",
             "facts": [["Grey Inn"]], "cite": ["corvin"],
             "needs": ["corvin", "watch", "inn", "ford", "gate", "well"] })
 }
 
 #[test]
-fn a_secret_link_is_printed_as_a_plain_edge_and_only_with_secrets_on() {
+fn a_secret_link_is_printed_as_a_plain_edge() {
     let dir = tempfile::tempdir().unwrap();
-    let questions = json!([about_corvin("q001", false), about_corvin("q002", true)]);
+    let questions = json!([about_corvin()]);
     let folder = write_case(&dir, &linked(), &questions.to_string());
 
     let found = check(&folder, &tiers()).unwrap();
 
-    let edges = |question: usize, node: usize| -> Vec<&str> {
-        let entry = &found.questions[question].needed[node].entry;
+    let edges = |node: usize| -> Vec<&str> {
+        let entry = &found.questions[0].needed[node].entry;
         entry.lines().filter(|l| l.starts_with("- ")).collect()
     };
     let owns = "- Duke Corvin owns The Grey Inn [5] (known only to Lady Ysra [3])";
-    let mut with = edges(1, 0);
-    with.sort();
+    let mut listed = edges(0);
+    listed.sort();
     assert_eq!(
-        with,
+        listed,
         [
             "- Duke Corvin is mentioned The Night Watch [1]",
             "- Duke Corvin is mentioned The Old Mill [4]",
@@ -481,18 +467,13 @@ fn a_secret_link_is_printed_as_a_plain_edge_and_only_with_secrets_on() {
         ]
     );
     // The other end lists it the same way.
-    assert_eq!(
-        edges(1, 1),
-        ["- Duke Corvin [9] is mentioned The Night Watch"]
-    );
-    assert_eq!(edges(0, 0), [owns]);
-    assert_eq!(edges(0, 1), [] as [&str; 0]);
+    assert_eq!(edges(1), ["- Duke Corvin [9] is mentioned The Night Watch"]);
 }
 
 #[test]
 fn a_reply_cannot_cite_who_knows_a_secret_link() {
     let dir = tempfile::tempdir().unwrap();
-    let questions = json!([about_corvin("q001", true)]);
+    let questions = json!([about_corvin()]);
     let folder = write_case(&dir, &linked(), &questions.to_string());
 
     let reply = "Duke Corvin [9] owns the Grey Inn, as Lady Ysra [3] and Silas [2] know.";

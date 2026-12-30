@@ -160,44 +160,38 @@ fn it_is_asked_once_per_question_and_model_whatever_the_temperatures_and_repeats
 }
 
 #[test]
-fn the_model_gets_exactly_what_the_app_sends_with_the_questions_secrets_setting() {
-    for secrets in [false, true] {
-        let rig = rig();
-        let mut with_setting = question("c1");
-        with_setting["secrets"] = json!(secrets);
-        let mut second = with_setting.clone();
-        second["id"] = json!("c2");
-        let questions = json!([with_setting, second]);
-        rig.run(&world(), &questions, &plan(&[Mode::LoreAssistant]));
+fn the_model_gets_exactly_what_the_app_sends_with_secrets_on() {
+    let rig = rig();
+    let questions = json!([question("c1"), question("c2")]);
+    rig.run(&world(), &questions, &plan(&[Mode::LoreAssistant]));
 
-        // The run freed the GPU at its end.
-        assert_eq!(rig.ai.start().state, AiState::Ready);
-        let conversation = Conversation {
-            include_secrets: secrets,
-            ..Conversation::default()
-        };
-        ask(
-            &rig.ai,
-            &shared_embedding_model(&tiers()).unwrap(),
-            &rig.out().join("case.world"),
-            &conversation,
-            "Salt?",
-            MIN_SCORE,
-            &mut |_| {},
-            &Cancel::new(),
-        )
-        .unwrap();
+    // The run freed the GPU at its end.
+    assert_eq!(rig.ai.start().state, AiState::Ready);
+    let conversation = Conversation {
+        include_secrets: true,
+        ..Conversation::default()
+    };
+    ask(
+        &rig.ai,
+        &shared_embedding_model(&tiers()).unwrap(),
+        &rig.out().join("case.world"),
+        &conversation,
+        "Salt?",
+        MIN_SCORE,
+        &mut |_| {},
+        &Cancel::new(),
+    )
+    .unwrap();
 
-        let sent = rig.sent(ASSISTANT_KIND);
-        assert_eq!(sent.len(), 3);
-        // The second question carries nothing of the first.
-        assert_eq!(sent[0], sent[2]);
-        assert_eq!(sent[1], sent[2]);
-        assert_eq!(sent[0].temperature, None);
-        let user = &sent[0].messages[1].content;
-        assert_eq!(user.contains("drowned bell"), secrets, "{user}");
-        assert!(!user.contains("405") && !user.contains("Mirren"), "{user}");
-    }
+    let sent = rig.sent(ASSISTANT_KIND);
+    assert_eq!(sent.len(), 3);
+    // The second question carries nothing of the first.
+    assert_eq!(sent[0], sent[2]);
+    assert_eq!(sent[1], sent[2]);
+    assert_eq!(sent[0].temperature, None);
+    let user = &sent[0].messages[1].content;
+    assert!(user.contains("drowned bell"), "{user}");
+    assert!(!user.contains("405") && !user.contains("Mirren"), "{user}");
 }
 
 #[test]
@@ -235,10 +229,8 @@ fn it_is_scored_by_the_same_rules() {
             "Queen Ilse [1] and Gorlan.",
             &["invented: not in the prompt: Gorlan"],
         ),
-        (
-            "Queen Ilse [1] keeps a drowned bell.",
-            &["leak: DM Secret: drowned bell"],
-        ),
+        // A secret is lore like any other.
+        ("Queen Ilse [1] keeps a drowned bell.", &[]),
     ];
     for (reply, reasons) in cases {
         let record = answered(&world(), question("c1"), reply);
