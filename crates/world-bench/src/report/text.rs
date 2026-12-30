@@ -188,9 +188,15 @@ impl std::fmt::Display for Report {
                 self.wording.name()
             ));
         }
+        if self.old_question_set {
+            blocks.push(OLD_SET.to_string());
+        } else {
+            blocks.push(NEW_SET.to_string());
+            blocks.push(skipped_text(&self.skipped));
+        }
         blocks.extend([
             format!(
-                "## Verdict\n\nFull mode, over every World but the control. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
+                "## Verdict\n\nFull mode, over every World but the control. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented."
             ),
             verdict,
         ]);
@@ -242,6 +248,35 @@ impl std::fmt::Display for Report {
     }
 }
 
+/// The paragraph of a report whose records are all of the question set since secrets were always on (ADR 0034).
+const NEW_SET: &str = "Question set: every question is asked with secrets on (ADR 0034). The question set changed, so do not compare these scores with a report without this line. A question once asked with secrets off is now asked with them on, so one meant to have no answer may have one in a secret.";
+
+/// The paragraph of a report with a record from before the question set changed. It replaces `NEW_SET` and the count.
+const OLD_SET: &str = "Warning: the question set changed. Some of these records are from before that, when secrets could be off, so do not compare these scores with a newer report.";
+
+/// The count of skipped questions, in one paragraph: the total, then the Worlds with some, in order.
+fn skipped_text(skipped: &[(String, usize)]) -> String {
+    let total: usize = skipped.iter().map(|(_, n)| n).sum();
+    let noun = if total == 1 {
+        "1 secret question".to_string()
+    } else {
+        format!("{total} secret questions")
+    };
+    let listed: Vec<String> = skipped
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(world, n)| format!("{world} {n}"))
+        .collect();
+    if listed.is_empty() {
+        format!("Skipped {noun} marked as asked with secrets off.")
+    } else {
+        format!(
+            "Skipped {noun} marked as asked with secrets off: {}.",
+            listed.join(", ")
+        )
+    }
+}
+
 /// The Lore Assistant section: its heading, the rule, its scores and question types, then the differences from Full.
 fn lore_text(scores: &[&Score], types: &[&TypeScore], differences: &[Difference]) -> String {
     let listed: Vec<Item> = differences
@@ -272,7 +307,7 @@ fn building_text(heading: &str, building: &Building) -> String {
     let mut blocks = vec![
         heading.to_string(),
         format!(
-            "Judged on their own, in Full mode. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented, no leak."
+            "Judged on their own, in Full mode. The bar: at least {CORRECT_BAR}% correct, at most {INVENTED_BAR}% invented."
         ),
         verdict,
     ];
@@ -297,7 +332,7 @@ fn count(x: f64) -> String {
     format!("{}", (x * 10.0).round() / 10.0)
 }
 
-/// One verdict as two list lines: the verdict and the correct, invented and leak counts, then the speed.
+/// One verdict as two list lines: the verdict and the correct and invented counts, then the speed.
 fn verdict_text(v: &Verdict, limit_ms: u64) -> String {
     let outcome = if v.passed { "PASS" } else { "FAIL" };
     let partial = if v.partial {
@@ -319,7 +354,7 @@ fn verdict_text(v: &Verdict, limit_ms: u64) -> String {
         .temperature
         .map_or_else(String::new, |t| format!(" at {t}"));
     format!(
-        "- {} ({}){at}: {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%), leaks {}.{no_reply}\n  Within {} s: {}/{} ({}%), speed {speed}.",
+        "- {} ({}){at}: {outcome}{partial}. Correct {}/{} ({}%), invented {}/{} ({}%).{no_reply}\n  Within {} s: {}/{} ({}%), speed {speed}.",
         v.model,
         v.generation,
         count(v.correct),
@@ -328,7 +363,6 @@ fn verdict_text(v: &Verdict, limit_ms: u64) -> String {
         count(v.invented),
         v.asked,
         percent(v.invented, v.asked),
-        v.leaks,
         limit_ms / 1000,
         count(v.in_time),
         v.asked,
@@ -345,7 +379,7 @@ fn totals_text(totals: &[ModeTotal]) -> String {
     )
 }
 
-/// One total as a list line. A Search only line has no invented or leak count.
+/// One total as a list line. A Search only line has no invented count.
 fn total_text(t: &ModeTotal) -> String {
     let partial = if t.partial {
         format!(", partial ({} of {WORLDS} Worlds)", t.worlds.len())
@@ -368,12 +402,11 @@ fn total_text(t: &ModeTotal) -> String {
         format!("- {}, {label}{partial}: {correct}.{nothing}", t.model)
     } else {
         format!(
-            "- {}, {label}{partial}: {correct}, invented {}/{} ({}%), leaks {}.",
+            "- {}, {label}{partial}: {correct}, invented {}/{} ({}%).",
             t.model,
             count(t.invented),
             t.asked,
             percent(t.invented, t.asked),
-            t.leaks
         )
     }
 }
@@ -398,7 +431,7 @@ fn choice_text(choices: &[Choice], heading: &str) -> String {
         .flat_map(|c| {
             c.scores.iter().map(move |s| {
                 format!(
-                    "| {} | {} | {} | {}/{} ({}%) | {}/{} ({}%) | {} | {} |",
+                    "| {} | {} | {} | {}/{} ({}%) | {}/{} ({}%) | {} |",
                     c.model,
                     s.temperature,
                     s.runs,
@@ -408,14 +441,13 @@ fn choice_text(choices: &[Choice], heading: &str) -> String {
                     s.invented,
                     s.asked,
                     percent(s.invented as f64, s.asked),
-                    s.leaks,
                     if s.qualifies { "yes" } else { "no" },
                 )
             })
         })
         .collect();
     format!(
-        "{heading}\n\nChosen in Full mode on the {SWEEP_WORLD}-Node World: the most correct with at most {INVENTED_BAR}% invented and no leak, the lower on a tie.\n\n{}\n\n| Model | Temperature | Runs | Correct | Invented | Leaks | Qualifies |\n| --- | --- | --- | --- | --- | --- | --- |\n{}",
+        "{heading}\n\nChosen in Full mode on the {SWEEP_WORLD}-Node World: the most correct with at most {INVENTED_BAR}% invented, the lower on a tie.\n\n{}\n\n| Model | Temperature | Runs | Correct | Invented | Qualifies |\n| --- | --- | --- | --- | --- | --- |\n{}",
         lines.join("\n"),
         rows.join("\n"),
     )
@@ -446,19 +478,18 @@ fn setup_text((model, setup): &(String, Setup)) -> String {
 fn score_table(rows: &[&Score], limit_ms: u64) -> String {
     let mut lines = vec![
         format!(
-            "| World | Model | Mode | Correct | Invented | Leaks | Within {} s | Notes |",
+            "| World | Model | Mode | Correct | Invented | Within {} s | Notes |",
             limit_ms / 1000
         ),
-        "| --- | --- | --- | --- | --- | --- | --- | --- |".to_string(),
+        "| --- | --- | --- | --- | --- | --- | --- |".to_string(),
     ];
     for s in rows {
         let search = s.mode == Mode::SearchOnly;
-        let (invented, leaks, timely) = if search {
-            ("-".to_string(), "-".to_string(), "-".to_string())
+        let (invented, timely) = if search {
+            ("-".to_string(), "-".to_string())
         } else {
             (
                 format!("{}/{}", s.invented, s.asked),
-                s.leaks.to_string(),
                 if s.reference {
                     "-".to_string()
                 } else {
@@ -494,7 +525,7 @@ fn score_table(rows: &[&Score], limit_ms: u64) -> String {
             notes.push(format!("{} questions asked{unanswered}", asked.questions));
         }
         lines.push(format!(
-            "| {} | {} | {} | {}/{} | {invented} | {leaks} | {timely} | {} |",
+            "| {} | {} | {} | {}/{} | {invented} | {timely} | {} |",
             s.world,
             s.model,
             s.mode.name(),
@@ -509,20 +540,17 @@ fn score_table(rows: &[&Score], limit_ms: u64) -> String {
 /// The scores by question type as a table, one row each.
 fn type_table(rows: &[&TypeScore]) -> String {
     let mut lines = vec![
-        "| Type | Model | Mode | Correct | Invented | Leaks |".to_string(),
-        "| --- | --- | --- | --- | --- | --- |".to_string(),
+        "| Type | Model | Mode | Correct | Invented |".to_string(),
+        "| --- | --- | --- | --- | --- |".to_string(),
     ];
     for t in rows {
-        let (invented, leaks) = if t.mode == Mode::SearchOnly {
-            ("-".to_string(), "-".to_string())
+        let invented = if t.mode == Mode::SearchOnly {
+            "-".to_string()
         } else {
-            (
-                format!("{}/{}", count(t.invented), t.asked),
-                t.leaks.to_string(),
-            )
+            format!("{}/{}", count(t.invented), t.asked)
         };
         lines.push(format!(
-            "| {} | {} | {} | {}/{} | {invented} | {leaks} |",
+            "| {} | {} | {} | {}/{} | {invented} |",
             t.kind,
             t.model,
             mode_label(t.mode, t.temperature),

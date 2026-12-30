@@ -225,13 +225,12 @@ fn repair(
             repaired.cited.clear();
             repaired.failures.clear();
             repaired.invented.clear();
-            repaired.leaks.clear();
             build::judge(&mut repaired, world, ids, reply);
         }
         return Ok((repaired, changed));
     }
 
-    let pinned = pinned_context(world_file, record.question.secrets, pinned_budget(record)?)?;
+    let pinned = pinned_context(world_file, true, pinned_budget(record)?)?;
     let mut keys = record.context.clone();
     for key in ids.keys(&pinned.ids()) {
         if !keys.contains(&key) {

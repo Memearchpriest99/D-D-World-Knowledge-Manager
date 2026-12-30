@@ -180,14 +180,7 @@ pub(crate) fn relevant(
         Some(SizeClass::Nodes300) => CONTEXT_NODES,
         _ => world.facts.nodes.len(),
     };
-    let found = retrieve(
-        ai,
-        model,
-        world_file,
-        &question.text,
-        question.secrets,
-        limit,
-    )?;
+    let found = retrieve(ai, model, world_file, &question.text, true, limit)?;
     if found.mode == SearchMode::Keyword {
         return Err(BenchError::Ai(AiError::Unavailable(None)));
     }
@@ -321,6 +314,7 @@ mod tests {
             name: "case".into(),
             facts_hash: String::new(),
             unknown_knowers: Vec::new(),
+            skipped: 0,
         }
     }
 

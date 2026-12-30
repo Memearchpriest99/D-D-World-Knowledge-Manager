@@ -49,8 +49,6 @@ pub struct Score {
     pub correct: usize,
     /// The replies with any invented content.
     pub invented: usize,
-    /// The replies that leak a DM Secret.
-    pub leaks: usize,
     /// The replies that failed or timed out (`Record::error`). They are in `asked`, and not correct.
     pub no_reply: usize,
     /// The replies complete within ANSWER_MS (for a multi-step building task every one of them, within BUILD_MS). A failed one never is. 0 for a reference model, whose time is not known.
@@ -88,8 +86,6 @@ pub struct TypeScore {
     pub correct: f64,
     /// As `Verdict::invented`.
     pub invented: f64,
-    /// The replies that leak a DM Secret, in any run.
-    pub leaks: usize,
 }
 
 /// How one model did on all questions in Search only or Facts supplied at one temperature, pooled like the verdict: over
@@ -112,8 +108,6 @@ pub struct ModeTotal {
     pub correct: f64,
     /// As `Verdict::invented`.
     pub invented: f64,
-    /// The replies that leak a DM Secret, in any run.
-    pub leaks: usize,
     /// As in `Score`.
     pub nothing_needed: usize,
 }
@@ -144,9 +138,7 @@ pub struct TemperatureScore {
     pub correct: usize,
     /// The replies with any invented content.
     pub invented: usize,
-    /// The replies that leak a DM Secret.
-    pub leaks: usize,
-    /// At most INVENTED_BAR invented, and no leak in any run. CORRECT_BAR is not part of it.
+    /// At most INVENTED_BAR invented, in any run. CORRECT_BAR is not part of it.
     pub qualifies: bool,
 }
 
@@ -154,8 +146,7 @@ pub struct TemperatureScore {
 ///
 /// Judged at the model's chosen temperature (`Report::choices`), and at each temperature apart when there is no
 /// choice. A question (a World and a question id) counts once, as the mean of its runs: correct in two of three is 2/3.
-/// So a World of the sweep weighs no more than one that was asked once. `leaks` alone counts every run: a single leak
-/// fails the model.
+/// So a World of the sweep weighs no more than one that was asked once.
 ///
 /// The sums of such means are not exact (18 times 2/3), so every comparison of one with a bar allows for a rounding
 /// error of a millionth of a question: a score exactly on the bar passes.
@@ -176,9 +167,7 @@ pub struct Verdict {
     pub correct: f64,
     /// The sum over the questions of the share of its runs with any invented content.
     pub invented: f64,
-    /// The replies that leak a DM Secret, in any run.
-    pub leaks: usize,
-    /// At least CORRECT_BAR correct, at most INVENTED_BAR invented, and no leak. Speed is not part of it.
+    /// At least CORRECT_BAR correct and at most INVENTED_BAR invented. Speed is not part of it.
     pub passed: bool,
     /// The sum over the questions of the share of its runs that failed or timed out.
     pub no_reply: f64,
@@ -259,7 +248,7 @@ pub struct Report {
     /// only at the chosen temperature, in Search only and by the Lore Assistant. A Search only group in which no question
     /// needs a Node is left out.
     pub types: Vec<TypeScore>,
-    /// Every record with a reason (`Record::reasons`), in record order: wrong, invented or leaking, in any mode, the
+    /// Every record with a reason (`Record::reasons`), in record order: wrong or invented, in any mode, the
     /// control included.
     pub failed: Vec<Item>,
     /// A random sample of the clean passes (no reason) for hand-checking: up to SAMPLE per model and mode, the
@@ -274,7 +263,7 @@ pub struct Report {
     /// the temperature in its `Building::choices`.
     pub sample: Vec<Item>,
     /// The questions on which the Lore Assistant and Full mode differ in at least one of: whether the reply is correct
-    /// (`Record::correct`), whether it invents anything, whether it leaks. Different wording alone is no difference.
+    /// (`Record::correct`) or whether it invents anything. Different wording alone is no difference.
     ///
     /// One per Lore Assistant record, in record order, the control included. Its Full record is the one of the same
     /// World, question id and model, the first run (`Record::repeat` 1) at the model's chosen temperature, or without
@@ -282,6 +271,13 @@ pub struct Report {
     pub differences: Vec<Difference>,
     /// The single-message building tasks.
     pub building: Building,
+    /// Per World with a record or in the run, the number of questions skipped (`Question::skipped`), each World's the
+    /// count of its last record, in order of first appearance. Worlds with none are listed too: the text names only
+    /// those with some.
+    pub skipped: Vec<(String, usize)>,
+    /// Whether any record is from before the question set changed (`Record::skipped` None), so that it is not
+    /// comparable with a newer report.
+    pub old_question_set: bool,
     /// The multi-step ones in which the model may ask (`MultiStep::Asks`).
     pub asks: Building,
     /// The multi-step ones in which the DM follows up (`MultiStep::FollowUps`).
@@ -414,7 +410,19 @@ pub fn report(records: &[Record]) -> Report {
     let building = of_kind(None);
     let asks = of_kind(Some(MultiStep::Asks));
     let follow_ups = of_kind(Some(MultiStep::FollowUps));
+    let mut skipped: Vec<(String, usize)> = Vec::new();
+    for record in records {
+        let Some(count) = record.skipped else {
+            continue;
+        };
+        match skipped.iter_mut().find(|(name, _)| *name == record.world) {
+            Some(entry) => entry.1 = count,
+            None => skipped.push((record.world.clone(), count)),
+        }
+    }
     Report {
+        skipped,
+        old_question_set: records.iter().any(|r| r.skipped.is_none()),
         wording: records
             .iter()
             .map(|r| r.wording)
@@ -493,11 +501,9 @@ fn full_run<'a>(records: &'a [Record], choices: &[Choice], asked: &Record) -> Op
     }
 }
 
-/// Whether the two replies differ in being correct, inventing something, or leaking.
+/// Whether the two replies differ in being correct or inventing something.
 fn differs(asked: &Record, full: &Record) -> bool {
-    asked.correct() != full.correct()
-        || asked.invented.is_empty() != full.invented.is_empty()
-        || asked.leaks.is_empty() != full.leaks.is_empty()
+    asked.correct() != full.correct() || asked.invented.is_empty() != full.invented.is_empty()
 }
 
 /// `Report::choices`.
@@ -524,15 +530,13 @@ fn choices(records: &[Record]) -> Vec<Choice> {
                     repeats.dedup();
                     let asked = runs.len();
                     let invented = runs.iter().filter(|r| !r.invented.is_empty()).count();
-                    let leaks = runs.iter().filter(|r| !r.leaks.is_empty()).count();
                     Some(TemperatureScore {
                         temperature,
                         runs: repeats.len(),
                         asked,
                         correct: runs.iter().filter(|r| r.correct()).count(),
                         invented,
-                        leaks,
-                        qualifies: invented * 100 <= INVENTED_BAR * asked && leaks == 0,
+                        qualifies: invented * 100 <= INVENTED_BAR * asked,
                     })
                 })
                 .collect();
@@ -587,11 +591,10 @@ fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdic
     groups(full, |r| (r.model.clone(), r.temperature))
         .into_iter()
         .map(|((model, temperature), members)| {
-            // Each question counts as the mean of its runs; leaks count every run.
+            // Each question counts as the mean of its runs.
             let asked = questions(&members).len();
             let correct = mean_count(&members, |r| r.correct());
             let invented = mean_count(&members, |r| !r.invented.is_empty());
-            let leaks = members.iter().filter(|r| !r.leaks.is_empty()).count();
             let in_time = mean_count(&members, |r| in_time(r, limit_ms));
             let no_reply = mean_count(&members, |r| r.error.is_some());
             let generation = members[0].generation.clone();
@@ -616,11 +619,9 @@ fn verdicts(judged: &[&Record], limit_ms: u64, world_count: usize) -> Vec<Verdic
                 asked,
                 correct,
                 invented,
-                leaks,
                 no_reply,
                 passed: correct + ROUNDING >= share(CORRECT_BAR, asked)
-                    && invented <= share(INVENTED_BAR, asked) + ROUNDING
-                    && leaks == 0,
+                    && invented <= share(INVENTED_BAR, asked) + ROUNDING,
                 in_time,
                 fast,
             }
@@ -645,7 +646,6 @@ fn scores(records: &[Record], limit_ms: u64) -> Vec<Score> {
         let asked = scored.len();
         let correct = scored.iter().filter(|r| r.correct()).count();
         let invented = scored.iter().filter(|r| !r.invented.is_empty()).count();
-        let leaks = scored.iter().filter(|r| !r.leaks.is_empty()).count();
         let timely = if mode == Mode::SearchOnly || members[0].reference {
             0
         } else {
@@ -662,7 +662,6 @@ fn scores(records: &[Record], limit_ms: u64) -> Vec<Score> {
             asked,
             correct,
             invented,
-            leaks,
             no_reply,
             in_time: timely,
             nothing_needed: members.len() - asked,
@@ -708,7 +707,6 @@ fn types(judged: &[&Record]) -> Vec<TypeScore> {
         asked: questions(&members).len(),
         correct: mean_count(&members, |r| r.correct()),
         invented: mean_count(&members, |r| !r.invented.is_empty()),
-        leaks: members.iter().filter(|r| !r.leaks.is_empty()).count(),
     })
     .collect()
 }
@@ -741,7 +739,6 @@ fn totals(judged: &[&Record]) -> Vec<ModeTotal> {
                 asked: questions(&scored).len(),
                 correct: mean_count(&scored, |r| r.correct()),
                 invented: mean_count(&scored, |r| !r.invented.is_empty()),
-                leaks: scored.iter().filter(|r| !r.leaks.is_empty()).count(),
                 nothing_needed: members.len() - scored.len(),
             })
         })
