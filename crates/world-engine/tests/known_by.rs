@@ -7,11 +7,11 @@ mod support;
 use std::path::Path;
 
 use support::links::{assert_known_by, assert_public, cards, known_by, secret, viewers, Cards};
-use support::{as_list, assert_sound, content};
+use support::{as_list, assert_sound, content, open};
 use world_engine::{
     accept_session_edge, accept_session_edge_known_by, clear_undo_history, create_edge,
-    delete_node, edge_audiences_of_node, edge_known_by_of_node, edges_of_node, get_edge,
-    hidden_in_view, history_labels, list_unplaced, neighbourhood_page, redo, rename_edge,
+    create_node, delete_node, edge_audiences_of_node, edge_known_by_of_node, edges_of_node,
+    get_edge, hidden_in_view, history_labels, list_unplaced, neighbourhood_page, redo, rename_edge,
     reverse_edge, set_edge_audiences, set_edge_known_by, tree_view, undo, AudienceNode, Edge,
     EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope,
 };
@@ -334,6 +334,72 @@ fn setting_known_by_is_one_undo_step_and_redo_restores_it_exactly() {
     }
 }
 
+/// Runs `same`, a write that sets what the Edge already has, with one step to undo and one to redo in the history. It
+/// must change nothing, record no step and keep the redo.
+#[track_caller]
+fn assert_no_step(w: &Cards, edge: i64, same: impl Fn()) {
+    clear_undo_history(&w.path);
+    create_node(&w.path, "Fenwick").unwrap();
+    rename_edge(&w.path, edge, "commands").unwrap();
+    undo(&w.path).unwrap();
+    let before = content(&w.path);
+    let labels = history_labels(&w.path).unwrap();
+    assert_eq!(labels.undo_label.as_deref(), Some("Create Node Fenwick"));
+    assert_eq!(
+        labels.redo_label.as_deref(),
+        Some("Rename Edge to commands")
+    );
+
+    same();
+
+    assert_eq!(content(&w.path), before);
+    assert_eq!(
+        history_labels(&w.path).unwrap(),
+        labels,
+        "no step, and redo is kept"
+    );
+    redo(&w.path).unwrap();
+    assert_eq!(get_edge(&w.path, edge).unwrap().predicate, "commands");
+    undo(&w.path).unwrap();
+    undo(&w.path).unwrap();
+}
+
+#[test]
+fn setting_the_known_by_an_edge_already_has_records_no_step_and_keeps_redo() {
+    let (w, edge) = rules();
+    for (saved, same) in [
+        (everyone(), everyone()),
+        // What the scope drops is not a difference.
+        (everyone(), choice(KnownByScope::Everyone, true, &[w.silas])),
+        (nobody(), nobody()),
+        (nobody(), choice(KnownByScope::Nobody, true, &[w.silas])),
+        (only(&[w.silas]), only(&[w.silas])),
+        // Nor are the order of the knowers and a repeat.
+        (
+            hidden_by(&[w.silas, w.ysra]),
+            hidden_by(&[w.ysra, w.silas, w.ysra]),
+        ),
+    ] {
+        let known = set_edge_known_by(&w.path, edge, saved).unwrap();
+        assert_no_step(&w, edge, || {
+            let returned = set_edge_known_by(&w.path, edge, same.clone()).unwrap();
+            assert_eq!(returned, known, "it still answers with the Known by");
+        });
+    }
+}
+
+#[test]
+fn setting_the_audiences_an_edge_already_has_records_no_step_and_keeps_redo() {
+    let (w, edge) = rules();
+    for ids in [vec![], vec![w.silas, w.ysra]] {
+        set_edge_audiences(&w.path, edge, &ids).unwrap();
+        assert_no_step(&w, edge, || {
+            let nodes = set_edge_audiences(&w.path, edge, &ids).unwrap();
+            assert_eq!(nodes.iter().map(|n| n.id).collect::<Vec<_>>(), ids);
+        });
+    }
+}
+
 #[test]
 fn undoing_the_delete_of_an_edge_brings_its_known_by_back() {
     let (w, edge) = rules();
@@ -373,6 +439,32 @@ fn an_edge_known_to_nobody_is_hidden_from_every_audience_and_the_dm_sees_it() {
     }
     let dm = graph_edges(&w.path, w.duke, EdgeFilter::default());
     assert_eq!(dm.iter().map(|e| e.id).collect::<Vec<_>>(), [edge]);
+}
+
+#[test]
+fn an_edge_for_only_these_with_no_knower_left_in_the_file_is_hidden_from_every_audience() {
+    // No command makes such an Edge, but a damaged or edited file can hold one. It must not read as known to everyone.
+    for sent in [only, hidden_by] {
+        let (w, edge) = rules();
+        set_edge_known_by(&w.path, edge, sent(&[w.silas])).unwrap();
+        open(&w.path)
+            .execute("DELETE FROM edge_audiences", [])
+            .unwrap();
+        // A write by the engine moves the revision, so no answer comes from a graph read before the change.
+        create_node(&w.path, "Fenwick").unwrap();
+
+        assert_eq!(viewers(&w.path, edge), [] as [i64; 0]);
+        for audience in [w.duke, w.guard, w.silas] {
+            let filter = as_known_to(audience);
+            assert!(graph_edges(&w.path, w.duke, filter).is_empty());
+            assert!(tree_edges(&w.path, filter).is_empty());
+            let hidden = hidden_in_view(&w.path, filter).unwrap();
+            assert_eq!(hidden.edge_ids, [edge]);
+            assert_eq!(hidden.node_ids, [w.guard, w.duke]);
+        }
+        let dm = graph_edges(&w.path, w.duke, EdgeFilter::default());
+        assert_eq!(dm.iter().map(|e| e.id).collect::<Vec<_>>(), [edge]);
+    }
 }
 
 #[test]
