@@ -34,6 +34,10 @@ Time State (ADR 0004) is unaffected: the date drives only this view.
 
 The Lore Assistant gets a small, always-in-context timeline summary, as World Rules do (ADR 0027): Era names, hooks, Epoch labels and date ranges, plus the World's present date. A secret Era's DM Secret goes in only when the conversation's "include secrets" toggle is on (ADR 0012). It adds no embeddings.
 
+## Amendment (DM, 2026-12-30)
+
+The "as of" filter stays on the canvas. The World Agent does not use it: it is given the dates and works out the answer (ADR 0035).
+
 ## Known gaps
 
 - Edges are not drawn on the timeline.
