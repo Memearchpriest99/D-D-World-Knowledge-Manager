@@ -1,4 +1,4 @@
-// Pins the mechanical UI rules: no colour literals outside tokens.css, writes via mutate(), and the tracked Markdown allow-list.
+// Pins the mechanical UI rules: no colour literals outside tokens.css, writes via mutate(), switches as checkboxes, and the tracked Markdown allow-list.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -58,6 +58,33 @@ function writingCommands(): Set<string> {
   return writes;
 }
 
+/** The index just past the `>` that closes the JSX tag opened at `start`. A `>` inside {} (an arrow function) does not close it. */
+function openingTagEnd(text: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}") depth--;
+    else if (text[i] === ">" && depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/** Elements with role="switch" in one file that are not an <input type="checkbox">. */
+function switchViolations(file: string, text: string): string[] {
+  const tags = [...text.matchAll(/<([A-Za-z][\w.]*)(?=\s)/g)].map((m) => ({
+    name: m[1],
+    start: m.index,
+    end: openingTagEnd(text, m.index),
+  }));
+  return [...text.matchAll(/\brole=\{?\s*["'`]switch["'`]/g)].flatMap((m) => {
+    // The innermost tag around the role: the last one opened before it that is still open there.
+    const tag = tags.filter((t) => t.start < m.index && m.index < t.end).at(-1);
+    const source = tag ? text.slice(tag.start, tag.end) : "";
+    if (tag?.name === "input" && /\btype=\{?\s*["'`]checkbox["'`]/.test(source)) return [];
+    return [`${file}:${lineOf(text, m.index)}: role="switch" on <${tag?.name ?? "unknown"}>`];
+  });
+}
+
 /** Markdown files tracked by git that are not on the allow-list. */
 function unlistedMarkdown(tracked: string[]): string[] {
   const allowed = [/^README\.md$/, /^CLAUDE\.md$/, /^GLOSSARY\.md$/, /^CODING_STANDARDS\.md$/, /^docs\/.+\.md$/];
@@ -102,6 +129,25 @@ test("the invoke scan flags a planted write and an unreadable command name, and 
   assert.equal(invokeViolations("a.tsx", "await invoke<T>(name, {});", writes).length, 1);
   assert.deepEqual(invokeViolations("a.tsx", 'await invoke<Node[]>("list_nodes", {});', writes), []);
   assert.deepEqual(invokeViolations("a.ts", 'import { invoke } from "@tauri-apps/api/core";', writes), []);
+});
+
+test("every role=\"switch\" in src is an <input type=\"checkbox\">, so its state shows on screen", () => {
+  const violations = filesUnder(srcDir, [".tsx"]).flatMap((file) => switchViolations(rel(file), readFileSync(file, "utf8")));
+  assert.deepEqual(
+    violations,
+    [],
+    'rule: a switch is an <input type="checkbox" role="switch">; a button with aria-checked looks the same on and off. Violations:\n' +
+      violations.join("\n"),
+  );
+});
+
+test("the switch scan flags a planted button and a wrong input, and accepts a checkbox", () => {
+  const button = '<label>\n  <button type="button" onClick={() => set(!on)} role="switch" aria-checked={on}>\n';
+  assert.deepEqual(switchViolations("a.tsx", button), ['a.tsx:2: role="switch" on <button>']);
+  assert.equal(switchViolations("a.tsx", '<input type="text" role="switch" />').length, 1);
+  assert.equal(switchViolations("a.tsx", '<input type="checkbox" /><div role={"switch"}></div>').length, 1);
+  assert.deepEqual(switchViolations("a.tsx", '<input onChange={(e) => set(e)} role="switch" checked={on} type="checkbox" />'), []);
+  assert.deepEqual(switchViolations("a.tsx", '<button type="button" aria-pressed={on}>'), []);
 });
 
 test("only the allow-listed Markdown files are tracked by git", () => {
