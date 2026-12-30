@@ -6,7 +6,10 @@ import { useFlushRegistry } from "./FlushContext";
 import { flushThen } from "./flush";
 import { edgeStateWords } from "./edgeState";
 import { useAiState } from "./AiPanel";
+import { KnownByPicker } from "./KnownByPicker";
 import {
+  SECRET_EVENT_NOTE,
+  acceptKnownByArgs,
   aiEdgeLine,
   aiFlipFor,
   aiPredicateFor,
@@ -14,10 +17,17 @@ import {
   acceptSessionEdgeArgs,
   canAskAi,
   canAccept,
+  chooseAudiences,
+  chooseEveryone,
   createEdgeArgs,
+  createEventArgs,
+  currentKnownBy,
   edgeCreatedMessage,
   historicalEventMessage,
+  knownByLine,
   markedPastMessage,
+  sessionLogWarning,
+  startingAudiences,
   swapDirection,
   type AiFlipSuggestion,
   type AiPredicateSuggestion,
@@ -25,6 +35,8 @@ import {
   type EdgeDraft,
   type EndEdgeGroup,
   type EndEdgeProposal,
+  type KnownBy,
+  type KnownByNode,
   type NewEdgeProposal,
   type ConvertProposal,
   type SessionProposals,
@@ -39,10 +51,13 @@ const AI_REJECTED = "AI suggestion rejected.";
 // It reloads when the World revision moves, and recomputes when opened or refreshed by hand.
 export function SessionProposalsSection({
   node,
+  nodes,
   worldPath,
   onOpenNode,
 }: {
   node: NodeData;
+  // Every Node of the World, so a secret end and the picker's choices are known (ADR 0034).
+  nodes: KnownByNode[];
   worldPath: string;
   onOpenNode: (id: number) => void;
 }) {
@@ -124,6 +139,7 @@ export function SessionProposalsSection({
   }
 
   const count = proposals ? proposals.count : null;
+  const warning = sessionLogWarning({ secret: node.secret, traits: node.traits }, nodes);
   const endGroups: EndEdgeGroup[] = proposals ? proposals.endEdgeGroups : [];
   const newEdges: NewEdgeProposal[] = proposals ? proposals.newEdges : [];
   const newEdgesHeadingId = `${baseId}-new-edges`;
@@ -144,6 +160,11 @@ export function SessionProposalsSection({
             </button>
           )}
         </div>
+        {warning && (
+          <p role="note" aria-label="Secret Nodes named in this Session Log" className="proposal-note">
+            {warning}
+          </p>
+        )}
         {count === 0 && <p>{NOTHING_TO_REVIEW}</p>}
         {newEdges.length > 0 && (
           <section role="group" aria-labelledby={newEdgesHeadingId} className="proposal-group">
@@ -153,19 +174,22 @@ export function SessionProposalsSection({
                 <NewEdgeRow
                   key={p.fingerprint}
                   proposal={p}
+                  nodes={nodes}
                   busy={busy}
                   ai={aiPredicateFor(ai, p.fingerprint, rejected)}
-                  onAcceptAi={(s, audience) =>
+                  onAcceptAi={(s, audience, knownBy) =>
                     act(async () => {
                       const draft = { sourceId: s.sourceId, sourceTitle: s.sourceTitle, targetId: s.targetId, targetTitle: s.targetTitle };
-                      await mutate("accept_session_edge", acceptSessionEdgeArgs(draft, s.predicate, audience));
+                      if (knownBy) await mutate("accept_session_edge_known_by", acceptKnownByArgs(draft, s.predicate, knownBy));
+                      else await mutate("accept_session_edge", acceptSessionEdgeArgs(draft, s.predicate, audience));
                       return edgeCreatedMessage(s.sourceTitle, s.predicate, s.targetTitle);
                     })
                   }
                   onRejectAi={(s) => rejectAi(s.fingerprints)}
-                  onAccept={(draft, predicate) =>
+                  onAccept={(draft, predicate, knownBy) =>
                     act(async () => {
-                      await mutate("create_edge", createEdgeArgs(draft, predicate));
+                      if (knownBy) await mutate("accept_session_edge_known_by", acceptKnownByArgs(draft, predicate, knownBy));
+                      else await mutate("create_edge", createEdgeArgs(draft, predicate));
                       return edgeCreatedMessage(draft.sourceTitle, predicate, draft.targetTitle);
                     })
                   }
@@ -208,12 +232,13 @@ export function SessionProposalsSection({
             key={proposals.convert.fingerprint + proposals.convert.title}
             convert={proposals.convert}
             busy={busy}
-            onConvert={(title) =>
+            secret={node.secret}
+            onConvert={(title, keepSecret) =>
               act(async () => {
-                const event = await mutate<{ node: { id: number; title: string } }>("create_historical_event", {
-                  sessionNodeId: node.id,
-                  title: title.trim() === "" ? null : title.trim(),
-                });
+                const event = await mutate<{ node: { id: number; title: string } }>(
+                  "create_historical_event",
+                  createEventArgs(node, title, keepSecret),
+                );
                 setCreated({ id: event.node.id, title: event.node.title });
                 return historicalEventMessage(event.node.title);
               })
@@ -243,6 +268,7 @@ export function SessionProposalsSection({
 
 function NewEdgeRow({
   proposal,
+  nodes,
   busy,
   ai,
   onAcceptAi,
@@ -251,11 +277,12 @@ function NewEdgeRow({
   onDismiss,
 }: {
   proposal: NewEdgeProposal;
+  nodes: KnownByNode[];
   busy: boolean;
   ai: AiPredicateSuggestion | null;
-  onAcceptAi: (s: AiPredicateSuggestion, audience: string) => Promise<void>;
+  onAcceptAi: (s: AiPredicateSuggestion, audience: string, knownBy: KnownBy | null) => Promise<void>;
   onRejectAi: (s: AiPredicateSuggestion) => void;
-  onAccept: (draft: EdgeDraft, predicate: string) => Promise<void>;
+  onAccept: (draft: EdgeDraft, predicate: string, knownBy: KnownBy | null) => Promise<void>;
   onDismiss: () => Promise<void>;
 }) {
   const predicateId = useId();
@@ -267,6 +294,10 @@ function NewEdgeRow({
     targetTitle: proposal.targetTitle,
   });
   const [predicate, setPredicate] = useState("");
+  // Who knows the Edge, when an end is a secret Node. Kept in this row only, so it survives a refresh of the
+  // suggestions and never reaches another row. Null until the DM changes it: then the Node's own Known by list starts it.
+  const [choice, setChoice] = useState<KnownBy | null>(null);
+  const knownBy = currentKnownBy(choice, startingAudiences(draft, nodes));
   const pair = `${draft.sourceTitle} → ${draft.targetTitle}`;
 
   return (
@@ -277,12 +308,37 @@ function NewEdgeRow({
           <li key={e.bulletIndex}>{e.bulletText}</li>
         ))}
       </ul>
+      {knownBy && (
+        <div>
+          <label>
+            <input
+              type="checkbox"
+              checked={knownBy.everyone}
+              disabled={busy}
+              onChange={(e) => setChoice(chooseEveryone(e.target.checked))}
+            />{" "}
+            Known by everyone
+          </label>
+          <KnownByPicker
+            subject={pair}
+            nodes={nodes}
+            audiences={knownBy.audiences}
+            summary={() => knownByLine(knownBy)}
+            onSave={async (ids) => {
+              setChoice(chooseAudiences(ids, nodes));
+              return true;
+            }}
+          />
+        </div>
+      )}
       {ai && (
         <AiEdgeSuggestion
           key={`${ai.fingerprints.join("|")}:${ai.audience ?? ""}`}
           suggestion={ai}
           busy={busy}
-          onAccept={(audience) => void onAcceptAi(ai, audience)}
+          secret={knownBy !== null}
+          acceptable={canAccept(ai.predicate, knownBy)}
+          onAccept={(audience) => void onAcceptAi(ai, audience, knownBy)}
           onReject={() => onRejectAi(ai)}
         />
       )}
@@ -316,9 +372,9 @@ function NewEdgeRow({
       </button>
       <button
         type="button"
-        disabled={busy || !canAccept(predicate)}
+        disabled={busy || !canAccept(predicate, knownBy)}
         aria-label={`Accept new Edge ${pair}`}
-        onClick={() => void onAccept(draft, predicate)}
+        onClick={() => void onAccept(draft, predicate, knownBy)}
       >
         Accept
       </button>
@@ -400,11 +456,16 @@ function EndEdgeGroupView({
 function AiEdgeSuggestion({
   suggestion,
   busy,
+  secret,
+  acceptable,
   onAccept,
   onReject,
 }: {
   suggestion: AiPredicateSuggestion;
   busy: boolean;
+  // The row's pair has a secret end: who knows it is the picker's choice, not the notes' title.
+  secret: boolean;
+  acceptable: boolean;
   onAccept: (audience: string) => void;
   onReject: () => void;
 }) {
@@ -416,10 +477,11 @@ function AiEdgeSuggestion({
       label={`AI-suggested Edge: ${line}`}
       text={line}
       busy={busy}
+      disabled={!acceptable}
       onAccept={() => onAccept(audience)}
       onReject={onReject}
     >
-      {suggestion.audience !== null && (
+      {suggestion.audience !== null && !secret && (
         <span className="proposal-ai-audience">
           <label htmlFor={audienceId}>Known by</label>
           <input id={audienceId} value={audience} disabled={busy} onChange={(e) => setAudience(e.target.value)} />
@@ -434,6 +496,7 @@ function AiSuggestionRow({
   label,
   text,
   busy,
+  disabled = false,
   onAccept,
   onReject,
   children,
@@ -441,6 +504,7 @@ function AiSuggestionRow({
   label: string;
   text: string;
   busy: boolean;
+  disabled?: boolean;
   onAccept: () => void;
   onReject: () => void;
   children?: ReactNode;
@@ -450,7 +514,7 @@ function AiSuggestionRow({
       <span className="proposal-ai-badge">AI-suggested</span>
       <span className="proposal-ai-text">{text}</span>
       {children}
-      <button type="button" disabled={busy} aria-label={`Accept ${label}`} onClick={onAccept}>
+      <button type="button" disabled={busy || disabled} aria-label={`Accept ${label}`} onClick={onAccept}>
         Accept
       </button>
       <button type="button" disabled={busy} aria-label={`Reject ${label}`} onClick={onReject}>
@@ -463,26 +527,46 @@ function AiSuggestionRow({
 function ConvertRow({
   convert,
   busy,
+  secret,
   onConvert,
   onDismiss,
 }: {
   convert: ConvertProposal;
   busy: boolean;
-  onConvert: (title: string) => Promise<void>;
+  // The Session Log carries the Secret Label, so the Event can be made secret too.
+  secret: boolean;
+  onConvert: (title: string, keepSecret: boolean) => Promise<void>;
   onDismiss: () => Promise<void>;
 }) {
   const headingId = useId();
   const titleId = useId();
   const [title, setTitle] = useState(convert.title);
+  // On by default: a secret log makes a secret Event unless the DM turns the switch off.
+  const [keepSecret, setKeepSecret] = useState(true);
   const n = convert.mentionedCount;
   return (
     <section role="group" aria-labelledby={headingId} className="proposal-group">
       <h3 id={headingId}>Convert This Session into a Historical Event</h3>
       <p className="proposal-note">Links the {n} mentioned {n === 1 ? "Node" : "Nodes"}.</p>
+      {secret && (
+        <div>
+          <label>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={keepSecret}
+              disabled={busy}
+              onChange={(e) => setKeepSecret(e.target.checked)}
+            />{" "}
+            Keep this Event secret
+          </label>
+          <p className="proposal-note">{SECRET_EVENT_NOTE}</p>
+        </div>
+      )}
       <label htmlFor={titleId}>Title</label>
       <input id={titleId} value={title} onChange={(e) => setTitle(e.target.value)} />
       <div className="proposal-actions">
-        <button type="button" disabled={busy} onClick={() => void onConvert(title)}>
+        <button type="button" disabled={busy} onClick={() => void onConvert(title, keepSecret)}>
           Convert
         </button>
         <button type="button" disabled={busy} aria-label="Dismiss the conversion proposal" onClick={() => void onDismiss()}>

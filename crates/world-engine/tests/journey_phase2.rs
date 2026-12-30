@@ -347,7 +347,7 @@ fn a_dm_flips_filters_walks_a_session_log_and_undoes_and_redoes_every_step() {
     );
 
     // Convert the log to a Historical Event in one step.
-    let event = create_historical_event(&path, session, Some("The Siege of Mire")).unwrap();
+    let event = create_historical_event(&path, session, Some("The Siege of Mire"), false).unwrap();
     states.push(snapshot(&path));
     assert_eq!(event.node.title, "The Siege of Mire");
     assert!(

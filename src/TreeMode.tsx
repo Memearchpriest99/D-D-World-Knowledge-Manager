@@ -34,7 +34,8 @@ import { edgeClasses, edgeLabel } from "./edgeState";
 import type { SelectedEdge } from "./EdgeActionBar";
 import { FirstStepPrompt } from "./FirstStepPrompt";
 import { CanvasControls } from "./CanvasControls";
-import { answerForView } from "./viewAs";
+import { answerForView, type ViewAs } from "./viewAs";
+import { secretsFilterNote, secretsOnlyIds } from "./secrets";
 import { canvasTitle } from "./secretNodes";
 
 cytoscape.use(dagre);
@@ -60,6 +61,7 @@ interface TreeEdge {
   time_state: "current" | "past";
   certainty: "canon" | "rumor";
   containment: boolean;
+  secret: boolean;
 }
 
 interface TreeView {
@@ -100,16 +102,25 @@ function rowAt(y: number): number {
   return Math.floor(y / BAND_HEIGHT_PX);
 }
 
-function elementsFor(view: TreeView, labelsOn: boolean, ghost: GhostSet | null): ElementDefinition[] {
+// What the canvas draws: every loaded Node, or only the kept ones under the has secrets filter (ticket 08). The layout still
+// reads every loaded Node, so a kept Node keeps its place.
+function elementsFor(
+  view: TreeView,
+  labelsOn: boolean,
+  ghost: GhostSet | null,
+  viewer: ViewAs,
+  keep: ReadonlySet<number> | null,
+): ElementDefinition[] {
   const ids = new Set(view.nodes.map((n) => n.node.id));
-  const nodes: ElementDefinition[] = view.nodes.map((item) => ({
-    data: { id: String(item.node.id), title: item.node.title, label: treeLabel(item, ids) },
+  const drawnId = (id: number) => keep === null || keep.has(id);
+  const nodes: ElementDefinition[] = view.nodes.filter((item) => drawnId(item.node.id)).map((item) => ({
+    data: { id: String(item.node.id), title: item.node.title, label: treeLabel(item, ids, viewer) },
     classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : "", ghostClass(ghost, item.node.id, "nodes")]
       .filter(Boolean)
       .join(" "),
   }));
   const edges: ElementDefinition[] = view.edges
-    .filter((e) => ids.has(e.source) && ids.has(e.target))
+    .filter((e) => ids.has(e.source) && ids.has(e.target) && drawnId(e.source) && drawnId(e.target))
     .map((e) => {
       return {
         data: {
@@ -207,6 +218,8 @@ export function TreeMode({
   onSelect,
   onSelectEdge,
   hiddenFocus,
+  viewAs,
+  secretsOnly,
 }: {
   worldPath: string;
   focusId: number | null;
@@ -225,6 +238,10 @@ export function TreeMode({
   onSelectEdge: (edge: SelectedEdge | null) => void;
   // The focus, when the Audience does not know it: named in place of the canvas (ADR 0034).
   hiddenFocus: string | null;
+  // The View as the DM sees (the real one, also while ghosting): the badge reads it. Null is the DM's own view.
+  viewAs: ViewAs;
+  // The has secrets filter, already off during View as (ticket 08): only Nodes with a secret are drawn.
+  secretsOnly: boolean;
 }) {
   const { revision } = useWorldRevision();
   const { blocked } = useLabelHighlight();
@@ -261,7 +278,13 @@ export function TreeMode({
     const structural = data.edges.filter((e) => e.containment && e.time_state === "current" && e.certainty === "canon");
     return layoutRows(model.bands, structural);
   }, [data, model]);
-  const rows = useMemo(() => (data ? outlineRows(data.nodes, collapsed) : []), [data, collapsed]);
+  // The Nodes the filter keeps. Layout and the outline read every loaded Node; only what is drawn is filtered.
+  const keep = useMemo(
+    () => (data && secretsOnly ? secretsOnlyIds(data.nodes.map((n) => n.node), focusId) : null),
+    [data, secretsOnly, focusId],
+  );
+  const rows = useMemo(() => (data ? outlineRows(data.nodes, collapsed, viewAs, keep) : []), [data, collapsed, viewAs, keep]);
+  const keptNote = data && keep ? secretsFilterNote(data.nodes.filter((n) => keep.has(n.node.id))) : null;
   const tabRow = rows.findIndex((r) => r.id === activeId);
   const stopIndex = tabRow >= 0 ? tabRow : Math.max(0, rows.findIndex((r) => r.id === focusId));
 
@@ -362,7 +385,7 @@ export function TreeMode({
     let resetTimer: ReturnType<typeof setTimeout> | undefined;
     const cy = cytoscape({
       container: el,
-      elements: elementsFor(data, labelsOn, ghost),
+      elements: elementsFor(data, labelsOn, ghost, viewAs, keep),
       style: treeStyle(),
       layout: { name: "preset" },
       minZoom: 0.2,
@@ -433,7 +456,7 @@ export function TreeMode({
       cyRef.current = null;
       cy.destroy();
     };
-  }, [data, themeVersion, ghost]);
+  }, [data, themeVersion, ghost, viewAs, keep]);
 
   useEffect(() => {
     if (cyRef.current) markBlocked(cyRef.current, blocked);
@@ -491,6 +514,7 @@ export function TreeMode({
           {unplacedLabel(data?.unplaced_count ?? 0)}
         </button>
       </div>
+      {keptNote && <p role="status">{keptNote}</p>}
       {data?.truncated && pagingCurrent && (
         <p className="graph-paging">
           Showing {data.nodes.length} of {data.total},{" "}
@@ -522,6 +546,9 @@ export function TreeMode({
         </li>
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
+        </li>
+        <li>
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
         </li>
       </ul>
       <div className="graph-stage tree-stage">
@@ -573,7 +600,7 @@ export function TreeMode({
                     choose(n.id);
                   }}
                 >
-                  {canvasTitle(n)}
+                  {canvasTitle(n, viewAs)}
                 </button>
               </li>
             ))}

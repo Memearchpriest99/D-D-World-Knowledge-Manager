@@ -641,6 +641,11 @@ body.pane-dragging .pane {
   color: var(--content);
 }
 
+.chip-has-secrets {
+  border-style: double;
+  color: var(--content);
+}
+
 .secret-node {
   border-top: 1px dashed var(--content);
   padding-top: 0.5rem;
@@ -800,7 +805,8 @@ body.pane-dragging .pane {
 
 .legend-dim,
 .legend-past,
-.legend-rumor {
+.legend-rumor,
+.legend-secret {
   display: inline-block;
   width: 18px;
   border-top: 2px solid var(--graph-edge);
@@ -818,6 +824,11 @@ body.pane-dragging .pane {
 
 .legend-rumor {
   border-top-style: dotted;
+}
+
+.legend-secret {
+  border-top-style: dashed;
+  border-top-width: 1px;
 }
 
 .graph-empty {

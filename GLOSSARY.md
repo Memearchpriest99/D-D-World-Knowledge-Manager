@@ -37,12 +37,18 @@ Whether an Edge is established lore (`canon`) or unconfirmed (`rumor`). Independ
 _Avoid_: Status, confidence
 
 **DM Secret**:
-Hidden truth or plot hook on a Node, kept apart from the Node's public traits. Planned (ADR 0034): a Node may hold several, each with the Audiences that know it; with none named, nobody in the World knows it, only the DM. An Edge made by a mention in a DM Secret is secret too, and known to the same Audiences.
+Hidden truth or plot hook on a Node, kept apart from the Node's public traits. A Node may hold several, each with its own **Known by** list; an empty list means nobody in the World knows it, only the DM. A mention in a DM Secret makes a secret link.
 _Avoid_: Spoiler, private note
 
-**Secret Node** (planned, ADR 0034):
-A Node that is secret as a whole, such as a cult nobody knows exists, marked by the built-in Label `Secret`. It has its own Audiences, read as a DM Secret's are. Not the same as a public Node that holds a DM Secret.
+**Secret Node** (ADR 0034):
+A Node that is secret as a whole, such as a cult nobody knows exists, marked by the built-in Label `Secret`. It has its own Known by list, read as a DM Secret's is. Not the same as a public Node that holds a DM Secret.
 _Avoid_: Hidden node, private node
+
+**Known by**:
+The Audiences (Nodes) on a DM Secret, a Secret Node or a secret link. Unlike an Edge's Audiences, an empty list means nobody, not everyone. Knowing a secret does not mean knowing who else knows it.
+
+**Secret link**:
+An Edge made by an `@` mention in a DM Secret (ADR 0034). It is known by the Known by list of that secret, so nobody knows it while nobody knows the secret.
 
 **Session Log**:
 A Node recording what happened in one play session, whose bullets can propose changes to canon.

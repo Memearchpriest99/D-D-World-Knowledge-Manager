@@ -5,6 +5,7 @@
       "containment": false,
       "id": 1,
       "predicate": "is mentioned",
+      "secret": false,
       "source": 2,
       "target": 1,
       "time_state": "current"
@@ -14,6 +15,7 @@
       "containment": true,
       "id": 3,
       "predicate": "within",
+      "secret": false,
       "source": 2,
       "target": 1,
       "time_state": "current"
@@ -23,6 +25,7 @@
       "containment": true,
       "id": 4,
       "predicate": "within",
+      "secret": false,
       "source": 3,
       "target": 2,
       "time_state": "current"
@@ -32,6 +35,7 @@
       "containment": true,
       "id": 6,
       "predicate": "lives in",
+      "secret": false,
       "source": 5,
       "target": 2,
       "time_state": "current"
@@ -41,6 +45,7 @@
       "containment": false,
       "id": 7,
       "predicate": "trades with",
+      "secret": false,
       "source": 1,
       "target": 2,
       "time_state": "current"
@@ -50,6 +55,7 @@
       "containment": false,
       "id": 9,
       "predicate": "is rumoured to be a spy",
+      "secret": false,
       "source": 5,
       "target": 1,
       "time_state": "current"

@@ -15,7 +15,7 @@ Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, 
 - a title and one or more **Labels** (Town, Faction, Person, Artifact, Session Log, or any label you create). Labels are free tags with no rules attached, so a Town can become a City at any time. Every Node keeps at least one Label; a Node created without one gets the built-in `Unsorted` Label. Custom Labels can be renamed and deleted, but built-in Labels cannot, and a Label still on Nodes can only be deleted after those Nodes are relabelled.
 - a **one-line hook** (max 200 characters, a hard limit), used on hover-cards and as the search anchor
 - **3–5 trait bullets** (a soft guideline)
-- **DM secrets**, a separate section kept apart from the rest of the card
+- **DM secrets**, a separate section kept apart from the rest of the card. Each secret has a **Known by** list of the Nodes that know it; with none, only you know it. A whole Node can be secret too, with the built-in `Secret` Label.
 
 **Edges** are directed, named relationships: `King Aldric --[secretly funds]--> The Red Hand`. Each edge has two independent properties:
 
@@ -47,7 +47,7 @@ Any edge can be reversed with **Reverse direction** on its action bar. It swaps 
 - **VRAM-tiered models.** When a model loads, the app measures the free VRAM of the GPU you chose and picks the largest tier that fits a budget of the smaller of 4 GB and half of that free VRAM, so it can sit alongside other software. If no tier fits, AI features are unavailable.
 - **Installed for you.** The installer sets up the app. On first launch the app detects your GPU and offers to download the matching backend and models from this project's own release assets; if your free VRAM later calls for a different model, the AI panel offers that download too. Once downloaded, everything works offline (ADR 0011). You never have to find or install a model yourself.
 - **Apache-2.0 / MIT models only.** The project is Apache-2.0, and only equally permissive models are shipped.
-- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that conversation (off by default, clearly marked when on).
+- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that conversation (off by default, clearly marked when on). Secret Nodes stay out of the public search, and the assistant does not see Known by lists yet.
 
 ### Models
 

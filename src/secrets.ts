@@ -3,6 +3,7 @@
 // rows the DM is still typing in.
 
 import type { AudienceNode } from "./audiences";
+import type { ViewAs } from "./viewAs";
 
 /** One secret as the engine returns it: its id, its position, its text and the Nodes that know it. */
 export interface SecretData {
@@ -154,4 +155,52 @@ export function knownByLossText(count: number): string {
   if (count === 0) return "";
   if (count === 1) return "1 Known by entry on a secret or a secret Node will be removed with it.";
   return `${count} Known by entries on secrets or secret Nodes will be removed with it.`;
+}
+
+/** The badge a Node with at least one saved DM Secret shows. It is not a Label. */
+export const HAS_SECRETS = "Has secrets";
+
+/** Whether a Node holds at least one saved DM Secret. The Secret Label alone does not count. */
+export function holdsSecrets(node: { secrets?: readonly unknown[] }): boolean {
+  return (node.secrets?.length ?? 0) > 0;
+}
+
+/** Whether the badge is drawn: only in the DM's view, never during View as. */
+export function showsHasSecrets(node: { secrets?: readonly unknown[] }, viewer: ViewAs): boolean {
+  return viewer === null && holdsSecrets(node);
+}
+
+/** The ids of the Nodes that show the badge. Empty during View as. */
+export function badgedIds(nodes: { id: number; secrets?: readonly unknown[] }[], viewer: ViewAs): Set<number> {
+  return new Set(nodes.filter((n) => showsHasSecrets(n, viewer)).map((n) => n.id));
+}
+
+/** Whether the has secrets filter applies: it is on, and the DM is the viewer. It is not applied during View as. */
+export function secretsFilterOn(checked: boolean, viewer: ViewAs): boolean {
+  return checked && viewer === null;
+}
+
+/** The ids the filter keeps: every Node with a secret, and the focus (the canvas always keeps its focus Node). */
+export function secretsOnlyIds(nodes: { id: number; secrets?: readonly unknown[] }[], focusId: number | null): Set<number> {
+  return new Set(nodes.filter((n) => n.id === focusId || holdsSecrets(n)).map((n) => n.id));
+}
+
+/**
+ * What the canvas draws under the filter: the kept Nodes and the Edges between two of them, in the order given. The
+ * loaded answer is not changed, since Show more counts from it.
+ */
+export function secretsOnlyCanvas<T extends { node: { id: number; secrets?: readonly unknown[] } }, E extends { source: number; target: number }>(
+  view: { nodes: T[]; edges: E[] },
+  focusId: number | null,
+): { nodes: T[]; edges: E[] } {
+  const keep = secretsOnlyIds(view.nodes.map((n) => n.node), focusId);
+  return {
+    nodes: view.nodes.filter((n) => keep.has(n.node.id)),
+    edges: view.edges.filter((e) => keep.has(e.source) && keep.has(e.target)),
+  };
+}
+
+/** The line that says the filter left nothing with a secret on the canvas, or null when a Node with one is drawn. */
+export function secretsFilterNote(drawn: { node: { secrets?: readonly unknown[] } }[]): string | null {
+  return drawn.some((n) => holdsSecrets(n.node)) ? null : "No Nodes in this view hold DM Secrets.";
 }

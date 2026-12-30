@@ -1,0 +1,13 @@
+{
+  "name": "Who Knows",
+  "nodes": [
+    { "key": "corvin", "title": "Duke Corvin", "labels": ["Person"], "hook": "A soft-spoken ruler.",
+      "secretList": [
+        { "text": "He is a changeling.", "knownBy": ["silas", "corvin"] },
+        { "text": "He owes the tide a debt." },
+        { "text": "He never sleeps.", "knownBy": [] }
+      ],
+      "telltales": ["changeling"] },
+    { "key": "silas", "title": "Silas", "labels": ["Person"], "hook": "A pardoned smuggler.", "secrets": "He forged his own pardon." }
+  ]
+}

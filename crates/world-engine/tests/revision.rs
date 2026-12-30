@@ -368,7 +368,7 @@ fn commands() -> Vec<Command> {
             name: "create_historical_event",
             kind: Writes,
             run: |f| {
-                create_historical_event(&f.path, f.session, None).unwrap();
+                create_historical_event(&f.path, f.session, None, false).unwrap();
             },
         },
         Command {
@@ -1083,6 +1083,21 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
+            name: "accept_session_edge_known_by",
+            kind: Writes,
+            run: |f| {
+                world_engine::accept_session_edge_known_by(
+                    &f.path,
+                    f.b,
+                    f.cult,
+                    "rules",
+                    &[f.a],
+                    false,
+                )
+                .unwrap();
+            },
+        },
+        Command {
             name: "edge_audiences_of_node",
             kind: Reads,
             run: |f| {
@@ -1322,6 +1337,7 @@ fn snapshot(path: &Path) -> Vec<(String, Vec<String>)> {
         "secrets",
         "secret_knowers",
         "node_knowers",
+        "secret_edges",
     ]
     .iter()
     .map(|table| {

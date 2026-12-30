@@ -1,7 +1,9 @@
 // Pins the DM Secrets list of the index card (ADR 0034, secrets-and-knowers ticket 02): the edits, what is sent to the
-// engine, how a saved or reloaded list merges into the rows on screen, and the wordings.
+// engine, how a saved or reloaded list merges into the rows on screen, and the wordings. Also
+// the "has secrets" badge and filter (ticket 08).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as secretsModule from "../../src/secrets.ts";
 import {
   addSecretRow,
   editSecretText,
@@ -223,4 +225,58 @@ test("U+FEFF is text, as the engine counts it, so its row is sent and keeps the 
     row("new-1", 16, "\uFEFF"),
     row("new-2", 17, "He gambles."),
   ]);
+});
+
+// ---- the "has secrets" badge and filter (ticket 08) ----
+
+const holder = { id: 3, secrets: [saved(12, 0, "He is a changeling.", [])] };
+const plain = { id: 5, secrets: [] };
+
+test("a Node has the badge while it holds a saved secret, and the Secret Label alone does not give it", () => {
+  assert.equal(secretsModule.HAS_SECRETS, "Has secrets");
+  assert.equal(secretsModule.showsHasSecrets(holder, null), true);
+  assert.equal(secretsModule.showsHasSecrets(plain, null), false);
+  assert.equal(secretsModule.showsHasSecrets({ ...plain, secret: true }, null), false);
+});
+
+test("View as shows no badge, not even to an Audience that knows the secret or is Node 0", () => {
+  const known = { id: 3, secrets: [saved(12, 0, "He is a changeling.")] };
+  assert.equal(secretsModule.showsHasSecrets(known, silas.id), false);
+  assert.equal(secretsModule.showsHasSecrets(known, 0), false);
+});
+
+test("the Nodes list's badges are read from the World's Nodes, since a search result does not carry its secrets", () => {
+  assert.deepEqual(secretsModule.badgedIds([holder, plain], null), new Set([3]));
+  assert.deepEqual(secretsModule.badgedIds([holder, plain], silas.id), new Set());
+});
+
+test("the filter applies in the DM's view alone, and is on again when View as ends", () => {
+  assert.equal(secretsModule.secretsFilterOn(true, null), true);
+  assert.equal(secretsModule.secretsFilterOn(true, silas.id), false);
+  assert.equal(secretsModule.secretsFilterOn(true, 0), false);
+  assert.equal(secretsModule.secretsFilterOn(false, null), false);
+});
+
+test("the filtered canvas keeps the focus, the Nodes with secrets, and the Edges between two Nodes it draws", () => {
+  const focus = { node: plain, hops: 0 };
+  const near = { node: holder, hops: 1 };
+  const far = { node: { id: 7, secrets: [] }, hops: 1 };
+  const edges = [
+    { id: 1, source: 5, target: 3 },
+    { id: 2, source: 5, target: 7 },
+    { id: 3, source: 7, target: 3 },
+  ];
+  const view = { nodes: [focus, far, near], edges };
+
+  assert.deepEqual(secretsModule.secretsOnlyCanvas(view, 5), { nodes: [focus, near], edges: [edges[0]] });
+  // Tree mode without a focus.
+  assert.deepEqual(secretsModule.secretsOnlyCanvas(view, null), { nodes: [near], edges: [] });
+  assert.deepEqual(view.nodes, [focus, far, near], "the loaded answer is kept, since Show more counts from it");
+});
+
+test("the filtered canvas says so when no Node it draws holds a secret", () => {
+  const text = "No Nodes in this view hold DM Secrets.";
+  assert.equal(secretsModule.secretsFilterNote([]), text);
+  assert.equal(secretsModule.secretsFilterNote([{ node: plain }]), text);
+  assert.equal(secretsModule.secretsFilterNote([{ node: plain }, { node: holder }]), null);
 });

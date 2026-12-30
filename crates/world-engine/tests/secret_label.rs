@@ -366,11 +366,13 @@ fn accepting_session_proposals_changes_no_secret_label_and_no_list() {
     set_node_text(&w.path, log, TextField::Trait(0), &bullet, None).unwrap();
 
     accept_session_edge(&w.path, w.cult, w.duke, "threatens", Some("The Watch")).unwrap();
-    let event = create_historical_event(&w.path, log, None).unwrap().node;
+    let event = create_historical_event(&w.path, log, None, false)
+        .unwrap()
+        .node;
 
     w.assert_cult_unchanged("proposals were accepted");
     assert_eq!(w.knowers(log), [w.ysra]);
-    // The event has the Historical Event Label alone: a proposal never makes a secret Node.
+    // With the switch off the event is public. `secret_proposals.rs` has it on.
     assert!(!event.secret);
     assert_eq!(event.knowers, []);
     let stub = list_nodes(&w.path)

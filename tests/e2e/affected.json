@@ -11,6 +11,9 @@
     { "why": "DM Secrets on the card, each with who knows it (ADR 0034).",
       "paths": ["src/CardSecrets.tsx", "src/secrets.ts", "crates/world-engine/src/secrets.rs", "tests/e2e/secrets.e2e.ts"],
       "specs": ["secrets.e2e.ts", "card.e2e.ts", "view-as.e2e.ts", "assistant.e2e.ts", "lore.e2e.ts"] },
+    { "why": "The upgrade of old secrets, the DM's own Secret Label and mention links (ADR 0034).",
+      "paths": ["crates/world-engine/src/secrets.rs"],
+      "specs": ["upgrade.e2e.ts"] },
     { "why": "A secret Node: its marker, who knows it, and what View as leaves out of the canvas, the card and the Timeline (ADR 0034).",
       "paths": ["src/secretNodes.ts", "src/SecretNode.tsx"],
       "specs": ["secrets.e2e.ts", "view-as.e2e.ts", "timeline.e2e.ts", "graph.e2e.ts", "tree.e2e.ts", "as-of.e2e.ts", "proposals.e2e.ts"] },
@@ -34,10 +37,10 @@
       "specs": ["world-rules.e2e.ts", "ai.e2e.ts", "assistant.e2e.ts"] },
     { "why": "Edges and their controls, filter and state.",
       "paths": ["src/Edges.tsx", "tests/e2e/edges.e2e.ts"],
-      "specs": ["edges.e2e.ts", "mentions.e2e.ts", "view-as.e2e.ts"] },
+      "specs": ["edges.e2e.ts", "mentions.e2e.ts", "view-as.e2e.ts", "secrets.e2e.ts"] },
     { "why": "Edge controls, filters and state are shown on the ego graph.",
       "paths": ["src/EdgeActionBar.tsx", "src/EdgeControls.tsx", "src/edgeFilter.ts", "src/edgeState.ts"],
-      "specs": ["edges.e2e.ts", "graph.e2e.ts", "undo.e2e.ts", "view-as.e2e.ts"] },
+      "specs": ["edges.e2e.ts", "graph.e2e.ts", "undo.e2e.ts", "view-as.e2e.ts", "secrets.e2e.ts"] },
     { "why": "Mentions write Edges from text.",
       "paths": ["src/Mentions.tsx", "tests/e2e/mentions.e2e.ts"],
       "specs": ["mentions.e2e.ts", "edges.e2e.ts", "secrets.e2e.ts"] },
@@ -49,7 +52,7 @@
       "specs": ["motion.e2e.ts"] },
     { "why": "The tree view and its containment rules.",
       "paths": ["src/TreeMode.tsx", "src/treeModel.ts", "tests/e2e/tree.e2e.ts"],
-      "specs": ["tree.e2e.ts", "structure.e2e.ts", "view-as.e2e.ts"] },
+      "specs": ["tree.e2e.ts", "structure.e2e.ts", "view-as.e2e.ts", "secrets.e2e.ts"] },
     { "why": "Vocabulary hints explain domain terms.",
       "paths": ["src/VocabHint.tsx", "src/vocabulary.ts", "tests/e2e/vocab.e2e.ts"],
       "specs": ["vocab.e2e.ts"] },
@@ -130,6 +133,6 @@
       "specs": ["as-of.e2e.ts", "timeline.e2e.ts", "view-as.e2e.ts"] },
     { "why": "Audiences: Known by and View as (ADR 0028).",
       "paths": ["src/KnownByPicker.tsx", "src/ViewAsPicker.tsx", "src/audiences.ts", "src/soleAudience.ts", "src/viewAs.ts", "crates/world-engine/src/audiences.rs", "tests/e2e/known-by.e2e.ts", "tests/e2e/view-as.e2e.ts"],
-      "specs": ["known-by.e2e.ts", "view-as.e2e.ts", "edges.e2e.ts", "secrets.e2e.ts"] }
+      "specs": ["known-by.e2e.ts", "view-as.e2e.ts", "edges.e2e.ts", "secrets.e2e.ts", "proposals.e2e.ts"] }
   ]
 }

@@ -6,6 +6,8 @@ import { edgeEnds, edgeStateWords } from "./edgeState";
 import { useWorldRevision } from "./WorldRevision";
 import { useFlushRegistry } from "./FlushContext";
 import { flushThen } from "./flush";
+import { showsKnownBy } from "./secretNodes";
+import type { ViewAs } from "./viewAs";
 
 // The Edge the DM tapped on the canvas. Titles come from the canvas answer that was tapped.
 export interface SelectedEdge {
@@ -18,7 +20,18 @@ export interface SelectedEdge {
 // A small bar beside the canvas toolbar for the selected Edge: its Predicate and endpoints in text,
 // its Time State and Certainty in words, the same two controls as the Edges list, and Reverse direction.
 // The Edge is read from its source Node's Edges, so it shows even when the canvas filter hides it. Reloads on every write.
-export function EdgeActionBar({ worldPath, edge, onClose }: { worldPath: string; edge: SelectedEdge; onClose: () => void }) {
+// In View as the Known by badge is not drawn, as on the card and the canvas (ADR 0028, 0034).
+export function EdgeActionBar({
+  worldPath,
+  edge,
+  onClose,
+  viewAs,
+}: {
+  worldPath: string;
+  edge: SelectedEdge;
+  onClose: () => void;
+  viewAs: ViewAs;
+}) {
   const { revision, mutate } = useWorldRevision();
   // Pending card typing is saved before the write, as the state controls do (ticket 30).
   const flushes = useFlushRegistry();
@@ -59,6 +72,7 @@ export function EdgeActionBar({ worldPath, edge, onClose }: { worldPath: string;
             {ends?.from} —{found.predicate}→ {ends?.to}
           </p>
           <p>{edgeStateWords(found)}</p>
+          {found.secret && showsKnownBy(viewAs) && <p className="audience-badge">[Known by its secret]</p>}
           <EdgeStateControls edge={found} />
           <p>
             <button type="button" onClick={() => void reverse(found.id)}>
