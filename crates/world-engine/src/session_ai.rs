@@ -12,12 +12,15 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::known_by::{level_of, shared_known_by, KnownBy, KnownByScope};
 use super::mentions::visible_text;
 use super::proposals::{derive, project, Candidates, SessionProposals};
-use super::{get_node, EngineError};
+use super::secrets::{self, AudienceNode};
+use super::{classify, connect, get_node, EngineError};
 
 /// The longest Predicate the model may suggest, in characters.
 pub const AI_PREDICATE_MAX_CHARS: usize = 40;
@@ -98,8 +101,20 @@ pub struct AiPredicateSuggestion {
     pub target_id: i64,
     pub target_title: String,
     pub predicate: String,
-    /// The Audience the notes name, as the title they give; None when they name none (ADR 0028).
-    pub audience: Option<String>,
+    /// The Known by the notes narrow the start to, when they name an Audience (ADR 0034). None when they name none.
+    pub named_known_by: Option<NamedKnownBy>,
+}
+
+/// An Audience the notes name, applied to the start (ADR 0034, amendment of 2026-12-30). It never widens the start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedKnownBy {
+    /// The start it was narrowed from.
+    pub from: KnownBy,
+    /// Always scope `some`. Its knowers are empty when `new_knower` is set.
+    pub known_by: KnownBy,
+    /// The title (trimmed) when no Node has it: a knower the DM's Accept will make as a Stub.
+    pub new_knower: Option<String>,
 }
 
 /// A suggested flip of a current Edge to past.
@@ -312,8 +327,14 @@ impl SessionAiRequest {
         Ok(())
     }
 
-    /// The suggestions of a checked answer: one per candidate pair and one per Edge (the first wins).
-    pub fn suggestions(&self, reply: &AiSessionReply) -> AiSessionSuggestions {
+    /// The suggestions of a checked answer: one per candidate pair and one per Edge (the first wins). The ends are read
+    /// now, not when the candidates were made, because the model takes seconds to answer.
+    pub fn suggestions(
+        &self,
+        path: &Path,
+        reply: &AiSessionReply,
+    ) -> Result<AiSessionSuggestions, EngineError> {
+        let conn = connect(path)?;
         let pairs = pairs(&self.candidates);
         let edges = end_edges(&self.candidates);
         let mut predicates: Vec<AiPredicateSuggestion> = Vec::new();
@@ -336,6 +357,12 @@ impl SessionAiRequest {
                 } else {
                     (pair.b.clone(), pair.a.clone())
                 };
+            let named_known_by = match choice.audience.as_deref().map(str::trim) {
+                Some(title) if !title.is_empty() => {
+                    narrowed(&conn, path, source_id, target_id, title)?
+                }
+                _ => None,
+            };
             predicates.push(AiPredicateSuggestion {
                 fingerprints: pair.fingerprints.clone(),
                 source_id,
@@ -343,11 +370,7 @@ impl SessionAiRequest {
                 target_id,
                 target_title,
                 predicate: choice.predicate.trim().to_string(),
-                audience: choice
-                    .audience
-                    .as_ref()
-                    .map(|a| a.trim().to_string())
-                    .filter(|a| !a.is_empty()),
+                named_known_by,
             });
         }
         let mut seen: HashSet<i64> = HashSet::new();
@@ -361,12 +384,65 @@ impl SessionAiRequest {
                 edge_id: *edge_id,
             })
             .collect();
-        AiSessionSuggestions {
+        Ok(AiSessionSuggestions {
             session_node_id: self.candidates.session_node_id,
             predicates,
             flips,
-        }
+        })
     }
+}
+
+/// The start of an Edge between these two Nodes, narrowed to the Audience the notes name (ADR 0034). A Node with the
+/// title (ignoring case) is a knower the start allows; with none, a new knower where the start is Everyone. None when
+/// neither applies, or when an end is gone.
+fn narrowed(
+    conn: &Connection,
+    path: &Path,
+    source: i64,
+    target: i64,
+    title: &str,
+) -> Result<Option<NamedKnownBy>, EngineError> {
+    let ends = secrets::known_by_of_nodes(conn, path, &[source, target])?;
+    let (Some(a), Some(b)) = (ends.get(&source), ends.get(&target)) else {
+        return Ok(None);
+    };
+    let from = shared_known_by([a, b]);
+    let titled: Vec<AudienceNode> = {
+        let mut stmt = conn
+            .prepare("SELECT id, title FROM nodes WHERE title = ?1 COLLATE NOCASE ORDER BY id")
+            .map_err(|e| classify(path, e))?;
+        let rows = stmt
+            .query_map(params![title], |row| {
+                Ok(AudienceNode {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                })
+            })
+            .map_err(|e| classify(path, e))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| classify(path, e))?
+    };
+    let public = from.scope == KnownByScope::Everyone;
+    let new_knower = (public && titled.is_empty()).then(|| title.to_string());
+    let knowers: Vec<AudienceNode> = titled
+        .into_iter()
+        .filter(|n| public || from.knowers.iter().any(|k| k.id == n.id))
+        .collect();
+    if knowers.is_empty() && new_knower.is_none() {
+        return Ok(None);
+    }
+    // Not `effective_known_by`: with a new knower the list is empty, and that function would make the Edge Nobody.
+    let known_by = KnownBy {
+        scope: KnownByScope::Some,
+        being_hidden: from.being_hidden,
+        level: level_of(KnownByScope::Some, from.being_hidden),
+        knowers,
+    };
+    Ok(Some(NamedKnownBy {
+        from,
+        known_by,
+        new_knower,
+    }))
 }
 
 #[cfg(test)]

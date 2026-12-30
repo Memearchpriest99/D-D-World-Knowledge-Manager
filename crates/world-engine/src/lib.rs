@@ -109,7 +109,7 @@ pub use world_rules::{
 mod session_ai;
 pub use session_ai::{
     session_ai_request, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion, AiPredicateSuggestion,
-    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_AUDIENCE_MAX_CHARS,
+    AiSessionReply, AiSessionSuggestions, NamedKnownBy, SessionAiRequest, AI_AUDIENCE_MAX_CHARS,
     AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
 };
 use undo::write_world;
