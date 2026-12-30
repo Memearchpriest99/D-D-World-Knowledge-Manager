@@ -1,5 +1,5 @@
-//! The lore context of a hub whose Edges mostly touch secret Nodes (secrets-and-knowers ticket 05). The filter reads the
-//! Labels of all the ends together: a query per Node, each on its own connection, takes far longer than this budget.
+//! The lore context of a hub with thousands of secret neighbours (secrets-and-knowers ticket 05). They are given like any
+//! other, and a query per neighbour, each on its own connection, would take far longer than this budget.
 use embeddings::{lore_context, CONTEXT_EDGES_PER_NODE};
 use rusqlite::{params, Connection};
 use world_engine::{create_node, create_world};
@@ -20,9 +20,8 @@ fn the_context_of_a_hub_with_thousands_of_secret_neighbours_stays_within_budget(
     let hub = create_node(&world, "The Hub").unwrap().id;
     let mut conn = Connection::open(&world).unwrap();
     let tx = conn.transaction().unwrap();
-    let mut public = Vec::new();
-    for i in 0..SECRET_SPOKES + CONTEXT_EDGES_PER_NODE {
-        let secret = i < SECRET_SPOKES;
+    let mut spokes = Vec::new();
+    for i in 0..SECRET_SPOKES {
         tx.execute(
             "INSERT INTO nodes (title) VALUES (?1)",
             params![format!("Spoke {i}")],
@@ -30,8 +29,8 @@ fn the_context_of_a_hub_with_thousands_of_secret_neighbours_stays_within_budget(
         .unwrap();
         let spoke = tx.last_insert_rowid();
         tx.execute(
-            "INSERT INTO node_labels (node_id, label_id) SELECT ?1, id FROM labels WHERE name = ?2",
-            params![spoke, if secret { "Secret" } else { "Person" }],
+            "INSERT INTO node_labels (node_id, label_id) SELECT ?1, id FROM labels WHERE name = 'Secret'",
+            params![spoke],
         )
         .unwrap();
         tx.execute(
@@ -39,17 +38,15 @@ fn the_context_of_a_hub_with_thousands_of_secret_neighbours_stays_within_budget(
             params![hub, spoke],
         )
         .unwrap();
-        if !secret {
-            public.push(spoke);
-        }
+        spokes.push(spoke);
     }
     tx.commit().unwrap();
     drop(conn);
 
-    let (context, elapsed) = best_of(3, || lore_context(&world, &[hub], false).unwrap());
+    let (context, elapsed) = best_of(3, || lore_context(&world, &[hub], true).unwrap());
 
     let shown: Vec<i64> = context.nodes[0].edges.iter().map(|e| e.other_id).collect();
-    assert_eq!(shown, public);
+    assert_eq!(shown, spokes[..CONTEXT_EDGES_PER_NODE]);
     let allowed = budget(CONTEXT_BUDGET);
     assert!(elapsed <= allowed, "{elapsed:?}, budget {allowed:?}");
 }

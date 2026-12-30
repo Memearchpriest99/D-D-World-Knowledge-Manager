@@ -33,7 +33,7 @@ Details approved with the spec (DM, 2026-12-30):
 - **The current Lore Assistant is given levels and knowers now,** without waiting for the reading step. "What does X know" stays unreliable until ADR 0036 is built.
 - **An Edge suggested from a Session Log** starts as Everyone when both ends are Public, and otherwise with the knowers both ends share, or Nobody. The DM can change it before accepting, and Accept is no longer blocked.
 - **Session Log prompts do not include secret texts,** although they may: the prompt does not need them and its space is small.
-- **Benchmark questions asked "with secrets off" are skipped,** and the secret-leak check goes. Old scores cannot be compared with new ones, so the Lore Assistant is scored again as the baseline for the gate in ADR 0036.
+- **Benchmark questions of type `secret` asked "with secrets off" are skipped,** and the secret-leak check goes. Other questions with that mark are asked with secrets on, because most ordinary questions carried it. Old scores cannot be compared with new ones, so the Lore Assistant is scored again as the baseline for the gate in ADR 0036.
 
 ## Why secrets have knowers
 

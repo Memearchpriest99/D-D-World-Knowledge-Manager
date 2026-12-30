@@ -1,20 +1,18 @@
-// Pins what the lore assistant shows: citations as chips inside the answer, the chips under it, the secrets
-// marking, the notice when AI is off, the conversation value the panel keeps, and the saved list (ticket 10).
+// Pins what the lore assistant shows: citations as chips inside the answer, the chips under it, no word
+// about including secrets (ADR 0034, amendment of 2026-12-30), the notice when AI is off, the conversation value the panel keeps, and the saved list (ticket 10).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as assistant from "../../src/assistant.ts";
 import {
   answerChips,
   answerSegments,
   assistantOffNotice,
   newConversation,
-  secretsMarking,
-  withSecrets,
   withTurn,
-  readSecrets,
   questionCount,
   withSaved,
   withoutSaved,
-  SECRETS_READ_MARK,
   type Answer,
   type ConversationSummary,
 } from "../../src/assistant.ts";
@@ -28,7 +26,6 @@ function answer(partial: Partial<Answer>): Answer {
     sources: [],
     hits: [],
     fallback: null,
-    includeSecrets: false,
     cancelled: false,
     ...partial,
   };
@@ -72,26 +69,32 @@ test("the chips under an answer are its citations, else the Nodes it drew on", (
   assert.equal(answerChips(answer({ kind: "keyword" })), null);
 });
 
-test("secrets are marked while a conversation includes them", () => {
-  assert.equal(secretsMarking(newConversation()), null);
-  assert.equal(
-    secretsMarking(withSecrets(newConversation(), true)),
-    "DM Secrets are included: answers in this conversation may reveal them. " +
-      "The assistant is not told who knows each secret, so it may wrongly say that a character knows one. " +
-      "The card shows who does.",
-  );
-});
-
-test("a conversation starts with secrets off and grows one turn at a time without changing the old value", () => {
+test("a conversation starts empty and grows one turn at a time without changing the old value", () => {
   const start = newConversation();
-  assert.deepEqual(start, { includeSecrets: false, turns: [] });
+  assert.deepEqual(start, { turns: [] });
   const one = withTurn(start, { question: "What is Harasia?", answer: answer({ text: "A city [7]." }) });
   assert.equal(one.turns.length, 1);
   assert.equal(start.turns.length, 0);
-  const on = withSecrets(one, true);
-  assert.equal(on.includeSecrets, true);
-  assert.equal(on.turns.length, 1);
-  assert.equal(one.includeSecrets, false);
+  const two = withTurn(one, { question: "Who rules it?", answer: answer({ text: "The Duke." }) });
+  assert.deepEqual(two.turns.map((t) => t.question), ["What is Harasia?", "Who rules it?"]);
+});
+
+test("the assistant, the search and the Eras settings say nothing about including secrets", () => {
+  assert.deepEqual(Object.keys(assistant).filter((name) => /secret/i.test(name)), []);
+  const files = ["LoreAssistant.tsx", "assistant.ts", "NodeSearch.tsx", "Nodes.tsx", "nodeList.ts", "ErasSettings.tsx", "eras.ts"];
+  const gone = [
+    /include\s+DM\s+Secrets/i,
+    /DM\s+Secrets\s+are\s+included/i,
+    /unless\s+secrets\s+are\s+included/i,
+    /could\s+read\s+DM\s+Secrets/i,
+    /searched\s+DM\s+Secrets/i,
+    /\bRead\s+DM\s+Secrets/i,
+  ];
+  const found = files.flatMap((file) => {
+    const text = readFileSync(new URL(`../../src/${file}`, import.meta.url), "utf8");
+    return gone.filter((words) => words.test(text)).map((words) => `src/${file}: ${words}`);
+  });
+  assert.deepEqual(found, []);
 });
 
 test("with AI off the assistant explains why and that questions get keyword matches", () => {
@@ -109,16 +112,8 @@ test("with AI off the assistant explains why and that questions get keyword matc
 // Saved conversations (ticket 10, ADR 0023).
 
 function summary(id: string, updatedMs: number, partial: Partial<ConversationSummary> = {}): ConversationSummary {
-  return { id, kind: "assistant", title: id, createdMs: updatedMs, updatedMs, turns: 1, readSecrets: false, ...partial };
+  return { id, kind: "assistant", title: id, createdMs: updatedMs, updatedMs, turns: 1, ...partial };
 }
-
-test("a conversation has read secrets once any answer did, whatever its toggle says now", () => {
-  const plain = withTurn(newConversation(), { question: "Q", answer: answer({ text: "A" }) });
-  assert.equal(readSecrets(plain), false);
-  assert.equal(readSecrets(withSecrets(plain, true)), false, "the toggle alone reads nothing");
-  const read = withTurn(withSecrets(plain, true), { question: "Q2", answer: answer({ includeSecrets: true }) });
-  assert.equal(readSecrets(withSecrets(read, false)), true);
-});
 
 test("the saved list shows a just-saved conversation first, replacing its older entry", () => {
   const list = [summary("a", 3), summary("b", 2)];
@@ -142,8 +137,7 @@ test("a deleted conversation leaves the saved list", () => {
   );
 });
 
-test("the saved list counts questions and names the secrets mark", () => {
+test("the saved list counts questions", () => {
   assert.equal(questionCount(1), "1 question");
   assert.equal(questionCount(3), "3 questions");
-  assert.equal(SECRETS_READ_MARK, "Read DM Secrets");
 });

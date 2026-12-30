@@ -61,49 +61,46 @@ test.describe("with AI on", () => {
     await expect(turn.locator(".citation")).toHaveCount(0);
   });
 
-  test("including secrets is off by default and marked while on", async ({ app }) => {
-    const panel = app.page.locator(".lore-assistant");
-    const toggle = panel.getByRole("checkbox", { name: "Include DM Secrets in this conversation" });
-    await expect(toggle).not.toBeChecked();
-    await expect(app.page.getByRole("status", { name: "Secrets marking" })).toHaveCount(0);
-
-    await toggle.check();
-    await expect(app.page.getByRole("status", { name: "Secrets marking" })).toHaveText(
-      "DM Secrets are included: answers in this conversation may reveal them. The assistant is not told who knows each secret, so it may wrongly say that a character knows one. The card shows who does.",
-    );
-    await expect(panel).toHaveClass(/secrets-included/);
-    await ask(app, "Who rules Eldermarch?");
-    await expect(panel.getByText("This answer could read DM Secrets.")).toBeVisible();
-
-    await toggle.uncheck();
-    await expect(app.page.getByRole("status", { name: "Secrets marking" })).toHaveCount(0);
-    await expect(panel).not.toHaveClass(/secrets-included/);
-  });
-
-  // ADR 0034, secrets-and-knowers ticket 05. The scripted reply cites Node 1, Eldermarch, whatever the model is sent.
-  test("a secret Node is not cited while secrets are off, at once, and is while they are on", async ({ app }) => {
-    const panel = app.page.locator(".lore-assistant");
+  // ADR 0034, amendment of 2026-12-30. The scripted reply cites Node 1, Eldermarch, whatever the model is sent, and the
+  // citation shows only when Eldermarch was in what the model was given.
+  // An edit is indexed a few seconds after the typing stops, so the question is asked until the answer cites Eldermarch.
+  async function askUntilCited(app: AppSession, question: string) {
     // Finished turns only: a pending one shows no citation yet.
-    const turns = panel.locator(".assistant-turn:not([aria-busy])");
-    const cited = turns.last().locator(".citation", { hasText: "Eldermarch" });
-    await ask(app, "Who rules Eldermarch?");
-    await expect(cited.first()).toBeVisible();
-
-    await selectNode(app.page, "Eldermarch");
-    await addLabel(app.page, "Secret");
-    await ask(app, "Who rules Eldermarch?");
-    await expect(turns).toHaveCount(2);
-    await expect(cited).toHaveCount(0);
-
-    // With secrets on it is found again, once the refresh has embedded its text with the new Label.
-    await panel.getByRole("checkbox", { name: "Include DM Secrets in this conversation" }).check();
-    let asked = 2;
+    const turns = app.page.locator(".lore-assistant .assistant-turn:not([aria-busy])");
+    let asked = await turns.count();
     await expect(async () => {
-      await ask(app, "Who rules Eldermarch?");
+      await ask(app, question);
       asked += 1;
       await expect(turns).toHaveCount(asked);
-      await expect(cited.first()).toBeVisible({ timeout: 2_000 });
+      await expect(turns.last().locator(".citation", { hasText: "Eldermarch" }).first()).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
+  }
+
+  test("a question about a secret is answered from it, with no switch to turn on", async ({ app }) => {
+    const page = app.page;
+    const panel = page.locator(".lore-assistant");
+    await expect(panel.getByRole("textbox", { name: "Ask about your World" })).toBeVisible();
+    await expect(panel.getByRole("checkbox")).toHaveCount(0);
+    await ask(app, "What do dragons eat?");
+    await expect(panel.locator(".assistant-turn:not([aria-busy]) .assistant-answer")).toHaveText("I don't have that in your world.");
+
+    await selectNode(page, "Eldermarch");
+    const secrets = page.locator("details.card-secrets");
+    await secrets.locator("summary").click();
+    await secrets.getByRole("button", { name: "Add Secret", exact: true }).click();
+    await secrets.getByRole("textbox", { name: "Secret 1", exact: true }).fill("Dragons eat salt.");
+    await expect(page.getByText("Saved.")).toBeVisible();
+
+    await askUntilCited(app, "What do dragons eat?");
+    // Nothing in the panel remarks on secrets, in the answers or in the chat history.
+    await expect(panel.getByRole("list", { name: "Chat history" }).getByRole("listitem")).toHaveCount(1);
+    await expect(panel).not.toContainText(/secret/i);
+  });
+
+  test("a secret Node is found and cited like any other", async ({ app }) => {
+    await selectNode(app.page, "Eldermarch");
+    await addLabel(app.page, "Secret");
+    await askUntilCited(app, "Who rules Eldermarch?");
   });
 });
 
@@ -203,24 +200,6 @@ test.describe("saved conversations", () => {
     await expect(saved(app).getByRole("listitem")).toContainText("1 question");
     expect(readFileSync(app.worldPath).includes("Quillwick"), "the later question is gone from the World file").toBe(false);
   });
-
-  test("a conversation that read DM Secrets is marked in the list, even after the toggle is off", async ({ app }) => {
-    const panel = app.page.locator(".lore-assistant");
-    await ask(app, "Who rules Eldermarch?");
-    await expect(saved(app).getByRole("listitem")).not.toContainText("Read DM Secrets");
-
-    await app.page.getByRole("button", { name: "New Conversation" }).click();
-    const toggle = panel.getByRole("checkbox", { name: "Include DM Secrets in this conversation" });
-    await toggle.check();
-    await ask(app, "Who rules Eldermarch?");
-    await expect(saved(app).getByRole("listitem")).toHaveCount(2);
-    await expect(saved(app).getByRole("listitem").first()).toContainText("Read DM Secrets");
-    await toggle.uncheck();
-    await ask(app, "Who rules Eldermarch?");
-    await expect(saved(app).getByRole("listitem").first()).toContainText("2 questions");
-    await expect(saved(app).getByRole("listitem").first()).toContainText("Read DM Secrets");
-    await expect(saved(app).getByRole("listitem").last()).not.toContainText("Read DM Secrets");
-  });
 });
 
 test.describe("with AI unavailable", () => {
@@ -232,7 +211,7 @@ test.describe("with AI unavailable", () => {
       "The assistant needs AI, which is off.",
     );
     const panel = app.page.locator(".lore-assistant");
-    await expect(panel.getByRole("checkbox", { name: "Include DM Secrets in this conversation" })).toBeDisabled();
+    await expect(panel.getByRole("checkbox")).toHaveCount(0);
 
     await ask(app, "salt roads");
     await expect(panel.locator(".lore-fallback")).toHaveText(
@@ -240,5 +219,15 @@ test.describe("with AI unavailable", () => {
     );
     await panel.getByRole("list", { name: "Keyword matches" }).getByRole("button", { name: "Khazan", exact: true }).click();
     await expect(app.page.locator("#index-card .card-title")).toHaveValue("Khazan");
+  });
+
+  test("keyword matches include a secret Node", async ({ app }) => {
+    await openAssistant(app);
+    await selectNode(app.page, "Khazan");
+    await addLabel(app.page, "Secret");
+    await ask(app, "salt roads");
+    await expect(
+      app.page.locator(".lore-assistant").getByRole("list", { name: "Keyword matches" }).getByRole("button", { name: "Khazan", exact: true }),
+    ).toBeVisible();
   });
 });

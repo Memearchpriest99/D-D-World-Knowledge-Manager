@@ -192,19 +192,14 @@ test("a keyword fallback names its reason as a notice", () => {
   assert.match(notIndexed.notices[0].text, /not indexed yet/);
 });
 
-test("results that searched DM Secrets say so, after any fallback notice", () => {
-  const view = nodeListView(
-    input({
-      mode: "meaning",
-      query: "salt",
-      meaningSearch: { query: "salt", result: meaning({ mode: "keyword", fallback: "aiUnavailable", includeSecrets: true }, [khazan]) },
-    }),
-  );
-  assert.deepEqual(
-    view.notices.map((n) => n.kind),
-    ["fallback", "secrets"],
-  );
-  assert.equal(view.notices[1].text, "These results searched DM Secrets too.");
+// Every search reads secrets (ADR 0034, amendment of 2026-12-30), so the results do not remark on it.
+test("results say nothing about secrets, by meaning or by keyword", () => {
+  const notices = (partial: Partial<LoreSearchResult>) =>
+    nodeListView(
+      input({ mode: "meaning", query: "salt", meaningSearch: { query: "salt", result: meaning({ includeSecrets: true, ...partial }, [khazan]) } }),
+    ).notices.map((n) => n.kind);
+  assert.deepEqual(notices({}), []);
+  assert.deepEqual(notices({ mode: "keyword", fallback: "aiUnavailable" }), ["fallback"]);
 });
 
 test("a query is trimmed before results are matched to it", () => {

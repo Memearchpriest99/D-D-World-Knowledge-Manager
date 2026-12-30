@@ -19,7 +19,7 @@ pub async fn world_rules_status(
     crate::diag::tracked("world_rules_status", async move {
         let ai = state.ai();
         tauri::async_runtime::spawn_blocking(move || {
-            inference::pinned_rules(&ai, Path::new(&world_path), false).map_err(crate::to_message)
+            inference::pinned_rules(&ai, Path::new(&world_path), true).map_err(crate::to_message)
         })
         .await
         .map_err(|e| e.to_string())?
