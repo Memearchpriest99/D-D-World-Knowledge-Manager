@@ -312,6 +312,19 @@ fn commands() -> Vec<Command> {
                 session_ai_request(&f.path, f.session).unwrap();
             },
         },
+        // A method of the request: it reads who knows the ends once the model has answered.
+        Command {
+            name: "suggestions",
+            kind: Reads,
+            run: |f| {
+                let request = session_ai_request(&f.path, f.session).unwrap().unwrap();
+                let nothing = world_engine::AiSessionReply {
+                    edges: vec![],
+                    flips: vec![],
+                };
+                request.suggestions(&f.path, &nothing).unwrap();
+            },
+        },
         Command {
             name: "dismiss_proposal",
             kind: Writes,
@@ -1122,8 +1135,12 @@ fn commands() -> Vec<Command> {
                     f.b,
                     f.cult,
                     "rules",
-                    &[f.a],
-                    false,
+                    world_engine::KnownByContent {
+                        scope: world_engine::KnownByScope::Some,
+                        being_hidden: true,
+                        knower_ids: vec![f.a],
+                    },
+                    Some("Ashen Cult"),
                 )
                 .unwrap();
             },

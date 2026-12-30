@@ -386,6 +386,12 @@ mod tests {
             target_id,
             target_title: format!("Node {target_id}"),
             suggested_predicates: predicates.iter().map(|p| p.to_string()).collect(),
+            known_by: crate::KnownBy {
+                scope: crate::KnownByScope::Everyone,
+                being_hidden: false,
+                knowers: Vec::new(),
+                level: crate::KnownByLevel::Public,
+            },
             evidence: Vec::new(),
         }
     }

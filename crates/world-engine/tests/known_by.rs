@@ -12,11 +12,11 @@ use support::links::{
 };
 use support::{as_list, assert_sound, content, open};
 use world_engine::{
-    accept_session_edge, accept_session_edge_known_by, clear_undo_history, create_edge,
-    create_node, delete_node, edge_audiences_of_node, edge_known_by_of_node, edges_of_node,
-    get_edge, hidden_in_view, history_labels, list_unplaced, neighbourhood_page, redo, rename_edge,
-    reverse_edge, set_edge_audiences, set_edge_known_by, tree_view, undo, AudienceNode, Edge,
-    EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope,
+    accept_session_edge, clear_undo_history, create_edge, create_node, delete_node,
+    edge_audiences_of_node, edge_known_by_of_node, edges_of_node, get_edge, hidden_in_view,
+    history_labels, list_unplaced, neighbourhood_page, redo, rename_edge, reverse_edge,
+    set_edge_audiences, set_edge_known_by, tree_view, undo, AudienceNode, Edge, EdgeFilter,
+    EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope,
 };
 
 fn ids(known: &KnownBy) -> Vec<i64> {
@@ -577,28 +577,21 @@ fn the_old_list_keeps_an_edge_nobody_knows_apart_from_one_everyone_knows() {
 }
 
 #[test]
-fn an_edge_accepted_from_a_session_log_is_little_known_or_public() {
+fn an_edge_accepted_by_the_title_of_its_audience_is_little_known_or_public() {
     let w = cards();
     let accept = |titled: Option<&str>| {
         accept_session_edge(&w.path, w.duke, w.guard, "funds", titled)
             .unwrap()
             .id
     };
-    let chosen = |ids: &[i64], everyone: bool| {
-        accept_session_edge_known_by(&w.path, w.duke, w.guard, "funds", ids, everyone)
-            .unwrap()
-            .id
-    };
-    for edge in [accept(Some("silas quint")), chosen(&[w.silas], false)] {
+    for edge in [accept(Some("silas quint")), accept(Some("SILAS QUINT"))] {
         let known = known_by(&w.path, edge);
         assert_eq!(known.scope, KnownByScope::Some);
         assert_eq!(ids(&known), [w.silas]);
         assert_eq!(known.level, KnownByLevel::LittleKnown);
         assert_eq!(viewers(&w.path, edge), [w.silas]);
     }
-    for edge in [accept(None), chosen(&[], true), chosen(&[], false)] {
-        assert_public(&w.path, edge);
-    }
+    assert_public(&w.path, accept(None));
 }
 
 #[test]

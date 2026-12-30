@@ -11,7 +11,7 @@ use world_engine::{
     accept_session_edge, create_edge, create_node, create_world, edge_audiences_of_node, get_edge,
     get_node, list_labels, list_stubs, session_ai_request, session_proposals, set_node_known_by,
     set_node_labels, set_node_text, undo, world_revision, AiSessionReply, KnownByContent,
-    KnownByScope, TextField,
+    KnownByLevel, KnownByScope, TextField,
 };
 
 struct World {
@@ -182,13 +182,18 @@ fn suggestions_carry_the_model_direction_and_predicate_and_the_candidate_fingerp
         .fingerprints
         .clone();
 
-    let s = request.suggestions(&reply(json!({
-        "edges": [
-            { "source": w.b, "target": w.a, "predicate": " conquered " },
-            { "source": w.a, "target": w.b, "predicate": "a second opinion" }
-        ],
-        "flips": [{ "edge": rules }, { "edge": rules }]
-    })));
+    let s = request
+        .suggestions(
+            &w.path,
+            &reply(json!({
+                "edges": [
+                    { "source": w.b, "target": w.a, "predicate": " conquered " },
+                    { "source": w.a, "target": w.b, "predicate": "a second opinion" }
+                ],
+                "flips": [{ "edge": rules }, { "edge": rules }]
+            })),
+        )
+        .unwrap();
 
     assert_eq!(s.session_node_id, w.session);
     assert_eq!(s.predicates.len(), 1, "one suggestion per pair");
@@ -239,26 +244,32 @@ fn an_explicit_audience_is_suggested_and_an_absent_one_is_not() {
     let w = world_with_audience_bullet();
     let request = session_ai_request(&w.path, w.session).unwrap().unwrap();
 
-    let named = request.suggestions(&reply(json!({
+    let named = request.suggestions(&w.path, &reply(json!({
         "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": "Ashen Cult" }],
         "flips": []
-    })));
-    assert_eq!(named.predicates[0].audience.as_deref(), Some("Ashen Cult"));
+    }))).unwrap();
+    let shown = named.predicates[0].named_known_by.as_ref().unwrap();
+    assert_eq!(shown.new_knower.as_deref(), Some("Ashen Cult"));
     assert_eq!(request.check(&reply(json!({
         "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": "Ashen Cult" }],
         "flips": []
     }))), Ok(()));
 
-    let silent = request.suggestions(&reply(json!({
+    let silent = request.suggestions(&w.path, &reply(json!({
         "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered", "audience": null }],
         "flips": []
-    })));
-    assert_eq!(silent.predicates[0].audience, None);
-    let omitted = request.suggestions(&reply(json!({
-        "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered" }],
-        "flips": []
-    })));
-    assert_eq!(omitted.predicates[0].audience, None);
+    }))).unwrap();
+    assert_eq!(silent.predicates[0].named_known_by, None);
+    let omitted = request
+        .suggestions(
+            &w.path,
+            &reply(json!({
+                "edges": [{ "source": w.b, "target": w.a, "predicate": "conquered" }],
+                "flips": []
+            })),
+        )
+        .unwrap();
+    assert_eq!(omitted.predicates[0].named_known_by, None);
 }
 
 #[test]
@@ -316,33 +327,38 @@ fn accepting_without_an_audience_is_a_plain_edge_and_one_undo_removes_the_edge_w
     assert!(get_edge(&w.path, blank.id).is_ok());
 }
 
-/// Accepting by title has no way to say "everyone", so a Node that not everyone knows needs a named Audience here (ADR 0034, secrets
-/// ticket 07). `accept_session_edge_known_by` is the call that can say it (`secret_proposals.rs`).
+/// The older call has no way to say who knows the Edge but a title, so without one it takes the start the review would show
+/// (ADR 0034, known-by ticket 09). It is never public because nobody was named.
 #[test]
-fn accepting_an_edge_to_a_node_not_everyone_knows_needs_a_named_audience() {
+fn accepting_by_title_without_an_audience_takes_the_start_of_the_pair() {
     let (w, _) = world();
-    let nobody = KnownByContent {
-        scope: KnownByScope::Nobody,
-        being_hidden: false,
-        knower_ids: vec![],
+    let limited = |scope, being_hidden, knower_ids: &[i64]| KnownByContent {
+        scope,
+        being_hidden,
+        knower_ids: knower_ids.to_vec(),
     };
-    set_node_known_by(&w.path, w.a, nobody).unwrap();
-    let before = world_revision(&w.path).unwrap();
-
-    for (source, target) in [(w.a, w.b), (w.b, w.a)] {
+    for (known, level) in [
+        (
+            limited(KnownByScope::Nobody, false, &[]),
+            KnownByLevel::Unknown,
+        ),
+        (
+            limited(KnownByScope::Some, true, &[w.c]),
+            KnownByLevel::Secret,
+        ),
+    ] {
+        set_node_known_by(&w.path, w.a, known.clone()).unwrap();
         for audience in [None, Some("   ")] {
-            let refused = accept_session_edge(&w.path, source, target, "conquered", audience);
-            let error = refused.expect_err("the Edge would be public by accident");
-            assert_eq!(error.kind(), "AudienceNeeded", "{error}");
+            let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", audience).unwrap();
+            assert_eq!(edge.level, Some(level));
+            let listed = edge_audiences_of_node(&w.path, w.a).unwrap();
+            let mine = listed.iter().find(|e| e.edge_id == edge.id).unwrap();
+            let ids: Vec<i64> = mine.audiences.iter().map(|n| n.id).collect();
+            assert_eq!(ids, known.knower_ids);
         }
     }
-    assert_eq!(world_revision(&w.path).unwrap(), before);
 
+    // A title is who knows it, as before.
     let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", Some("Kazan")).unwrap();
-    let known = edge_audiences_of_node(&w.path, w.a).unwrap();
-    let mine = known.iter().find(|e| e.edge_id == edge.id).unwrap();
-    assert_eq!(
-        mine.audiences.iter().map(|n| n.id).collect::<Vec<_>>(),
-        vec![w.c]
-    );
+    assert_eq!(edge.level, Some(KnownByLevel::LittleKnown));
 }

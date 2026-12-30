@@ -842,6 +842,7 @@ fn the_view_serialises_with_the_field_names_the_panel_reads() {
             "targetId",
             "targetTitle",
             "suggestedPredicates",
+            "knownBy",
             "evidence",
         ],
         "a new-Edge row",
