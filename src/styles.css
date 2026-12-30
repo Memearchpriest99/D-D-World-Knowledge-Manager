@@ -853,6 +853,16 @@ body.pane-dragging .pane {
   border-top-width: 1px;
 }
 
+/* A Node that is not Public (ADR 0034): its outline is dotted, as on the canvas. */
+.legend-node-level {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px dotted var(--content-muted);
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
 .graph-empty {
   position: absolute;
   inset: 0;
@@ -1715,6 +1725,8 @@ dialog.restore-dialog::backdrop {
   font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px;
 }
 .timeline-period { border-left: 3px solid currentColor; padding-left: 2px; }
+/* A Node that is not Public (ADR 0034): the level is in its text, and its outline is dotted, as on the canvas. */
+.timeline .not-public { border-style: dotted; }
 .timeline-tick { border-left: 1px dotted currentColor; opacity: 0.45; }
 
 /* Timeline tray, chips, stacked-Node badges (ticket 11) */

@@ -221,13 +221,14 @@ const treeItem = (known_by: KnownBy | null, over = {}) => ({
 });
 
 test("Tree mode's canvas label marks a Node that is not Public, before the warning and the hidden children", () => {
-  assert.equal(treeModel.treeLabel(treeItem(bySilas), new Set([5]), null), "The Cult (secret)");
-  assert.equal(treeModel.treeLabel(treeItem(bySilas, { mismatch: true, child_ids: [7, 8] }), new Set([5, 7]), null), "The Cult (secret) (!) (+1 more)");
+  assert.equal(treeModel.treeLabel(treeItem(bySilas), new Set([5]), null), "The Cult (little known)");
+  assert.equal(treeModel.treeLabel(treeItem(nobody), new Set([5]), null), "The Cult (unknown)");
+  assert.equal(treeModel.treeLabel(treeItem(bySilas, { mismatch: true, child_ids: [7, 8] }), new Set([5, 7]), null), "The Cult (little known) (!) (+1 more)");
   assert.equal(treeModel.treeLabel(treeItem(everyone, { mismatch: true }), new Set([5]), null), "The Cult (!)");
 });
 
 test("the Tree outline marks a Node that is not Public", () => {
-  assert.equal(treeModel.outlineRows([treeItem(bySilas)], new Set(), null)[0].title, "The Cult (secret)");
+  assert.equal(treeModel.outlineRows([treeItem(bySilas)], new Set(), null)[0].title, "The Cult (little known)");
   assert.equal(treeModel.outlineRows([treeItem(everyone)], new Set(), null)[0].title, "The Cult");
 });
 

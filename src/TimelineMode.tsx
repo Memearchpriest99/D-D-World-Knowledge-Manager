@@ -8,7 +8,7 @@ import { useWorldRevision } from "./WorldRevision";
 import { meanYearDays, type Calendar, type DatedRename } from "./calendar";
 import { readCalendar } from "./useCalendar";
 import type { Era } from "./eras";
-import { canvasTitle, datedInView, nodesInView } from "./secretNodes";
+import { canvasTitle, datedInView, levelClass, NODE_LEVEL_LEGEND, nodesInView } from "./secretNodes";
 import type { KnownBy } from "./knownBy";
 import type { ViewAs } from "./viewAs";
 import {
@@ -279,6 +279,12 @@ export function TimelineMode({
     const node = nodeById.get(id);
     return node ? canvasTitle(node, viewAs) : "";
   };
+  // The class that marks a Node not known to everyone (known-by ticket 07), added to its button's own class.
+  const withLevel = (base: string, id: number) => {
+    const node = nodeById.get(id);
+    const mark = node ? levelClass(node, viewAs) : "";
+    return [base, mark].filter(Boolean).join(" ");
+  };
 
   return (
     <section aria-label="Timeline" className="timeline">
@@ -306,6 +312,13 @@ export function TimelineMode({
           Neighbours of the focus Node
         </label>
       </div>
+      {viewAs === null && (
+        <ul className="graph-legend" aria-label="Legend">
+          <li>
+            <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+          </li>
+        </ul>
+      )}
       {chipNames.length > 0 && (
         <div role="group" aria-label="Labels" className="timeline-chips">
           {chipNames.map((name) => {
@@ -337,6 +350,7 @@ export function TimelineMode({
             {tray.map((node) => (
               <li key={node.id}>
                 <ItemButton
+                  className={levelClass(node, viewAs)}
                   title={canvasTitle(node, viewAs)}
                   label={canvasTitle(node, viewAs)}
                   onOpen={() => onOpenCard(node.id)}
@@ -401,7 +415,7 @@ export function TimelineMode({
               return (
                 <ItemButton
                   key={`event-${id}`}
-                  className="timeline-event"
+                  className={withLevel("timeline-event", id)}
                   style={{ position: "absolute", left: stack.x - EVENT_HALF_PX, top: EVENT_TOP_PX + row * EVENT_ROW_PX }}
                   title={titleOf(id)}
                   label={titleOf(id)}
@@ -437,6 +451,7 @@ export function TimelineMode({
                     {stack.ids.map((id) => (
                       <li key={id}>
                         <ItemButton
+                          className={withLevel("", id)}
                           label={titleOf(id)}
                           title={titleOf(id)}
                           onOpen={() => onOpenCard(id)}
@@ -456,7 +471,7 @@ export function TimelineMode({
             return (
               <ItemButton
                 key={`period-${item.id}`}
-                className="timeline-period"
+                className={withLevel("timeline-period", item.id)}
                 style={{ position: "absolute", left: x0, width: Math.max(2, x1 - x0), top: periodTop + lane * PERIOD_ROW_PX }}
                 title={titleOf(item.id)}
                 label={titleOf(item.id)}

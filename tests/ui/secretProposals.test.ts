@@ -120,12 +120,12 @@ test("accepting sends the chosen Nodes, or says everyone", () => {
   });
 });
 
-test("the review warns when any line of the log names a secret Node, in the card's words", () => {
+test("the review warns when any line of the log names a Node that is not Public, in the card's words", () => {
   const traits = ["Rain.", "Met @[Silas Quint](node:1).", "Fled @[The Cult](node:3)."];
   const warning = sessionLogWarning({ known_by: everyone, traits }, nodes);
   assert.equal(
     warning,
-    "This text names a secret Node: The Cult. The assistant can read the title even while DM Secrets are off.",
+    "This text names a Node that is not Public: The Cult. Everyone who knows this text then knows the name.",
   );
   const two = [...traits, "Saw @[The Vault](node:4) and @[The Cult](node:3)."];
   assert.equal(

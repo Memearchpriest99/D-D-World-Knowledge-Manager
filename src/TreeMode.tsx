@@ -36,8 +36,8 @@ import type { SelectedEdge } from "./EdgeActionBar";
 import { FirstStepPrompt } from "./FirstStepPrompt";
 import { CanvasControls } from "./CanvasControls";
 import { answerForView, type ViewAs } from "./viewAs";
-import { secretsFilterNote, secretsOnlyIds } from "./secrets";
-import { canvasTitle } from "./secretNodes";
+import { HAS_SECRETS_LEGEND, secretsFilterNote, secretsOnlyIds } from "./secrets";
+import { canvasTitle, levelClass, NODE_LEVEL_LEGEND } from "./secretNodes";
 
 cytoscape.use(dagre);
 
@@ -116,7 +116,12 @@ function elementsFor(
   const drawnId = (id: number) => keep === null || keep.has(id);
   const nodes: ElementDefinition[] = view.nodes.filter((item) => drawnId(item.node.id)).map((item) => ({
     data: { id: String(item.node.id), title: item.node.title, label: treeLabel(item, ids, viewer) },
-    classes: [item.node.id === view.focus_id ? "focus" : "", item.mismatch ? "mismatch" : "", ghostClass(ghost, item.node.id, "nodes")]
+    classes: [
+      item.node.id === view.focus_id ? "focus" : "",
+      item.mismatch ? "mismatch" : "",
+      levelClass(item.node, viewer),
+      ghostClass(ghost, item.node.id, "nodes"),
+    ]
       .filter(Boolean)
       .join(" "),
   }));
@@ -550,9 +555,17 @@ export function TreeMode({
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
-        <li>
-          <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
-        </li>
+        {viewAs === null && (
+          <>
+            <li>
+              <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
+            </li>
+            <li>
+              <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+            </li>
+            <li>{HAS_SECRETS_LEGEND}</li>
+          </>
+        )}
       </ul>
       <div className="graph-stage tree-stage">
         <div className="tree-bands" aria-hidden="true">

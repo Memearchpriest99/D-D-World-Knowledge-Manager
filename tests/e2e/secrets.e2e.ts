@@ -4,6 +4,7 @@
 // Public is warned about and saved (ticket 05). A mention in a secret makes a secret link, which follows the secret (ticket 06).
 // A Node that holds a secret says so on the card, the Nodes list and the canvas, and can be filtered by it (ticket 08).
 // Each secret is known to everyone, to some or to nobody (known-by ticket 04), and its link says the same level.
+// The Nodes list is filtered by level, and the canvas says each level in words and in style (known-by ticket 07).
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
 import { makeUnknown, nodeKnownBy, readCanvas, selectNode, tapEdge } from "./helpers";
 import type { Page } from "@playwright/test";
@@ -103,24 +104,31 @@ test("removing a secret warns first and is undone with its knower, whose deletio
 });
 
 const NODE_SOURCE = { type: "source", description: "src/NodeKnownBy.tsx" };
+const NODE_LEGEND = "Dotted outline, with the level in brackets: a Node not known to everyone";
 
 test("a Node goes through every level, and its card and the canvas say each one", { annotation: NODE_SOURCE }, async ({ app }) => {
   let page = app.page;
   await openSeededWorld(app);
   await selectNode(page, "Market");
   let known = nodeKnownBy(page);
-  const drawn = async () => (await readCanvas(page, "graph"))?.nodes.find((n) => n.title === "Market")?.label;
+  const market = async () => (await readCanvas(page, "graph"))?.nodes.find((n) => n.title === "Market");
+  const drawn = async () => (await market())?.label;
+  // The style comes with the words, and is one for the three levels.
+  const styled = async () => (await market())?.classes.includes("not-public");
   // Every Node has the field. A Public one has no badge and no mark.
   await expect(known.scope("Everyone")).toBeChecked();
   await expect(known.summary).toHaveText("Known to everyone.");
   await expect(known.badge).toHaveCount(0);
   await expect(known.hiding).toHaveCount(0);
   await expect.poll(drawn).toBe("Market");
+  expect(await styled()).toBe(false);
+  await expect(page.getByRole("list", { name: "Legend" })).toContainText(NODE_LEGEND);
 
   await known.scope("Nobody").click();
   await expect(known.summary).toHaveText(NOBODY);
   await expect(known.badge).toHaveText("Unknown");
-  await expect.poll(drawn).toBe("Market (secret)");
+  await expect.poll(drawn).toBe("Market (unknown)");
+  expect(await styled()).toBe(true);
 
   // Only these waits for a Node: until one is picked, what is saved and its badge stay.
   await known.scope("Only these").click();
@@ -129,6 +137,7 @@ test("a Node goes through every level, and its card and the canvas say each one"
   await known.knower("Aldric").click();
   await expect(known.summary).toHaveText("Known by Aldric.");
   await expect(known.badge).toHaveText("Little known");
+  await expect.poll(drawn).toBe("Market (little known)");
   await known.hiding.click();
   await expect(known.summary).toHaveText("Known by Aldric. They are hiding it.");
   await expect(known.badge).toHaveText("Secret");
@@ -193,9 +202,9 @@ test("public text that mentions a Node that is not Public is saved with a warnin
   await searchBox.fill("");
 
   await selectNode(page, "Aldric");
-  const text = "This text names a secret Node: Market. The assistant can read the title even while DM Secrets are off.";
-  const inHook = page.getByRole("note", { name: "Secret Nodes named in the hook", exact: true });
-  const inTraits = page.getByRole("note", { name: "Secret Nodes named in the traits", exact: true });
+  const text = "This text names a Node that is not Public: Market. Everyone who knows this text then knows the name.";
+  const inHook = page.getByRole("note", { name: "Nodes that are not Public, named in the hook", exact: true });
+  const inTraits = page.getByRole("note", { name: "Nodes that are not Public, named in the traits", exact: true });
   const suggestions = page.getByRole("listbox", { name: "Mention suggestions" });
   const hook = page.getByLabel("Hook", { exact: true });
   // Not exact: the label wraps the text area, so Playwright reads the typed text as part of the label.
@@ -245,7 +254,7 @@ test("public text that mentions a Node that is not Public is saved with a warnin
   await secret(page, 1).fill("He robs @Mark");
   await suggestions.getByRole("button", { name: "Market", exact: true }).click();
   await expect(secret(page, 1)).toHaveValue(/node:\d+/);
-  await expect(page.getByRole("note", { name: /^Secret Nodes named in/ })).toHaveCount(0);
+  await expect(page.getByRole("note", { name: /^Nodes that are not Public, named in/ })).toHaveCount(0);
 });
 
 /** The card's row for the Edge a mention made. */
@@ -305,6 +314,9 @@ test("a secret goes through every level, and its row, its link and the canvas sa
   await expect(field.hiding).toHaveCount(0);
   await expect(field.knowers).toHaveCount(0);
   await expect(row).toContainText(NOBODY);
+  // The link has the level of its secret as its badge, as any Edge does.
+  const linkBadge = row.locator(".audience-badge");
+  await expect(linkBadge).toHaveText("[Unknown]");
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned (unknown)");
 
   await field.scope("Only these").click();
@@ -315,11 +327,13 @@ test("a secret goes through every level, and its row, its link and the canvas sa
   await expect(field.hiding).not.toBeChecked();
   await expect(field.badge).toHaveText("[Little known]");
   await expect(row).toContainText("Known by Aldric.");
+  await expect(linkBadge).toHaveText("[Little known]");
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned (little known)");
 
   await field.hiding.click();
   await expect(field.summary).toHaveText("Known by Aldric. They are hiding it.");
   await expect(field.badge).toHaveText("[Secret]");
+  await expect(linkBadge).toHaveText("[Secret]");
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned (secret)");
 
   await field.scope("Everyone").click();
@@ -329,7 +343,8 @@ test("a secret goes through every level, and its row, its link and the canvas sa
   await expect(row).toContainText("Known to everyone.");
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
   // It still follows its secret, so there is nothing to change on the Edge.
-  await expect(row.locator(".audience-badge")).toHaveText("[Known by its secret]");
+  await expect(linkBadge).toHaveCount(0);
+  await expect(row).toContainText(FROM_MARKET);
   await expect(row.getByRole("group", { name: "Known by", exact: true })).toHaveCount(0);
 
   // One Undo takes back one choice.
@@ -396,8 +411,16 @@ test("a choice that is not saved yet outlives a save of the card, and one on a b
   await expect(known(page, 2).badge).toHaveText("[Little known]");
 
   await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
+  // While it is blank no save answers, so its badge is the level chosen for it.
+  await expect(known(page, 3).badge).toHaveText("[Unknown]");
+  await known(page, 3).scope("Only these").click();
+  await known(page, 3).knower("Market").click();
+  await expect(known(page, 3).badge).toHaveText("[Little known]");
+  await known(page, 3).hiding.click();
+  await expect(known(page, 3).badge).toHaveText("[Secret]");
   await known(page, 3).scope("Everyone").click();
   await expect(known(page, 3).scope("Everyone")).toBeChecked();
+  await expect(known(page, 3).badge).toHaveCount(0);
   await secret(page, 3).fill("He limps.");
   await expect(known(page, 3).badge).toHaveCount(0);
   await selectNode(page, "Market");
@@ -414,14 +437,14 @@ const FROM_MARKET = 'Its Known by comes from its secret: secret 1 on "Market".';
 
 const EDGES_SOURCE = { type: "source", description: "src/Edges.tsx" };
 
-test("a mention in a secret makes a link known by its secret, and a public mention opens it", { annotation: EDGES_SOURCE }, async ({ app }) => {
+test("a mention in a secret makes a link with the level of its secret, and a public mention opens it", { annotation: EDGES_SOURCE }, async ({ app }) => {
   const page = app.page;
   await marketNamesHarbour(app);
   const row = mentionRow(page);
   const badge = row.locator(".audience-badge");
   const picker = row.getByRole("group", { name: "Known by", exact: true });
 
-  await expect(badge).toHaveText("[Known by its secret]");
+  await expect(badge).toHaveText("[Secret]");
   await expect(row).toContainText("Known by Aldric.");
   await expect(row).toContainText(FROM_MARKET);
   await expect(picker).toHaveCount(0);
@@ -439,7 +462,7 @@ test("a mention in a secret makes a link known by its secret, and a public menti
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
 
   await page.getByRole("button", { name: /^Undo/ }).click();
-  await expect(badge).toHaveText("[Known by its secret]");
+  await expect(badge).toHaveText("[Secret]");
   await expect(row).toContainText("Known by Aldric.");
 });
 
@@ -452,7 +475,7 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   const card = page.locator("#index-card");
   const bar = page.getByRole("region", { name: "Selected Edge" });
   await tapEdge(page, "mentioned");
-  await expect(bar.locator(".audience-badge")).toHaveText("[Known by its secret]");
+  await expect(bar.locator(".audience-badge")).toHaveText("[Secret]");
 
   // The Cult knows `rules` and nothing of the secret: the link is all that it is left out of.
   await audience.selectOption({ label: "Cult of the Seven" });
@@ -470,22 +493,22 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   // Nothing on the canvas says that it comes from a secret, in words or in its style.
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
   expect(await mentionClasses(page)).not.toContain("secret");
-  // The bar of a tapped Edge names it and what can be changed, and not that it follows a secret.
+  // The bar of a tapped Edge names it and what can be changed, and not its level.
   await tapEdge(page, "mentioned");
   await expect(bar).toContainText("is mentioned");
-  await expect(bar).not.toContainText("Known by");
+  await expect(bar.locator(".audience-badge")).toHaveCount(0);
   await viewAs.getByRole("radio", { name: /^Ghosted/ }).check();
   await expect(bar).toHaveCount(0);
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
   expect(await mentionClasses(page)).not.toContain("secret");
   await tapEdge(page, "mentioned");
   await expect(bar).toContainText("is mentioned");
-  await expect(bar).not.toContainText("Known by");
-  // Nor who knows an ordinary Edge: `rules` is the Cult's, and ghosting still draws it.
+  await expect(bar.locator(".audience-badge")).toHaveCount(0);
+  // Nor the level of an ordinary Edge: `rules` is the Cult's, and ghosting still draws it.
   await selectNode(page, "Aldric");
   await tapEdge(page, "rules");
   await expect(bar).toContainText("rules");
-  await expect(bar).not.toContainText("Known by");
+  await expect(bar.locator(".audience-badge")).toHaveCount(0);
 });
 
 test("View as shows a secret that everyone knows, with its link, and no level", { annotation: SOURCE }, async ({ app }) => {
@@ -526,7 +549,7 @@ function listBadges(page: Page) {
 }
 
 function secretsFilter(page: Page) {
-  return page.getByRole("checkbox", { name: "Only Nodes with secrets", exact: true });
+  return page.getByRole("checkbox", { name: "Only Nodes with a secret text on the card", exact: true });
 }
 
 /** What the canvas writes for each Node, in alphabetical order. */
@@ -550,6 +573,11 @@ test("a Node with a secret has a badge and a filter finds it, until the last sec
   const items = page.locator("[data-node-item]");
   await marketWithASecret(app);
   await expect(listBadges(page)).toHaveCount(1);
+  // The badge, the legend and the filter say that this is about the card's texts. The Node itself is Public.
+  for (const badge of [cardBadge(page), listBadges(page)]) {
+    await expect(badge).toHaveAttribute("title", "This card holds a secret text. The badge does not say who knows the Node.");
+  }
+  await expect(page.getByRole("list", { name: "Legend" })).toContainText('"has secrets" in brackets: the card holds a secret text');
   await expect(items.filter({ has: page.getByText("Has secrets", { exact: true }) })).toContainText("Market");
   await selectNode(page, "Aldric");
   await expect(cardBadge(page)).toHaveCount(0);
@@ -570,8 +598,8 @@ test("a Node with a secret has a badge and a filter finds it, until the last sec
   await page.getByRole("alertdialog", { name: "Confirm secret removal" }).getByRole("button", { name: "Yes, Remove Secret" }).click();
   await expect(cardBadge(page)).toHaveCount(0);
   await expect(items).toHaveCount(0);
-  await expect(page.getByText("No Nodes with DM Secrets.", { exact: true })).toBeVisible();
-  await expect(page.getByText("No Nodes in this view hold DM Secrets.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No Nodes with a secret text.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No Node in this view holds a secret text.", { exact: true })).toBeVisible();
   await expect.poll(() => canvasLabels(page)).toEqual(["Market"]);
 
   await page.getByRole("button", { name: /^Undo/ }).click();
@@ -611,6 +639,148 @@ test("View as shows no has secrets badge and no filter, and lists every Node", {
   await expect(cardBadge(page)).toBeVisible();
   await expect.poll(() => canvasLabels(page, "tree")).toEqual(["Market (has secrets)"]);
   await expect(outline).toHaveText(["Market (has secrets)"]);
+});
+
+const LEVEL_SOURCE = { type: "source", description: "src/nodeList.ts" };
+
+/** The level filter of the Nodes list, and its button for one level. */
+function levelFilter(page: Page) {
+  const group = page.getByRole("group", { name: "Filter by level", exact: true });
+  return { group, level: (words: string) => group.getByRole("button", { name: words, exact: true }) };
+}
+
+/** Aldric stays Public, Harbour becomes Unknown, Market Little known and the Cult Secret. Ends on Aldric's card. */
+async function oneNodeOfEachLevel(app: AppSession) {
+  const page = app.page;
+  const node = nodeKnownBy(page);
+  await openSeededWorld(app);
+  await selectNode(page, "Harbour");
+  await makeUnknown(page);
+  for (const title of ["Market", "Cult of the Seven"]) {
+    await selectNode(page, title);
+    await node.scope("Only these").click();
+    await node.knower("Aldric").click();
+    await expect(node.badge).toHaveText("Little known");
+  }
+  await node.hiding.click();
+  await expect(node.badge).toHaveText("Secret");
+  await selectNode(page, "Aldric");
+}
+
+test("the Nodes list is filtered by each level, together with the Label, the search and the secret text filter", { annotation: LEVEL_SOURCE }, async ({ app }) => {
+  const page = app.page;
+  const items = page.locator("[data-node-item]");
+  const filter = levelFilter(page);
+  await oneNodeOfEachLevel(app);
+  await expect(filter.group.getByRole("button")).toHaveText(["Public", "Little known", "Secret", "Unknown"]);
+  await expect(items).toHaveCount(4);
+
+  // One level at a time. The canvas is not filtered: it says each level.
+  for (const [level, title] of [
+    ["Public", "Aldric"],
+    ["Little known", "Market"],
+    ["Secret", "Cult of the Seven"],
+    ["Unknown", "Harbour"],
+  ] as const) {
+    await filter.level(level).click();
+    await expect(filter.level(level)).toHaveAttribute("aria-pressed", "true");
+    await expect(filter.group.locator("[aria-pressed='true']")).toHaveCount(1);
+    await expect(items).toHaveCount(1);
+    await expect(items.getByRole("button", { name: title, exact: true })).toBeVisible();
+  }
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour (unknown)", "Market (little known)"]);
+
+  // With a Label.
+  const label = page.getByRole("group", { name: "Filter by Label" }).getByRole("button", { name: "Faction", exact: true });
+  await label.click();
+  await expect(items).toHaveCount(0);
+  await expect(page.getByText("No Nodes with this Label and the level Unknown.", { exact: true })).toBeVisible();
+  await filter.level("Secret").click();
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("Cult of the Seven");
+  await label.click();
+
+  // With a search.
+  const search = page.getByRole("searchbox", { name: "Search Nodes" });
+  await search.fill("Market");
+  await expect(page.getByText("No Nodes with the level Secret match.", { exact: true })).toBeVisible();
+  await filter.level("Little known").click();
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("Market");
+  await search.fill("");
+
+  // With the filter for secret texts: Market holds none.
+  await expect(items).toHaveCount(1);
+  await secretsFilter(page).check();
+  await expect(page.getByText("No Nodes with the level Little known and a secret text.", { exact: true })).toBeVisible();
+  await secretsFilter(page).uncheck();
+
+  // The same level again turns the filter off.
+  await filter.level("Little known").click();
+  await expect(filter.group.locator("[aria-pressed='true']")).toHaveCount(0);
+  await expect(items).toHaveCount(4);
+});
+
+test("a Node leaves the level's list when its level changes, and opening the card of another level ends the filter", { annotation: LEVEL_SOURCE }, async ({ app }) => {
+  const page = app.page;
+  const items = page.locator("[data-node-item]");
+  const filter = levelFilter(page);
+  const openCard = page.getByRole("button", { name: "Open Full Card", exact: true });
+  await oneNodeOfEachLevel(app);
+
+  await filter.level("Unknown").click();
+  await selectNode(page, "Harbour");
+  // The card of a listed Node opens without a change.
+  await expect.poll(() => canvasLabels(page)).toContain("Harbour (unknown)");
+  await openCard.click();
+  await expect(filter.level("Unknown")).toHaveAttribute("aria-pressed", "true");
+  await expect(items).toHaveCount(1);
+
+  await nodeKnownBy(page).scope("Everyone").click();
+  await expect(items).toHaveCount(0);
+  await expect(page.getByText("No Nodes with the level Unknown.", { exact: true })).toBeVisible();
+  // Its card stays open. Opened from the canvas, it is listed again, because the filter goes.
+  await openCard.click();
+  await expect(filter.level("Unknown")).toHaveAttribute("aria-pressed", "false");
+  await expect(items).toHaveCount(4);
+
+  await filter.level("Unknown").click();
+  await expect(items).toHaveCount(0);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("Harbour");
+});
+
+test("View as shows no level filter, no mark and no legend for it, and the filter is on again afterwards", { annotation: LEVEL_SOURCE }, async ({ app }) => {
+  const page = app.page;
+  const items = page.locator("[data-node-item]");
+  const filter = levelFilter(page);
+  const legend = page.getByRole("list", { name: "Legend" });
+  await oneNodeOfEachLevel(app);
+  await filter.level("Little known").click();
+  await expect(items).toHaveCount(1);
+  await expect(legend).toContainText("Fine dashes, with the level in brackets: not known to everyone");
+  await expect(legend).toContainText(NODE_LEGEND);
+
+  const viewAs = page.getByRole("group", { name: "View as", exact: true });
+  const audience = viewAs.getByRole("combobox", { name: /^View as/ });
+  await audience.selectOption({ label: "Aldric" });
+  await expect(filter.group).toHaveCount(0);
+  // The list shows every Node again: a shorter one would say which are Little known.
+  await expect(items).toHaveCount(4);
+  await expect(legend).toBeVisible();
+  await expect(legend).not.toContainText("in brackets");
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Market"]);
+  // Ghosted asks the engine for the DM's answer, which has every level, and still draws none.
+  await viewAs.getByRole("radio", { name: /^Ghosted/ }).check();
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour", "Market"]);
+  expect((await readCanvas(page, "graph"))!.nodes.filter((n) => n.classes.includes("not-public"))).toEqual([]);
+
+  await audience.selectOption("");
+  await expect(filter.level("Little known")).toHaveAttribute("aria-pressed", "true");
+  await expect(items).toHaveCount(1);
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour (unknown)", "Market (little known)"]);
+  await expect(legend).toContainText(NODE_LEGEND);
 });
 
 test.describe("the has secrets filter and semantic zoom", () => {

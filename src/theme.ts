@@ -91,6 +91,8 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     { selector: "edge.rumor", style: { "line-style": "dotted" } },
     // The selected Edge takes the accent colour, so the action bar's Edge is easy to find.
     { selector: "edge:selected", style: { width: 3, "line-color": accent, "target-arrow-color": accent } },
+    // A Node not known to everyone (ADR 0034): a dotted outline, and its level in words on the canvas (secretNodes.ts).
+    { selector: "node.not-public", style: { "border-width": 2, "border-style": "dotted" } as cytoscape.Css.Node },
     { selector: "node.far", style: { opacity: 0.35 } },
     { selector: "edge.far", style: { opacity: 0.3 } },
     // Ghosted by the "as of a date" view (ADR 0031): faded with a dashed outline and dashed line, so the cue is not colour alone.
