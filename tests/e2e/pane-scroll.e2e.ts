@@ -38,13 +38,13 @@ const pane = (page: Page) => page.getByRole("main", { name: "Canvas" });
 const heading = (page: Page) => pane(page).getByRole("heading", { name: "Neighbourhood" });
 const stage = (page: Page) => pane(page).locator(".graph-stage");
 
-/** Opens the World in a mode with a drawn canvas: King Aldric's Edges, or every containment Node. Called at the tested
+/** Opens the World in a mode with a drawn canvas: Khazan and its four neighbours, or every containment Node. Called at the tested
  * size, since the drawing is fitted to the canvas when it is made and not again when the window changes. */
 async function openMode(app: AppSession, mode: Mode): Promise<void> {
   const page = app.page;
   await openSeededWorld(app);
   if (mode === "graph") {
-    await selectNode(page, "King Aldric");
+    await selectNode(page, "Khazan");
   } else {
     await page.getByRole("radio", { name: "Tree", exact: true }).click();
     await page.getByRole("radio", { name: "All", exact: true }).click();
@@ -227,7 +227,7 @@ test.describe("the Edge bar above a canvas at its smallest height", () => {
   // then moves the canvas and neither resizes nor scrolls it.
   for (const { mode, size, first, second, node } of [
     { mode: "tree", size: { width: 1920, height: 800 }, first: ["Northmarch", "Eldermarch"], second: ["Khazan", "Northmarch"], node: "Khazan" },
-    { mode: "graph", size: { width: 1920, height: 520 }, first: ["King Aldric", "Ashford"], second: ["King Aldric", "The Far Isles"], node: "Khazan" },
+    { mode: "graph", size: { width: 1920, height: 520 }, first: ["Khazan", "Ashford"], second: ["Khazan", "Lord Mire"], node: "Northmarch" },
   ] as const) {
     test(`clicks still land on what is under the pointer after it opens and closes in ${mode} mode`, { annotation: SOURCE }, async ({ app }) => {
       const page = app.page;
