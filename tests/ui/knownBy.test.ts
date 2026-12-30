@@ -1,5 +1,6 @@
 // Pins the one Known by value in the UI (ADR 0034, amendment of 2026-12-30, known-by ticket 01): its words, its badge, who
 // it is known to, and what the field sends while the DM changes it. The engine derives the level, and the UI only words it.
+import * as knownByModule from "../../src/knownBy.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -78,11 +79,21 @@ test("a fact is known to an Audience by its scope and its knowers, hidden or not
 
 test("the batch is keyed by Edge", () => {
   const byEdge = knownById([
-    { edgeId: 7, knownBy: secret },
-    { edgeId: 8, knownBy: everyone },
+    { edgeId: 7, knownBy: secret, secrets: ['secret 1 on "Market"'] },
+    { edgeId: 8, knownBy: everyone, secrets: [] },
   ]);
   assert.equal(byEdge.get(7), secret);
   assert.equal(byEdge.get(8), everyone);
+  assert.equal(byEdge.get(9), undefined);
+});
+
+test("the names of the secrets behind each Edge come from the same batch", () => {
+  const byEdge = knownByModule.secretsById([
+    { edgeId: 7, knownBy: secret, secrets: ['secret 1 on "Market"'] },
+    { edgeId: 8, knownBy: everyone, secrets: [] },
+  ]);
+  assert.deepEqual(byEdge.get(7), ['secret 1 on "Market"']);
+  assert.deepEqual(byEdge.get(8), []);
   assert.equal(byEdge.get(9), undefined);
 });
 

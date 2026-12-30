@@ -363,6 +363,9 @@ test("a choice that is not saved yet outlives a save of the card, and one on a b
   await expect(known(page, 2).badge).toHaveText("[Little known]");
 });
 
+/** Where the field would be, a secret link's row says which secret sets its Known by. */
+const FROM_MARKET = 'Its Known by comes from its secret: secret 1 on "Market".';
+
 const EDGES_SOURCE = { type: "source", description: "src/Edges.tsx" };
 
 test("a mention in a secret makes a link known by its secret, and a public mention opens it", { annotation: EDGES_SOURCE }, async ({ app }) => {
@@ -374,7 +377,12 @@ test("a mention in a secret makes a link known by its secret, and a public menti
 
   await expect(badge).toHaveText("[Known by its secret]");
   await expect(row).toContainText("Known by Aldric.");
+  await expect(row).toContainText(FROM_MARKET);
   await expect(picker).toHaveCount(0);
+  // The other end's card names Market too, since the secret is not on that card.
+  await selectNode(page, "Harbour");
+  await expect(row).toContainText(FROM_MARKET);
+  await selectNode(page, "Market");
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned (secret)");
 
   await page.getByLabel("Hook", { exact: true }).fill("Close to @Harb");
@@ -412,6 +420,7 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   await expect(viewAs.getByRole("button", { name: "1 hidden" })).toBeVisible();
   await expect(mentionRow(page)).toHaveCount(1);
   await expect(card).not.toContainText("Known by");
+  await expect(mentionRow(page)).not.toContainText("secret");
   // Nothing on the canvas says that it comes from a secret, in words or in its style.
   await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
   expect(await mentionClasses(page)).not.toContain("secret");

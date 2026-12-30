@@ -12,10 +12,11 @@ use support::links::{
 };
 use support::{as_list, assert_sound, content, open};
 use world_engine::{
-    clear_undo_history, create_node, delete_edge, delete_node, edge_audiences_of_node, get_edge,
-    get_node, history_labels, list_unplaced, neighbourhood_page, redo, rename_edge, reverse_edge,
-    save_card, set_edge_known_by, set_undo_clock, tree_view, undo, AudienceNode, EdgeFilter,
-    EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope, Node,
+    clear_undo_history, create_edge, create_node, delete_edge, delete_node, edge_audiences_of_node,
+    edge_known_by_of_node, get_edge, get_node, history_labels, list_unplaced, neighbourhood_page,
+    redo, rename_edge, reverse_edge, save_card, set_edge_known_by, set_undo_clock, tree_view, undo,
+    AudienceNode, EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel,
+    KnownByScope, Node,
 };
 
 const LIE: &str = "He is a changeling.";
@@ -669,6 +670,72 @@ fn the_refusal_of_a_link_left_without_a_secret_says_that_no_secret_names_it() {
         )
     );
     delete_edge(&w.path, link).unwrap();
+}
+
+// ---- what the Edges list says about where it comes from ------------------------------------------
+
+/// The secrets the one read of a Node's Edges names for this Edge.
+#[track_caller]
+fn named(w: &Cards, node: i64, edge: i64) -> Vec<String> {
+    edge_known_by_of_node(&w.path, node)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.edge_id == edge)
+        .expect("every Edge of a Node is listed")
+        .secrets
+}
+
+#[test]
+fn the_edges_of_either_end_name_every_secret_behind_a_link_as_the_refusal_does() {
+    let (w, link) = linked(|w| vec![everyone(), nobody(), only(&[w.silas])]);
+    let own = create_edge(&w.path, w.duke, w.guard, "commands", false)
+        .unwrap()
+        .id;
+    let mut list = entries(&w.path, w.duke);
+    list.insert(1, new_entry(LIE, nobody()));
+    w.save(list);
+
+    let expected = [1, 3, 4].map(|n| format!("secret {n} on \"Duke Perrin\""));
+    for end in [w.duke, w.guard] {
+        assert_eq!(named(&w, end, link), expected, "the card that holds them");
+        assert_eq!(named(&w, end, own), [] as [&str; 0], "an ordinary Edge");
+    }
+    let refused = link_refusal(&w.path, link);
+    assert!(
+        matches!(&refused, EngineError::SecretEdge { secrets, .. } if *secrets == expected),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn the_names_follow_the_order_of_the_secrets_and_the_title_of_their_card() {
+    let (w, link) = linked(|_| vec![nobody()]);
+    let mut list = entries(&w.path, w.duke);
+    list.insert(0, new_entry(LIE, nobody()));
+    let mut card = w.card("", list);
+    card.title = "Duke Perrin II".into();
+
+    save_card(&w.path, w.duke, card, None).unwrap();
+
+    assert_eq!(named(&w, w.guard, link), ["secret 2 on \"Duke Perrin II\""]);
+}
+
+#[test]
+fn links_from_several_cards_each_name_their_own_and_one_without_a_secret_names_none() {
+    let (w, link) = linked(|_| vec![nobody()]);
+    let text = format!("It hides {}.", w.at(w.guard));
+    w.write(w.mill, "", vec![secret(text, &[])]);
+    let other = w.link(w.mill, w.guard);
+    assert_eq!(named(&w, w.guard, link), ["secret 1 on \"Duke Perrin\""]);
+    assert_eq!(named(&w, w.guard, other), ["secret 1 on \"Old Mill\""]);
+
+    rename_edge(&w.path, link, "fears").unwrap();
+    w.save(vec![]);
+    assert_eq!(named(&w, w.guard, link), [] as [&str; 0]);
+
+    let hook = format!("Beside {}.", w.at(w.guard));
+    w.write(w.mill, &hook, as_list(&w.path, w.mill));
+    assert_eq!(named(&w, w.guard, other), [] as [&str; 0], "public now");
 }
 
 // ---- the older way to say who knows a secret ---------------------------------------------------

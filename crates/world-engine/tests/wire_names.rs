@@ -76,7 +76,12 @@ fn known_by_crosses_the_wire_in_camel_case_with_the_words_the_ui_reads() {
             assert_keys(knower, &["id", "title"], "a knower");
         }
         let listed = serde_json::to_value(&edge_known_by_of_node(&path, a).unwrap()[0]).unwrap();
-        assert_keys(&listed, &["edgeId", "knownBy"], "an EdgeKnownBy entry");
+        assert_keys(
+            &listed,
+            &["edgeId", "knownBy", "secrets"],
+            "an EdgeKnownBy entry",
+        );
+        assert_eq!(listed["secrets"], serde_json::json!([]), "no secret link");
         assert_eq!(listed["edgeId"], edge);
         assert_eq!(listed["knownBy"], saved);
         // The Edge itself, whose own keys are snake_case.
