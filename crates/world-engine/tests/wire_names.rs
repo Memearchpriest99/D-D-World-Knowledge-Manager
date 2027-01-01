@@ -6,10 +6,11 @@ use tempfile::tempdir;
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, edge_audiences_of_node,
     edge_known_by_of_node, edges_of_node, hidden_in_view, list_dated, list_labels,
-    neighbourhood_page, repeat_occurrences_in_range, save_calendar, save_card, set_edge_audiences,
-    set_edge_known_by, set_node_dates, set_node_known_by, set_node_labels, set_node_repeat,
-    update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, CardContent, DateEntry,
-    DatePrecision, EdgeFilter, HopLimit, KnownByContent, NodeContent, Repeat, SecretContent,
+    neighbourhood_page, repeat_occurrences_in_range, save_calendar, save_card, session_proposals,
+    set_edge_audiences, set_edge_known_by, set_node_dates, set_node_known_by, set_node_labels,
+    set_node_repeat, update_node, AiPredicateSuggestion, CalendarDate, CalendarPreset, CardContent,
+    DateEntry, DatePrecision, EdgeFilter, HopLimit, KnownBy, KnownByContent, KnownByLevel,
+    KnownByScope, NamedKnownBy, NodeContent, Repeat, SecretContent,
 };
 
 /// The keys of a JSON object, sorted, and checked to be exactly `expected` (camelCase, no more, no fewer).
@@ -168,16 +169,53 @@ fn the_hidden_set_serialises_as_node_ids_and_edge_ids() {
     assert_keys(&value, &["nodeIds", "edgeIds"], "the hidden view result");
 }
 
+/// `NewEdgeProposal`'s own keys are pinned in `session_proposals.rs`, with the rest of the view.
 #[test]
-fn a_proposal_carries_its_audience_as_a_named_field() {
-    let suggestion = AiPredicateSuggestion {
+fn a_suggested_edge_carries_who_it_starts_as_known_by() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("wire.world");
+    create_world(&path, "Wire").unwrap();
+    let a = create_node(&path, "Harasia").unwrap().id;
+    let b = create_node(&path, "Kazan").unwrap().id;
+    let log = create_node(&path, "Session 1").unwrap().id;
+    let labels = list_labels(&path).unwrap();
+    let label = labels.iter().find(|l| l.name == "Session Log").unwrap().id;
+    set_node_labels(&path, log, &[label]).unwrap();
+    let card = NodeContent {
+        title: "Session 1".into(),
+        traits: vec![format!("@[Harasia](node:{a}) and @[Kazan](node:{b})")],
+        ..Default::default()
+    };
+    update_node(&path, log, card, None).unwrap();
+
+    let view = serde_json::to_value(session_proposals(&path, log).unwrap()).unwrap();
+
+    assert_eq!(
+        view["newEdges"][0]["knownBy"],
+        serde_json::json!({ "scope": "everyone", "beingHidden": false, "knowers": [], "level": "public" })
+    );
+}
+
+#[test]
+fn an_ai_suggestion_carries_the_known_by_its_audience_gives() {
+    let known_by = |scope, level| KnownBy {
+        scope,
+        being_hidden: false,
+        knowers: vec![],
+        level,
+    };
+    let mut suggestion = AiPredicateSuggestion {
         fingerprints: vec!["fp".to_string()],
         source_id: 1,
         source_title: "Harasia".to_string(),
         target_id: 2,
         target_title: "Kazan".to_string(),
         predicate: "rules".to_string(),
-        audience: Some("The Cult".to_string()),
+        named_known_by: Some(NamedKnownBy {
+            from: known_by(KnownByScope::Everyone, KnownByLevel::Public),
+            known_by: known_by(KnownByScope::Some, KnownByLevel::LittleKnown),
+            new_knower: Some("The Cult".to_string()),
+        }),
     };
     let value = serde_json::to_value(&suggestion).unwrap();
     assert_keys(
@@ -189,11 +227,20 @@ fn a_proposal_carries_its_audience_as_a_named_field() {
             "targetId",
             "targetTitle",
             "predicate",
-            "audience",
+            "namedKnownBy",
         ],
-        "a predicate suggestion (the Proposal's Audience)",
+        "a predicate suggestion",
     );
-    assert_eq!(value["audience"], "The Cult");
+    let named = &value["namedKnownBy"];
+    assert_keys(named, &["from", "knownBy", "newKnower"], "a NamedKnownBy");
+    assert_eq!(named["from"]["level"], "public");
+    assert_eq!(named["knownBy"]["scope"], "some");
+    assert_eq!(named["newKnower"], "The Cult");
+
+    // No Audience is there as null, not left out.
+    suggestion.named_known_by = None;
+    let value = serde_json::to_value(&suggestion).unwrap();
+    assert_eq!(value.get("namedKnownBy"), Some(&serde_json::Value::Null));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
@@ -6,29 +6,25 @@ import { useFlushRegistry } from "./FlushContext";
 import { flushThen } from "./flush";
 import { edgeStateWords } from "./edgeState";
 import { useAiState } from "./AiPanel";
-import { KnownByPicker } from "./KnownByPicker";
-import { isPublic } from "./knownBy";
+import { KnownByChoice } from "./KnownByPicker";
+import { contentSentence, isPublic } from "./knownBy";
 import {
   EVENT_KNOWN_BY_NOTE,
-  acceptKnownByArgs,
+  acceptEdgeArgs,
   aiEdgeLine,
   aiFlipFor,
   aiPredicateFor,
   aiSuggestionsMessage,
-  acceptSessionEdgeArgs,
   canAskAi,
   canAccept,
-  chooseAudiences,
-  chooseEveryone,
-  createEdgeArgs,
   createEventArgs,
   currentKnownBy,
   edgeCreatedMessage,
   historicalEventMessage,
-  knownByLine,
+  knowerChoices,
   markedPastMessage,
   sessionLogWarning,
-  startingAudiences,
+  startingKnownBy,
   swapDirection,
   type AiFlipSuggestion,
   type AiPredicateSuggestion,
@@ -36,10 +32,10 @@ import {
   type EdgeDraft,
   type EndEdgeGroup,
   type EndEdgeProposal,
-  type KnownBy,
   type KnownByNode,
   type NewEdgeProposal,
   type ConvertProposal,
+  type RowKnownBy,
   type SessionProposals,
 } from "./proposals";
 
@@ -162,7 +158,7 @@ export function SessionProposalsSection({
           )}
         </div>
         {warning && (
-          <p role="note" aria-label="Secret Nodes named in this Session Log" className="proposal-note">
+          <p role="note" aria-label="Nodes that are not Public, named in this Session Log" className="proposal-note">
             {warning}
           </p>
         )}
@@ -178,19 +174,17 @@ export function SessionProposalsSection({
                   nodes={nodes}
                   busy={busy}
                   ai={aiPredicateFor(ai, p.fingerprint, rejected)}
-                  onAcceptAi={(s, audience, knownBy) =>
+                  onAcceptAi={(s, row) =>
                     act(async () => {
                       const draft = { sourceId: s.sourceId, sourceTitle: s.sourceTitle, targetId: s.targetId, targetTitle: s.targetTitle };
-                      if (knownBy) await mutate("accept_session_edge_known_by", acceptKnownByArgs(draft, s.predicate, knownBy));
-                      else await mutate("accept_session_edge", acceptSessionEdgeArgs(draft, s.predicate, audience));
+                      await mutate("accept_session_edge_known_by", acceptEdgeArgs(draft, s.predicate, row));
                       return edgeCreatedMessage(s.sourceTitle, s.predicate, s.targetTitle);
                     })
                   }
                   onRejectAi={(s) => rejectAi(s.fingerprints)}
-                  onAccept={(draft, predicate, knownBy) =>
+                  onAccept={(draft, predicate, row) =>
                     act(async () => {
-                      if (knownBy) await mutate("accept_session_edge_known_by", acceptKnownByArgs(draft, predicate, knownBy));
-                      else await mutate("create_edge", createEdgeArgs(draft, predicate));
+                      await mutate("accept_session_edge_known_by", acceptEdgeArgs(draft, predicate, row));
                       return edgeCreatedMessage(draft.sourceTitle, predicate, draft.targetTitle);
                     })
                   }
@@ -281,9 +275,9 @@ function NewEdgeRow({
   nodes: KnownByNode[];
   busy: boolean;
   ai: AiPredicateSuggestion | null;
-  onAcceptAi: (s: AiPredicateSuggestion, audience: string, knownBy: KnownBy | null) => Promise<void>;
+  onAcceptAi: (s: AiPredicateSuggestion, row: RowKnownBy) => Promise<void>;
   onRejectAi: (s: AiPredicateSuggestion) => void;
-  onAccept: (draft: EdgeDraft, predicate: string, knownBy: KnownBy | null) => Promise<void>;
+  onAccept: (draft: EdgeDraft, predicate: string, row: RowKnownBy) => Promise<void>;
   onDismiss: () => Promise<void>;
 }) {
   const predicateId = useId();
@@ -295,11 +289,13 @@ function NewEdgeRow({
     targetTitle: proposal.targetTitle,
   });
   const [predicate, setPredicate] = useState("");
-  // Who knows the Edge, when an end is a secret Node. Kept in this row only, so it survives a refresh of the
-  // suggestions and never reaches another row. Null until the DM changes it: then the Node's own Known by list starts it.
-  const [choice, setChoice] = useState<KnownBy | null>(null);
-  const knownBy = currentKnownBy(choice, startingAudiences(draft, nodes));
+  // Who knows the Edge, in this row only: one field for both Accept buttons, so what is shown is what is sent. It starts
+  // as the engine's start (and the notes' Audience when it applies) until the DM changes it.
+  const [choice, setChoice] = useState<RowKnownBy | null>(null);
+  const knownBy = currentKnownBy(choice ?? startingKnownBy(proposal.knownBy, ai?.namedKnownBy ?? null), nodes);
+  const knowers = knowerChoices(nodes, knownBy.newKnower);
   const pair = `${draft.sourceTitle} → ${draft.targetTitle}`;
+  const aiLine = ai ? aiEdgeLine(ai) : "";
 
   return (
     <li className="proposal-row">
@@ -309,37 +305,21 @@ function NewEdgeRow({
           <li key={e.bulletIndex}>{e.bulletText}</li>
         ))}
       </ul>
-      {knownBy && (
-        <div>
-          <label>
-            <input
-              type="checkbox"
-              checked={knownBy.everyone}
-              disabled={busy}
-              onChange={(e) => setChoice(chooseEveryone(e.target.checked))}
-            />{" "}
-            Known by everyone
-          </label>
-          <KnownByPicker
-            subject={pair}
-            nodes={nodes}
-            audiences={knownBy.audiences}
-            summary={() => knownByLine(knownBy)}
-            onSave={async (ids) => {
-              setChoice(chooseAudiences(ids, nodes));
-              return true;
-            }}
-          />
-        </div>
-      )}
+      <KnownByChoice
+        subject={pair}
+        nodes={knowers}
+        content={knownBy.content}
+        sentence={contentSentence(knownBy.content, knowers)}
+        onChange={(content) => setChoice({ content, newKnower: knownBy.newKnower })}
+        waits
+      />
       {ai && (
-        <AiEdgeSuggestion
-          key={`${ai.fingerprints.join("|")}:${ai.audience ?? ""}`}
-          suggestion={ai}
+        <AiSuggestionRow
+          label={`AI-suggested Edge: ${aiLine}`}
+          text={aiLine}
           busy={busy}
-          secret={knownBy !== null}
-          acceptable={canAccept(ai.predicate, knownBy)}
-          onAccept={(audience) => void onAcceptAi(ai, audience, knownBy)}
+          disabled={!canAccept(ai.predicate, knownBy.content)}
+          onAccept={() => void onAcceptAi(ai, knownBy)}
           onReject={() => onRejectAi(ai)}
         />
       )}
@@ -373,7 +353,7 @@ function NewEdgeRow({
       </button>
       <button
         type="button"
-        disabled={busy || !canAccept(predicate, knownBy)}
+        disabled={busy || !canAccept(predicate, knownBy.content)}
         aria-label={`Accept new Edge ${pair}`}
         onClick={() => void onAccept(draft, predicate, knownBy)}
       >
@@ -452,46 +432,6 @@ function EndEdgeGroupView({
   );
 }
 
-// The AI's new Edge for a row. When the notes named an Audience, it shows as an editable "Known by" field the DM
-// can change or clear before accepting; the field's text is what the Edge is accepted with.
-function AiEdgeSuggestion({
-  suggestion,
-  busy,
-  secret,
-  acceptable,
-  onAccept,
-  onReject,
-}: {
-  suggestion: AiPredicateSuggestion;
-  busy: boolean;
-  // The row's pair has a secret end: who knows it is the picker's choice, not the notes' title.
-  secret: boolean;
-  acceptable: boolean;
-  onAccept: (audience: string) => void;
-  onReject: () => void;
-}) {
-  const audienceId = useId();
-  const [audience, setAudience] = useState(suggestion.audience ?? "");
-  const line = aiEdgeLine(suggestion);
-  return (
-    <AiSuggestionRow
-      label={`AI-suggested Edge: ${line}`}
-      text={line}
-      busy={busy}
-      disabled={!acceptable}
-      onAccept={() => onAccept(audience)}
-      onReject={onReject}
-    >
-      {suggestion.audience !== null && !secret && (
-        <span className="proposal-ai-audience">
-          <label htmlFor={audienceId}>Known by</label>
-          <input id={audienceId} value={audience} disabled={busy} onChange={(e) => setAudience(e.target.value)} />
-        </span>
-      )}
-    </AiSuggestionRow>
-  );
-}
-
 // One AI-suggested change on a candidate row: labelled as AI-suggested, accepted or rejected by the DM.
 function AiSuggestionRow({
   label,
@@ -500,7 +440,6 @@ function AiSuggestionRow({
   disabled = false,
   onAccept,
   onReject,
-  children,
 }: {
   label: string;
   text: string;
@@ -508,13 +447,11 @@ function AiSuggestionRow({
   disabled?: boolean;
   onAccept: () => void;
   onReject: () => void;
-  children?: ReactNode;
 }) {
   return (
     <div className="proposal-ai" role="group" aria-label={label}>
       <span className="proposal-ai-badge">AI-suggested</span>
       <span className="proposal-ai-text">{text}</span>
-      {children}
       <button type="button" disabled={busy || disabled} aria-label={`Accept ${label}`} onClick={onAccept}>
         Accept
       </button>

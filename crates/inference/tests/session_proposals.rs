@@ -10,8 +10,9 @@ use serde_json::json;
 use support::{gpu, rtx, Rig};
 use world_engine::{
     create_edge, create_node, create_world, edges_of_node, get_edge, list_labels,
-    session_ai_request, session_proposals, set_edges_time_state, set_node_labels, set_node_text,
-    undo, world_revision, TextField, TimeState,
+    session_ai_request, session_proposals, set_edges_time_state, set_node_known_by,
+    set_node_labels, set_node_text, undo, world_revision, KnownByContent, KnownByLevel,
+    KnownByScope, TextField, TimeState,
 };
 
 struct World {
@@ -250,5 +251,52 @@ fn an_audience_the_model_names_from_the_notes_comes_back_as_a_suggestion() {
 
     let s = suggest_session_proposals(&ai, &w.path, w.session).unwrap();
 
-    assert_eq!(s.predicates[0].audience.as_deref(), Some("Harasia"));
+    let named = s.predicates[0].named_known_by.as_ref().unwrap();
+    assert_eq!(named.from.level, KnownByLevel::Public);
+    assert_eq!(named.known_by.level, KnownByLevel::LittleKnown);
+    let knowers: Vec<i64> = named.known_by.knowers.iter().map(|k| k.id).collect();
+    assert_eq!(knowers, [w.a]);
+    assert_eq!(named.new_knower, None);
+}
+
+/// The whole call, system message and pinned World Rules included (ADR 0034, amendment of 2026-12-30): a level leaves
+/// nothing out and adds nothing.
+#[test]
+fn the_model_is_sent_the_same_messages_whatever_the_levels() {
+    let rig = Rig::new(vec![rtx(7131)]);
+    let w = world(&rig);
+    let rule = create_node(&w.path, "No spellcasting").unwrap().id;
+    let labels = list_labels(&w.path).unwrap();
+    let rules = labels.iter().find(|l| l.name == "World Rules").unwrap().id;
+    set_node_labels(&w.path, rule, &[rules]).unwrap();
+    let knower = create_node(&w.path, "Zorvath Kreel").unwrap().id;
+    let ai = rig.ai();
+    ai.start();
+    rig.fake
+        .set_reply(SESSION_PROPOSAL_KIND, r#"{"edges":[],"flips":[]}"#);
+    let sent = |scope, being_hidden, knower_ids: &[i64]| {
+        for node in [w.a, w.b, w.session, rule] {
+            let known_by = KnownByContent {
+                scope,
+                being_hidden,
+                knower_ids: knower_ids.to_vec(),
+            };
+            set_node_known_by(&w.path, node, known_by).unwrap();
+        }
+        suggest_session_proposals(&ai, &w.path, w.session).unwrap();
+        let requests = rig.fake.requests();
+        let last = requests.last().unwrap();
+        assert_eq!(last.kind, SESSION_PROPOSAL_KIND);
+        let texts: Vec<String> = last.messages.iter().map(|m| m.content.clone()).collect();
+        texts.join("\n")
+    };
+
+    let public = sent(KnownByScope::Everyone, false, &[]);
+
+    for part in ["No spellcasting", "Harasia", "The Sapphire Empire"] {
+        assert!(public.contains(part), "{part:?} is missing: {public}");
+    }
+    assert_eq!(sent(KnownByScope::Some, false, &[knower]), public);
+    assert_eq!(sent(KnownByScope::Some, true, &[knower]), public);
+    assert_eq!(sent(KnownByScope::Nobody, false, &[]), public);
 }

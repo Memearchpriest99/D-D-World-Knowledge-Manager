@@ -22,6 +22,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
+use super::known_by::{shared_known_by, KnownBy};
 use super::mentions::{self, MENTION_PREDICATE};
 use super::secrets;
 use super::undo::write_world;
@@ -77,6 +78,8 @@ pub struct NewEdgeProposal {
     pub target_title: String,
     /// The World's most used non-default Predicates, most used first (up to 8), or a built-in list.
     pub suggested_predicates: Vec<String>,
+    /// Who the Edge starts as known by: what both ends share (ADR 0034, amendment of 2026-12-30).
+    pub known_by: KnownBy,
     /// Every bullet that mentions the pair, in bullet order, as plain text.
     pub evidence: Vec<ProposalEvidence>,
 }
@@ -146,6 +149,7 @@ pub(crate) struct PairCandidate {
     pub(crate) target_id: i64,
     pub(crate) target_title: String,
     pub(crate) suggested_predicates: Vec<String>,
+    pub(crate) known_by: KnownBy,
     /// Every bullet that mentions the pair, in bullet order, as stored.
     pub(crate) evidence: Vec<(usize, String)>,
 }
@@ -219,6 +223,8 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
         }
         let hash = fnv_hex(&mentions::id_only_text(text));
         let mut raised_here = false;
+        let ids: Vec<i64> = targets.iter().map(|(id, _)| *id).collect();
+        let known = secrets::known_by_of_nodes(&conn, path, &ids)?;
         for (i, (a, a_title)) in targets.iter().enumerate() {
             for (b, b_title) in &targets[i + 1..] {
                 let key = (*a.min(b), *a.max(b));
@@ -246,6 +252,7 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
                         target_id: *b,
                         target_title: b_title.clone(),
                         suggested_predicates: suggestions.clone().unwrap_or_default(),
+                        known_by: shared_known_by([&known[a], &known[b]]),
                         evidence: vec![(bullet_index, text.clone())],
                     },
                 );
@@ -346,6 +353,7 @@ pub(crate) fn project(candidates: Candidates) -> SessionProposals {
             target_id: pair.target_id,
             target_title: pair.target_title.clone(),
             suggested_predicates: pair.suggested_predicates.clone(),
+            known_by: pair.known_by.clone(),
             evidence: pair
                 .evidence
                 .iter()

@@ -594,23 +594,23 @@ fn accept_session_edge(
     Ok(edge)
 }
 
-/// Accepts a session Proposal's new Edge with the Nodes the DM chose who know it, or everyone (ADR 0034).
+/// Accepts a session Proposal's new Edge with the Known by the DM reviewed, and a title for a new knower (ADR 0034).
 #[tauri::command]
 fn accept_session_edge_known_by(
     world_path: String,
     source: i64,
     target: i64,
     predicate: String,
-    audience_ids: Vec<i64>,
-    everyone: bool,
+    known_by: world_engine::KnownByContent,
+    new_knower: Option<String>,
 ) -> Result<Edge, String> {
     let edge = world_engine::accept_session_edge_known_by(
         Path::new(&world_path),
         source,
         target,
         &predicate,
-        &audience_ids,
-        everyone,
+        known_by,
+        new_knower.as_deref(),
     )
     .map_err(to_message)?;
     Ok(edge)
