@@ -10,8 +10,9 @@ use embeddings::{
 use inference::{Ai, Cancel, FakeBackend, Priority};
 use tempfile::TempDir;
 use world_engine::{
-    create_node, create_world, edges_of_node, parse_model_tiers, rename_edge, stale_embeddings,
-    store_embedding, update_node, ModelTiers, NodeContent, SecretContent,
+    create_node, create_world, edges_of_node, parse_model_tiers, rename_edge, save_card,
+    stale_embeddings, store_embedding, CardContent, KnownByContent, KnownByScope, ModelTiers,
+    SecretEntry,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -66,18 +67,22 @@ fn rig() -> Rig {
 
 impl Rig {
     fn save_duke(&self, hook: &str, with_secret: bool) {
-        let secret = SecretContent {
+        let secret = SecretEntry {
             id: None,
             text: format!("He pays @[Quiet Hand](node:{}).", self.hand),
-            knower_ids: vec![self.knower],
+            known_by: KnownByContent {
+                scope: KnownByScope::Some,
+                being_hidden: true,
+                knower_ids: vec![self.knower],
+            },
         };
-        let content = NodeContent {
+        let content = CardContent {
             title: "Duke Perrin".into(),
             hook: hook.into(),
             secrets: with_secret.then_some(secret).into_iter().collect(),
             ..Default::default()
         };
-        update_node(&self.world, self.duke, content, None).unwrap();
+        save_card(&self.world, self.duke, content, None).unwrap();
     }
 
     fn link(&self) -> i64 {

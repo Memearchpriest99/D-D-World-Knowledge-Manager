@@ -11,7 +11,7 @@ import {
   unsortedLabelId,
 } from "../../src/cardSections.ts";
 
-test("Edges and Labels start open, and DM Secrets is not part of the open state", () => {
+test("Edges and Labels start open, and Secrets is not part of the open state", () => {
   assert.deepEqual(DEFAULT_OPEN, { edges: true, labels: true });
 });
 

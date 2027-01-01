@@ -33,7 +33,7 @@ An **Era** is a name and a start date. It ends where the next Era starts. The fi
 
 An Era boundary may be marked an **Epoch**: years count from it. An Epoch has a before and an after label, written by the DM and defaulting to "BE1/AE1", "BE2/AE2" and so on. Every Era has up to two notations from its edges, counted forward from its start Epoch (AE) and backward from its end Epoch (BE). The DM picks the primary one and the others show beside it. So Era 1 reads "500 BE1", Era 2 "12 AE1" and also "988 BE2", Era 3 "40 AE2". There is no year zero by default, so 1 BE1 is followed by 1 AE1; the DM can allow zero per Epoch. An Epoch is always an Era boundary. Ordering never uses a notation.
 
-An Era may be a **secret Era**. It has a name, an optional one-line hook and an optional DM Secret (what really happened), under the same rule as a Node's DM Secret (ADR 0012). Its span and name stay visible, drawn as a hatched band. The Nodes dated inside it are not hidden by that; each keeps its own DM Secrets. Hiding the name is not offered. Who in the World knows the secret (ADR 0028) is a known gap.
+An Era may be a **secret Era**. It has a name, an optional one-line hook and an optional secret text (what really happened), under the same rule as a Node's secrets (ADR 0034); it is always sent to the assistant. Its span and name stay visible, drawn as a hatched band. The Nodes dated inside it are not hidden by that; each keeps its own secrets. Hiding the name is not offered. Who in the World knows the secret (ADR 0028) is a known gap.
 
 ## Dated Nodes: `Event` and `Period`
 

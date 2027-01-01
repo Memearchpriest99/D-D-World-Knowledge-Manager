@@ -2,16 +2,16 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use support::links::{entries, new_entry, nobody};
 
-use support::as_list;
 use world_engine::CURRENT_SCHEMA_VERSION;
 
 use rusqlite::Connection;
 use tempfile::tempdir;
 use world_engine::{
     create_edge, create_node, create_world, delete_edge, delete_node, edges_of_node, get_node,
-    list_nodes, list_stubs, open_world, rename_edge, set_node_text, update_node,
-    visible_hook_length, EdgeDirection, EngineError, NodeContent, SecretContent, TextField,
+    list_nodes, list_stubs, open_world, rename_edge, save_card, set_node_text, visible_hook_length,
+    CardContent, EdgeDirection, EngineError, SecretEntry, TextField,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -21,23 +21,20 @@ fn new_world(dir: &Path) -> PathBuf {
 }
 
 /// Saves the Node's secrets as this list, with its title, hook and traits as they are.
-fn save_secrets(path: &Path, id: i64, secrets: Vec<SecretContent>) {
+fn save_secrets(path: &Path, id: i64, secrets: Vec<SecretEntry>) {
     let card = get_node(path, id).unwrap();
-    let content = NodeContent {
+    let content = CardContent {
         title: card.title,
         hook: card.hook,
         traits: card.traits,
         secrets,
     };
-    update_node(path, id, content, None).unwrap();
+    save_card(path, id, content, None).unwrap();
 }
 
 /// A secret that is new to the list.
-fn secret(text: &str) -> SecretContent {
-    SecretContent {
-        text: text.into(),
-        ..Default::default()
-    }
+fn secret(text: &str) -> SecretEntry {
+    new_entry(text, nobody())
 }
 
 /// The token the autocomplete writes into a field: a mention of Node `id`, shown as `title`.
@@ -230,10 +227,10 @@ fn renaming_the_target_updates_every_mention_of_it_and_keeps_the_edge() {
     .unwrap();
     save_secrets(&path, king, vec![secret(&mention(hand, "The Red Hand"))]);
 
-    update_node(
+    save_card(
         &path,
         hand,
-        NodeContent {
+        CardContent {
             title: "The Crimson Hand".into(),
             ..Default::default()
         },
@@ -411,11 +408,11 @@ fn a_title_containing_the_mention_token_text_is_refused_and_nothing_is_saved() {
         .iter()
         .all(|n| n.title != "Mire](node:5)"));
 
-    let renamed = NodeContent {
+    let renamed = CardContent {
         title: "Old](node:9)".to_string(),
         ..Default::default()
     };
-    let err = update_node(&path, inn, renamed, None)
+    let err = save_card(&path, inn, renamed, None)
         .expect_err("a rename cannot put the token text in a title");
     assert!(matches!(err, EngineError::TitleContainsMentionToken));
     assert_eq!(get_node(&path, inn).unwrap().title, "The Old Inn");
@@ -445,12 +442,12 @@ fn a_damaged_trait_list_stops_a_rename_instead_of_wiping_the_bullets() {
         )
         .unwrap();
 
-    let renamed = NodeContent {
+    let renamed = CardContent {
         title: "The New Inn".to_string(),
         ..Default::default()
     };
     assert!(
-        update_node(&path, inn, renamed, None).is_err(),
+        save_card(&path, inn, renamed, None).is_err(),
         "a damaged Node must stop the rename"
     );
 
@@ -496,16 +493,16 @@ fn a_hand_deleted_mention_edge_stays_deleted_while_its_mention_is_unchanged() {
     save_secrets(&path, king, vec![secret("plots")]);
     assert!(edges_of_node(&path, king).unwrap().is_empty());
 
-    // update_node, the other text-saving path, does not either.
+    // save_card, the other text-saving path, does not either.
     let node = get_node(&path, king).unwrap();
-    update_node(
+    save_card(
         &path,
         king,
-        NodeContent {
+        CardContent {
             title: node.title,
             hook: node.hook,
             traits: node.traits,
-            secrets: as_list(&path, king),
+            secrets: entries(&path, king),
         },
         None,
     )

@@ -5,7 +5,7 @@ import type { AudienceNode } from "./audiences";
 import { levelBadge, type KnownByContent } from "./knownBy";
 import { REMOVE_SECRET_WARNING, removalNeedsWarning, type SecretRow } from "./secrets";
 
-// The DM Secrets part of the index card (ADR 0034): each secret with its text, its Known by field and a remove control,
+// The secrets part of the index card (ADR 0034): each secret with its text, its Known by field and a remove control,
 // and a control to add another. The rows and their saving belong to the card; this part only edits them through the
 // callbacks. `candidates` is every Node, the card's own included, since a Node may know its own secret.
 export function CardSecrets({
@@ -42,9 +42,7 @@ export function CardSecrets({
 
   return (
     <details className="card-secrets">
-      <summary>
-        DM Secrets <span className="chip chip-secret">Hidden at the table</span>
-      </summary>
+      <summary>Secrets</summary>
       <ol className="secret-rows">
         {rows.map((row, index) => {
           const n = index + 1;

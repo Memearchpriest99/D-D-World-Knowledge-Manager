@@ -10,13 +10,12 @@ use support::links::{
     assert_known, assert_known_by, assert_public, cards, choice, entries, everyone, hidden_by,
     known_by, nobody, only, secret, viewers, Cards,
 };
-use support::{as_list, assert_sound, content, open};
+use support::{assert_sound, content, open};
 use world_engine::{
-    accept_session_edge, clear_undo_history, create_edge, create_node, delete_node,
-    edge_audiences_of_node, edge_known_by_of_node, edges_of_node, get_edge, hidden_in_view,
-    history_labels, list_unplaced, neighbourhood_page, redo, rename_edge, reverse_edge,
-    set_edge_audiences, set_edge_known_by, tree_view, undo, AudienceNode, Edge, EdgeFilter,
-    EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope,
+    clear_undo_history, create_edge, create_node, delete_node, edge_known_by_of_node,
+    edges_of_node, get_edge, hidden_in_view, history_labels, list_unplaced, neighbourhood_page,
+    redo, rename_edge, reverse_edge, set_edge_known_by, tree_view, undo, AudienceNode, Edge,
+    EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope,
 };
 
 fn ids(known: &KnownBy) -> Vec<i64> {
@@ -368,18 +367,6 @@ fn setting_the_known_by_an_edge_already_has_records_no_step_and_keeps_redo() {
 }
 
 #[test]
-fn setting_the_audiences_an_edge_already_has_records_no_step_and_keeps_redo() {
-    let (w, edge) = rules();
-    for ids in [vec![], vec![w.silas, w.ysra]] {
-        set_edge_audiences(&w.path, edge, &ids).unwrap();
-        assert_no_step(&w, edge, || {
-            let nodes = set_edge_audiences(&w.path, edge, &ids).unwrap();
-            assert_eq!(nodes.iter().map(|n| n.id).collect::<Vec<_>>(), ids);
-        });
-    }
-}
-
-#[test]
 fn undoing_the_delete_of_an_edge_brings_its_known_by_back() {
     let (w, edge) = rules();
     for sent in [hidden_by(&[w.silas]), nobody()] {
@@ -533,8 +520,8 @@ fn a_secret_link_takes_its_known_by_from_its_secrets() {
     assert_eq!(ids(&known), [w.silas]);
     assert_eq!(known.level, KnownByLevel::Secret);
 
-    let mut list = as_list(&w.path, w.duke);
-    list[0].knower_ids = vec![];
+    let mut list = entries(&w.path, w.duke);
+    list[0].known_by = nobody();
     w.write(w.duke, "", list);
     let known = known_by(&w.path, link);
     assert_eq!(known.scope, KnownByScope::Nobody);
@@ -583,53 +570,7 @@ fn an_edge_that_becomes_a_secret_link_and_opens_again_is_known_to_everyone() {
     }
 }
 
-// ---- the older ways to say who knows an Edge ---------------------------------------------------
-
-#[test]
-fn the_old_operation_says_everyone_with_an_empty_list_and_only_these_with_any_other() {
-    let (w, edge) = rules();
-    set_edge_known_by(&w.path, edge, hidden_by(&[w.ysra])).unwrap();
-
-    set_edge_audiences(&w.path, edge, &[w.silas]).unwrap();
-    let known = known_by(&w.path, edge);
-    assert_eq!(known.level, KnownByLevel::LittleKnown, "not hidden");
-    assert_eq!(ids(&known), [w.silas]);
-
-    set_edge_known_by(&w.path, edge, nobody()).unwrap();
-    set_edge_audiences(&w.path, edge, &[]).unwrap();
-    assert_public(&w.path, edge);
-}
-
-#[test]
-fn the_old_list_keeps_an_edge_nobody_knows_apart_from_one_everyone_knows() {
-    let (w, edge) = rules();
-    assert_eq!(edge_audiences_of_node(&w.path, w.duke).unwrap(), []);
-
-    set_edge_known_by(&w.path, edge, nobody()).unwrap();
-
-    let listed = edge_audiences_of_node(&w.path, w.duke).unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].edge_id, edge);
-    assert_eq!(listed[0].audiences, []);
-}
-
-#[test]
-fn an_edge_accepted_by_the_title_of_its_audience_is_little_known_or_public() {
-    let w = cards();
-    let accept = |titled: Option<&str>| {
-        accept_session_edge(&w.path, w.duke, w.guard, "funds", titled)
-            .unwrap()
-            .id
-    };
-    for edge in [accept(Some("silas quint")), accept(Some("SILAS QUINT"))] {
-        let known = known_by(&w.path, edge);
-        assert_eq!(known.scope, KnownByScope::Some);
-        assert_eq!(ids(&known), [w.silas]);
-        assert_eq!(known.level, KnownByLevel::LittleKnown);
-        assert_eq!(viewers(&w.path, edge), [w.silas]);
-    }
-    assert_public(&w.path, accept(None));
-}
+// ---- deleting who knows it ----------------------------------------------------------------------
 
 #[test]
 fn deleting_one_of_the_knowers_leaves_the_rest_and_deleting_the_last_leaves_nobody() {

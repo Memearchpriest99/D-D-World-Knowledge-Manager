@@ -5,12 +5,12 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use support::label_id;
-use support::links::{hidden_by, nobody, only};
+use support::links::{hidden_by, new_entry, nobody, only};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_node, create_world, embedding_progress, keyword_search, redo, search_nodes,
+    create_node, create_world, embedding_progress, keyword_search, redo, save_card, search_nodes,
     semantic_search, set_node_known_by, set_node_labels, stale_embeddings, store_embedding, undo,
-    update_node, NodeContent, SecretContent, EMBEDDING_DIMENSIONS,
+    CardContent, EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "model";
@@ -24,19 +24,16 @@ fn axis(node: i64) -> Vec<f32> {
 
 fn node(path: &Path, title: &str, hook: &str, secrets: &[&str]) -> i64 {
     let id = create_node(path, title).unwrap().id;
-    let content = NodeContent {
+    let content = CardContent {
         title: title.into(),
         hook: hook.into(),
         secrets: secrets
             .iter()
-            .map(|text| SecretContent {
-                text: text.to_string(),
-                ..Default::default()
-            })
+            .map(|text| new_entry(*text, nobody()))
             .collect(),
         ..Default::default()
     };
-    update_node(path, id, content, None).unwrap();
+    save_card(path, id, content, None).unwrap();
     id
 }
 

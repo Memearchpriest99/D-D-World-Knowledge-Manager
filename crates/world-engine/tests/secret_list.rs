@@ -1,32 +1,33 @@
 //! A Node's DM Secrets saved as a list, each with the Nodes that know it (ADR 0034, secrets-and-knowers ticket 02).
-//! `NodeContent.secrets` is the whole truth: an entry with an id changes that secret in place, an
+//! `CardContent.secrets` is the whole truth: an entry with an id changes that secret in place, an
 //! entry without one is new, a stored secret missing from the list goes, and the order is the list's.
 mod support;
 
 use std::path::PathBuf;
 
+use support::links::secret_to;
 use support::{open, stored_secrets, use_temp_checkpoints, StoredSecret};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    checkpoint_on_open, create_edge, create_node, create_world, delete_node, edges_of_node,
-    get_node, history_labels, list_checkpoints, list_labels, list_nodes, list_nodes_with_label,
-    list_stubs, node_deletion_impact, node_known_by_count, restore_checkpoint, set_edge_audiences,
-    set_node_labels, stale_embeddings, store_embedding, update_node, world_revision, EngineError,
-    Node, NodeContent, RestoreChats, SecretContent, EMBEDDING_DIMENSIONS,
+    checkpoint_on_open, create_node, create_world, delete_node, edges_of_node, get_node,
+    history_labels, list_checkpoints, list_labels, list_nodes, list_nodes_with_label, list_stubs,
+    restore_checkpoint, save_card, set_node_labels, stale_embeddings, store_embedding,
+    world_revision, CardContent, EngineError, Node, RestoreChats, SecretEntry,
+    EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "model";
 
-fn new(text: &str, knower_ids: &[i64]) -> SecretContent {
-    SecretContent {
+fn new(text: &str, knower_ids: &[i64]) -> SecretEntry {
+    SecretEntry {
         id: None,
         text: text.into(),
-        knower_ids: knower_ids.to_vec(),
+        known_by: secret_to(knower_ids),
     }
 }
 
-fn kept(id: i64, text: &str, knower_ids: &[i64]) -> SecretContent {
-    SecretContent {
+fn kept(id: i64, text: &str, knower_ids: &[i64]) -> SecretEntry {
+    SecretEntry {
         id: Some(id),
         ..new(text, knower_ids)
     }
@@ -89,18 +90,18 @@ fn world() -> World {
 }
 
 impl World {
-    fn try_save(&self, id: i64, hook: &str, list: Vec<SecretContent>) -> Result<Node, EngineError> {
-        let content = NodeContent {
+    fn try_save(&self, id: i64, hook: &str, list: Vec<SecretEntry>) -> Result<Node, EngineError> {
+        let content = CardContent {
             title: get_node(&self.path, id).unwrap().title,
             hook: hook.into(),
             secrets: list,
             ..Default::default()
         };
-        update_node(&self.path, id, content, None)
+        save_card(&self.path, id, content, None)
     }
 
     /// Saves the list and returns what is stored, which the saved Node and a fresh read must both carry.
-    fn save(&self, id: i64, list: Vec<SecretContent>) -> Vec<StoredSecret> {
+    fn save(&self, id: i64, list: Vec<SecretEntry>) -> Vec<StoredSecret> {
         let saved = self.try_save(id, "", list).unwrap();
         let stored = stored_secrets(&self.path, id);
         assert_eq!(carried(&saved), stored, "the Node the save returns");
@@ -305,7 +306,7 @@ fn a_node_may_know_its_own_secret_and_a_repeated_knower_is_stored_once() {
 // ---- refusals ----------------------------------------------------------------------------------
 
 /// Tries to save a new hook with this list, which must be refused with nothing written.
-fn refusal(w: &World, list: Vec<SecretContent>) -> EngineError {
+fn refusal(w: &World, list: Vec<SecretEntry>) -> EngineError {
     let state = || {
         (
             support::content(&w.path),
@@ -462,27 +463,6 @@ fn the_only_knower_can_be_deleted_and_the_secret_falls_back_to_nobody() {
             stored(w.second, 1, SECOND, &[]),
         ]
     );
-}
-
-#[test]
-fn the_known_by_count_is_the_secrets_that_name_the_node() {
-    let w = world();
-    w.save(w.silas, vec![new("He forges.", &[w.silas, w.duke])]);
-    let relic = create_node(&w.path, "Relic").unwrap().id;
-    let edge = create_edge(&w.path, w.duke, relic, "hides", false).unwrap();
-    // An Edge's Audience is not a secret's knower, and does not count.
-    set_edge_audiences(&w.path, edge.id, &[w.silas, w.ysra]).unwrap();
-    let count = |id| node_known_by_count(&w.path, id).unwrap();
-
-    assert_eq!(count(w.ysra), 2);
-    assert_eq!(count(w.silas), 2, "its own secret and one of the Duke's");
-    assert_eq!(count(w.duke), 1, "who knows his own secrets does not count");
-    assert_eq!(count(relic), 0);
-    assert_eq!(node_deletion_impact(&w.path, w.ysra).unwrap(), 0);
-    assert!(matches!(
-        node_known_by_count(&w.path, 9999),
-        Err(EngineError::NodeNotFound(9999))
-    ));
 }
 
 // ---- Checkpoints -------------------------------------------------------------------------------

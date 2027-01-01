@@ -12,8 +12,9 @@ use embeddings::{
 use inference::{Ai, AiState, Cancel, FakeBackend, Gpu, Priority, Scripted};
 use tempfile::TempDir;
 use world_engine::{
-    create_edge, create_node, create_world, get_node, parse_model_tiers, stale_embeddings,
-    store_embedding, update_node, ModelTiers, NodeContent, SecretContent,
+    create_edge, create_node, create_world, get_node, parse_model_tiers, save_card,
+    stale_embeddings, store_embedding, CardContent, KnownByContent, KnownByScope, ModelTiers,
+    SecretEntry,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -71,21 +72,26 @@ fn rig(devices: Vec<Gpu>) -> Rig {
 impl Rig {
     fn node(&self, title: &str, hook: &str, secrets: &str) -> i64 {
         let id = create_node(&self.world, title).unwrap().id;
-        let content = NodeContent {
+        let content = CardContent {
             title: title.into(),
             hook: hook.into(),
             // The Node is new when the helper runs, so it has no secrets to keep: blank text means none.
             secrets: if secrets.trim().is_empty() {
                 Vec::new()
             } else {
-                vec![SecretContent {
+                vec![SecretEntry {
+                    id: None,
                     text: secrets.into(),
-                    ..Default::default()
+                    known_by: KnownByContent {
+                        scope: KnownByScope::Nobody,
+                        being_hidden: false,
+                        knower_ids: vec![],
+                    },
                 }]
             },
             ..Default::default()
         };
-        update_node(&self.world, id, content, None).unwrap();
+        save_card(&self.world, id, content, None).unwrap();
         id
     }
 
@@ -235,29 +241,28 @@ fn the_context_gives_every_secret_of_a_node_on_its_own_line_with_who_knows_it() 
     );
 
     // With the first secret removed, the one after it is still given.
-    let rest: Vec<SecretContent> = get_node(&rig.world, duke)
+    let rest: Vec<SecretEntry> = get_node(&rig.world, duke)
         .unwrap()
         .secrets
         .into_iter()
         .skip(1)
-        .map(|s| SecretContent {
+        .map(|s| SecretEntry {
             id: Some(s.id),
             text: s.text,
-            knower_ids: s
-                .known_by
-                .into_iter()
-                .flat_map(|known| known.knowers)
-                .map(|k| k.id)
-                .collect(),
+            known_by: KnownByContent {
+                scope: KnownByScope::Some,
+                being_hidden: true,
+                knower_ids: s.known_by.unwrap().knowers.iter().map(|k| k.id).collect(),
+            },
         })
         .collect();
-    let blank_first = NodeContent {
+    let blank_first = CardContent {
         title: "Duke Perrin".into(),
         hook: "Lord of the marches.".into(),
         secrets: rest,
         ..Default::default()
     };
-    update_node(&rig.world, duke, blank_first, None).unwrap();
+    save_card(&rig.world, duke, blank_first, None).unwrap();
     assert_eq!(
         text(),
         format!("{public}\n{known}: He reports to the Boar Guard.")
@@ -323,15 +328,20 @@ fn a_stale_node_is_left_out_of_the_assistant_and_the_search_box_alike() {
     rig.node("Harasia", "A walled city on the river.", "");
     rig.index();
     // The DM moves the sentence into DM Secrets; the refresh has not run yet.
-    update_node(
+    save_card(
         &rig.world,
         duke,
-        NodeContent {
+        CardContent {
             title: "Duke Arvel".into(),
             hook: "Lord of the river lands.".into(),
-            secrets: vec![SecretContent {
+            secrets: vec![SecretEntry {
+                id: None,
                 text: "He poisoned queen Ysolde.".into(),
-                ..Default::default()
+                known_by: KnownByContent {
+                    scope: KnownByScope::Nobody,
+                    being_hidden: false,
+                    knower_ids: vec![],
+                },
             }],
             ..Default::default()
         },

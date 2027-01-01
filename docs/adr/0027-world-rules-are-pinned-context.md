@@ -4,7 +4,7 @@ status: built (post-v1 ticket 18). The budget and its measure are decided below;
 
 _Amended by ADR 0037 (built): onboarding was removed, so what this ADR says about onboarding turns and summaries no longer applies. The Lore Assistant and session proposals still get the pinned World Rules._
 
-Retrieval (vector search, then a 2-hop expansion) reaches only Nodes near the question, so setting-wide premises such as "there is no spellcasting", "opposite elements never combine" or "one attuner per relic" would never reach the model, which would fill the gap with defaults from its training. A built-in Label `World Rules`, recognised by name like `Session Log` (ADR 0003), marks Nodes whose hook and traits are sent on every AI turn: each onboarding turn (ADR 0014), each lore assistant answer and each model-assisted session proposal (ADR 0009). Only the public text is sent; DM Secrets keep their opt-in (ADR 0012).
+Retrieval (vector search, then a 2-hop expansion) reaches only Nodes near the question, so setting-wide premises such as "there is no spellcasting", "opposite elements never combine" or "one attuner per relic" would never reach the model, which would fill the gap with defaults from its training. A built-in Label `World Rules`, recognised by name like `Session Log` (ADR 0003), marks Nodes whose hook and traits are sent on every AI turn: each onboarding turn (ADR 0014), each lore assistant answer and each model-assisted session proposal (ADR 0009). The Lore Assistant is sent each rule's secrets, each with who knows it. Session Log prompts get the rules without secret texts, to save space (ADR 0034).
 
 The pinned text has a fixed token budget set at implementation, so rules must be short, and the app warns when a World is over it.
 
@@ -14,7 +14,7 @@ The engine does not enforce a rule. A rule is text for the DM and the model, and
 - The pinned text is identical on every turn and placed at the start of the prompt, so the inference process can reuse its cache of it. A rule that is also retrieved by search is sent once.
 - If the pinned text is over the budget, rules are included in a stable order (the DM's own order, then id) until the budget is full, and the rest are left out. The warning names the rules left out.
 - The budget is set per VRAM class (ADR 0010), because tokens differ by model and the Small class has little context. It is measured with the active model's tokenizer.
-- With the Secrets tickbox ticked (ADR 0012), a rule's DM Secrets are included like any other Node's. A rule marked `Needs detail` (ADR 0030) is marked provisional in the pinned text.
+- A rule's secrets are included like any other Node's. A rule marked `Needs detail` (ADR 0030) is marked provisional in the pinned text.
 - On upgrading a World that already has a custom Label named `World Rules`, that Label becomes the built-in one and keeps its Nodes.
 
 ## Decided at implementation
@@ -24,8 +24,8 @@ The engine does not enforce a rule. A rule is text for the DM and the model, and
 - **Order and cut.** Rules are taken in Node id order, which is the order the DM created them: the World has no reorder control for Nodes. The first rule that does not fit ends the text, and it and every later rule are named as left out.
 - **Where the text goes.** It opens the system message of each prompt, before the prompt's own instructions, so it is the same at the start of every turn. The lore assistant's system prompt now says "the World Rules and the lore entries".
 - **No duplicate.** The lore assistant drops a pinned rule from the retrieved lore entries and from its sources, and it can still cite the rule by its number. Onboarding leaves the pinned rules out of the accepted-content summary. The session proposal prompt has no retrieved Nodes, so it needs no check.
-- **Secrets.** The lore assistant includes DM Secrets of rules only while its Secrets tickbox is on. Onboarding and session proposals have no tickbox and send public text only.
-- **Warning.** Settings, Labels: a note under the Label list names the rules left out and the budget. It counts the public text against the budget of the tier in use (the smallest tier's when none is loaded).
+- **Secrets.** The lore assistant includes the secrets of rules, each with who knows it. Session Log prompts get the rules without secret texts (ADR 0034).
+- **Warning.** Settings, Labels: a note under the Label list names the rules left out and the budget. It counts the text the Lore Assistant sends, secrets included, against the budget of the tier in use (the smallest tier's when none is loaded).
 - **Onboarding offers the model no World Rules Label**, as it offers no Session Log Label.
 - **Provisional mark.** `world_rules::is_provisional` is the seam for `Needs detail` (ADR 0030). It returns true for a rule that carries the built-in `Needs detail` Label (ADR 0030, ticket 36).
 - **Schema 13** adds the built-in Label in the upgrade chain, so a new World and an upgraded World get it the same way. Golden fixtures list it.

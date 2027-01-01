@@ -11,32 +11,32 @@ function labelChips(app: AppSession) {
   return app.page.getByRole("list", { name: "Labels on this Node" });
 }
 
-// The card's section controls and DM Secrets and Delete, in document order.
+// The card's section controls and Secrets and Delete, in document order.
 async function cardOrder(app: AppSession): Promise<string[]> {
   return app.page.evaluate(() => {
     const card = document.getElementById("index-card");
     if (!card) return [];
     const items = card.querySelectorAll(".card-section-toggle, details.card-secrets > summary, #delete-node");
-    return [...items].map((el) => (el.textContent ?? "").replace(/Hidden at the table/, "").trim());
+    return [...items].map((el) => (el.textContent ?? "").trim());
   });
 }
 
-test("the card is headed by the Node's title, with Edges, Labels, DM Secrets and Delete in that order", async ({ app }) => {
+test("the card is headed by the Node's title, with Edges, Labels, Secrets and Delete in that order", async ({ app }) => {
   await openSeededWorld(app);
   const page = app.page;
   await selectNode(page, "Eldermarch");
   const cardTitle = await page.locator("#index-card .card-title").inputValue();
   expect(cardTitle).toBe("Eldermarch");
   await expect(page.locator("#index-card").getByRole("heading", { level: 2, name: "Eldermarch", exact: true })).toBeVisible();
-  expect(await cardOrder(app)).toEqual(["Edges", "Labels", "DM Secrets", "Delete Node"]);
+  expect(await cardOrder(app)).toEqual(["Edges", "Labels", "Secrets", "Delete Node"]);
 });
 
-test("DM Secrets is collapsed by default and marked as hidden", async ({ app }) => {
+test("Secrets is collapsed by default and its heading has no mark", async ({ app }) => {
   await openSeededWorld(app);
   await selectNode(app.page, "Eldermarch");
   const secrets = app.page.locator("details.card-secrets");
   await expect(secrets).not.toHaveAttribute("open", "");
-  await expect(secrets.getByText("Hidden at the table")).toBeVisible();
+  await expect(secrets.locator("summary")).toHaveText("Secrets");
 });
 
 test("Edges and Labels fold and unfold, and keep their state when another Node is selected", async ({ app }) => {

@@ -1,13 +1,12 @@
 //! Secret links (ADR 0034, secrets-and-knowers ticket 06): the World the link tests share, and who knows an Edge as the
-//! engine's answers give it: its Known by, the older list of Audiences, and what View as hides.
+//! engine's answers give it: its Known by, and what View as hides.
 use std::path::{Path, PathBuf};
 
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_node, create_world, edge_audiences_of_node, edge_known_by_of_node, edges_of_node,
-    get_edge, get_node, hidden_in_view, list_nodes, save_card, update_node, CardContent, Edge,
-    EdgeDirection, EdgeFilter, KnownBy, KnownByContent, KnownByLevel, KnownByScope, NodeContent,
-    SecretContent, SecretEntry,
+    create_node, create_world, edge_known_by_of_node, edges_of_node, get_edge, get_node,
+    hidden_in_view, list_nodes, save_card, CardContent, Edge, EdgeDirection, EdgeFilter, KnownBy,
+    KnownByContent, KnownByLevel, KnownByScope, SecretEntry,
 };
 
 /// Duke Perrin holds the secrets. The Boar Guard and the Old Mill are what they name. Silas Quint and Lady Ysra are who
@@ -119,13 +118,9 @@ pub fn entries(path: &Path, node: i64) -> Vec<SecretEntry> {
         .collect()
 }
 
-/// A secret that is new to the card, in the older form: nobody knows it, or its knowers are hiding it.
-pub fn secret(text: impl Into<String>, knower_ids: &[i64]) -> SecretContent {
-    SecretContent {
-        id: None,
-        text: text.into(),
-        knower_ids: knower_ids.to_vec(),
-    }
+/// A secret that is new to the card: nobody knows it, or its knowers are hiding it.
+pub fn secret(text: impl Into<String>, knower_ids: &[i64]) -> SecretEntry {
+    new_entry(text, secret_to(knower_ids))
 }
 
 /// The Nodes that do not have this Edge hidden from them in View as, lowest id first.
@@ -142,22 +137,6 @@ pub fn viewers(path: &Path, edge: i64) -> Vec<i64> {
     };
     let nodes = list_nodes(path).unwrap();
     nodes.iter().map(|n| n.id).filter(|&id| sees(id)).collect()
-}
-
-/// Who knows this Edge by the older list of Audiences, read from the Edges of either end. None is an Edge with no entry,
-/// which is one known to everyone.
-pub fn listed(path: &Path, edge: i64) -> Option<Vec<i64>> {
-    let ends = get_edge(path, edge).unwrap();
-    let from = |node: i64| {
-        edge_audiences_of_node(path, node)
-            .unwrap()
-            .into_iter()
-            .find(|e| e.edge_id == edge)
-            .map(|e| e.audiences.iter().map(|n| n.id).collect::<Vec<i64>>())
-    };
-    let found = from(ends.source);
-    assert_eq!(found, from(ends.target), "both ends list the same knowers");
-    found
 }
 
 /// The Known by of an Edge, read from the Edges of either end. Every Edge has an entry, whatever its level.
@@ -195,22 +174,12 @@ pub fn assert_known(path: &Path, edge: i64, expected: &KnownByContent) {
     };
     assert_eq!(known.level, level);
     assert_eq!(viewers(path, edge), expected.knower_ids, "who sees it");
-    assert_eq!(
-        listed(path, edge).as_ref(),
-        Some(&expected.knower_ids),
-        "who the older list names"
-    );
 }
 
 /// The Edge is secret and exactly these Nodes know it. An empty list is nobody. Neither end may be a secret Node.
 #[track_caller]
 pub fn assert_known_by(path: &Path, edge: i64, knowers: &[i64]) {
     assert_eq!(viewers(path, edge), knowers, "who sees the link in View as");
-    assert_eq!(
-        listed(path, edge).as_deref(),
-        Some(knowers),
-        "who the older list names; a link nobody knows has an empty entry, not none"
-    );
     let known = known_by(path, edge);
     let ids: Vec<i64> = known.knowers.iter().map(|k| k.id).collect();
     assert_eq!(ids, knowers, "who its Known by names");
@@ -227,7 +196,6 @@ pub fn assert_known_by(path: &Path, edge: i64, knowers: &[i64]) {
 pub fn assert_public(path: &Path, edge: i64) {
     let everyone: Vec<i64> = list_nodes(path).unwrap().iter().map(|n| n.id).collect();
     assert_eq!(viewers(path, edge), everyone, "who sees the Edge");
-    assert_eq!(listed(path, edge), None, "who the older list names");
     let known = known_by(path, edge);
     assert_eq!(
         (known.scope, known.being_hidden, known.level),
@@ -243,18 +211,18 @@ impl Cards {
     }
 
     /// Saves a Node's whole card, keeping its title.
-    pub fn write(&self, id: i64, hook: &str, secrets: Vec<SecretContent>) {
+    pub fn write(&self, id: i64, hook: &str, secrets: Vec<SecretEntry>) {
         self.write_in(id, hook, secrets, None);
     }
 
-    pub fn write_in(&self, id: i64, hook: &str, secrets: Vec<SecretContent>, group: Option<&str>) {
-        let content = NodeContent {
+    pub fn write_in(&self, id: i64, hook: &str, secrets: Vec<SecretEntry>, group: Option<&str>) {
+        let content = CardContent {
             title: get_node(&self.path, id).unwrap().title,
             hook: hook.into(),
             secrets,
             ..Default::default()
         };
-        update_node(&self.path, id, content, group).unwrap();
+        save_card(&self.path, id, content, group).unwrap();
     }
 
     /// Saves the Duke's card with these secrets and no other text.

@@ -79,7 +79,7 @@ fn a_command_logs_its_name_duration_and_outcome_tagged_engine() {
     };
     log_command(
         &logger,
-        "update_node",
+        "save_card",
         Duration::from_millis(3),
         Some(&failure),
     );

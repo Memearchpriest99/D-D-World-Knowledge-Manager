@@ -9,7 +9,8 @@ use serde_json::json;
 use tempfile::tempdir;
 use world_engine::{
     checkpoint_on_open, clear_checkpoint_dir, clear_event_sink, create_edge, create_node,
-    create_world, set_checkpoint_dir, set_event_sink, update_node, NodeContent, SecretContent,
+    create_world, save_card, set_checkpoint_dir, set_event_sink, CardContent, KnownByContent,
+    KnownByScope, SecretEntry,
 };
 
 const TITLE: &str = "Velmora the Ashen Queen";
@@ -22,14 +23,19 @@ fn a_known_nodes_text_never_appears_in_the_default_log() {
     create_world(&world, "Lore").unwrap();
     let queen = create_node(&world, TITLE).unwrap().id;
     let crypt = create_node(&world, "Crypt").unwrap().id;
-    update_node(
+    save_card(
         &world,
         queen,
-        NodeContent {
+        CardContent {
             title: TITLE.into(),
-            secrets: vec![SecretContent {
+            secrets: vec![SecretEntry {
+                id: None,
                 text: SECRET.into(),
-                ..Default::default()
+                known_by: KnownByContent {
+                    scope: KnownByScope::Nobody,
+                    being_hidden: false,
+                    knower_ids: vec![],
+                },
             }],
             ..Default::default()
         },

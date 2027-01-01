@@ -52,7 +52,7 @@ The model must use the World before adding to it. This is enforced by the harnes
 
 ## Secrets
 
-The DM toggles DM Secrets per chat, as today (ADRs 0006, 0012), and per MCP connection. The agent can never change the toggle. With it off, the engine strips secrets before anything reaches the model or the client, so they cannot be asked for.
+Replaced by ADR 0034: there is no secrets toggle, per chat or per MCP connection, and the model always sees every secret.
 
 ## Context and memory
 
@@ -65,7 +65,7 @@ A DM may connect their own agent (a local client, or a hosted one they choose) t
 - **The bridge runs inside the running app.** A small stdio program (`dm-world-mcp.exe`) that the client launches forwards requests over loopback to the open app. Writes go through the app's single write path, Proposals appear in the app's review queue, and Undo covers them. With no World open, the bridge answers "open a World in the app first". The bridge never opens a `.world` file itself, because a second writer would break the cache and the revision (ADR 0008).
 - **The tools are the harness's own,** offered raw: retrieval, the rule-derived queries, and the proposal actions with the duplicate check. A strong client drives itself, without the fixed loop.
 - **Guides are offered as MCP prompts,** with their stage lists, so a client can run Top-Down or Bottom-Up. The client's Proposals land in the review queue like any other.
-- **A connection panel** shows while a client is attached: its name, its secrets toggle and its Auto-accept switch, both off by default and changed only by the DM. The client's Proposals are labelled with its name.
+- **A connection panel** shows while a client is attached: its name and its Auto-accept switch, off by default and changed only by the DM. The client's Proposals are labelled with its name.
 - **It works without a GPU,** because it needs no local model. Without a suitable GPU it is the only agent available (ADR 0010).
 - **ADR 0006 is amended:** the app still makes no outbound calls, but it may accept inbound connections on loopback for the bridge. The network check allows that listener and nothing beyond loopback. What the DM's own client sends elsewhere is the DM's choice; the connection panel says so.
 

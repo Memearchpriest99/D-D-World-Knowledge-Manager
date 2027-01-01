@@ -16,7 +16,7 @@ use world_bench::{
     DEFAULT_OUT, RECORDS_FILE, REPORT_FILE,
 };
 use world_engine::{
-    edge_audiences_of_node, edge_dates_of_node, edges_of_node, list_eras, list_nodes, node_dates,
+    edge_dates_of_node, edge_known_by_of_node, edges_of_node, list_eras, list_nodes, node_dates,
     read_calendar, stale_embeddings, store_embedding, CalendarDate, Certainty, DatedView,
     TimeState,
 };
@@ -341,11 +341,11 @@ fn the_generated_world_holds_node_dates_edge_dates_and_audiences() {
             (since, until),
             "{predicate}"
         );
-        let audiences: Vec<String> = edge_audiences_of_node(&world, id(source))
+        let audiences: Vec<String> = edge_known_by_of_node(&world, id(source))
             .unwrap()
             .into_iter()
             .filter(|a| a.edge_id == edge)
-            .flat_map(|a| a.audiences)
+            .flat_map(|a| a.known_by.knowers)
             .map(|n| n.title)
             .collect();
         assert_eq!(audiences, known_by, "{predicate}");

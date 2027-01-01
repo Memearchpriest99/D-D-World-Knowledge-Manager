@@ -9,7 +9,7 @@ One self-contained campaign setting, stored as a single file.
 _Avoid_: Project, campaign file, vault
 
 **Node**:
-Any entity in a World, shown as an index card. Has a title, at least one Label (the default `Unsorted` when none is chosen), a one-line hook, trait bullets and DM secrets.
+Any entity in a World, shown as an index card. Has a title, at least one Label (the default `Unsorted` when none is chosen), a one-line hook, trait bullets and secrets.
 _Avoid_: Entity, page, note, article
 
 **Label**:
@@ -36,19 +36,18 @@ _Avoid_: Status, lifecycle
 Whether an Edge is established lore (`canon`) or unconfirmed (`rumor`). Independent of Time State.
 _Avoid_: Status, confidence
 
-**DM Secret** (to become **Secret**, ADR 0034 as amended: a fact that only some in the World know and are hiding. Little known: some know it and do not hide it. Unknown: nobody in the World knows it):
-Hidden truth or plot hook on a Node, kept apart from the Node's public traits. A Node may hold several, each with its own **Known by** list; an empty list means nobody in the World knows it, only the DM. A mention in a DM Secret makes a secret link.
-_Avoid_: Spoiler, private note
+**Known by** (ADR 0034):
+Who in the World knows a Node, an Edge or a secret: Everyone, Only these (named Nodes), or Nobody. With Only these, one switch says whether they are hiding it. Knowing a fact does not mean knowing who else knows it.
 
-**Secret Node** (ADR 0034):
-A Node that is secret as a whole, such as a cult nobody knows exists, marked by the built-in Label `Secret`. It has its own Known by list, read as a DM Secret's is. Not the same as a public Node that holds a DM Secret.
-_Avoid_: Hidden node, private node
+**Level**:
+What Known by comes to. **Public**: everyone knows it. **Little known**: only some know it, and they do not hide it. **Secret**: only some know it, and they are hiding it. **Unknown**: nobody in the World knows it, only the DM. A Label named `Secret` is an ordinary Label and sets no level.
 
-**Known by**:
-The Audiences (Nodes) on a DM Secret, a Secret Node or a secret link. Unlike an Edge's Audiences, an empty list means nobody, not everyone. Knowing a secret does not mean knowing who else knows it.
+**Secret**:
+A text on a Node's card, kept apart from its hook and traits, with its own Known by. A Node may hold several. The word is also the name of a level: a secret (the text) can have any level.
+_Avoid_: DM Secret, spoiler, private note
 
 **Secret link**:
-An Edge made by an `@` mention in a DM Secret (ADR 0034). It is known by the Known by list of that secret, so nobody knows it while nobody knows the secret.
+An Edge made by an `@` mention in a secret. It has no Known by of its own: it follows the secrets that make it.
 
 **Session Log**:
 A Node recording what happened in one play session, whose bullets can propose changes to canon.
@@ -91,7 +90,7 @@ Replacing the older part of a long chat with a short summary, in what the model 
 _Avoid_: Trimming, truncation
 
 **Stub**:
-A Node with a title but no hook, traits or DM Secrets yet, often created on the fly via `@`. Labels do not change this.
+A Node with a title but no hook, traits or secrets yet, often created on the fly via `@`. Labels do not change this.
 _Avoid_: Placeholder, draft node
 
 **Needs detail** (ADR 0030):
@@ -127,7 +126,7 @@ Nodes carrying the built-in Label `World Rules`, whose public hook and traits ar
 _Avoid_: Constraints, validation
 
 **Audience** (ADR 0028):
-A Node (a Faction, a Person, a place) that knows a given Edge. An Edge with no Audience is known to everyone. The DM always sees everything.
+A Node that knows a given Edge, secret or Node, or that View as or a question is about. The DM always sees everything.
 _Avoid_: Viewer, permission
 
 **Calendar** (ADR 0026, built):
@@ -135,7 +134,7 @@ A World's optional system for in-world dates: months with names and lengths in d
 _Avoid_: Date system, timeline (that is the canvas mode, ADR 0031)
 
 **Era** (ADR 0026, built):
-A named span of a World's history that starts at a date and ends where the next Era starts. Every date is in exactly one Era. An Era may be secret: its name and span show, but what happened in it is a DM Secret.
+A named span of a World's history that starts at a date and ends where the next Era starts. Every date is in exactly one Era. An Era may be secret: its name and span show, but what happened in it is a secret text.
 _Avoid_: Age, period (a Period is a Node)
 
 **Epoch** (ADR 0026; built: a boundary with before and after labels and a year-zero setting):

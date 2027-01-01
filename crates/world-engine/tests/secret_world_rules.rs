@@ -6,11 +6,11 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use support::label_id;
-use support::links::hidden_by;
+use support::links::{hidden_by, new_entry, nobody};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    create_node, create_world, pinned_context, pinned_context_without_secret_texts,
-    set_node_known_by, set_node_labels, update_node, NodeContent, SecretContent,
+    create_node, create_world, pinned_context, pinned_context_without_secret_texts, save_card,
+    set_node_known_by, set_node_labels, CardContent,
 };
 
 const KNOWER: &str = "Zorvath Kreel";
@@ -27,19 +27,16 @@ struct World {
 
 fn rule(path: &Path, title: &str, hook: &str, secret: Option<&str>, labels: &[&str]) -> i64 {
     let id = create_node(path, title).unwrap().id;
-    let content = NodeContent {
+    let content = CardContent {
         title: title.into(),
         hook: hook.into(),
         secrets: secret
-            .map(|text| SecretContent {
-                text: text.into(),
-                ..Default::default()
-            })
+            .map(|text| new_entry(text, nobody()))
             .into_iter()
             .collect(),
         ..Default::default()
     };
-    update_node(path, id, content, None).unwrap();
+    save_card(path, id, content, None).unwrap();
     let ids: Vec<i64> = labels.iter().map(|n| label_id(path, n)).collect();
     set_node_labels(path, id, &ids).unwrap();
     id
@@ -120,16 +117,13 @@ fn a_secret_rule_is_pinned_with_its_secret_and_who_knows_each() {
 #[test]
 fn without_secret_texts_every_rule_is_still_pinned_with_its_title_hook_and_traits() {
     let w = world();
-    let content = NodeContent {
+    let content = CardContent {
         title: "No spellcasting".into(),
         hook: "Magic is not cast.".into(),
         traits: vec!["Relics still work".into()],
-        secrets: vec![SecretContent {
-            text: "Relics are bones.".into(),
-            ..Default::default()
-        }],
+        secrets: vec![new_entry("Relics are bones.", nobody())],
     };
-    update_node(&w.path, w.public, content, None).unwrap();
+    save_card(&w.path, w.public, content, None).unwrap();
 
     let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
 
@@ -156,12 +150,12 @@ fn without_secret_texts_every_rule_is_still_pinned_with_its_title_hook_and_trait
 fn without_secret_texts_the_rules_take_less_of_the_budget() {
     let w = world();
     // Long enough to leave room for the first rule's secret and for who knows it.
-    let content = NodeContent {
+    let content = CardContent {
         title: "No spellcasting".into(),
         hook: "Magic is not cast, by anyone, for any price. ".repeat(4),
         ..Default::default()
     };
-    update_node(&w.path, w.public, content, None).unwrap();
+    save_card(&w.path, w.public, content, None).unwrap();
     let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
 
     let fits = pinned_context_without_secret_texts(&w.path, short.tokens).unwrap();

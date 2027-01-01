@@ -72,11 +72,12 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
 
     await openSeededWorld(app);
 
-    // Two notes only: the secret made from the old text and the link the DM renamed have none.
+    // Each change once, and true together: the link is not counted again, and the link the DM renamed has no note.
     const banner = page.getByRole("region", { name: "Upgrade notes" });
     await expect(banner.getByRole("listitem")).toHaveText([
-      "1 Node with your own Secret Label is now secret. Nobody is recorded as knowing it, so View as hides it until you fill in its Known by list.",
-      "1 link had its own Known by list. It comes from a secret, so it now follows the secret's list.",
+      "1 link had its own Known by list. It comes from a secret, so it now follows its secret's Known by.",
+      "1 Node and 1 secret are now Unknown: nobody in the World knows them, so View as leaves them out.",
+      "The Secret Label stays as an ordinary Label, because a Tier uses it. Who knows a Node is now set on its card, under Known by.",
     ]);
     expect(schemaVersion(app.worldPath)).toBe(String(CURRENT_SCHEMA_VERSION));
 
@@ -132,5 +133,48 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
     await selectNode(page, "Duke Perrin");
     await expect(page.locator("#index-card .edge-row", { hasText: "is mentioned" })).toContainText("Known by Silas Quint.");
     await expect(page.getByRole("region", { name: "Upgrade notes" })).toHaveCount(0);
+  });
+});
+
+test.describe("opening a World from before Known by had levels (ADR 0034, amendment of 2026-12-30)", () => {
+  test.use({ scenario: "frozen-levels" });
+
+  test("the DM reads what became Secret, Unknown and Little known, and finds it on the cards", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    const old = "18"; // schema-guard: frozen (the version the seed tool wrote)
+    expect(schemaVersion(app.worldPath)).toBe(old);
+
+    await openSeededWorld(app);
+
+    await expect(page.getByRole("region", { name: "Upgrade notes" }).getByRole("listitem")).toHaveText([
+      "1 Node and 1 secret are now Secret: those who know them are hiding them.",
+      "1 Node and 1 secret are now Unknown: nobody in the World knows them, so View as leaves them out.",
+      "1 Edge is now Little known: only some know it, and nothing says that they hide it.",
+      "The Secret Label is gone. Who knows a Node is now set on its card, under Known by.",
+    ]);
+    expect(checkpointVersions(app.dataDir)).toEqual([old]);
+
+    // The Nodes: what the Label and its list meant is now the Node's Known by, and the Label is gone.
+    const labels = page.getByRole("list", { name: "Labels on this Node" }).locator(".label-chip > span");
+    await selectNode(page, "The Cult");
+    await expect(nodeKnownBy(page).badge).toHaveText("Secret");
+    await expect(nodeKnownBy(page).summary).toHaveText("Known by Lady Ysra. They are hiding it.");
+    await expect(labels).toHaveText(["Faction"]);
+    await selectNode(page, "The Crypt");
+    await expect(nodeKnownBy(page).badge).toHaveText("Unknown");
+    await expect(labels).toHaveText(["Unsorted"]);
+
+    // The Duke's secrets and Edges.
+    await selectNode(page, "Duke Perrin");
+    await expect(nodeKnownBy(page).badge).toHaveCount(0);
+    const edge = (predicate: string) => page.locator("#index-card .edge-row", { hasText: predicate });
+    await expect(edge("owns").locator(".audience-badge")).toHaveText("[Little known]");
+    await expect(edge("owns").locator("p.known-by-summary")).toHaveText("Known by Lady Ysra.");
+    await expect(edge("loves").locator(".audience-badge")).toHaveCount(0);
+    const secrets = page.locator("details.card-secrets");
+    await secrets.locator("summary").click();
+    await expect(secrets.getByRole("textbox", { name: "Secret 1", exact: true })).toHaveValue("He gambles.");
+    await expect(secrets.getByRole("textbox", { name: "Secret 2", exact: true })).toHaveValue("He is a changeling.");
+    await expect(secrets.locator("p.known-by-summary")).toHaveText(["Known by Lady Ysra. They are hiding it.", NOBODY]);
   });
 });

@@ -3,11 +3,12 @@
 //! token budget with the rest named as left out).
 mod support;
 
+use support::links::{new_entry, nobody};
 use support::{frozen_world, meta, open, use_temp_checkpoints};
 use tempfile::tempdir;
 use world_engine::{
     create_label, create_node, create_world, delete_label, estimate_tokens, list_labels,
-    open_world, pinned_context, rename_label, update_node, EngineError, NodeContent, SecretContent,
+    open_world, pinned_context, rename_label, save_card, CardContent, EngineError,
     CURRENT_SCHEMA_VERSION, WORLD_RULES_LABEL,
 };
 
@@ -34,10 +35,10 @@ fn world_with_rules(stem: &str) -> (tempfile::TempDir, std::path::PathBuf, i64, 
         ),
         (second, "A relic has one attuner.", vec![], ""),
     ] {
-        update_node(
+        save_card(
             &path,
             id,
-            NodeContent {
+            CardContent {
                 title: list_title(&path, id),
                 hook: hook.into(),
                 traits: traits.into_iter().map(String::from).collect(),
@@ -45,10 +46,7 @@ fn world_with_rules(stem: &str) -> (tempfile::TempDir, std::path::PathBuf, i64, 
                 secrets: if secrets.trim().is_empty() {
                     Vec::new()
                 } else {
-                    vec![SecretContent {
-                        text: secrets.into(),
-                        ..Default::default()
-                    }]
+                    vec![new_entry(secrets, nobody())]
                 },
             },
             None,

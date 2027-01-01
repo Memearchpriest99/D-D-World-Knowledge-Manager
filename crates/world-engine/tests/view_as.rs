@@ -6,11 +6,12 @@ mod support;
 
 use std::path::Path;
 
+use support::links::only;
 use support::{label_id, label_node};
 use tempfile::tempdir;
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, hidden_in_view, neighbourhood_page,
-    save_calendar, set_edge_audiences, set_edge_dates, set_node_dates, set_node_text, CalendarDate,
+    save_calendar, set_edge_dates, set_edge_known_by, set_node_dates, set_node_text, CalendarDate,
     CalendarInput, CalendarPreset, DateEntry, DatePrecision, EdgeFilter, HopLimit, TextField,
 };
 
@@ -97,7 +98,7 @@ fn scene() -> Scene {
     let rules = create_edge(&path, harasia, sapphire, "rules", false)
         .unwrap()
         .id;
-    set_edge_audiences(&path, rules, &[cult]).unwrap();
+    set_edge_known_by(&path, rules, only(&[cult])).unwrap();
     let guards = create_edge(&path, harasia, guard, "guards", false)
         .unwrap()
         .id;
@@ -105,7 +106,7 @@ fn scene() -> Scene {
     let secret = create_edge(&path, harasia, relic, "hides", false)
         .unwrap()
         .id;
-    set_edge_audiences(&path, secret, &[cult]).unwrap();
+    set_edge_known_by(&path, secret, only(&[cult])).unwrap();
     set_edge_dates(&path, secret, Some(day(100, 1, 1)), Some(day(150, 12, 31))).unwrap();
     let crowns = create_edge(&path, harasia, coronation, "crowns", false)
         .unwrap()

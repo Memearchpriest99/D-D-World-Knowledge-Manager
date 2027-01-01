@@ -29,7 +29,7 @@ test.describe("vocabulary hints", () => {
     // Keyboard focus opens the explanation.
     await stub.focus();
     await expect(bubble).toBeVisible();
-    await expect(bubble).toHaveText("Stub: a Node with a title but no hook, traits or DM Secrets yet.");
+    await expect(bubble).toHaveText("Stub: a Node with a title but no hook, traits or secrets yet.");
 
     // The explanation is the element the chip describes, so a screen reader announces it on focus.
     const described = await stub.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "");

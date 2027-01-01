@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 use world_engine::{
-    create_node, create_world, list_labels, search_nodes, set_node_labels, update_node,
-    EngineError, NodeContent, SecretContent,
+    create_node, create_world, list_labels, save_card, search_nodes, set_node_labels, CardContent,
+    EngineError, KnownByContent, KnownByScope, SecretEntry,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -101,10 +101,10 @@ fn duplicate_titles_come_back_with_their_labels_and_hooks() {
         .id;
     set_node_labels(&path, in_town, &[town]).unwrap();
     set_node_labels(&path, in_hills, &[poi]).unwrap();
-    update_node(
+    save_card(
         &path,
         in_town,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             hook: "Ale and gossip in Millbrook".into(),
             ..Default::default()
@@ -112,10 +112,10 @@ fn duplicate_titles_come_back_with_their_labels_and_hooks() {
         None,
     )
     .unwrap();
-    update_node(
+    save_card(
         &path,
         in_hills,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             hook: "Ruined waystation on the pass".into(),
             ..Default::default()
@@ -160,16 +160,21 @@ fn only_titles_are_searched_so_dm_secrets_and_hooks_stay_out_of_results() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "Brother Hollis").unwrap().id;
-    update_node(
+    save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "Brother Hollis".into(),
             hook: "Keeps the chapel bell".into(),
             traits: vec![],
-            secrets: vec![SecretContent {
+            secrets: vec![SecretEntry {
+                id: None,
                 text: "Secretly a dragon in disguise".into(),
-                ..Default::default()
+                known_by: KnownByContent {
+                    scope: KnownByScope::Nobody,
+                    being_hidden: false,
+                    knower_ids: vec![],
+                },
             }],
         },
         None,

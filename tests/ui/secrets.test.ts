@@ -1,4 +1,4 @@
-// Pins the DM Secrets list of the index card (ADR 0034, secrets-and-knowers ticket 02): the edits, what is sent to the
+// Pins the Secrets list of the index card (ADR 0034, secrets-and-knowers ticket 02): the edits, what is sent to the
 // engine, how a saved or reloaded list merges into the rows on screen, and the wordings. Each secret has a Known by of its
 // own (amendment of 2026-12-30, known-by ticket 04). Also the "has secrets" badge and filter (ticket 08).
 import { test } from "node:test";
@@ -11,7 +11,6 @@ import {
   editSecretText,
   forgetMissingSecrets,
   isBlank,
-  knownByLossText,
   mergeSavedSecrets,
   removalNeedsWarning,
   removeSecretRow,
@@ -235,12 +234,6 @@ test("removing a secret warns about Checkpoints, unless the row was never saved 
   assert.equal(removalNeedsWarning({ ...changeling, text: "" }), true);
   assert.equal(removalNeedsWarning(row("new-1", null, "He is cursed.")), true);
   assert.equal(removalNeedsWarning(row("new-1", null, " ")), false);
-});
-
-test("the delete confirmation counts the Known by entries that go with the Node", () => {
-  assert.equal(knownByLossText(0), "");
-  assert.equal(knownByLossText(1), "1 Known by entry on a secret or a secret Node will be removed with it.");
-  assert.equal(knownByLossText(3), "3 Known by entries on secrets or secret Nodes will be removed with it.");
 });
 
 // ---- a row whose secret the engine no longer holds, and text that Rust and JS disagree on ----

@@ -19,8 +19,13 @@ use world_engine::{
     EdgeFilter, KnownByLevel, Label, RestoreChats, WorldInfo,
 };
 
-const ONE_NODE: &str = "1 Node with your own Secret Label is now secret. Nobody is recorded as knowing it, so View as hides it until you fill in its Known by list.";
-const TWO_NODES: &str = "2 Nodes with your own Secret Label are now secret. Nobody is recorded as knowing them, so View as hides them until you fill in their Known by lists.";
+const ONE_NODE: &str =
+    "1 Node is now Unknown: nobody in the World knows it, so View as leaves it out.";
+const TWO_NODES: &str =
+    "2 Nodes are now Unknown: nobody in the World knows them, so View as leaves them out.";
+const GONE: &str =
+    "The Secret Label is gone. Who knows a Node is now set on its card, under Known by.";
+const KEPT: &str = "The Secret Label stays as an ordinary Label, because a Tier uses it. Who knows a Node is now set on its card, under Known by.";
 
 /// A World from before the built-in Secret Label.
 fn old_world() -> (TempDir, PathBuf) {
@@ -43,13 +48,10 @@ fn labels_of(path: &Path, node: i64) -> Vec<String> {
     labels.into_iter().map(|l| l.name).collect()
 }
 
-/// The upgrade notes about the Secret Label. Other notes (the backup) are not this test's business.
+/// Everything the DM is told. No note of version 17 says that a Node is secret: version 19 makes it Unknown in the same
+/// upgrade, and says so once.
 fn notes(info: &WorldInfo) -> Vec<&str> {
-    info.upgrade_notes
-        .iter()
-        .map(String::as_str)
-        .filter(|n| n.to_lowercase().contains("secret"))
-        .collect()
+    info.upgrade_notes.iter().map(String::as_str).collect()
 }
 
 /// Puts a Label in the first Tier.
@@ -106,7 +108,7 @@ fn the_nodes_of_the_dms_own_secret_label_are_known_to_nobody_and_the_label_goes(
 
         let info = open_world(&path).unwrap();
 
-        assert_eq!(notes(&info), [TWO_NODES], "{name}");
+        assert_eq!(notes(&info), [TWO_NODES, GONE], "{name}");
         assert_eq!(secret_labels(&path), [], "{name}");
         for node in [cult, mill] {
             assert_known_to_nobody(&path, node);
@@ -131,7 +133,8 @@ fn the_dms_own_secret_label_stays_for_a_tier_and_is_theirs_again() {
         let tiers = "SELECT label_id, tier_id FROM tier_labels";
         let before = (rows(&open(&path), links), rows(&open(&path), tiers));
 
-        assert_eq!(notes(&open_world(&path).unwrap()), [ONE_NODE], "{name}");
+        let told = open_world(&path).unwrap();
+        assert_eq!(notes(&told), [ONE_NODE, KEPT], "{name}");
 
         let after = (rows(&open(&path), links), rows(&open(&path), tiers));
         assert_eq!(after, before, "{name}");
@@ -153,10 +156,10 @@ fn the_dms_own_secret_label_stays_for_a_tier_and_is_theirs_again() {
 }
 
 #[test]
-fn there_is_no_note_when_the_label_is_on_no_node() {
+fn the_dm_is_told_that_their_label_is_gone_even_when_it_was_on_no_node() {
     let (_dir, path) = old_world();
     add_label(&path, "secret");
-    assert_eq!(notes(&open_world(&path).unwrap()), [] as [&str; 0]);
+    assert_eq!(notes(&open_world(&path).unwrap()), [GONE]);
     assert_eq!(secret_labels(&path), []);
 }
 

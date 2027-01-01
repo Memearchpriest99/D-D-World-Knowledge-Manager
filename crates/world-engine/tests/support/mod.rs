@@ -13,7 +13,6 @@ use std::sync::OnceLock;
 
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
-use world_engine::SecretContent;
 
 /// Wall-clock budgets and `best_of` for the scale tests (`tests/*scale*.rs`).
 pub mod timing;
@@ -636,19 +635,6 @@ pub fn add_secret(path: &Path, node_id: i64, position: i64, text: &str, knowers:
     )
     .unwrap();
     id
-}
-
-/// The secrets a Node holds, as the card sends them back: each with its id, text and knowers. Saving this list
-/// unchanged keeps every secret, and a secret left out of it is deleted.
-pub fn as_list(path: &Path, node_id: i64) -> Vec<SecretContent> {
-    stored_secrets(path, node_id)
-        .into_iter()
-        .map(|s| SecretContent {
-            id: Some(s.id),
-            text: s.text,
-            knower_ids: s.knowers,
-        })
-        .collect()
 }
 
 /// The secrets stored on a Node, in the DM's order.

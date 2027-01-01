@@ -32,7 +32,7 @@ Time State (ADR 0004) is unaffected: the date drives only this view.
 
 ## Assistant context
 
-The Lore Assistant gets a small, always-in-context timeline summary, as World Rules do (ADR 0027): Era names, hooks, Epoch labels and date ranges, plus the World's present date. A secret Era's DM Secret goes in only when the conversation's "include secrets" toggle is on (ADR 0012). It adds no embeddings.
+The Lore Assistant gets a small, always-in-context timeline summary, as World Rules do (ADR 0027): Era names, hooks, Epoch labels and date ranges, plus the World's present date. A secret Era's secret text always goes in (ADR 0034). It adds no embeddings.
 
 ## Amendment (DM, 2026-12-30)
 

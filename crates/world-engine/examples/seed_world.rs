@@ -17,23 +17,26 @@ mod support;
 use world_engine::{
     calendar_preset, create_child_node, create_edge, create_label, create_node, create_world,
     get_node, list_labels, record_recent_world, save_calendar, save_card, save_conversation,
-    save_eras, set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state,
+    save_eras, set_edge_certainty, set_edge_dates, set_edge_known_by, set_edge_time_state,
     set_node_dates, set_node_labels, set_node_text, CalendarDate, CalendarInput, CalendarPreset,
     CardContent, Certainty, ConversationKind, ConversationRecord, DateEntry, DatePrecision,
-    EngineError, EraInput, KnownByContent, NotationKind, SecretEntry, TextField, TimeState,
-    WorldInfo,
+    EngineError, EraInput, KnownByContent, KnownByScope, NotationKind, SecretEntry, TextField,
+    TimeState, WorldInfo,
 };
 
 type Seeded<T> = Result<T, String>;
 
 const USAGE: &str =
-    "usage: seed_world <out.world> <hierarchy|small|large|frozen|frozen-secrets> [--recent <recent-worlds.json>]";
+    "usage: seed_world <out.world> <hierarchy|small|large|frozen|frozen-secrets|frozen-levels> [--recent <recent-worlds.json>]";
 
 /// The schema version the `frozen` scenario is built at. Below 7, so opening it leaves a `.pre-v7.bak` copy.
 const FROZEN_VERSION: u32 = 6;
 
 /// The schema version the `frozen-secrets` scenario is built at: the last one with a single secrets text per Node.
 const FROZEN_SECRETS_VERSION: u32 = 16;
+
+/// The schema version the `frozen-levels` scenario is built at: the last one before Known by had levels.
+const FROZEN_LEVELS_VERSION: u32 = 18;
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -83,9 +86,13 @@ fn run(args: Vec<String>) -> Seeded<PathBuf> {
             frozen_secrets(&out)?;
             None
         }
+        "frozen-levels" => {
+            frozen_levels(&out)?;
+            None
+        }
         other => {
             return Err(format!(
-                "unknown scenario `{other}`; use hierarchy, small, large, large-known-by, rules, calendar, calendar-eras, audiences, audiences-tree, summary, frozen or frozen-secrets"
+                "unknown scenario `{other}`; use hierarchy, small, large, large-known-by, rules, calendar, calendar-eras, audiences, audiences-tree, summary, frozen, frozen-secrets or frozen-levels"
             ))
         }
     };
@@ -163,8 +170,57 @@ fn frozen_secrets(out: &Path) -> Seeded<()> {
     )
 }
 
+/// A World from before Known by had levels (ADR 0034, amendment of 2026-12-30), written as that version stored it, with no
+/// engine call. Two Nodes have the built-in Secret Label: Lady Ysra knows the Cult, and nobody knows the Crypt. The Duke
+/// has one secret that Lady Ysra knows and one that nobody knows, and one of his two Edges is known only by her.
+fn frozen_levels(out: &Path) -> Seeded<()> {
+    frozen(out, FROZEN_LEVELS_VERSION)?;
+    let label = |name: &str| support::label_id(out, name);
+    let node = |title: &str, labels: &[i64]| {
+        let id = support::add_node(out, title);
+        for label in labels {
+            support::label_node(out, id, *label);
+        }
+        id
+    };
+    let duke = node("Duke Perrin", &[label("Person")]);
+    let ysra = node("Lady Ysra", &[label("Person")]);
+    let mill = node("Old Mill", &[label("Dungeon/POI")]);
+    let cult = node("The Cult", &[label("Faction"), label("Secret")]);
+    node("The Crypt", &[label("Secret")]);
+    support::add_secret(out, duke, 0, "He gambles.", &[ysra]);
+    support::add_secret(out, duke, 1, "He is a changeling.", &[]);
+    support::add_edge(out, duke, ysra, "loves", false);
+    let owns = support::add_edge(out, duke, mill, "owns", false);
+    let conn = support::open(out);
+    for (sql, of, knower) in [
+        (
+            "INSERT INTO node_knowers (node_id, knower_id) VALUES (?1, ?2)",
+            cult,
+            ysra,
+        ),
+        (
+            "INSERT INTO edge_audiences (edge_id, node_id) VALUES (?1, ?2)",
+            owns,
+            ysra,
+        ),
+    ] {
+        conn.execute(sql, [of, knower]).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn ok<T>(result: Result<T, EngineError>) -> Seeded<T> {
     result.map_err(|e| e.to_string())
+}
+
+/// Known by this Node alone, which does not hide it.
+fn known_only_to(node: i64) -> KnownByContent {
+    KnownByContent {
+        scope: KnownByScope::Some,
+        being_hidden: false,
+        knower_ids: vec![node],
+    }
 }
 
 /// The id of a built-in or custom Label by its name.
@@ -401,7 +457,7 @@ fn audiences(out: &Path) -> Seeded<WorldInfo> {
     let market = node(p, "Market", &[])?;
     let cult = node(p, "Cult of the Seven", &["Faction"])?;
     let rules = edge(p, aldric, harbour, "rules", false)?;
-    ok(set_edge_audiences(p, rules, &[cult]))?;
+    ok(set_edge_known_by(p, rules, known_only_to(cult)))?;
     edge(p, aldric, market, "trades at", false)?;
     Ok(info)
 }
@@ -421,7 +477,7 @@ fn audiences_tree(out: &Path) -> Seeded<WorldInfo> {
     edge(p, aldric, marches, "lives in", true)?;
     edge(p, market, marches, "part of", true)?;
     let part = edge(p, harbour, marches, "part of", true)?;
-    ok(set_edge_audiences(p, part, &[cult]))?;
+    ok(set_edge_known_by(p, part, known_only_to(cult)))?;
     Ok(info)
 }
 

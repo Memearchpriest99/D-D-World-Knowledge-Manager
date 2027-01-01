@@ -1,4 +1,4 @@
-//! Secrets (ADR 0034). A Node's DM Secrets are rows of the `secrets` table, one row per secret, in the DM's order
+//! Secrets (ADR 0034). A Node's secrets are rows of the `secrets` table, one row per secret, in the DM's order
 //! (`position`, from 0). Each secret may have knowers in `secret_knowers` (schema 17): Nodes that know it, by id.
 //!
 //! The card saves the whole list (`write_list`), and the list is the whole truth. Rows are updated in place, never
@@ -15,7 +15,7 @@ use crate::known_by::{
     level_of, scope_from_text, scope_text, KnownBy, KnownByContent, KnownByScope,
 };
 use crate::mentions::{mentioned_ids, parse_traits};
-use crate::{classify, connect, require_node, EngineError, Node};
+use crate::{classify, require_node, EngineError, Node};
 
 /// Ids per query, the same chunk size `load_nodes` uses.
 const CHUNK: usize = 500;
@@ -28,8 +28,9 @@ pub(crate) const OLD_SECRET_LABEL: &str = "Secret";
 /// named Secret, adds the built-in one, copies each Node's `secrets` text that is not blank into a secret of its own at
 /// position 0, exactly as stored, with no knowers, then drops the column. Each step is idempotent: the tables are
 /// created only if missing, the Label is taken over only while a custom one exists, and the copy and the drop run only
-/// while `nodes.secrets` still exists. The frozen version 17 fixture in `tests/support` must match the tables.
-pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineError> {
+/// while `nodes.secrets` still exists. Returns whether a custom Label was taken over. The frozen version 17 fixture in
+/// `tests/support` must match the tables.
+pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<bool, EngineError> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS secrets (
              id INTEGER PRIMARY KEY,
@@ -50,7 +51,7 @@ pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<Vec<Stri
          );",
     )
     .map_err(|e| classify(path, e))?;
-    let notes = take_over_secret_label(tx, path)?;
+    let taken_over = take_over_secret_label(tx, path)?;
     let has_text_column: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM pragma_table_info('nodes') WHERE name = 'secrets'",
@@ -59,7 +60,7 @@ pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<Vec<Stri
         )
         .map_err(|e| classify(path, e))?;
     if has_text_column == 0 {
-        return Ok(notes);
+        return Ok(taken_over);
     }
     // Blank is what Rust's trim() calls blank. SQLite's trim() would miss tabs, line breaks and no-break spaces.
     let texts: Vec<(i64, String)> = {
@@ -81,7 +82,7 @@ pub(crate) fn upgrade_16_to_17(tx: &Transaction, path: &Path) -> Result<Vec<Stri
     }
     tx.execute_batch("ALTER TABLE nodes DROP COLUMN secrets;")
         .map_err(|e| classify(path, e))?;
-    Ok(notes)
+    Ok(taken_over)
 }
 
 /// Schema version 18 (ADR 0034, secrets-and-knowers ticket 06): the secret flag of an Edge, and the secrets that make a
@@ -193,15 +194,15 @@ pub(crate) fn upgrade_17_to_18(tx: &Transaction, path: &Path) -> Result<Vec<Stri
     }
     Ok(match dropped {
         0 => Vec::new(),
-        1 => vec!["1 link had its own Known by list. It comes from a secret, so it now follows the secret's list.".to_string()],
-        n => vec![format!("{n} links had their own Known by lists. They come from secrets, so they now follow the secrets' lists.")],
+        1 => vec!["1 link had its own Known by list. It comes from a secret, so it now follows its secret's Known by.".to_string()],
+        n => vec![format!("{n} links had their own Known by lists. They come from secrets, so they now follow their secrets' Known by.")],
     })
 }
 
 /// Adds the built-in Secret Label (ADR 0034). A custom Label of that name (ignoring case) is taken over with its id
-/// and Node assignments, as World Rules was in version 13. The note counts the Nodes it now marks, and is given only
-/// when a custom Label was taken over and some Node carries it, so running the step again says nothing.
-fn take_over_secret_label(tx: &Transaction, path: &Path) -> Result<Vec<String>, EngineError> {
+/// and Node assignments, as World Rules was in version 13. Returns whether one was taken over, which decides whether
+/// the DM is told about the Label in version 19. No note is given here: version 19 tells the DM about all of it.
+fn take_over_secret_label(tx: &Transaction, path: &Path) -> Result<bool, EngineError> {
     let custom: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM labels WHERE name = ?1 COLLATE NOCASE AND builtin = 0",
@@ -209,18 +210,6 @@ fn take_over_secret_label(tx: &Transaction, path: &Path) -> Result<Vec<String>, 
             |row| row.get(0),
         )
         .map_err(|e| classify(path, e))?;
-    let marked: i64 = if custom == 0 {
-        0
-    } else {
-        tx.query_row(
-            "SELECT COUNT(DISTINCT nl.node_id) FROM node_labels nl
-             JOIN labels l ON l.id = nl.label_id
-             WHERE l.name = ?1 COLLATE NOCASE AND l.builtin = 0",
-            params![OLD_SECRET_LABEL],
-            |row| row.get(0),
-        )
-        .map_err(|e| classify(path, e))?
-    };
     tx.execute(
         "UPDATE labels SET name = ?1, builtin = 1 WHERE name = ?1 COLLATE NOCASE",
         params![OLD_SECRET_LABEL],
@@ -232,15 +221,7 @@ fn take_over_secret_label(tx: &Transaction, path: &Path) -> Result<Vec<String>, 
         params![OLD_SECRET_LABEL],
     )
     .map_err(|e| classify(path, e))?;
-    Ok(match marked {
-        0 => Vec::new(),
-        1 => vec![
-            "1 Node with your own Secret Label is now secret. Nobody is recorded as knowing it, so View as hides it until you fill in its Known by list.".to_string(),
-        ],
-        n => vec![format!(
-            "{n} Nodes with your own Secret Label are now secret. Nobody is recorded as knowing them, so View as hides them until you fill in their Known by lists."
-        )],
-    })
+    Ok(custom > 0)
 }
 
 /// A Node that knows a secret, by id and title (ADR 0034). The wire form is camelCase like the rest of a Secret.
@@ -251,7 +232,7 @@ pub struct AudienceNode {
     pub title: String,
 }
 
-/// One of a Node's DM Secrets, in the DM's order, with who knows it (ADR 0034). `known_by` is `None` only in an answer
+/// One of a Node's secrets, in the DM's order, with who knows it (ADR 0034). `known_by` is `None` only in an answer
 /// for an Audience, which never says who knows a secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -273,12 +254,14 @@ pub struct SecretEntry {
 }
 
 /// What the Duke's card holds when saved as one: the Node's title, hook, traits and its whole list of secrets.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardContent {
     pub title: String,
     pub hook: String,
     pub traits: Vec<String>,
+    /// The whole list of secrets (see `write_list`). An empty list deletes every secret of the Node, so there is no
+    /// default: a card without it is an error.
     pub secrets: Vec<SecretEntry>,
 }
 
@@ -309,16 +292,6 @@ pub(crate) fn effective_known_by(
             level: level_of(KnownByScope::Nobody, false),
         },
     }
-}
-
-/// One entry of a Node's secret list as the card sends it. An entry with no id is a new secret. Its knowers are the
-/// ids of Nodes, and a Node may name itself.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SecretContent {
-    pub id: Option<i64>,
-    pub text: String,
-    pub knower_ids: Vec<i64>,
 }
 
 /// The secrets of each of these Nodes, in the DM's order, without their knowers. The Known by of each is the stored scope
@@ -428,29 +401,6 @@ pub(crate) fn texts_of(
     Ok(texts_of_many(conn, path, &[node_id])?
         .remove(&node_id)
         .unwrap_or_default())
-}
-
-/// Every secret text of a Node, in the DM's order, for a caller outside the engine (the Lore Assistant).
-/// Nothing about who knows a secret is returned.
-pub fn secret_texts(path: &Path, node_id: i64) -> Result<Vec<String>, EngineError> {
-    let conn = connect(path)?;
-    texts_of(&conn, path, node_id)
-}
-
-/// How many Known by entries a Node has: the secrets that name it as a knower, and the secret Nodes that do. A Node's
-/// own secrets count when it knows them. Edge Audiences are not counted. Deleting the Node removes exactly these entries.
-pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineError> {
-    let conn = connect(path)?;
-    require_node(&conn, path, node_id)?;
-    let count: i64 = conn
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM secret_knowers WHERE node_id = ?1)
-                  + (SELECT COUNT(*) FROM node_knowers WHERE knower_id = ?1)",
-            params![node_id],
-            |row| row.get(0),
-        )
-        .map_err(|e| classify(path, e))?;
-    Ok(count as usize)
 }
 
 /// The Known by list of each of these Nodes, lowest id first. One query per chunk of ids.

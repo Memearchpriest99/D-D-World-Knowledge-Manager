@@ -4,17 +4,18 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use support::links::entries;
 
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 use support::{
-    add_edge, add_node, add_secret, as_list, assert_sound, columns, content, frozen_world, meta,
-    open, rows, stored_secrets, use_temp_checkpoints,
+    add_edge, add_node, add_secret, assert_sound, columns, content, frozen_world, meta, open, rows,
+    stored_secrets, use_temp_checkpoints,
 };
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_world, edges_of_node, get_node, list_checkpoints, open_world, restore_checkpoint,
-    search_nodes, stale_embeddings, update_node, NodeContent, RestoreChats, CURRENT_SCHEMA_VERSION,
+    save_card, search_nodes, stale_embeddings, CardContent, RestoreChats, CURRENT_SCHEMA_VERSION,
 };
 
 fn frozen(version: u32) -> (TempDir, PathBuf) {
@@ -224,12 +225,12 @@ fn restoring_a_checkpoint_from_before_the_upgrade_upgrades_it_again() {
         .expect("the upgrade took a Checkpoint")
         .id
         .clone();
-    let mut rewritten = as_list(&path, duke);
+    let mut rewritten = entries(&path, duke);
     rewritten[0].text = "Rewritten.".into();
-    update_node(
+    save_card(
         &path,
         duke,
-        NodeContent {
+        CardContent {
             title: "Duke Perrin".into(),
             secrets: rewritten,
             ..Default::default()
@@ -403,12 +404,12 @@ fn a_mention_in_an_upgraded_secret_still_follows_a_rename_and_keeps_its_edge() {
         .unwrap();
     open_world(&path).unwrap();
 
-    let rename = |title: &str| NodeContent {
+    let rename = |title: &str| CardContent {
         title: title.into(),
-        secrets: as_list(&path, guard),
+        secrets: entries(&path, guard),
         ..Default::default()
     };
-    update_node(&path, guard, rename("Wolf Guard"), None).unwrap();
+    save_card(&path, guard, rename("Wolf Guard"), None).unwrap();
 
     assert_eq!(
         stored_secrets(&path, duke)[0].text,

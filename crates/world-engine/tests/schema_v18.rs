@@ -6,15 +6,15 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use rusqlite::params;
-use support::links::{assert_known_by, assert_public, secret};
+use support::links::{assert_known_by, assert_public, entries, hidden_by, secret};
 use support::{
-    add_edge, add_node, add_secret, as_list, assert_sound, columns, content, frozen_world, meta,
-    open, rows, use_temp_checkpoints,
+    add_edge, add_node, add_secret, assert_sound, columns, content, frozen_world, meta, open, rows,
+    use_temp_checkpoints,
 };
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_world, get_edge, get_node, list_checkpoints, open_world, rename_edge,
-    restore_checkpoint, update_node, NodeContent, RestoreChats, SecretContent, WorldInfo,
+    restore_checkpoint, save_card, CardContent, RestoreChats, SecretEntry, WorldInfo,
     CURRENT_SCHEMA_VERSION,
 };
 
@@ -81,13 +81,13 @@ impl Old {
             .unwrap();
     }
 
-    fn save(&self, secrets: Vec<SecretContent>) {
-        let content = NodeContent {
+    fn save(&self, secrets: Vec<SecretEntry>) {
+        let content = CardContent {
             title: "Duke Perrin".into(),
             secrets,
             ..Default::default()
         };
-        update_node(&self.path, self.duke, content, None).unwrap();
+        save_card(&self.path, self.duke, content, None).unwrap();
     }
 
     /// Returns the notes about Known by lists.
@@ -104,10 +104,10 @@ impl Old {
     }
 }
 
-/// The upgrade notes about Known by lists. Other notes (the backup) are not this test's business.
+/// The upgrade notes about links. What version 19 says of the same World is in `upgrade_notice.rs`.
 fn notes(info: WorldInfo) -> Vec<String> {
     let all = info.upgrade_notes.into_iter();
-    all.filter(|n| n.contains("Known by")).collect()
+    all.filter(|n| n.contains(" link")).collect()
 }
 
 fn at(id: i64) -> String {
@@ -246,7 +246,7 @@ fn an_edge_the_dm_renamed_or_made_by_hand_stays_as_it_was() {
     assert_eq!(kept, [format!("Integer({limited})|Integer({})", w.ysra)]);
 
     // The next save of the card leaves them public as well.
-    w.save(as_list(&w.path, w.duke));
+    w.save(entries(&w.path, w.duke));
     assert_public(&w.path, renamed);
     assert_public(&w.path, by_hand);
 }
@@ -273,8 +273,8 @@ fn an_edge_that_becomes_a_link_loses_the_audiences_the_dm_had_given_it() {
 
 #[test]
 fn the_upgrade_tells_the_dm_how_many_links_lost_a_known_by_list_of_their_own() {
-    const ONE: &str = "1 link had its own Known by list. It comes from a secret, so it now follows the secret's list.";
-    const TWO: &str = "2 links had their own Known by lists. They come from secrets, so they now follow the secrets' lists.";
+    const ONE: &str = "1 link had its own Known by list. It comes from a secret, so it now follows its secret's Known by.";
+    const TWO: &str = "2 links had their own Known by lists. They come from secrets, so they now follow their secrets' Known by.";
     for (limited, expected) in [(0, vec![]), (1, vec![ONE]), (2, vec![TWO])] {
         let w = old(17);
         let text = format!("{} guards {}.", at(w.guard), at(w.mill));
@@ -336,8 +336,8 @@ fn the_step_changes_nothing_but_the_links_and_an_upgraded_link_works_as_a_new_on
     assert_eq!(rest(&w.path), before);
     assert_sound(&w.path);
 
-    let mut list = as_list(&w.path, w.duke);
-    list[0].knower_ids = vec![w.ysra];
+    let mut list = entries(&w.path, w.duke);
+    list[0].known_by = hidden_by(&[w.ysra]);
     w.save(list);
     assert_known_by(&w.path, edge, &[w.ysra]);
     w.save(vec![]);

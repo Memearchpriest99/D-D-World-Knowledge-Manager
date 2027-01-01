@@ -1,4 +1,4 @@
-// DM Secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
+// The secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
 // stored; this module holds the rows on screen, works out what a save sends, and merges what a save returns into the
 // rows the DM is still typing in.
 
@@ -144,16 +144,16 @@ export function secretContent(rows: SecretRow[]): SecretEntry[] {
  * has no id. A row not sent is left as it is. The text and knowers on screen are kept as typed.
  */
 export function mergeSavedSecrets(now: SecretRow[], sent: SecretRow[], saved: SecretData[]): SecretRow[] {
-  const idByKey = new Map<string, SecretData>();
+  const savedByKey = new Map<string, SecretData>();
   sent
     .filter((r) => !isBlank(r.text))
     .forEach((r, i) => {
       const s = saved[i];
-      if (s) idByKey.set(r.key, s);
+      if (s) savedByKey.set(r.key, s);
     });
   const sentByKey = new Map(sent.map((r) => [r.key, r]));
   return now.map((r) => {
-    const s = idByKey.get(r.key);
+    const s = savedByKey.get(r.key);
     if (s !== undefined) {
       // The engine's Known by (with its level) replaces the row's only when the row still has the choice that was sent.
       const sentRow = sentByKey.get(r.key);
@@ -170,14 +170,7 @@ export function removalNeedsWarning(row: SecretRow): boolean {
   return row.id !== null || !isBlank(row.text);
 }
 
-/** The delete confirmation's line for the Known by entries that go with a Node. Nothing at zero. */
-export function knownByLossText(count: number): string {
-  if (count === 0) return "";
-  if (count === 1) return "1 Known by entry on a secret or a secret Node will be removed with it.";
-  return `${count} Known by entries on secrets or secret Nodes will be removed with it.`;
-}
-
-/** The badge a Node with at least one saved DM Secret shows. It is not a Label. */
+/** The badge a Node with at least one saved secret shows. It is not a Label. */
 export const HAS_SECRETS = "Has secrets";
 /** The badge's tooltip: the badge is about a secret text on the card, not about who knows the Node. */
 export const HAS_SECRETS_NOTE = "This card holds a secret text. The badge does not say who knows the Node.";
@@ -186,7 +179,7 @@ export const SECRETS_FILTER_LABEL = "Only Nodes with a secret text on the card";
 /** The legend line of the "has secrets" mark. */
 export const HAS_SECRETS_LEGEND = "\"has secrets\" in brackets: the card holds a secret text";
 
-/** Whether a Node holds at least one saved DM Secret. */
+/** Whether a Node holds at least one saved secret. */
 export function holdsSecrets(node: { secrets?: readonly unknown[] }): boolean {
   return (node.secrets?.length ?? 0) > 0;
 }

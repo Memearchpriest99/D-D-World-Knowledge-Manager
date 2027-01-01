@@ -11,18 +11,17 @@ use support::links::{
     Cards,
 };
 use support::{
-    add_secret, assert_sound, content, open, stored_node_knowers, stored_node_known_by,
-    use_temp_checkpoints,
+    assert_sound, content, open, stored_node_knowers, stored_node_known_by, use_temp_checkpoints,
 };
 use world_engine::{
-    accept_session_edge, assign_label_to_tier, checkpoint_on_open, clear_undo_history,
+    accept_session_edge_known_by, assign_label_to_tier, checkpoint_on_open, clear_undo_history,
     create_child_node, create_edge, create_historical_event, create_label, create_node,
     delete_label, delete_node, edges_of_node, get_edge, history_labels, list_checkpoints,
     list_labels, list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers,
-    neighbourhood_page, node_deletion_impact, node_known_by_count, redo, rename_label,
-    restore_checkpoint, set_edge_known_by, set_node_known_by, set_node_labels, set_node_text, undo,
-    update_node, world_revision, AudienceNode, EdgeFilter, EngineError, HopLimit, KnownBy,
-    KnownByContent, KnownByLevel, KnownByScope, Node, NodeContent, RestoreChats, TextField,
+    neighbourhood_page, redo, rename_label, restore_checkpoint, save_card, set_edge_known_by,
+    set_node_known_by, set_node_labels, set_node_text, undo, world_revision, AudienceNode,
+    CardContent, EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel,
+    KnownByScope, Node, RestoreChats, TextField,
 };
 
 fn label(path: &Path, name: &str) -> i64 {
@@ -78,7 +77,15 @@ fn a_node_starts_as_known_to_everyone_however_it_is_made() {
         .node;
     assert_public_node(&w, child.id);
 
-    accept_session_edge(&w.path, w.guard, w.duke, "threatens", Some("The Watch")).unwrap();
+    accept_session_edge_known_by(
+        &w.path,
+        w.guard,
+        w.duke,
+        "threatens",
+        only(&[]),
+        Some("The Watch"),
+    )
+    .unwrap();
     let nodes = list_nodes(&w.path).unwrap();
     let stub = nodes.iter().find(|n| n.title == "The Watch").unwrap();
     assert_public_node(&w, stub.id);
@@ -139,11 +146,11 @@ fn the_knowers_are_named_lowest_id_first_and_each_once_with_the_titles_of_today(
         [knower(w.silas, "Silas Quint"), knower(w.ysra, "Lady Ysra")]
     );
 
-    let renamed = NodeContent {
+    let renamed = CardContent {
         title: "Silas the Grey".into(),
         ..Default::default()
     };
-    update_node(&w.path, w.silas, renamed, None).unwrap();
+    save_card(&w.path, w.silas, renamed, None).unwrap();
     let known = node_known_by(&w.path, w.guard);
     assert_eq!(known.knowers[0].title, "Silas the Grey");
 }
@@ -311,28 +318,6 @@ fn undoing_a_delete_brings_back_who_knew_a_node_on_both_sides() {
     }
 }
 
-#[test]
-fn the_known_by_count_adds_the_nodes_and_the_secrets_that_name_a_node() {
-    let w = guarded();
-    let count = |id| node_known_by_count(&w.path, id).unwrap();
-    assert_eq!(count(w.silas), 1, "one Node");
-    assert_eq!(count(w.guard), 0, "who knows it does not count for it");
-
-    add_secret(&w.path, w.duke, 0, "He is a changeling.", &[w.silas]);
-    let both = [w.silas, w.guard];
-    add_secret(&w.path, w.guard, 0, "They serve the Duke.", &both);
-    assert_eq!(count(w.silas), 3, "one Node and two secrets");
-    set(&w, w.guard, only(&both));
-    assert_eq!(count(w.guard), 2, "itself, and its own secret");
-    assert_eq!(count(w.ysra), 0);
-
-    // The knowers of an Edge are not counted.
-    let edge = create_edge(&w.path, w.duke, w.guard, "funds", false).unwrap();
-    set_edge_known_by(&w.path, edge.id, only(&[w.silas, w.ysra])).unwrap();
-    assert_eq!(count(w.silas), 3);
-    assert_eq!(node_deletion_impact(&w.path, w.silas).unwrap(), 0);
-}
-
 // ---- what a Node's level leaves alone ----------------------------------------------------------
 
 #[test]
@@ -361,12 +346,12 @@ fn the_level_of_a_node_does_not_change_the_level_of_its_edges() {
 #[test]
 fn saving_the_card_keeps_who_knows_the_node() {
     let w = guarded();
-    let saved = NodeContent {
+    let saved = CardContent {
         title: "The Boars".into(),
         hook: "They meet below the mill.".into(),
         ..Default::default()
     };
-    update_node(&w.path, w.guard, saved, None).unwrap();
+    save_card(&w.path, w.guard, saved, None).unwrap();
     assert_guard_unchanged(&w, "the card was saved");
     set_node_text(&w.path, w.guard, TextField::Hook, "Seven of them.", None).unwrap();
     assert_guard_unchanged(&w, "one field was saved");

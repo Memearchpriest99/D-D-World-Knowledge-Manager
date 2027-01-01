@@ -632,11 +632,6 @@ body.pane-dragging .pane {
   gap: var(--space-1);
 }
 
-.chip-secret {
-  border-style: dashed;
-  color: var(--content);
-}
-
 /* The level chip in the card heading (ADR 0034): none for a Public Node. */
 .chip-level {
   border-style: dashed;

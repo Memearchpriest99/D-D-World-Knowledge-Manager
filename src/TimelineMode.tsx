@@ -69,7 +69,7 @@ interface Loaded {
   nodes: ListedTimelineNode[];
 }
 
-// A Node on the Timeline, with what View as needs to leave out a secret Node (ADR 0034).
+// A Node on the Timeline, with what View as needs to leave out a Node that is not Public (ADR 0034).
 type ListedTimelineNode = TimelineNode & Pick<ListedNode, "known_by" | "level">;
 
 const EPOCH_TOP_PX = 0;
@@ -243,7 +243,7 @@ export function TimelineMode({
   }
 
   const { layout, fitShown, fitting, axisWidth, pxPerDay: scale } = scene;
-  // What the Audience may see: a secret Node it does not know is out of the Timeline, its Events and its tray alike.
+  // What the Audience may see: a Node that is not Public and that it does not know is out of the Timeline, its Events and its tray alike.
   const visibleNodes = nodesInView(loaded.nodes, viewAs);
   const nodeById = new Map(visibleNodes.map((node) => [node.id, node]));
   const datedIds = new Set(model.items.map((item) => item.id));
@@ -276,7 +276,7 @@ export function TimelineMode({
   }));
   const periodLanes = assignLanes(periodBars);
   const axisHeight = periodTop + Math.max(1, periodLanes.count) * PERIOD_ROW_PX + 24;
-  // A secret Node's title carries its marker on the Timeline too (ADR 0034).
+  // The title of a Node that is not Public carries its marker on the Timeline too (ADR 0034).
   const titleOf = (id: number) => {
     const node = nodeById.get(id);
     return node ? canvasTitle(node, viewAs) : "";

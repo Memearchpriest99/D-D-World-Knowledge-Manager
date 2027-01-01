@@ -223,3 +223,47 @@ test("the font licence notices ship with the app", () => {
   assert.match(notices, /Alegreya[\s\S]*SIL OPEN FONT LICENSE Version 1\.1/);
   assert.match(readFileSync(join(root, "README.md"), "utf8"), /third-party-fonts\.md/);
 });
+
+// The words of ADR 0034's amendment of 2026-12-30: the DM reads "Secret", and a Node has a level, so no Node is "a secret
+// Node". The comments of src/ use the same words. `dmSecret` and `secretNodes` are names in the code, not words, and pass.
+// The text that vectors and prompts are made from is in the Rust crates and keeps "DM Secrets".
+function retiredWords(file: string, text: string): string[] {
+  return [...text.matchAll(/\bDM\s+Secrets?\b|\bsecret\s+Nodes?\b/gi)].map(
+    (m) => `${file}:${lineOf(text, m.index ?? 0)}: ${m[0].replace(/\s+/g, " ")}`,
+  );
+}
+
+test("src/ says Secret and names a level, never DM Secret or secret Node", () => {
+  const files = filesUnder(srcDir, [".ts", ".tsx", ".css"]);
+  assert.deepEqual(files.flatMap((file) => retiredWords(rel(file), readFileSync(file, "utf8"))), []);
+});
+
+test("the word scan flags the retired words and accepts names in the code", () => {
+  assert.deepEqual(retiredWords("a.tsx", "ok\n<summary>DM Secrets</summary>"), ["a.tsx:2: DM Secrets"]);
+  assert.deepEqual(retiredWords("a.ts", "// A secret\n// Node\nconst x = `a Secret Node`;"), ["a.ts:3: Secret Node"]);
+  assert.deepEqual(retiredWords("a.ts", 'draft.dmSecret; import "./secretNodes"; "has secrets"; "Secret Era"'), []);
+});
+
+// What Known by replaced (known-by ticket 12). Each of these could store or read who knows a fact without its level, so
+// none may come back. `secret_texts` is also the name of a local variable, so only the function is looked for.
+const RETIRED_OPERATION =
+  /\b(?:accept_session_edge|set_edge_audiences|edge_audiences_of_node|EdgeAudiences|update_node|NodeContent|SecretContent|legacy_known_by|node_known_by_count|knownByLossText|fn secret_texts)\b/g;
+
+function retiredOperations(file: string, text: string): string[] {
+  return [...text.matchAll(RETIRED_OPERATION)].map((m) => `${file}:${lineOf(text, m.index ?? 0)}: ${m[0]}`);
+}
+
+test("no operation that Known by replaced is left in the engine, the shell or the UI", () => {
+  const crates = readdirSync(join(root, "crates")).flatMap((name) => [join("crates", name, "src"), join("crates", name, "examples")]);
+  const files = [...crates, "src-tauri/src", "src"]
+    .map((dir) => join(root, dir))
+    .filter(existsSync)
+    .flatMap((dir) => filesUnder(dir, [".rs", ".ts", ".tsx"]));
+  assert.ok(files.length > 100, `only ${files.length} source files were found`);
+  assert.deepEqual(files.flatMap((file) => retiredOperations(rel(file), readFileSync(file, "utf8"))), []);
+});
+
+test("the operation scan flags a retired name and accepts the ones that took over", () => {
+  assert.deepEqual(retiredOperations("a.rs", "x\npub fn accept_session_edge("), ["a.rs:2: accept_session_edge"]);
+  assert.deepEqual(retiredOperations("a.rs", "accept_session_edge_known_by(); let secret_texts = 1; CardContent"), []);
+});

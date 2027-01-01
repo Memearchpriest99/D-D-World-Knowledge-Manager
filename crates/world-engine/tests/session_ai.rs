@@ -8,10 +8,8 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    accept_session_edge, create_edge, create_node, create_world, edge_audiences_of_node, get_edge,
-    get_node, list_labels, list_stubs, session_ai_request, session_proposals, set_node_known_by,
-    set_node_labels, set_node_text, undo, world_revision, AiSessionReply, KnownByContent,
-    KnownByLevel, KnownByScope, TextField,
+    create_edge, create_node, create_world, list_labels, session_ai_request, session_proposals,
+    set_node_labels, set_node_text, world_revision, AiSessionReply, TextField,
 };
 
 struct World {
@@ -270,95 +268,4 @@ fn an_explicit_audience_is_suggested_and_an_absent_one_is_not() {
         )
         .unwrap();
     assert_eq!(omitted.predicates[0].named_known_by, None);
-}
-
-#[test]
-fn accepting_with_an_audience_makes_the_edge_known_by_that_node() {
-    let (w, _) = world();
-    let nodes_before = list_stubs(&w.path).unwrap().len();
-
-    let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", Some("harasia")).unwrap();
-
-    let known = edge_audiences_of_node(&w.path, w.a).unwrap();
-    let mine = known.iter().find(|e| e.edge_id == edge.id).unwrap();
-    assert_eq!(mine.audiences.len(), 1);
-    assert_eq!(
-        mine.audiences[0].id, w.a,
-        "the existing Node is named, not copied"
-    );
-    assert_eq!(list_stubs(&w.path).unwrap().len(), nodes_before);
-}
-
-#[test]
-fn accepting_with_an_unknown_audience_creates_a_stub_for_it() {
-    let w = world_with_audience_bullet();
-
-    let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", Some("Ashen Cult")).unwrap();
-
-    let stubs = list_stubs(&w.path).unwrap();
-    let cult = stubs.iter().find(|n| n.title == "Ashen Cult").unwrap();
-    let known = edge_audiences_of_node(&w.path, w.a).unwrap();
-    let mine = known.iter().find(|e| e.edge_id == edge.id).unwrap();
-    assert_eq!(
-        mine.audiences.iter().map(|n| n.id).collect::<Vec<_>>(),
-        vec![cult.id]
-    );
-    assert!(get_node(&w.path, cult.id).unwrap().stub);
-}
-
-#[test]
-fn accepting_without_an_audience_is_a_plain_edge_and_one_undo_removes_the_edge_with_its_stub() {
-    let w = world_with_audience_bullet();
-
-    let plain = accept_session_edge(&w.path, w.b, w.a, "conquered", None).unwrap();
-    let blank = accept_session_edge(&w.path, w.b, w.a, "shattered", Some("   ")).unwrap();
-    assert!(edge_audiences_of_node(&w.path, w.a)
-        .unwrap()
-        .iter()
-        .all(|e| e.edge_id != plain.id && e.edge_id != blank.id));
-
-    let with_stub = accept_session_edge(&w.path, w.b, w.a, "hid", Some("Ashen Cult")).unwrap();
-    undo(&w.path).unwrap();
-    assert!(get_edge(&w.path, with_stub.id).is_err());
-    assert!(list_stubs(&w.path)
-        .unwrap()
-        .iter()
-        .all(|n| n.title != "Ashen Cult"));
-    assert!(get_edge(&w.path, blank.id).is_ok());
-}
-
-/// The older call has no way to say who knows the Edge but a title, so without one it takes the start the review would show
-/// (ADR 0034, known-by ticket 09). It is never public because nobody was named.
-#[test]
-fn accepting_by_title_without_an_audience_takes_the_start_of_the_pair() {
-    let (w, _) = world();
-    let limited = |scope, being_hidden, knower_ids: &[i64]| KnownByContent {
-        scope,
-        being_hidden,
-        knower_ids: knower_ids.to_vec(),
-    };
-    for (known, level) in [
-        (
-            limited(KnownByScope::Nobody, false, &[]),
-            KnownByLevel::Unknown,
-        ),
-        (
-            limited(KnownByScope::Some, true, &[w.c]),
-            KnownByLevel::Secret,
-        ),
-    ] {
-        set_node_known_by(&w.path, w.a, known.clone()).unwrap();
-        for audience in [None, Some("   ")] {
-            let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", audience).unwrap();
-            assert_eq!(edge.level, Some(level));
-            let listed = edge_audiences_of_node(&w.path, w.a).unwrap();
-            let mine = listed.iter().find(|e| e.edge_id == edge.id).unwrap();
-            let ids: Vec<i64> = mine.audiences.iter().map(|n| n.id).collect();
-            assert_eq!(ids, known.knower_ids);
-        }
-    }
-
-    // A title is who knows it, as before.
-    let edge = accept_session_edge(&w.path, w.b, w.a, "conquered", Some("Kazan")).unwrap();
-    assert_eq!(edge.level, Some(KnownByLevel::LittleKnown));
 }

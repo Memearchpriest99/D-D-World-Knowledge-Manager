@@ -21,6 +21,8 @@ export const SCENARIOS = {
   frozen: { worldName: "Eldermarch" },
   // Frozen just before secrets had knowers (ADR 0034): a secrets text with two mentions, and the DM's own Label "secret".
   "frozen-secrets": { worldName: "Eldermarch" },
+  // Frozen just before Known by had levels (ADR 0034): the built-in Secret Label, secrets and an Edge, each with and without knowers.
+  "frozen-levels": { worldName: "Eldermarch" },
 } as const;
 
 export type Scenario = keyof typeof SCENARIOS;

@@ -1,6 +1,6 @@
 # DM Secrets record who knows them, and a whole Node can be secret
 
-status: amended 2026-12-30, amendment not built yet (see the next section; where it disagrees with the rest, it wins). The rest is built (DM decision, 2026-12-25; secrets-and-knowers tickets 01 to 10, 2026-12-30). "What does X know" answers wait for ADR 0036. Built first of ADRs 0034 to 0036, which rely on it. Changes the DM Secret of ADR 0012 and adds knowers to it in the way ADR 0028 does for Edges.
+status: built. Amended 2026-12-30 (known-by tickets 01 to 12, schema 19); where the amendment disagrees with the rest, it wins. "What does X know" answers wait for ADR 0036. Built first of ADRs 0034 to 0036, which rely on it. Changes the DM Secret of ADR 0012 and adds knowers to it in the way ADR 0028 does for Edges.
 
 ## Amendment (DM, 2026-12-30): a secret is something its knowers hide, and nothing is hidden from the DM
 
@@ -71,6 +71,8 @@ Separately, a Node that holds at least one secret shows a **has secrets** badge 
 
 ## Include secrets
 
+The amendment removed this switch: the AI always sees everything.
+
 The choice stays with the DM: per chat, off by default, never changed by the agent (ADR 0012).
 
 | Question | Secrets on | Secrets off |
@@ -104,7 +106,7 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 - **Taking the `Secret` Label off a Node deletes its Known by list.** Undo brings both back.
 - **Deleting a secret does not remove it from older Checkpoints,** and the confirmation says so.
 - **Session Logs.** The local model may see the title of a `Secret` Node that a Session Log names, and the current Edges of every Node the log names, with a secret Edge that the DM renamed or reversed among them, but no secret text and no Known by list. A suggested Edge to a `Secret` Node starts with that Node's knowers. If it has none, the DM must choose who knows it before accepting.
-- Built: the engine refuses such a suggestion (`AudienceNeeded`) until the DM chooses an Audience or Known by everyone.
+- Built: the engine refuses such a suggestion (`AudienceNeeded`) until the DM chooses an Audience or Known by everyone. (Removed by the amendment: such an Edge starts as Nobody.)
 - **View as is a planning aid, not a screen for players** (DM, 2026-12-29). It hides secret Nodes, links and secrets on the canvas and the card. The Nodes list, the title search and the mention list always show everything.
 - **An Event made from a `Secret` Session Log** (DM, 2026-12-29) is secret too, with the log's knowers, unless the DM turns off the switch shown with the conversion. The switch starts on and is shown only for a log with the Label.
 
@@ -112,6 +114,7 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 
 - Schema 17 stores each secret as a row of its own, with its knowers, and drops the old text column. Each Node's text becomes one secret with no knowers. Nothing is split or guessed.
 - Schema 18 adds the secret flag on Edges, and the rows that say which secrets make a link secret.
+- Schema 19 tells the DM, once, what it changed: how many Nodes and secrets became Secret or Unknown, how many Edges became Little known, and what happened to the `Secret` Label. A World from before schema 17 gets this notice in place of the one of schema 17.
 - A World that already has a custom Label named `Secret` keeps it on its Nodes, and it becomes the built-in one, as with `World Rules` (ADR 0027). Those Nodes become secret, so the DM is told how many.
 - A mention Edge that came only from a secret becomes a secret Edge, unless the DM renamed or reversed it. Its own Known by list is dropped, with a notice, because the Edge now follows the secret's list. The Checkpoint keeps that list. A renamed or reversed one stays as it was, so it may still be public: the DM may have meant it to be, and the file does not say that it came from a mention.
 
@@ -122,9 +125,9 @@ An `@` mention in a secret creates an Edge, as any mention does, but the Edge is
 
 ## Known gaps
 
-- Only an Edge that came from a mention in a secret can be a secret Edge. The DM cannot mark any other Edge as known to nobody. Until that is decided, put such a fact in a secret, or make one of its Nodes `Secret`.
+- Closed by the amendment: any Edge can now be known to nobody, through its own Known by. It was: only an Edge that came from a mention in a secret.
 - An Era's secret (ADR 0026) has no knowers. It is left out of every "what does X know" answer.
 - When an Audience learned something is not recorded, as in ADR 0028.
-- With secrets off, a question that names a `Secret` Node gets the ordinary "I don't have that in your world". Whether it should say that something was left out is not decided.
+- Closed by the amendment: the AI always sees everything, so there is no "secrets off" answer to get wrong.
 - An earlier chat answer is sent again with the conversation even when it rested on something that became secret later: a link that was public then, a World Rule, or a Node that was since renamed or deleted. A new chat avoids this.
 - A secret link that nobody knows can be taken over by a secret at its other end. Its knowers then see the name the DM gave the link, and a public mention at the first end makes no public link while that lasts.
