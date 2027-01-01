@@ -1,6 +1,6 @@
 // The "Known by" field in the Edge editor (ADR 0034, amendment of 2026-12-30): Everyone, Only these or Nobody, and with
 // Only these whether they are hiding it. The Edges list, the Edge bar and the canvases say the level in words, Undo takes
-// one choice back, and View as follows it without saying the level. Deleting the only Node that knows a fact leaves it known
+// one choice back, and View as follows it and says the level, never who knows. Deleting the only Node that knows a fact leaves it known
 // to nobody (known-by ticket 08).
 import { test, expect, openSeededWorld } from "./harness";
 import { nodeKnownBy, readCanvas, selectNode, tapEdge } from "./helpers";
@@ -186,7 +186,7 @@ test.describe("Known by on an Edge", () => {
     await expect(known.summary).toHaveText("Known to everyone.");
   });
 
-  test("View as leaves out an Edge nobody knows, and never says a level", { annotation: { type: "source", description: "src/EgoGraph.tsx" } }, async ({ app }) => {
+  test("View as leaves out an Edge nobody knows, and says the level of what it draws", { annotation: { type: "source", description: "src/EgoGraph.tsx" } }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Aldric");
@@ -196,22 +196,23 @@ test.describe("Known by on an Edge", () => {
     await expect(field(page, "rules").badge).toHaveText("[Secret]");
     const audience = viewAs(page).getByRole("combobox", { name: /^View as/ });
 
-    // The Cult knows `rules` alone, and is not told that it is hiding anything.
+    // The Cult knows `rules` alone. Its level is said, and who knows it is not.
     await audience.selectOption({ label: "Cult of the Seven" });
     await expect(page.locator("#index-card .edge-row")).toHaveCount(1);
     await expect.poll(() => drawn(page, "trades at")).toBeNull();
-    await expect.poll(() => drawn(page, "rules")).toBe("rules");
-    await expect(row(page, "rules").locator(".audience-badge")).toHaveCount(0);
+    await expect.poll(() => drawn(page, "rules")).toBe("rules (secret)");
+    await expect(row(page, "rules").locator(".audience-badge")).toHaveText("[Secret]");
     await expect(field(page, "rules").group).toHaveCount(0);
+    await expect(page.locator("#index-card")).not.toContainText(/hiding it|Known by/);
 
-    // Ghosted draws what is left out, still without its level.
+    // Ghosted draws what is left out, with its level.
     await viewAs(page).getByRole("radio", { name: /^Ghosted/ }).check();
-    await expect.poll(() => drawn(page, "trades at")).toBe("trades at");
-    await expect.poll(() => drawn(page, "rules")).toBe("rules");
+    await expect.poll(() => drawn(page, "trades at")).toBe("trades at (unknown)");
+    await expect.poll(() => drawn(page, "rules")).toBe("rules (secret)");
     await tapEdge(page, "trades at");
     const bar = page.getByRole("region", { name: "Selected Edge" });
     await expect(bar).toContainText("trades at");
-    await expect(bar.locator(".audience-badge")).toHaveCount(0);
+    await expect(bar.locator(".audience-badge")).toHaveText("[Unknown]");
 
     // Market is the end of an Edge that nobody knows: it does not know that Edge either.
     await viewAs(page).getByRole("radio", { name: "Hidden", exact: true }).check();
@@ -292,7 +293,7 @@ test.describe("Deleting the only one who knows", () => {
 test.describe("Known by in Tree mode", () => {
   test.use({ scenario: "audiences-tree" });
 
-  test("a containment link says its level to the DM and not in View as", { annotation: { type: "source", description: "src/TreeMode.tsx" } }, async ({ app }) => {
+  test("a containment link says its level to the DM and in View as", { annotation: { type: "source", description: "src/TreeMode.tsx" } }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await page.getByRole("radio", { name: "Tree", exact: true }).click();
@@ -306,10 +307,14 @@ test.describe("Known by in Tree mode", () => {
     await expect.poll(parts).toEqual(["part of", "part of (little known)"]);
     await expect(page.getByRole("list", { name: "Legend" })).toContainText("Fine dashes, with the level in brackets: not known to everyone");
 
-    await viewAs(page).getByRole("combobox", { name: /^View as/ }).selectOption({ label: "Cult of the Seven" });
-    await expect.poll(parts).toEqual(["part of", "part of"]);
+    const audience = viewAs(page).getByRole("combobox", { name: /^View as/ });
+    await audience.selectOption({ label: "Cult of the Seven" });
+    await expect.poll(parts).toEqual(["part of", "part of (little known)"]);
+    // Aldric does not know Harbour's link: Hidden leaves it out, and Ghosted draws it with its level.
+    await audience.selectOption({ label: "Aldric" });
+    await expect.poll(parts).toEqual(["part of"]);
     await viewAs(page).getByRole("radio", { name: /^Ghosted/ }).check();
-    await expect.poll(parts).toEqual(["part of", "part of"]);
+    await expect.poll(parts).toEqual(["part of", "part of (little known)"]);
   });
 });
 

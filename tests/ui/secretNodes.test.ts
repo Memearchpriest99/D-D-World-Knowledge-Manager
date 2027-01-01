@@ -1,5 +1,6 @@
-// Pins what the UI does with a Node that is not Public (ADR 0034, known-by ticket 06): its marker on the DM's canvas, and
-// what the card and the Timeline leave out during View as. They read unfiltered lists, so the UI applies the rule there.
+// Pins what the UI does with a Node that is not Public (ADR 0034, known-by tickets 06 and 14): its marker on the canvas, the
+// same for the DM and during View as, and what the card and the Timeline leave out during View as. They read unfiltered
+// lists, so the UI applies the rule there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -21,31 +22,36 @@ const only = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHid
 const hiddenBy = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: true, knowers, level: "secret" });
 const aldric = { id: 1, title: "Aldric" };
 const silas = { id: 4, title: "Silas Quint" };
-const market = { id: 2, title: "Market", known_by: everyone };
-const cult = { id: 5, title: "The Cult", known_by: hiddenBy(silas) };
-const relic = { id: 6, title: "The Relic", known_by: nobody };
-const guild = { id: 7, title: "The Guild", known_by: only(silas) };
+const market = { id: 2, title: "Market", known_by: everyone, level: "public" as const };
+const cult = { id: 5, title: "The Cult", known_by: hiddenBy(silas), level: "secret" as const };
+const relic = { id: 6, title: "The Relic", known_by: nobody, level: "unknown" as const };
+const guild = { id: 7, title: "The Guild", known_by: only(silas), level: "littleKnown" as const };
 
 // ---- the marker --------------------------------------------------------------------------------
 
 test("the canvas says the level of a Node that is not Public in words, and a public Node has its title alone", () => {
-  assert.equal(canvasTitle(cult, null), "The Cult (secret)");
-  assert.equal(canvasTitle(relic, null), "The Relic (unknown)");
-  assert.equal(canvasTitle(guild, null), "The Guild (little known)");
-  assert.equal(canvasTitle(market, null), "Market");
-});
-
-test("the mark is the engine's level, not one worked out from the scope and the switch", () => {
-  assert.equal(canvasTitle({ ...cult, known_by: { ...hiddenBy(silas), level: "littleKnown" } }, null), "The Cult (little known)");
-});
-
-test("a Node has a style of its own exactly when it has a level in words, and only for the DM", () => {
-  for (const node of [cult, relic, guild]) {
-    assert.equal(secretNodes.levelClass(node, null), "not-public");
-    for (const viewer of [silas.id, aldric.id, 0, undefined]) assert.equal(secretNodes.levelClass(node, viewer), "");
+  // The DM, an Audience (Node 0 too), and a caller that names no viewer: a level names nobody.
+  for (const viewer of [null, silas.id, aldric.id, 0, undefined]) {
+    assert.equal(canvasTitle(cult, viewer), "The Cult (secret)");
+    assert.equal(canvasTitle(relic, viewer), "The Relic (unknown)");
+    assert.equal(canvasTitle(guild, viewer), "The Guild (little known)");
+    assert.equal(canvasTitle(market, viewer), "Market");
   }
-  assert.equal(secretNodes.levelClass(market, null), "");
-  for (const viewer of [silas.id, 0]) assert.equal(secretNodes.levelClass({ known_by: null }, viewer), "");
+});
+
+test("the mark is the engine's level, which an Audience's answer has without who knows the Node", () => {
+  // Nothing is worked out from the scope and the switch, and no knower is needed.
+  assert.equal(canvasTitle({ ...cult, level: "littleKnown" }, null), "The Cult (little known)");
+  for (const node of [cult, relic, guild, market]) {
+    const seen = { ...node, known_by: null };
+    assert.equal(canvasTitle(seen, silas.id), canvasTitle(node, null));
+    assert.equal(secretNodes.levelClass(seen), secretNodes.levelClass(node));
+  }
+});
+
+test("a Node has a style of its own exactly when it has a level in words", () => {
+  for (const node of [cult, relic, guild]) assert.equal(secretNodes.levelClass(node), "not-public");
+  assert.equal(secretNodes.levelClass(market), "");
 });
 
 test("the legend explains the style and the words", () => {
@@ -64,15 +70,6 @@ test("the canvas style of a Node that is not Public is a dotted outline, which a
   for (const later of ["as-of-ghost", "blocked"]) assert.ok(at("not-public") < at(later), `before ${later}`);
 });
 
-test("the canvas marks no Node for an Audience, whatever its level, and none where no viewer is named", () => {
-  for (const node of [cult, relic, guild, market]) {
-    for (const viewer of [silas.id, aldric.id, 0]) assert.equal(canvasTitle(node, viewer), node.title);
-    assert.equal(canvasTitle(node), node.title);
-    // What the engine answers for an Audience: it does not say who knows the Node.
-    assert.equal(canvasTitle({ ...node, known_by: null }, silas.id), node.title);
-  }
-});
-
 test("a Node is public only at that level, and one whose level is not said is not taken as public", () => {
   assert.equal(isPublic(everyone), true);
   for (const known of [nobody, only(silas), hiddenBy(silas), null]) assert.equal(isPublic(known), false);
@@ -89,7 +86,7 @@ test("the canvas title says which marks a Node has: its level, has secrets, or b
 test("the canvas title leaves out has secrets for an Audience, and where no viewer is named", () => {
   const secrets = [{ id: 12 }];
   assert.equal(canvasTitle({ ...market, secrets }, silas.id), "Market");
-  assert.equal(canvasTitle({ ...cult, secrets }, silas.id), "The Cult");
+  assert.equal(canvasTitle({ ...cult, secrets }, silas.id), "The Cult (secret)");
   assert.equal(canvasTitle({ ...market, secrets }), "Market");
 });
 

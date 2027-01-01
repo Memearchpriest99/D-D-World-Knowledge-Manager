@@ -2,7 +2,7 @@
 // keep every containment link visible, and joining tree batches. No DOM, Cytoscape or Tauri here.
 
 import { canvasTitle } from "./secretNodes.ts";
-import type { KnownBy } from "./knownBy.ts";
+import type { KnownByLevel } from "./knownBy.ts";
 import type { ViewAs } from "./viewAs";
 
 // Band colour slot used for the neutral "No Tier" band (band-7). Tier colour slots run 0 to 6.
@@ -21,7 +21,7 @@ export interface TierRef {
 
 // One Node of a tree_view batch, as the World Engine returns it (only the fields tree mode reads).
 export interface TreeItem {
-  node: { id: number; title: string; known_by: KnownBy | null; secrets?: { id: number }[] };
+  node: { id: number; title: string; level: KnownByLevel; secrets?: { id: number }[] };
   depth: number;
   tier: TierRef | null;
   inferred: boolean;

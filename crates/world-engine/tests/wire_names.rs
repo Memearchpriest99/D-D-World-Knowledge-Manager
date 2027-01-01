@@ -52,10 +52,10 @@ fn known_by_crosses_the_wire_in_camel_case_with_the_words_the_ui_reads() {
     let cult = create_node(&path, "The Cult").unwrap().id;
     let edge = create_edge(&path, a, b, "rules", false).unwrap().id;
     for (scope, being_hidden, knower_ids, level) in [
-        ("some", false, vec![cult], "littleKnown"),
-        ("some", true, vec![cult], "secret"),
         ("nobody", false, vec![], "unknown"),
         ("everyone", false, vec![], "public"),
+        ("some", false, vec![cult], "littleKnown"),
+        ("some", true, vec![cult], "secret"),
     ] {
         // What the UI sends as the command's `knownBy`.
         let sent: KnownByContent = serde_json::from_value(serde_json::json!({
@@ -88,14 +88,14 @@ fn known_by_crosses_the_wire_in_camel_case_with_the_words_the_ui_reads() {
         let drawn = serde_json::to_value(&edges_of_node(&path, a).unwrap()[0]).unwrap();
         assert_eq!(drawn["level"], level);
     }
-    // In View as the level is there as null, so the UI reads "not said" and never "public".
+    // In View as the level is there too: the last one set, which the Cult knows.
     let filter = EdgeFilter {
         audience: Some(cult),
         ..EdgeFilter::default()
     };
     let seen = neighbourhood_page(&path, a, HopLimit::Hops(1), 0, filter).unwrap();
     let seen = serde_json::to_value(&seen.edges[0]).unwrap();
-    assert_eq!(seen.get("level"), Some(&serde_json::Value::Null));
+    assert_eq!(seen["level"], "secret");
 }
 
 #[test]
@@ -120,6 +120,7 @@ fn who_knows_a_node_crosses_the_wire_as_the_ui_reads_it() {
         "over_trait_nudge",
         "is_session_log",
         "known_by",
+        "level",
     ];
     for (scope, being_hidden, knower_ids, level) in [
         ("some", false, vec![silas], "littleKnown"),
@@ -138,6 +139,7 @@ fn who_knows_a_node_crosses_the_wire_as_the_ui_reads_it() {
         let node = read(EdgeFilter::default());
         assert_keys(&node, &keys, "a Node");
         assert_eq!(node["known_by"], saved);
+        assert_eq!(node["level"], level);
         assert_keys(
             &saved,
             &["scope", "beingHidden", "knowers", "level"],
@@ -150,13 +152,15 @@ fn who_knows_a_node_crosses_the_wire_as_the_ui_reads_it() {
             assert_keys(knower, &["id", "title"], "a knower");
         }
     }
-    // In View as the field is there as null, so the UI reads "not said" and never "public".
+    // In View as who knows the Node is there as null, so the UI reads "not said" and never "public". The level of the last
+    // one set, which Silas knows, is beside it.
     let seen = read(EdgeFilter {
         audience: Some(silas),
         ..EdgeFilter::default()
     });
     assert_keys(&seen, &keys, "a Node in View as");
     assert_eq!(seen["known_by"], serde_json::Value::Null);
+    assert_eq!(seen["level"], "secret");
 }
 
 #[test]

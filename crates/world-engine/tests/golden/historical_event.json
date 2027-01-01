@@ -40,6 +40,7 @@
         "name": "Historical Event/War"
       }
     ],
+    "level": "public",
     "over_trait_nudge": false,
     "secrets": [],
     "stub": true,

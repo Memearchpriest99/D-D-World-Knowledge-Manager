@@ -119,7 +119,7 @@ function elementsFor(
     classes: [
       item.node.id === view.focus_id ? "focus" : "",
       item.mismatch ? "mismatch" : "",
-      levelClass(item.node, viewer),
+      levelClass(item.node),
       ghostClass(ghost, item.node.id, "nodes"),
     ]
       .filter(Boolean)
@@ -134,10 +134,10 @@ function elementsFor(
           edgeId: e.id,
           source: String(e.source),
           target: String(e.target),
-          label: layoutPredicate(edgeLabel(e.predicate, e, viewer)).lines.join("\n"),
+          label: layoutPredicate(edgeLabel(e.predicate, e)).lines.join("\n"),
           containment: e.containment,
         },
-        classes: [ghostClass(ghost, e.id, "edges"), ...edgeClasses(e, viewer), labelsOn ? "" : "hide-label"].filter(Boolean).join(" "),
+        classes: [ghostClass(ghost, e.id, "edges"), ...edgeClasses(e), labelsOn ? "" : "hide-label"].filter(Boolean).join(" "),
       };
     });
   return [...nodes, ...edges];
@@ -555,17 +555,13 @@ export function TreeMode({
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
-        {viewAs === null && (
-          <>
-            <li>
-              <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
-            </li>
-            <li>
-              <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
-            </li>
-            <li>{HAS_SECRETS_LEGEND}</li>
-          </>
-        )}
+        <li>
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
+        </li>
+        <li>
+          <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+        </li>
+        {viewAs === null && <li>{HAS_SECRETS_LEGEND}</li>}
       </ul>
       <div className="graph-stage tree-stage">
         <div className="tree-bands" aria-hidden="true">

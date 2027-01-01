@@ -2,7 +2,6 @@
 // engine decides the scope, the being-hidden flag, the knowers and the level. This module words them, and builds what the
 // Known by field sends while the DM changes it. It never works the level out again.
 import type { AudienceNode } from "./audiences.ts";
-import type { ViewAs } from "./viewAs.ts";
 
 export type KnownByScope = "everyone" | "some" | "nobody";
 export type KnownByLevel = "public" | "littleKnown" | "secret" | "unknown";
@@ -68,7 +67,7 @@ export function levelWords(level: KnownByLevel): string {
   return { public: "Public", littleKnown: "Little known", secret: "Secret", unknown: "Unknown" }[level];
 }
 
-/** The badge of a level. Public has none, and a level the engine did not say has none either. */
+/** The badge of a level, for a Node, an Edge or a secret, on the DM's screens and in View as. Public has none. */
 export function levelBadge(level: KnownByLevel | null): string | null {
   if (level === null || level === "public") return null;
   return levelWords(level);
@@ -114,15 +113,6 @@ export function knownById(list: EdgeKnownBy[]): Map<number, KnownBy> {
 /** The names of the secrets behind each Edge, keyed like `knownById`. */
 export function secretsById(list: EdgeKnownBy[]): Map<number, string[]> {
   return new Map(list.map((entry) => [entry.edgeId, entry.secrets]));
-}
-
-/**
- * The badge of an Edge on the DM's list and canvas: its level, none when it is Public. During View as there is none: the
- * level would tell an Audience who else knows the Edge. A secret link has the level of its secret, as any Edge does.
- */
-export function edgeBadge(edge: { level: KnownByLevel | null }, viewer: ViewAs): string | null {
-  if (viewer !== null) return null;
-  return levelBadge(edge.level);
 }
 
 /** The field's starting choice, from what is saved. */

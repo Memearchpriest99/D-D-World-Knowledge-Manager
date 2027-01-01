@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   contentOf,
-  edgeBadge,
   HIDING_WORDS,
   hidingName,
   isComplete,
@@ -101,21 +100,6 @@ test("the names of the secrets behind each Edge come from the same batch", () =>
   assert.equal(byEdge.get(9), undefined);
 });
 
-// ---- the badge of an Edge ----------------------------------------------------------------------
-
-test("an Edge's badge is its level, a secret link's too, and View as shows none", () => {
-  // The Edge bar passes the whole Edge. Whether it is a secret link makes no difference to its badge.
-  for (const secret of [false, true]) {
-    const edge = (level: KnownBy["level"] | null) => ({ secret, level });
-    assert.equal(edgeBadge(edge("public"), null), null);
-    assert.equal(edgeBadge(edge("littleKnown"), null), "Little known");
-    assert.equal(edgeBadge(edge("secret"), null), "Secret");
-    assert.equal(edgeBadge(edge("unknown"), null), "Unknown");
-    assert.equal(edgeBadge(edge(null), null), null);
-    for (const viewer of [cult.id, 0]) assert.equal(edgeBadge(edge("secret"), viewer), null);
-  }
-});
-
 // ---- changing the field ------------------------------------------------------------------------
 
 const only = (beingHidden: boolean, ...knowerIds: number[]): KnownByContent => ({ scope: "some", beingHidden, knowerIds });
@@ -202,29 +186,24 @@ function argumentCounts(text: string, name: string): number[] {
   return counts;
 }
 
-test("each canvas says who is looking when it words and styles an Edge or a Node, so View as never draws a level", () => {
-  // The engine leaves the level out of an Audience's answer, but Ghosted draws the DM's answer.
+test("each canvas words and styles the level of a Node and an Edge, and no other component does", () => {
   const src = new URL("../../src/", import.meta.url);
   const edgeCanvases = ["EgoGraph.tsx", "TreeMode.tsx"];
   // The Timeline draws Nodes and no Edges.
   const nodeCanvases = ["EgoGraph.tsx", "TimelineMode.tsx", "TreeMode.tsx"];
-  const rules = [
-    { name: "edgeLabel", wanted: 3, canvases: edgeCanvases },
-    { name: "edgeClasses", wanted: 2, canvases: edgeCanvases },
-    { name: "canvasTitle", wanted: 2, canvases: nodeCanvases },
-    { name: "levelClass", wanted: 2, canvases: nodeCanvases },
-  ];
-  const callers = new Map(rules.map((rule) => [rule.name, new Set<string>()]));
+  const rules = { edgeLabel: edgeCanvases, edgeClasses: edgeCanvases, canvasTitle: nodeCanvases, levelClass: nodeCanvases };
+  const callers = new Map(Object.keys(rules).map((name) => [name, new Set<string>()]));
   for (const file of readdirSync(src).filter((name) => name.endsWith(".tsx"))) {
     const text = readFileSync(new URL(file, src), "utf8").replace(/^\s*\/\/.*$/gm, "");
-    for (const { name, wanted } of rules) {
+    for (const name of Object.keys(rules)) {
       for (const count of argumentCounts(text, name)) {
         callers.get(name)?.add(file);
-        assert.equal(count, wanted, `${file}: ${name} names the viewer`);
+        // Only the "has secrets" mark asks who is looking: it is for the DM alone, and a viewer left out would lose it.
+        if (name === "canvasTitle") assert.equal(count, 2, `${file}: canvasTitle names the viewer`);
       }
     }
   }
-  for (const { name, canvases } of rules) assert.deepEqual([...(callers.get(name) ?? [])].sort(), canvases, name);
+  for (const [name, canvases] of Object.entries(rules)) assert.deepEqual([...(callers.get(name) ?? [])].sort(), canvases, name);
 });
 
 test("the argument scan counts the arguments of a call and skips a definition", () => {

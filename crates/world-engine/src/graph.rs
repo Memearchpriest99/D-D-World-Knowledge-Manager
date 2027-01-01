@@ -203,7 +203,7 @@ fn neighbourhood_batch(
         .map(|i| &graph.edges[i])
         .filter(|e| shown.contains(&e.source) && shown.contains(&e.target))
         .filter(|e| in_batch.contains(&e.source) || in_batch.contains(&e.target))
-        .map(|e| as_seen_by(e, filter.audience))
+        .cloned()
         .collect();
     let returned = nodes.len();
 
@@ -394,16 +394,6 @@ struct Graph {
     /// The traversal index of each filter with an "as of" date or an audience, oldest first, at most
     /// MAX_FILTERED_VIEWS. Dropped with the graph, so a write (a new revision) empties it.
     filtered: Mutex<Vec<(EdgeFilter, Arc<View>)>>,
-}
-
-/// An Edge as the View as Audience is given it: without its level, which would tell the Audience who else knows it, or
-/// that it is hidden (ADR 0034). The DM's view keeps it.
-fn as_seen_by(edge: &Edge, audience: Option<i64>) -> Edge {
-    let mut seen = edge.clone();
-    if audience.is_some() {
-        seen.level = None;
-    }
-    seen
 }
 
 /// The traversal indexes for one filter: the Edges it admits, by the Nodes they touch, and the
@@ -944,7 +934,7 @@ fn tree_view_batch(
         };
         let later = a.max(b);
         if later >= offset && later < end {
-            edges.push(as_seen_by(edge, filter.audience));
+            edges.push(edge.clone());
         }
     }
 

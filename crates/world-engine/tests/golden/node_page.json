@@ -17,6 +17,7 @@
           "name": "Session Log"
         }
       ],
+      "level": "public",
       "over_trait_nudge": false,
       "secrets": [],
       "stub": false,
@@ -42,6 +43,7 @@
           "name": "Unsorted"
         }
       ],
+      "level": "public",
       "over_trait_nudge": false,
       "secrets": [],
       "stub": true,

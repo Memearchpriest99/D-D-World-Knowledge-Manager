@@ -1,6 +1,6 @@
 // Who knows a name in the picker (ADR 0028, ticket 01, and ADR 0034). Pure: no DOM, no Tauri. The engine decides who
 // knows an Edge; this module works out the picker's choices and the Edges list's words for it.
-import { knownByWho, levelBadge, type KnownBy } from "./knownBy.ts";
+import { knownByWho, type KnownBy } from "./knownBy.ts";
 
 /** A Node named as an Audience, as the engine returns it. Only the fields the picker needs. */
 export interface AudienceNode {
@@ -19,18 +19,17 @@ function sourceSentence(secrets: string[]): string {
 }
 
 /**
- * What the Edges list says about who knows an Edge (ADR 0034). Every Edge has its engine level as a badge, none when it
- * is Public. A secret link also has its knowers as text with nobody to pick, and the secrets it comes from (`secrets`,
- * named by the engine). Nobody is never everyone.
+ * What the Edges list says about who knows an Edge (ADR 0034). An ordinary Edge has a picker with nobody to name here. A
+ * secret link also has its knowers as text with nobody to pick, and the secrets it comes from (`secrets`, named by the
+ * engine). Nobody is never everyone. The level badge is not here: the caller draws it from the Edge's level.
  */
 export function edgeKnownBy(
   edge: { secret: boolean },
   known: KnownBy,
   secrets: string[] = [],
-): { badge: string | null; knowers: string | null; editable: boolean; source: string | null } {
-  if (!edge.secret) return { badge: levelBadge(known.level), knowers: null, editable: true, source: null };
+): { knowers: string | null; editable: boolean; source: string | null } {
+  if (!edge.secret) return { knowers: null, editable: true, source: null };
   return {
-    badge: levelBadge(known.level),
     knowers: knownByWho(known),
     editable: false,
     source: sourceSentence(secrets),

@@ -7,8 +7,8 @@ mod support;
 use std::path::Path;
 
 use support::links::{
-    assert_known, assert_known_by, assert_public, cards, choice, everyone, hidden_by, known_by,
-    nobody, only, secret, viewers, Cards,
+    assert_known, assert_known_by, assert_public, cards, choice, entries, everyone, hidden_by,
+    known_by, nobody, only, secret, viewers, Cards,
 };
 use support::{as_list, assert_sound, content, open};
 use world_engine::{
@@ -458,30 +458,67 @@ fn hiding_a_fact_does_not_change_who_sees_it() {
 }
 
 #[test]
-fn view_as_never_says_the_level_of_an_edge() {
-    // The level would tell an Audience that others do not know the fact, or that it is being hidden.
+fn view_as_says_the_level_of_every_edge_it_shows() {
+    // Only the DM uses the app, so a level is not hidden from the DM who views as somebody.
     let (w, edge) = rules();
     let inside = create_edge(&w.path, w.guard, w.mill, "camps in", true)
         .unwrap()
         .id;
-    for sent in [everyone(), only(&[w.silas]), hidden_by(&[w.silas])] {
+    let drawn = |filter| {
+        [
+            ("the graph", graph_edges(&w.path, w.duke, filter)),
+            ("the Tree", tree_edges(&w.path, filter)),
+        ]
+    };
+    for (sent, level) in [
+        (everyone(), KnownByLevel::Public),
+        (only(&[w.silas]), KnownByLevel::LittleKnown),
+        (hidden_by(&[w.silas]), KnownByLevel::Secret),
+    ] {
         for id in [edge, inside] {
             set_edge_known_by(&w.path, id, sent.clone()).unwrap();
         }
-        for (what, edges) in [
-            (
-                "the graph",
-                graph_edges(&w.path, w.duke, as_known_to(w.silas)),
-            ),
-            ("the Tree", tree_edges(&w.path, as_known_to(w.silas))),
-        ] {
+        for (what, edges) in drawn(as_known_to(w.silas)) {
             assert!(edges.iter().any(|e| e.id == inside), "{what} draws it");
-            assert!(edges.iter().all(|e| e.level.is_none()), "{what}: {edges:?}");
+            assert!(
+                edges.iter().all(|e| e.level == Some(level)),
+                "{what}: {edges:?}"
+            );
         }
     }
-    // The answer for the DM is not changed by the one before it.
-    let dm = graph_edges(&w.path, w.duke, EdgeFilter::default());
-    assert!(dm.iter().all(|e| e.level == Some(KnownByLevel::Secret)));
+    // Nobody knows an Unknown Edge. It is drawn only when Ghosted asks for the DM's answer, which has its level.
+    for id in [edge, inside] {
+        set_edge_known_by(&w.path, id, nobody()).unwrap();
+    }
+    for (what, edges) in drawn(as_known_to(w.silas)) {
+        assert_eq!(edges, [], "{what}");
+    }
+    for (what, edges) in drawn(EdgeFilter::default()) {
+        assert!(!edges.is_empty(), "{what}");
+        assert!(
+            edges.iter().all(|e| e.level == Some(KnownByLevel::Unknown)),
+            "{what}: {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn view_as_says_the_level_a_secret_link_has_from_its_secret() {
+    let w = cards();
+    let link = w.duke_reports(&[w.silas]);
+    for (sent, level) in [
+        (everyone(), KnownByLevel::Public),
+        (only(&[w.silas]), KnownByLevel::LittleKnown),
+        (hidden_by(&[w.silas]), KnownByLevel::Secret),
+    ] {
+        let mut list = entries(&w.path, w.duke);
+        list[0].known_by = sent;
+        w.save(list);
+
+        let edges = graph_edges(&w.path, w.duke, as_known_to(w.silas));
+        let seen: Vec<_> = edges.iter().map(|e| (e.id, e.level)).collect();
+        assert_eq!(seen, [(link, Some(level))]);
+    }
 }
 
 // ---- secret links ------------------------------------------------------------------------------

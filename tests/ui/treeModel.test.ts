@@ -32,7 +32,7 @@ interface ItemOptions {
 
 const tier = (id: number, name: string, position: number, colour_slot: number): TierRef => ({ id, name, position, colour_slot });
 const item = (id: number, opts: ItemOptions = {}): TreeItem => ({
-  node: { id, title: "N" + id, known_by: { scope: "everyone", beingHidden: false, knowers: [], level: "public" } },
+  node: { id, title: "N" + id, level: "public" as const },
   depth: opts.depth ?? 0,
   tier: opts.tier ?? null,
   inferred: opts.inferred ?? false,

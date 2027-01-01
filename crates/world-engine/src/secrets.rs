@@ -508,7 +508,9 @@ pub(crate) fn attach(
             .copied()
             .unwrap_or((KnownByScope::Nobody, false));
         let named = who_knows.remove(&node.id).unwrap_or_default();
-        node.known_by = Some(effective_known_by(scope, being_hidden, named));
+        let known_by = effective_known_by(scope, being_hidden, named);
+        node.level = known_by.level;
+        node.known_by = Some(known_by);
     }
     Ok(())
 }
@@ -619,7 +621,7 @@ pub(crate) fn store_node_known_by(
 
 /// What an Audience may read of a Node (ADR 0034): only the secrets it knows, no Known by, and the Stub flag over what
 /// is left. A secret is known to an Audience when it is Everyone or the Audience is one of its knowers. Without an
-/// Audience the Node is left whole. Used by every query that takes a View as filter.
+/// Audience the Node is left whole. Used by every query that takes a View as filter. The level stays: it names nobody.
 pub(crate) fn for_audience(node: &mut Node, audience: Option<i64>) {
     let Some(who) = audience else { return };
     node.secrets.retain(|s| {

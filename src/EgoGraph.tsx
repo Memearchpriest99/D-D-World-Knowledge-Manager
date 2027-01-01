@@ -365,7 +365,7 @@ export function EgoGraph({
     // loop below adds room while a label still touches a Node, a Node title or another label.
     const hopOf = new Map(drawn.nodes.map((n) => [n.node.id, n.hops]));
     const longest = longestPredicateByRing(
-      drawn.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e, viewAs) })),
+      drawn.edges.map((e) => ({ ring: ringOf(hopOf, e), text: labelText(e) })),
     );
     const outermost = maxHop(drawn);
     let spacing = viewSpacing(Object.values(longest));
@@ -562,7 +562,7 @@ export function EgoGraph({
         )}
       </div>
       {selectedEdge && (
-        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} viewAs={viewAs} />
+        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
       )}
       {mode === "tree" ? (
         <TreeMode
@@ -630,17 +630,13 @@ export function EgoGraph({
         <li>
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
-        {viewAs === null && (
-          <>
-            <li>
-              <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
-            </li>
-            <li>
-              <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
-            </li>
-            <li>{HAS_SECRETS_LEGEND}</li>
-          </>
-        )}
+        <li>
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
+        </li>
+        <li>
+          <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+        </li>
+        {viewAs === null && <li>{HAS_SECRETS_LEGEND}</li>}
         <li>Click a Node to re-centre</li>
       </ul>
       <div className="graph-stage">
@@ -682,9 +678,9 @@ function ringOf(hopOf: Map<number, number>, edge: GraphEdge): number {
   return Math.max(hopOf.get(edge.source) ?? 0, hopOf.get(edge.target) ?? 0);
 }
 
-function labelText(e: GraphEdge, viewer: ViewAs): string {
-  // Past and rumored Edges carry text cues in the label: "(past)" and "?". The DM also sees a level in brackets.
-  return edgeLabel(e.predicate, e, viewer);
+function labelText(e: GraphEdge): string {
+  // Past and rumored Edges carry text cues in the label: "(past)" and "?". A level not Public is in brackets too.
+  return edgeLabel(e.predicate, e);
 }
 
 // True when no Edge label touches a Node body, a Node title or another label, measured as rendered on the
@@ -720,7 +716,7 @@ function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | nu
     classes: [
       n.hops === 0 ? "focus" : "",
       n.hops === 2 ? "far" : "",
-      levelClass(n.node, viewAs),
+      levelClass(n.node),
       ghostClass(ghost, n.node.id, "nodes"),
     ]
       .filter(Boolean)
@@ -734,15 +730,15 @@ function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | nu
       predicate: e.predicate,
       edgeId: e.id,
       // Wrapped onto as many lines as the text needs, never cut; Cytoscape breaks on the newlines.
-      label: layoutPredicate(labelText(e, viewAs)).lines.join("\n"),
+      label: layoutPredicate(labelText(e)).lines.join("\n"),
       // Only a Predicate past the wrap guard is cut; its full text is shown on hover.
-      cut: layoutPredicate(labelText(e, viewAs)).cut,
-      full: labelText(e, viewAs),
+      cut: layoutPredicate(labelText(e)).cut,
+      full: labelText(e),
     },
     classes: [
       far.has(e.source) || far.has(e.target) ? "far" : "",
       ghostClass(ghost, e.id, "edges"),
-      ...edgeClasses(e, viewAs),
+      ...edgeClasses(e),
       labelsOn ? "" : "hide-label",
     ]
       .filter(Boolean)

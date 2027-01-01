@@ -59,7 +59,7 @@ export function CardSecrets({
                 worldPath={worldPath}
                 excludeId={nodeId}
               />
-              {knownBy && levelBadge(row.knownBy.level) !== null && (
+              {levelBadge(row.knownBy.level) !== null && (
                 <span className="audience-badge">[{levelBadge(row.knownBy.level)}]</span>
               )}
               {knownBy && (
