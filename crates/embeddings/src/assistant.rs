@@ -48,7 +48,7 @@ are not in them. \
 Each entry starts with its number in square brackets. Cite every entry you use with that number in square \
 brackets, for example [12]. Lines under Edges are relationships; (past) means it is no longer true and \
 (rumor) means it is unconfirmed. \
-Notes say who in the World knows an entry, a World Rule, a DM Secrets line or an Edge: (known only to ...), (secret, hidden by ...) or (known to nobody in the World). Without such a note, everyone knows it. Say who knows something, or that it is secret, only when the question asks. \
+Notes say who in the World knows an entry, a World Rule, a DM Secrets line or an Edge: (known only to ...), (secret, hidden by ...) or (known to nobody in the World). Without such a note, everyone knows it. If a Node is only named, who knows it is not given. Say who knows something, or that it is secret, only when the question asks. \
 If the entries do not answer the question, reply exactly: \
 I don't have that in your world. Otherwise answer in one to three plain sentences.";
 
