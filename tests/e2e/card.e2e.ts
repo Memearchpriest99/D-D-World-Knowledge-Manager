@@ -11,7 +11,7 @@ function labelChips(app: AppSession) {
   return app.page.getByRole("list", { name: "Labels on this Node" });
 }
 
-// The card's section controls and DM Secrets and Delete, in document order.
+// The card's section controls and Secrets and Delete, in document order.
 async function cardOrder(app: AppSession): Promise<string[]> {
   return app.page.evaluate(() => {
     const card = document.getElementById("index-card");
@@ -21,17 +21,17 @@ async function cardOrder(app: AppSession): Promise<string[]> {
   });
 }
 
-test("the card is headed by the Node's title, with Edges, Labels, DM Secrets and Delete in that order", async ({ app }) => {
+test("the card is headed by the Node's title, with Edges, Labels, Secrets and Delete in that order", async ({ app }) => {
   await openSeededWorld(app);
   const page = app.page;
   await selectNode(page, "Eldermarch");
   const cardTitle = await page.locator("#index-card .card-title").inputValue();
   expect(cardTitle).toBe("Eldermarch");
   await expect(page.locator("#index-card").getByRole("heading", { level: 2, name: "Eldermarch", exact: true })).toBeVisible();
-  expect(await cardOrder(app)).toEqual(["Edges", "Labels", "DM Secrets", "Delete Node"]);
+  expect(await cardOrder(app)).toEqual(["Edges", "Labels", "Secrets", "Delete Node"]);
 });
 
-test("DM Secrets is collapsed by default and marked as hidden", async ({ app }) => {
+test("Secrets is collapsed by default and marked as hidden", async ({ app }) => {
   await openSeededWorld(app);
   await selectNode(app.page, "Eldermarch");
   const secrets = app.page.locator("details.card-secrets");

@@ -1,4 +1,4 @@
-// DM Secrets on the index card, each with who knows it (ADR 0034, secrets-and-knowers ticket 02): two secrets, a knower,
+// Secrets on the index card, each with who knows it (ADR 0034, secrets-and-knowers ticket 02): two secrets, a knower,
 // undo and redo, the removal warning, and the count in the delete confirmation. A Node says who knows it too
 // (known-by ticket 06): its card has the same field and shows the level. Public text that mentions a Node that is not
 // Public is warned about and saved (ticket 05). A mention in a secret makes a secret link, which follows the secret (ticket 06).
@@ -98,8 +98,9 @@ test("removing a secret warns first and is undone with its knower, whose deletio
 
   await selectNode(page, "Market");
   await page.getByRole("button", { name: "Delete Node", exact: true }).click();
-  await expect(page.getByRole("alertdialog", { name: "Confirm Node deletion" })).toContainText(
-    "1 Known by entry on a secret or a secret Node will be removed with it.",
+  // What the DM loses is one fact that nobody knows any more, and it is counted once.
+  await expect(page.getByRole("alertdialog", { name: "Confirm Node deletion" }).getByRole("paragraph")).toHaveText(
+    'Delete "Market"? 1 Edge will be removed with it. 1 fact that only this Node knows will be known to nobody.',
   );
 });
 

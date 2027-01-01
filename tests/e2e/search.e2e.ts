@@ -97,7 +97,7 @@ test.describe("search by meaning with AI unavailable", () => {
     await expect(page.getByRole("status", { name: "Search index" })).toHaveText(
       "Search by meaning is off while AI is off. Searches use keywords in titles and hooks.",
     );
-    await expect(page.getByRole("checkbox", { name: /Include\s+DM Secrets/i })).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: /include.*secrets/i })).toHaveCount(0);
     // Results were cleared by the switch: the list waits for Enter.
     await expect(page.getByText("Press Enter to search by meaning.")).toBeVisible();
 

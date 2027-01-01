@@ -8,7 +8,7 @@
     { "why": "Node list and the Stubs list on the World screen.",
       "paths": ["src/Nodes.tsx", "src/NodeSearch.tsx", "src/nodeList.ts", "tests/e2e/card.e2e.ts"],
       "specs": ["card.e2e.ts", "empty.e2e.ts", "needs-detail.e2e.ts", "structure.e2e.ts", "search.e2e.ts", "secrets.e2e.ts", "view-as.e2e.ts", "proposals.e2e.ts"] },
-    { "why": "DM Secrets on the card, each with who knows it (ADR 0034).",
+    { "why": "Secrets on the card, each with who knows it (ADR 0034).",
       "paths": ["src/CardSecrets.tsx", "src/secrets.ts", "crates/world-engine/src/secrets.rs", "tests/e2e/secrets.e2e.ts"],
       "specs": ["secrets.e2e.ts", "card.e2e.ts", "view-as.e2e.ts", "assistant.e2e.ts", "lore.e2e.ts"] },
     { "why": "The upgrade of old secrets, the DM's own Secret Label and mention links, and of Nodes with that Label to a level (ADR 0034).",
