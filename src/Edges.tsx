@@ -7,7 +7,7 @@ import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeStateWords } from "./edgeState";
-import type { KnownByLevel } from "./knownBy";
+import { levelBadge, type KnownByLevel } from "./knownBy";
 import { EdgeDateFields } from "./EdgeDateFields";
 import { CardSection } from "./CardSection";
 import { VocabHint } from "./VocabHint";
@@ -247,7 +247,7 @@ function EdgeRow({
   known: KnownBy | null;
   // The secrets a secret link comes from, named by the engine. Empty for an ordinary Edge.
   secrets: string[];
-  // False during View as: no level badge and no Known by field, so no list of who knows an Edge is drawn.
+  // False during View as: no Known by field, so no list of who knows an Edge is drawn.
   knownBy: boolean;
   nodes: AudienceNode[];
   // True when the field's checkboxes may wait until the row is near the screen.
@@ -258,6 +258,7 @@ function EdgeRow({
   const outgoing = edge.direction === "outgoing";
   const from = outgoing ? ownTitle : edge.other_title;
   const to = outgoing ? edge.other_title : ownTitle;
+  const badge = levelBadge(edge.level);
   const view = known && knownBy ? edgeKnownBy(edge, known, secrets) : null;
 
   return (
@@ -267,7 +268,7 @@ function EdgeRow({
         {from} —{edge.predicate}→ {to}
       </span>
       {blocked && <span> [Blocks calendar edit]</span>}
-      {view?.badge && <span className="audience-badge"> [{view.badge}]</span>}
+      {badge && <span className="audience-badge"> [{badge}]</span>}
       {view?.knowers && <span> {view.knowers}</span>}
       {edge.containment && <span> (containment: child to container)</span>}{" "}
       <label>

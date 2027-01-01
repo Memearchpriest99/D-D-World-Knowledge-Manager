@@ -87,6 +87,8 @@ export interface NodeData {
   is_session_log: boolean;
   // Who knows the Node, with its level (ADR 0034). Null only in an answer for an Audience (View as).
   known_by: KnownBy | null;
+  // How widely the Node is known. Drawn the same in View as: a level names nobody.
+  level: KnownByLevel;
 }
 
 // Edits save on their own this long after the DM stops typing.
@@ -643,8 +645,8 @@ function NodeCard({
   const allNodes = [node, ...others];
   const hookWarning = publicMentionWarning(hook, node, allNodes, viewAs);
   const traitsWarning = publicMentionWarning(traits, node, allNodes, viewAs);
-  // The level of the Node on its card: none for Public, and none during View as (the level would say who knows it).
-  const levelChip = showsKnownBy(viewAs) ? levelBadge(node.known_by?.level ?? null) : null;
+  // The level of the Node on its card: none for Public, in the DM's view and in View as alike.
+  const levelChip = levelBadge(node.level);
 
   return (
     <article

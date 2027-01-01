@@ -4,7 +4,7 @@
 // is not said is hidden too, never taken as public. Filtering here changes what is drawn, never what is saved.
 import type { ViewAs } from "./viewAs";
 import { HAS_SECRETS, holdsSecrets } from "./secrets.ts";
-import { isPublic, knownTo, levelBadge, type KnownBy } from "./knownBy.ts";
+import { isPublic, knownTo, levelBadge, type KnownBy, type KnownByLevel } from "./knownBy.ts";
 
 /** The part of a Node these rules read. */
 export interface SecretNodeLike {
@@ -14,20 +14,18 @@ export interface SecretNodeLike {
 }
 
 /**
- * A Node's title on the DM's canvas: a Node that is not Public says its level in words, and a Node with a DM Secret says
- * "has secrets" (ticket 08). Both marks can show together. For an Audience (View as) and where no viewer is named the
- * title is drawn alone: the canvas never says who knows a Node.
+ * A Node's title on a canvas: a Node that is not Public says its level in words, in the DM's view and in View as alike,
+ * since a level names nobody. A Node with a DM Secret says "has secrets" (ticket 08), for the DM alone. Both marks can
+ * show together.
  */
-export function canvasTitle(node: { title: string; known_by: KnownBy | null; secrets?: readonly unknown[] }, viewer?: ViewAs): string {
-  if (viewer !== null) return node.title;
-  const level = levelBadge(node.known_by?.level ?? null);
-  const marks = [level ?? "", holdsSecrets(node) ? HAS_SECRETS : ""].filter((m) => m !== "");
+export function canvasTitle(node: { title: string; level: KnownByLevel; secrets?: readonly unknown[] }, viewer?: ViewAs): string {
+  const marks = [levelBadge(node.level) ?? "", viewer === null && holdsSecrets(node) ? HAS_SECRETS : ""].filter((m) => m !== "");
   return marks.length === 0 ? node.title : `${node.title} (${marks.map((m) => m.toLowerCase()).join(", ")})`;
 }
 
-/** The canvas class of a Node that is not Public, for the DM alone. One style for the three levels: the words tell them apart. */
-export function levelClass(node: { known_by: KnownBy | null }, viewer?: ViewAs): string {
-  return viewer === null && levelBadge(node.known_by?.level ?? null) !== null ? "not-public" : "";
+/** The canvas class of a Node that is not Public, in the DM's view and in View as. One style for the three levels: the words tell them apart. */
+export function levelClass(node: { level: KnownByLevel }): string {
+  return levelBadge(node.level) !== null ? "not-public" : "";
 }
 
 /** The legend line of the dotted outline on a canvas. */
@@ -53,8 +51,8 @@ export function showsKnownBy(viewer: ViewAs): boolean {
   return viewer === null;
 }
 
-/** Whether an Edge's badge and Known by picker are drawn: only for the DM, and only once its Audience lists are read, so
- * a click never saves over a list that was not read. */
+/** Whether an Edge's Known by field and its knowers text are drawn: only for the DM, and only once its Audience lists are
+ * read, so a click never saves over a list that was not read. The level badge does not wait for this. */
 export function edgeKnownByShown(viewer: ViewAs, known: Map<number, KnownBy> | null): boolean {
   return viewer === null && known !== null;
 }

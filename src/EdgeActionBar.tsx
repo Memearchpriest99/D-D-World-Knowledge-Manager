@@ -3,12 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import type { EdgeData } from "./Edges";
 import { EdgeStateControls } from "./EdgeControls";
 import { edgeEnds, edgeStateWords } from "./edgeState";
-import { edgeBadge } from "./knownBy";
+import { levelBadge } from "./knownBy";
 import { useWorldRevision } from "./WorldRevision";
 import { useFlushRegistry } from "./FlushContext";
 import { flushThen } from "./flush";
-import { showsKnownBy } from "./secretNodes";
-import type { ViewAs } from "./viewAs";
 
 // The Edge the DM tapped on the canvas. Titles come from the canvas answer that was tapped.
 export interface SelectedEdge {
@@ -21,17 +19,15 @@ export interface SelectedEdge {
 // A small bar beside the canvas toolbar for the selected Edge: its Predicate and endpoints in text,
 // its Time State and Certainty in words, the same two controls as the Edges list, and Reverse direction.
 // The Edge is read from its source Node's Edges, so it shows even when the canvas filter hides it. Reloads on every write.
-// In View as the Known by badge is not drawn, as on the card and the canvas (ADR 0028, 0034).
+// The level badge is drawn the same in the DM's view and in View as (ADR 0034, amendment of 2026-12-30).
 export function EdgeActionBar({
   worldPath,
   edge,
   onClose,
-  viewAs,
 }: {
   worldPath: string;
   edge: SelectedEdge;
   onClose: () => void;
-  viewAs: ViewAs;
 }) {
   const { revision, mutate } = useWorldRevision();
   // Pending card typing is saved before the write, as the state controls do (ticket 30).
@@ -64,8 +60,8 @@ export function EdgeActionBar({
   }, [worldPath, edge.id, edge.source, revision]);
 
   const ends = found ? edgeEnds(found.direction, edge.sourceTitle, edge.targetTitle) : null;
-  // The level in the bar, as on the list. None during View as (showsKnownBy is then false).
-  const badge = found && showsKnownBy(viewAs) ? edgeBadge(found, viewAs) : null;
+  // The level in the bar, as on the list.
+  const badge = found ? levelBadge(found.level) : null;
 
   return (
     <section aria-label="Selected Edge" className="edge-action-bar">

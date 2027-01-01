@@ -9,7 +9,7 @@ import { meanYearDays, type Calendar, type DatedRename } from "./calendar";
 import { readCalendar } from "./useCalendar";
 import type { Era } from "./eras";
 import { canvasTitle, datedInView, levelClass, NODE_LEVEL_LEGEND, nodesInView } from "./secretNodes";
-import type { KnownBy } from "./knownBy";
+import type { KnownBy, KnownByLevel } from "./knownBy";
 import type { ViewAs } from "./viewAs";
 import {
   DEFAULT_MIN_ERA_PX,
@@ -58,6 +58,7 @@ interface ListedNode {
   title: string;
   labels: { name: string }[];
   known_by: KnownBy | null;
+  level: KnownByLevel;
 }
 
 interface Loaded {
@@ -69,7 +70,7 @@ interface Loaded {
 }
 
 // A Node on the Timeline, with what View as needs to leave out a secret Node (ADR 0034).
-type ListedTimelineNode = TimelineNode & Pick<ListedNode, "known_by">;
+type ListedTimelineNode = TimelineNode & Pick<ListedNode, "known_by" | "level">;
 
 const EPOCH_TOP_PX = 0;
 const RENAME_TOP_PX = 16;
@@ -127,6 +128,7 @@ export function TimelineMode({
           title: n.title,
           labels: n.labels.map((l) => l.name),
           known_by: n.known_by,
+          level: n.level,
         }));
         setLoaded(calendar ? { calendar, eras, dated, renames, nodes: listed } : null);
         setError("");
@@ -282,7 +284,7 @@ export function TimelineMode({
   // The class that marks a Node not known to everyone (known-by ticket 07), added to its button's own class.
   const withLevel = (base: string, id: number) => {
     const node = nodeById.get(id);
-    const mark = node ? levelClass(node, viewAs) : "";
+    const mark = node ? levelClass(node) : "";
     return [base, mark].filter(Boolean).join(" ");
   };
 
@@ -312,13 +314,11 @@ export function TimelineMode({
           Neighbours of the focus Node
         </label>
       </div>
-      {viewAs === null && (
-        <ul className="graph-legend" aria-label="Legend">
-          <li>
-            <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
-          </li>
-        </ul>
-      )}
+      <ul className="graph-legend" aria-label="Legend">
+        <li>
+          <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+        </li>
+      </ul>
       {chipNames.length > 0 && (
         <div role="group" aria-label="Labels" className="timeline-chips">
           {chipNames.map((name) => {
@@ -350,7 +350,7 @@ export function TimelineMode({
             {tray.map((node) => (
               <li key={node.id}>
                 <ItemButton
-                  className={levelClass(node, viewAs)}
+                  className={levelClass(node)}
                   title={canvasTitle(node, viewAs)}
                   label={canvasTitle(node, viewAs)}
                   onOpen={() => onOpenCard(node.id)}
