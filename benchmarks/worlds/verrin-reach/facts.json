@@ -167,7 +167,7 @@
     {"key": "mother_ule_idol", "title": "The Weeping Idol", "labels": ["Artifact/Object"], "hook": "A river stone that is wet on dry days."},
     {"key": "royal_roll", "title": "The Roll of Kings", "labels": ["Artifact/Object"], "hook": "The written line of Caddow's rulers."},
     {"key": "tally_stick", "title": "The Founding Tally", "labels": ["Artifact/Object"], "hook": "A notched stick recording the first river tax."},
-    {"key": "wax_key", "title": "The Wax Key", "labels": ["Artifact/Object"], "hook": "A key that opens one sealed jar and then melts."},
+    {"key": "wax_key", "title": "The Wax Key", "labels": ["Artifact/Object"], "hook": "A key that opens one sealed jar and then melts.", "knownBy": {"scope": "some", "beingHidden": false, "knowers": ["copyist_ren", "archivist"]}},
     {"key": "ev_founding", "title": "The Raising of Ulsgate", "labels": ["Event"], "hook": "The first bridge was closed across the Ule.", "start": {"year": 112, "month": "Rainmonth", "day": 4}},
     {"key": "ev_concord", "title": "The Concord of Three Fords", "labels": ["Event"], "hook": "Ambrel and Caddow swore peace at the river.", "start": {"year": 1, "month": "Seedmonth", "day": 1}},
     {"key": "ev_flood", "title": "The Drowning of Asterholm", "labels": ["Event"], "hook": "The lake rose in one night and took the lower city.", "start": {"year": 688, "month": "Ashmonth", "day": 17}},
@@ -205,7 +205,7 @@
     {"key": "mabel", "title": "Mabel Sorrel", "labels": ["Person"], "hook": "The youngest warden, hired for her eyes in the dark."},
     {"key": "silas", "title": "Silas Quint", "labels": ["Person"], "hook": "The duke's spymaster, who poses as a wine factor.", "secrets": "He sends reports on the duke to the Boar Guard.", "telltales": ["double agent"]},
     {"key": "jory", "title": "Jory Quint", "labels": ["Person"], "hook": "A barge master and younger brother of Silas."},
-    {"key": "aumery", "title": "Magda Aumery", "labels": ["Person"], "hook": "Head of House Aumery, who lends to everyone.", "secrets": "She holds the only true copy of the duke's birth roll.", "telltales": ["birth roll"]},
+    {"key": "aumery", "title": "Magda Aumery", "labels": ["Person"], "hook": "Head of House Aumery, who lends to everyone.", "secretList": [{"text": "She holds the only true copy of the duke's birth roll.", "knownBy": {"scope": "some", "beingHidden": true, "knowers": ["aumery", "reed_mara"]}}], "telltales": ["birth roll"]},
     {"key": "lisbet", "title": "Lisbet Aumery", "labels": ["Person"], "hook": "Magda's heir, who would rather sing than count."},
     {"key": "ivor", "title": "Brother Ivor", "labels": ["Person"], "hook": "A physician of the sick houses."},
     {"key": "nan", "title": "Old Nan Weir", "labels": ["Person"], "hook": "A midwife of the fens who remembers every birth."},
@@ -232,7 +232,7 @@
     {"key": "captain_brun", "title": "Captain Brun Hale", "labels": ["Person"], "hook": "Captain of the Boar Guard."},
     {"key": "guard_ama", "title": "Ama Stonehand", "labels": ["Person"], "hook": "A Boar Guard veteran who trained the prince."},
     {"key": "guard_rurik", "title": "Rurik Fell", "labels": ["Person"], "hook": "A young Boar Guard with debts in Vellin."},
-    {"key": "chancellor_mott", "title": "Chancellor Mott", "labels": ["Person"], "hook": "The elderly keeper of the royal seal."},
+    {"key": "chancellor_mott", "title": "Chancellor Mott", "labels": ["Person"], "hook": "The elderly keeper of the royal seal.", "secretList": [{"text": "His eyes can no longer make out small script.", "knownBy": {"scope": "some", "beingHidden": true, "knowers": ["chancellor_mott", "dun_cook"]}}, {"text": "He keeps a second copy of the royal seal.", "knownBy": {"scope": "some", "beingHidden": false, "knowers": ["chancellor_mott", "berenice"]}}]},
     {"key": "priest_gorm", "title": "Gorm Ironvoice", "labels": ["Person"], "hook": "High speaker of Orrach."},
     {"key": "cap_ysande", "title": "Captain Ysande Roe", "labels": ["Person"], "hook": "First among the Council of Captains."},
     {"key": "cap_marek", "title": "Captain Marek Dun", "labels": ["Person"], "hook": "A captain who favours open trade."},
@@ -272,7 +272,7 @@
     {"key": "inn_rosa", "title": "Rosa Fern", "labels": ["Person"], "hook": "Keeper of the inn at Mallowford."},
     {"key": "salt_bren", "title": "Bren Saltby", "labels": ["Person"], "hook": "Chief boiler of the Saltmen."},
     {"key": "potter_ilse", "title": "Gerda Redkiln", "labels": ["Person"], "hook": "A potter whose jars seal in wax perfectly."},
-    {"key": "bee_una", "title": "Sister Una", "labels": ["Person"], "hook": "Leader of the Nettle Sisterhood."},
+    {"key": "bee_una", "title": "Sister Una", "labels": ["Person"], "hook": "Leader of the Nettle Sisterhood.", "secretList": [{"text": "She is badly afraid of her own bees.", "knownBy": {"scope": "some", "beingHidden": true, "knowers": ["bee_una"]}}, {"text": "She was once betrothed to Kit Flint.", "knownBy": {"scope": "some", "beingHidden": false, "knowers": ["bee_una", "beacon_kit", "hermit_saul"]}}]},
     {"key": "post_finn", "title": "Finn Roadwright", "labels": ["Person"], "hook": "A royal post rider."},
     {"key": "way_greta", "title": "Greta Stonelay", "labels": ["Person"], "hook": "Mistress of the Waywardens."},
     {"key": "watch_oren", "title": "Oren Mound", "labels": ["Person"], "hook": "Captain of the Barrow Watch."},
@@ -519,7 +519,7 @@
     {"source": "ledger", "target": "aumery", "predicate": "kept by"},
     {"source": "tally_stick", "target": "counting_tower", "predicate": "kept in"},
     {"source": "royal_roll", "target": "chancellor_mott", "predicate": "kept by"},
-    {"source": "wax_key", "target": "copyist_ren", "predicate": "kept by"},
+    {"source": "wax_key", "target": "copyist_ren", "predicate": "kept by", "knownBy": {"scope": "some", "beingHidden": false, "knowers": ["copyist_ren", "archivist"]}},
     {"source": "seal_captains", "target": "cap_ysande", "predicate": "held by"},
     {"source": "duke_barge", "target": "perrin", "predicate": "used by"},
     {"source": "mother_ule_idol", "target": "pale_ford", "predicate": "stands at"},
@@ -626,6 +626,7 @@
     {"source": "hermit_cell", "target": "nettle", "predicate": "located in", "containment": true},
     {"source": "ash_field", "target": "stagg", "predicate": "located in", "containment": true},
     {"source": "lamp_tomb", "target": "aster", "predicate": "located in", "containment": true},
-    {"source": "pale_ford", "target": "vellin", "predicate": "located in", "containment": true}
+    {"source": "pale_ford", "target": "vellin", "predicate": "located in", "containment": true},
+    {"source": "undercroft", "target": "counting_tower", "predicate": "has a tunnel to", "knownBy": {"scope": "nobody"}}
   ]
 }

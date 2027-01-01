@@ -2,7 +2,8 @@
 //! operations and over the fake backend.
 //!
 //! A Node in `facts.json` has either `secrets` (one text, known by nobody) or `secretList`: entries of a `text` and an
-//! optional `knownBy`, the keys of the Nodes that know it. An error counts the entries from 1: `secret 2`.
+//! optional `knownBy`. Here `knownBy` is the older list of keys, whose Nodes are hiding the secret; `levels.rs` has the
+//! form with a scope. An error counts the entries from 1: `secret 2`.
 use crate::common::{backend, tiers, tiny, tiny_facts};
 use std::fs;
 use std::path::{Path, PathBuf};

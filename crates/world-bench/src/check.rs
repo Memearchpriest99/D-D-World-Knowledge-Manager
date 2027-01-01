@@ -17,7 +17,8 @@ use crate::wording::Wording;
 use crate::world::{self, expect_keys, Question, SizeClass, WorldFolder};
 use crate::BenchError;
 
-/// The question types and how many of each a World of 300, 700 and 1,500 Nodes has (ADR 0033).
+/// The question types and how many of each a World of 300, 700 and 1,500 Nodes has (ADR 0033). The 300-Node World has five
+/// more `secret` questions than that table says: ones on who knows a fact and whether they hide it (ADR 0034).
 const TYPE_COUNTS: [(&str, [usize; 3]); 9] = [
     ("direct", [3, 7, 15]),
     ("relationship", [4, 9, 20]),
@@ -25,7 +26,7 @@ const TYPE_COUNTS: [(&str, [usize; 3]); 9] = [
     ("time", [5, 12, 25]),
     ("list", [3, 7, 15]),
     ("rumor", [2, 5, 10]),
-    ("secret", [3, 7, 15]),
+    ("secret", [8, 7, 15]),
     ("unanswerable", [4, 9, 20]),
     ("membership", [4, 9, 20]),
 ];
@@ -140,7 +141,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             reason,
         });
     }
-    for reason in &world.unknown_knowers {
+    for reason in &world.known_by_problems {
         problems.push(Problem {
             question: None,
             reason: reason.clone(),
