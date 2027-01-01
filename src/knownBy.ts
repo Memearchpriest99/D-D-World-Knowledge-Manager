@@ -148,7 +148,11 @@ export function isComplete(content: KnownByContent): boolean {
 }
 
 /** Whether two Known by values say the same: scope, being-hidden switch and the same knower ids. A knower's title is not a change. */
-export function sameKnownBy(a: Omit<KnownBy, "level">, b: Omit<KnownBy, "level">): boolean {
+/** The parameters of sameKnownBy: a Known by with or without a level, since the level is not compared. */
+export function sameKnownBy(
+  a: Omit<KnownBy, "level"> & { level?: KnownByLevel | null },
+  b: Omit<KnownBy, "level"> & { level?: KnownByLevel | null },
+): boolean {
   if (a.scope !== b.scope || a.beingHidden !== b.beingHidden) return false;
   const ida = a.knowers.map((k) => k.id).sort((x, y) => x - y);
   const idb = b.knowers.map((k) => k.id).sort((x, y) => x - y);
