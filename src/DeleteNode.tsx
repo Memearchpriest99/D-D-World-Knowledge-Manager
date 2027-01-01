@@ -4,7 +4,6 @@ import type { NodeData } from "./Nodes";
 import { useWorldRevision } from "./WorldRevision";
 import { useLabelHighlight } from "./LabelHighlight";
 import { soleKnowerText } from "./soleAudience";
-import { knownByLossText } from "./secrets";
 
 // Deleting a Node is two steps: the engine reports how many Edges would go with it,
 // and nothing is deleted until the DM confirms that count.
@@ -20,8 +19,6 @@ export function DeleteNode({
   const { mutate } = useWorldRevision();
   const { highlight, blocked } = useLabelHighlight();
   const [edgeCount, setEdgeCount] = useState<number | null>(null);
-  // The Known by entries on secrets that deleting the Node removes with it.
-  const [knownBy, setKnownBy] = useState(0);
   // The facts that only this Node knows, which deleting it leaves known to nobody.
   const [leftToNobody, setLeftToNobody] = useState(0);
   const [error, setError] = useState("");
@@ -29,13 +26,11 @@ export function DeleteNode({
   async function askFirst() {
     try {
       setError("");
-      const [edges, entries, sole] = await Promise.all([
+      const [edges, sole] = await Promise.all([
         invoke<number>("node_deletion_impact", { worldPath, id: node.id }),
-        invoke<number>("node_known_by_count", { worldPath, id: node.id }),
         invoke<number>("facts_left_to_nobody", { worldPath, id: node.id }),
       ]);
       setEdgeCount(edges);
-      setKnownBy(entries);
       setLeftToNobody(sole);
     } catch (e) {
       setError(String(e));
@@ -78,7 +73,6 @@ export function DeleteNode({
       <p>
         Delete &quot;{node.title}&quot;? {edgeText}
         {labelText}
-        {knownByLossText(knownBy) ? ` ${knownByLossText(knownBy)}` : ""}
         {soleKnowerText(leftToNobody) ? ` ${soleKnowerText(leftToNobody)}` : ""}
       </p>
       <button type="button" className="danger" onClick={() => void confirm()}>

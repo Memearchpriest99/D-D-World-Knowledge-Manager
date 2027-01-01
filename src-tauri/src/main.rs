@@ -574,26 +574,6 @@ fn create_edge(
     Ok(edge)
 }
 
-/// Accepts a session Proposal's new Edge, naming its Audience when the DM kept one (ticket 03).
-#[tauri::command]
-fn accept_session_edge(
-    world_path: String,
-    source: i64,
-    target: i64,
-    predicate: String,
-    audience: Option<String>,
-) -> Result<Edge, String> {
-    let edge = world_engine::accept_session_edge(
-        Path::new(&world_path),
-        source,
-        target,
-        &predicate,
-        audience.as_deref(),
-    )
-    .map_err(to_message)?;
-    Ok(edge)
-}
-
 /// Accepts a session Proposal's new Edge with the Known by the DM reviewed, and a title for a new knower (ADR 0034).
 #[tauri::command]
 fn accept_session_edge_known_by(
@@ -819,11 +799,6 @@ fn hook_length(text: String) -> world_engine::HookLength {
 #[tauri::command]
 fn node_deletion_impact(world_path: String, id: i64) -> Result<usize, String> {
     world_engine::node_deletion_impact(Path::new(&world_path), id).map_err(to_message)
-}
-
-#[tauri::command]
-fn node_known_by_count(world_path: String, id: i64) -> Result<usize, String> {
-    world_engine::node_known_by_count(Path::new(&world_path), id).map_err(to_message)
 }
 
 #[tauri::command]
@@ -1063,7 +1038,6 @@ fn main() {
             set_node_known_by,
             list_nodes_with_label,
             create_edge,
-            accept_session_edge,
             accept_session_edge_known_by,
             create_child_node,
             rename_edge,
@@ -1081,7 +1055,6 @@ fn main() {
             list_unplaced,
             search_nodes,
             node_deletion_impact,
-            node_known_by_count,
             facts_left_to_nobody,
             hook_length,
             delete_node,

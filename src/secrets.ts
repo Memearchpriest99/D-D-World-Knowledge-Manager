@@ -144,16 +144,16 @@ export function secretContent(rows: SecretRow[]): SecretEntry[] {
  * has no id. A row not sent is left as it is. The text and knowers on screen are kept as typed.
  */
 export function mergeSavedSecrets(now: SecretRow[], sent: SecretRow[], saved: SecretData[]): SecretRow[] {
-  const idByKey = new Map<string, SecretData>();
+  const savedByKey = new Map<string, SecretData>();
   sent
     .filter((r) => !isBlank(r.text))
     .forEach((r, i) => {
       const s = saved[i];
-      if (s) idByKey.set(r.key, s);
+      if (s) savedByKey.set(r.key, s);
     });
   const sentByKey = new Map(sent.map((r) => [r.key, r]));
   return now.map((r) => {
-    const s = idByKey.get(r.key);
+    const s = savedByKey.get(r.key);
     if (s !== undefined) {
       // The engine's Known by (with its level) replaces the row's only when the row still has the choice that was sent.
       const sentRow = sentByKey.get(r.key);
@@ -168,13 +168,6 @@ export function mergeSavedSecrets(now: SecretRow[], sent: SecretRow[], saved: Se
 /** Whether removing this row needs the Checkpoint warning: a saved row, or a row with text. A blank new row needs none. */
 export function removalNeedsWarning(row: SecretRow): boolean {
   return row.id !== null || !isBlank(row.text);
-}
-
-/** The delete confirmation's line for the Known by entries that go with a Node. Nothing at zero. */
-export function knownByLossText(count: number): string {
-  if (count === 0) return "";
-  if (count === 1) return "1 Known by entry on a secret or a secret Node will be removed with it.";
-  return `${count} Known by entries on secrets or secret Nodes will be removed with it.`;
 }
 
 /** The badge a Node with at least one saved DM Secret shows. It is not a Label. */

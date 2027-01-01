@@ -9,7 +9,7 @@ use world_engine::PinnedContext;
 
 use crate::ai::AiShell;
 
-/// The World Rules pinned text for the Label catalogue, with each rule's DM Secrets, as the Lore Assistant sends it
+/// The World Rules pinned text for the Label catalogue, with each rule's secrets, as the Lore Assistant sends it
 /// (ADR 0027, ADR 0034).
 #[tauri::command]
 pub async fn world_rules_status(
