@@ -453,7 +453,7 @@ impl Graph {
         {
             let public_links: HashSet<i64> = edges
                 .iter()
-                .filter(|e| e.secret && e.level == Some(KnownByLevel::Public))
+                .filter(|e| e.secret && e.level == KnownByLevel::Public)
                 .map(|e| e.id)
                 .collect();
             for edge in edges
@@ -465,7 +465,7 @@ impl Graph {
             // An Edge that is not Public has its knowers listed too, so Only these with nobody picked is an empty list.
             for edge in edges
                 .iter()
-                .filter(|e| !e.secret && e.level != Some(KnownByLevel::Public))
+                .filter(|e| !e.secret && e.level != KnownByLevel::Public)
             {
                 audiences.entry(edge.id).or_default();
             }
@@ -521,7 +521,7 @@ impl Graph {
             edges.iter().flat_map(|e| [e.source, e.target]).collect();
         let nobody: HashSet<i64> = edges
             .iter()
-            .filter(|e| !e.secret && e.level == Some(KnownByLevel::Unknown))
+            .filter(|e| !e.secret && e.level == KnownByLevel::Unknown)
             .map(|e| e.id)
             .collect();
         Ok(Graph {
