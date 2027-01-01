@@ -25,7 +25,7 @@ So the first goal is building, then the 2B model's invented answers. Speed and m
 
 **DM_Score = ½ X + ½ (1 − Y)**, where X is the share of replies that are correct and Y the share with anything invented, both counted as ADR 0033 counts them.
 
-- **To pass:** DM_Score of at least 0.85, at most 10% invented, and no secret leak. The invented limit is needed because the score alone would pass a model with 90% correct and 20% invented.
+- **To pass:** DM_Score of at least 0.85 and at most 10% invented. The leak limit went with ADR 0034. The invented limit is needed because the score alone would pass a model with 90% correct and 20% invented.
 - Refusing everything scores about 0.5, so the useful range is 0.5 to 1.
 - **Answering and building are scored apart and never averaged.** A tier gets building only when its building score passes.
 - **An improvement counts** when the score rises by at least 0.05 on both the 300 and the 700-Node World. If only one rises, it is run again before deciding. With 30 building tasks, 0.05 can still be luck.

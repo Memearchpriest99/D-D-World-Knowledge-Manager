@@ -22,13 +22,13 @@ use std::path::Path;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::embeddings;
+use super::known_by::{shared_known_by, KnownBy};
 use super::mentions::{self, MENTION_PREDICATE};
 use super::secrets;
 use super::undo::write_world;
 use super::{
     classify, connect, load_edge, load_node, require_node, title_of, validate_title, Certainty,
-    Edge, EdgeDirection, EngineError, Node, SECRET_LABEL,
+    Edge, EdgeDirection, EngineError, Node,
 };
 
 /// The built-in Label that marks a Session Log.
@@ -78,6 +78,8 @@ pub struct NewEdgeProposal {
     pub target_title: String,
     /// The World's most used non-default Predicates, most used first (up to 8), or a built-in list.
     pub suggested_predicates: Vec<String>,
+    /// Who the Edge starts as known by: what both ends share (ADR 0034, amendment of 2026-12-30).
+    pub known_by: KnownBy,
     /// Every bullet that mentions the pair, in bullet order, as plain text.
     pub evidence: Vec<ProposalEvidence>,
 }
@@ -147,6 +149,7 @@ pub(crate) struct PairCandidate {
     pub(crate) target_id: i64,
     pub(crate) target_title: String,
     pub(crate) suggested_predicates: Vec<String>,
+    pub(crate) known_by: KnownBy,
     /// Every bullet that mentions the pair, in bullet order, as stored.
     pub(crate) evidence: Vec<(usize, String)>,
 }
@@ -220,6 +223,8 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
         }
         let hash = fnv_hex(&mentions::id_only_text(text));
         let mut raised_here = false;
+        let ids: Vec<i64> = targets.iter().map(|(id, _)| *id).collect();
+        let known = secrets::known_by_of_nodes(&conn, path, &ids)?;
         for (i, (a, a_title)) in targets.iter().enumerate() {
             for (b, b_title) in &targets[i + 1..] {
                 let key = (*a.min(b), *a.max(b));
@@ -247,6 +252,7 @@ pub(crate) fn derive(path: &Path, session_node_id: i64) -> Result<Candidates, En
                         target_id: *b,
                         target_title: b_title.clone(),
                         suggested_predicates: suggestions.clone().unwrap_or_default(),
+                        known_by: shared_known_by([&known[a], &known[b]]),
                         evidence: vec![(bullet_index, text.clone())],
                     },
                 );
@@ -347,6 +353,7 @@ pub(crate) fn project(candidates: Candidates) -> SessionProposals {
             target_id: pair.target_id,
             target_title: pair.target_title.clone(),
             suggested_predicates: pair.suggested_predicates.clone(),
+            known_by: pair.known_by.clone(),
             evidence: pair
                 .evidence
                 .iter()
@@ -473,14 +480,13 @@ pub fn dismiss_proposals(
 /// Makes a Historical Event from a Session Log, in one step: a Node with the log's title (or `title`)
 /// and hook, labelled Historical Event/War, with an "involved in" Edge from every Node the log's bullets
 /// mention, and a "recorded in" Edge to the log. A log can be converted once.
-/// When `secret` is set and the log carries the Secret Label, the Event is secret too: it gets the Secret Label and
-/// the log's Known by list, in the same write (ADR 0034). The log's own secrets are not copied, and the Edges stay
-/// ordinary. Without the Label on the log, `secret` is ignored.
+/// When `keep_known_by` is set, the Event gets the log's Known by, in the same write (ADR 0034, amendment of 2026-12-30).
+/// Without it the Event is known to everyone. The log's own secrets are not copied, and the Edges stay ordinary.
 pub fn create_historical_event(
     path: &Path,
     session_node_id: i64,
     title: Option<&str>,
-    secret: bool,
+    keep_known_by: bool,
 ) -> Result<HistoricalEvent, EngineError> {
     write_world(path, None, |tx| {
         require_session_log(tx, path, session_node_id)?;
@@ -501,16 +507,15 @@ pub fn create_historical_event(
             params![event_id, HISTORICAL_EVENT_LABEL],
         )
         .map_err(|e| classify(path, e))?;
-        if secret && secrets::has_secret_label(tx, path, session_node_id)? {
-            tx.execute(
-                "INSERT INTO node_labels (node_id, label_id)
-                 SELECT ?1, id FROM labels WHERE name = ?2 COLLATE NOCASE",
-                params![event_id, SECRET_LABEL],
-            )
-            .map_err(|e| classify(path, e))?;
-            embeddings::drop_secret_public_vectors(tx, path, Some(event_id))?;
-            let knowers = secrets::knower_ids_of(tx, path, session_node_id)?;
-            secrets::write_node_knowers(tx, path, event_id, &knowers)?;
+        if keep_known_by {
+            let log = secrets::known_by_of_node(tx, path, session_node_id)?;
+            let knowers: Vec<i64> = log.knowers.iter().map(|k| k.id).collect();
+            secrets::store_node_known_by(
+                tx,
+                path,
+                event_id,
+                (log.scope, log.being_hidden, &knowers),
+            )?;
         }
         // The event's hook may hold mentions, which create Edges the same way they do on any Node.
         let (created, _removed) =

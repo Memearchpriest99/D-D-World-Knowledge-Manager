@@ -10,9 +10,9 @@ use tempfile::tempdir;
 use world_engine::{
     checkpoint_on_open, create_historical_event, create_node, create_world, graph_cache_loads,
     list_checkpoints, list_labels, list_unplaced, neighbourhood_page, redo, restore_checkpoint,
-    session_proposals, set_checkpoint_dir, set_edge_certainty, set_edge_time_state,
-    set_edges_time_state, set_node_labels, tree_view, undo, update_node, Certainty, EdgeFilter,
-    HopLimit, NodeContent, RestoreChats, TimeState, NODE_CAP,
+    save_card, session_proposals, set_checkpoint_dir, set_edge_certainty, set_edge_time_state,
+    set_edges_time_state, set_node_labels, tree_view, undo, CardContent, Certainty, EdgeFilter,
+    HopLimit, RestoreChats, TimeState, NODE_CAP,
 };
 
 mod support;
@@ -526,10 +526,10 @@ fn a_fifty_bullet_session_log_on_the_large_world_is_complete_and_converts_within
             )
         })
         .collect();
-    update_node(
+    save_card(
         &path,
         session,
-        NodeContent {
+        CardContent {
             title: "Session 1".into(),
             hook: String::new(),
             traits: bullets,

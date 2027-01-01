@@ -206,7 +206,7 @@ fn a_needs_detail_world_rule_is_marked_provisional_in_the_pinned_text() {
     set_node_labels(&path, settled, &[rules]).unwrap();
     set_node_labels(&path, open_rule, &[rules, needs]).unwrap();
 
-    let pinned = pinned_context(&path, false, 10_000).unwrap();
+    let pinned = pinned_context(&path, 10_000).unwrap();
 
     let lines: Vec<&str> = pinned.text.lines().collect();
     assert!(lines

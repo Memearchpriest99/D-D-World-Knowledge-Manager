@@ -1,19 +1,21 @@
-//! View as and secret Nodes (ADR 0028, ADR 0034, secrets-and-knowers ticket 04). An Audience that is not on a secret
-//! Node's Known by list sees neither the Node nor any Edge that touches it, in every query that takes a filter. Each
-//! test is named after the rule it guards: when that rule alone breaks, that test fails.
+//! View as and Nodes that not everyone knows (ADR 0028, ADR 0034, secrets-and-knowers ticket 04, known-by ticket 06). An
+//! Audience that does not know such a Node (a secret Node here) sees neither the Node nor any Edge that touches it, in
+//! every query that takes a filter. Each test is named after the rule it guards: when that rule alone breaks, that test
+//! fails.
 mod support;
 
 use std::path::PathBuf;
 
+use support::links::{everyone, hidden_by, new_entry, nobody, only, secret_to};
 use support::{add_secret, bulk};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, delete_node, get_node, hidden_in_view,
     list_labels, list_nodes, list_unplaced, neighbourhood_page, neighbourhood_uncapped,
-    resolve_tiers, save_calendar, set_edge_audiences, set_edge_certainty, set_edge_time_state,
-    set_node_dates, set_node_knowers, set_node_labels, tree_view, undo, CalendarDate,
-    CalendarPreset, Certainty, DateEntry, DatePrecision, EdgeFilter, EngineError, HopLimit,
-    Neighbourhood, Node, TimeState, TreeNode, NODE_CAP,
+    resolve_tiers, save_calendar, save_card, set_edge_certainty, set_edge_known_by,
+    set_edge_time_state, set_node_dates, set_node_known_by, set_node_labels, tree_view, undo,
+    CalendarDate, CalendarPreset, CardContent, Certainty, DateEntry, DatePrecision, EdgeFilter,
+    EngineError, HopLimit, KnownByLevel, Neighbourhood, Node, TimeState, TreeNode, NODE_CAP,
 };
 
 struct World {
@@ -50,11 +52,13 @@ impl World {
         set_node_labels(&self.path, node, &ids).unwrap();
     }
 
-    /// A Node with these Labels and the Secret one, known by exactly these Nodes.
+    /// A Node with these Labels that exactly these Nodes know and hide. With none it is known to nobody.
     fn secret_node(&self, title: &str, labels: &[&str], knowers: &[i64]) -> i64 {
         let id = self.node(title);
-        self.set_labels(id, &[labels, &["Secret"]].concat());
-        set_node_knowers(&self.path, id, knowers).unwrap();
+        if !labels.is_empty() {
+            self.set_labels(id, labels);
+        }
+        set_node_known_by(&self.path, id, secret_to(knowers)).unwrap();
         id
     }
 
@@ -202,7 +206,7 @@ fn scene() -> Scene {
     let trades = w.edge(aldric, market, "trades at");
     let serves = w.edge(cult, market, "meets at");
     let leads = w.edge(aldric, cult, "leads");
-    set_edge_audiences(&w.path, leads, &[aldric]).unwrap();
+    set_edge_known_by(&w.path, leads, only(&[aldric])).unwrap();
     let rules = w.edge(cult, harbour, "rules");
     Scene {
         w,
@@ -261,7 +265,7 @@ fn a_knower_sees_the_secret_node_and_the_edges_it_knows() {
 fn an_empty_known_by_list_means_nobody_in_every_filter() {
     let s = scene();
     s.w.within(s.cult, s.harbour);
-    set_node_knowers(&s.w.path, s.cult, &[]).unwrap();
+    set_node_known_by(&s.w.path, s.cult, secret_to(&[])).unwrap();
     let edges = [s.serves, s.leads, s.rules];
 
     // Every Node of the World, the Cult itself, and an id that is no Node.
@@ -277,7 +281,7 @@ fn viewing_as_the_secret_node_itself_follows_its_own_list() {
     // The rest of the World is still shown.
     assert!(!s.w.hidden(as_seen_by(s.cult)).0.contains(&s.market));
 
-    set_node_knowers(&s.w.path, s.cult, &[s.cult]).unwrap();
+    set_node_known_by(&s.w.path, s.cult, secret_to(&[s.cult])).unwrap();
 
     assert_eq!(s.w.hidden(as_seen_by(s.cult)), (vec![], vec![s.leads]));
 }
@@ -295,7 +299,7 @@ fn knowing_a_secret_node_is_not_inherited_through_containment_or_membership() {
     w.assert_gone(cult, &[meets], as_seen_by(guard));
 
     // Nor the other way: what a member knows, its Faction and its place do not.
-    set_node_knowers(&w.path, cult, &[guard]).unwrap();
+    set_node_known_by(&w.path, cult, secret_to(&[guard])).unwrap();
     w.assert_gone(cult, &[meets], as_seen_by(watch));
     w.assert_gone(cult, &[meets], as_seen_by(keep));
 }
@@ -688,7 +692,7 @@ fn what_is_hidden_is_exactly_what_the_filtered_query_leaves_out() {
 // ---- changes show at once ----------------------------------------------------------------------
 
 #[test]
-fn every_change_of_the_list_or_the_label_shows_in_the_next_query() {
+fn every_change_of_who_knows_a_node_shows_in_the_next_query() {
     // The graph is cached by revision, and so are its filtered indexes. A stale one would keep showing the Node.
     let s = scene();
     let view = as_seen_by(s.aldric);
@@ -696,20 +700,17 @@ fn every_change_of_the_list_or_the_label_shows_in_the_next_query() {
     let shown = || s.w.reached(s.aldric, view).iter().any(|n| n.0 == s.cult);
     assert!(hidden() && !shown());
 
-    set_node_knowers(&s.w.path, s.cult, &[s.aldric]).unwrap();
-    assert!(!hidden() && shown());
-    set_node_knowers(&s.w.path, s.cult, &[]).unwrap();
+    // Whether they hide it is not asked: who knows it is.
+    for knows in [only(&[s.aldric]), secret_to(&[s.aldric]), everyone()] {
+        set_node_known_by(&s.w.path, s.cult, nobody()).unwrap();
+        assert!(hidden() && !shown());
+        set_node_known_by(&s.w.path, s.cult, knows).unwrap();
+        assert!(!hidden() && shown());
+    }
+    set_node_known_by(&s.w.path, s.cult, only(&[s.silas])).unwrap();
     assert!(hidden() && !shown());
     undo(&s.w.path).unwrap();
     assert!(!hidden() && shown());
-
-    s.w.set_labels(s.cult, &["Faction"]);
-    assert!(!hidden() && shown(), "a public Node");
-    s.w.set_labels(s.cult, &["Faction", "Secret"]);
-    assert!(
-        hidden() && !shown(),
-        "secret again, and Aldric is forgotten"
-    );
 }
 
 #[test]
@@ -778,7 +779,7 @@ fn view_as_hides_each_secret_the_audience_does_not_know() {
 }
 
 #[test]
-fn view_as_never_names_a_known_by_list() {
+fn view_as_never_says_who_knows_a_node_or_a_secret() {
     let (w, [silas, duke, _, _]) = secret_holders();
     let cult = w.secret_node("The Cult", &[], &[silas, duke]);
     w.edge(cult, duke, "owns");
@@ -790,9 +791,162 @@ fn view_as_never_names_a_known_by_list() {
         "Silas knows the Cult"
     );
     for (query, node) in seen {
-        assert_eq!(node.knowers, [], "{query} says who knows {}", node.title);
+        assert_eq!(node.known_by, None, "{query} on {}", node.title);
         for secret in &node.secrets {
-            assert_eq!(secret.knowers, [], "{query} says who knows a secret");
+            assert_eq!(secret.known_by, None, "{query} says who knows a secret");
+        }
+    }
+}
+
+/// The level of this Node in each answer that carries whole Nodes, with the query's name.
+fn levels(w: &World, focus: i64, id: i64, filter: EdgeFilter) -> Vec<(&'static str, KnownByLevel)> {
+    returned(w, focus, filter)
+        .into_iter()
+        .filter(|(_, n)| n.id == id)
+        .map(|(query, n)| (query, n.level))
+        .collect()
+}
+
+#[test]
+fn view_as_says_the_level_of_every_node_it_shows() {
+    let w = empty_world();
+    let silas = w.node("Silas Quint");
+    let city = w.node("The City");
+    let cult = w.node("The Cult");
+    let hermit = w.node("A Hermit");
+    w.within(cult, city);
+    for (sent, level) in [
+        (everyone(), KnownByLevel::Public),
+        (only(&[silas]), KnownByLevel::LittleKnown),
+        (hidden_by(&[silas]), KnownByLevel::Secret),
+    ] {
+        for id in [cult, hermit] {
+            set_node_known_by(&w.path, id, sent.clone()).unwrap();
+        }
+        // The DM and the Audience read the same level. The City beside it keeps its own.
+        for filter in [as_seen_by(silas), EdgeFilter::default()] {
+            assert_eq!(
+                levels(&w, city, cult, filter),
+                [("neighbourhood", level), ("tree_view", level)]
+            );
+            assert_eq!(levels(&w, city, hermit, filter), [("list_unplaced", level)]);
+            assert_eq!(
+                levels(&w, city, city, filter),
+                [
+                    ("neighbourhood", KnownByLevel::Public),
+                    ("tree_view", KnownByLevel::Public)
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unknown_node_is_in_no_audiences_answer_and_says_its_level_to_ghosted() {
+    // Ghosted asks for the DM's answer and fades the hidden set.
+    let w = empty_world();
+    let silas = w.node("Silas Quint");
+    let city = w.node("The City");
+    let cult = w.secret_node("The Cult", &[], &[]);
+    let inside = w.within(cult, city);
+    for viewer in [silas, city, cult] {
+        w.assert_gone(cult, &[inside], as_seen_by(viewer));
+        assert_eq!(levels(&w, city, cult, as_seen_by(viewer)), []);
+    }
+    assert_eq!(
+        levels(&w, city, cult, EdgeFilter::default()),
+        [
+            ("neighbourhood", KnownByLevel::Unknown),
+            ("tree_view", KnownByLevel::Unknown)
+        ]
+    );
+}
+
+#[test]
+fn a_node_that_falls_to_nobody_says_unknown_on_its_own_too() {
+    let w = empty_world();
+    let silas = w.node("Silas Quint");
+    let cult = w.secret_node("The Cult", &[], &[silas]);
+    assert_eq!(get_node(&w.path, cult).unwrap().level, KnownByLevel::Secret);
+    delete_node(&w.path, silas).unwrap();
+    let node = get_node(&w.path, cult).unwrap();
+    assert_eq!(node.level, KnownByLevel::Unknown);
+    assert_eq!(node.known_by.unwrap().level, node.level);
+}
+
+/// Every answer that View as gives this Audience, as the UI receives it.
+fn on_the_wire(w: &World, focus: i64, audience: i64) -> Vec<String> {
+    let view = as_seen_by(audience);
+    let text = |value: serde_json::Value| value.to_string();
+    vec![
+        text(serde_json::to_value(w.hood(focus, view)).unwrap()),
+        text(
+            serde_json::to_value(tree_view(&w.path, None, HopLimit::All, 0, true, view).unwrap())
+                .unwrap(),
+        ),
+        text(serde_json::to_value(list_unplaced(&w.path, 0, view).unwrap()).unwrap()),
+        text(serde_json::to_value(resolve_tiers(&w.path, view).unwrap()).unwrap()),
+        text(serde_json::to_value(hidden_in_view(&w.path, view).unwrap()).unwrap()),
+    ]
+}
+
+#[test]
+fn what_view_as_sends_is_the_same_whoever_else_knows_and_however_many() {
+    // The same bytes with one knower and with three: so no id or title of another knower, and no count of them, is in
+    // any answer. The level is the same in both, and is there.
+    let w = empty_world();
+    let silas = w.node("Silas Quint");
+    let duke = w.node("Duke Perrin");
+    let city = w.node("The City");
+    let cult = w.node("The Cult");
+    let hermit = w.node("A Hermit");
+    // Only who knows a fact could name these two: nobody knows them, and they touch no Edge.
+    let ysra = w.secret_node("Lady Ysra", &[], &[]);
+    let mill = w.secret_node("Old Mill", &[], &[]);
+    let owns = w.edge(cult, duke, "owns");
+    let inside = w.within(cult, city);
+    let text = format!("He answers to @[The City](node:{city}).");
+    let card = |known_by| CardContent {
+        title: "Duke Perrin".into(),
+        hook: String::new(),
+        traits: Vec::new(),
+        secrets: vec![new_entry(text.clone(), known_by)],
+    };
+    save_card(&w.path, duke, card(only(&[silas])), None).unwrap();
+    for (being_hidden, level) in [(false, "littleKnown"), (true, "secret")] {
+        let sent_with = |knowers: &[i64]| {
+            let known_by = || {
+                if being_hidden {
+                    hidden_by(knowers)
+                } else {
+                    only(knowers)
+                }
+            };
+            for id in [cult, hermit] {
+                set_node_known_by(&w.path, id, known_by()).unwrap();
+            }
+            for id in [owns, inside] {
+                set_edge_known_by(&w.path, id, known_by()).unwrap();
+            }
+            let id = get_node(&w.path, duke).unwrap().secrets[0].id;
+            let mut content = card(known_by());
+            content.secrets[0].id = Some(id);
+            save_card(&w.path, duke, content, None).unwrap();
+            on_the_wire(&w, duke, silas)
+        };
+
+        let alone = sent_with(&[silas]);
+        assert_eq!(alone, sent_with(&[silas, ysra, mill]));
+
+        let said = format!("\"level\":\"{level}\"");
+        // The Cult, its two Edges and the Duke's secret link in the graph; the Hermit is unplaced.
+        assert_eq!(alone[0].matches(&said).count(), 4, "{}", alone[0]);
+        assert!(alone[1].contains(&said), "{}", alone[1]);
+        assert!(alone[2].contains(&said), "{}", alone[2]);
+        for answer in &alone {
+            for word in ["Lady Ysra", "Old Mill", "knowers", "beingHidden", "scope"] {
+                assert!(!answer.contains(word), "{word}: {answer}");
+            }
         }
     }
 }
@@ -841,7 +995,7 @@ fn a_secret_node_its_audience_knows_is_shown_even_when_all_its_edges_are_hidden(
     let harbour = w.node("Harbour");
     let cult = w.secret_node("The Cult", &[], &[silas]);
     let rules = w.edge(cult, harbour, "rules");
-    set_edge_audiences(&w.path, rules, &[harbour]).unwrap();
+    set_edge_known_by(&w.path, rules, only(&[harbour])).unwrap();
     let view = as_seen_by(silas);
 
     assert_eq!(w.hidden(view), (vec![harbour], vec![rules]));
@@ -865,7 +1019,7 @@ fn a_secret_node_nobody_on_its_list_is_shown_for_no_audience_at_all() {
     let harbour = w.node("Harbour");
     let cult = w.secret_node("The Cult", &[], &[]);
     let rules = w.edge(cult, harbour, "rules");
-    set_edge_audiences(&w.path, rules, &[harbour]).unwrap();
+    set_edge_known_by(&w.path, rules, only(&[harbour])).unwrap();
     let view = as_seen_by(silas);
 
     assert!(w.hidden(view).0.contains(&cult));

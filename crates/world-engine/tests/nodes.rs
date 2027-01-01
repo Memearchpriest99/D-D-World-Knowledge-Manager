@@ -2,12 +2,13 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use support::links::{new_entry, nobody};
 use world_engine::CURRENT_SCHEMA_VERSION;
 
 use tempfile::tempdir;
 use world_engine::{
-    create_node, create_world, get_node, list_nodes, open_world, update_node, EngineError,
-    NodeContent, SecretContent, HOOK_LIMIT, TRAIT_NUDGE_THRESHOLD,
+    create_node, create_world, get_node, list_nodes, open_world, save_card, CardContent,
+    EngineError, HOOK_LIMIT, TRAIT_NUDGE_THRESHOLD,
 };
 
 fn new_world(dir: &Path) -> PathBuf {
@@ -60,17 +61,17 @@ fn every_field_of_a_node_can_be_edited_and_the_edit_persists_after_reopening() {
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
 
-    let saved = update_node(
+    let saved = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn at Brackwater".into(),
             hook: "A smuggler's haunt with a cellar that floods at high tide.".into(),
             traits: traits(&["smells of tar", "creaking sign"]),
-            secrets: vec![SecretContent {
-                text: "The innkeeper is the smugglers' paymaster.".into(),
-                ..Default::default()
-            }],
+            secrets: vec![new_entry(
+                "The innkeeper is the smugglers' paymaster.",
+                nobody(),
+            )],
         },
         None,
     )
@@ -96,10 +97,10 @@ fn a_hook_of_exactly_the_limit_is_saved_and_counted_in_characters_not_bytes() {
     let id = create_node(&path, "Café").unwrap().id;
     let hook = "é".repeat(HOOK_LIMIT); // 200 characters, 400 bytes
 
-    update_node(
+    save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "Café".into(),
             hook: hook.clone(),
             ..Default::default()
@@ -116,10 +117,10 @@ fn a_hook_over_200_characters_is_rejected_and_the_node_keeps_its_previous_conten
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
-    update_node(
+    save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             hook: "Keep me".into(),
             ..Default::default()
@@ -128,10 +129,10 @@ fn a_hook_over_200_characters_is_rejected_and_the_node_keeps_its_previous_conten
     )
     .unwrap();
 
-    let err = update_node(
+    let err = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             hook: "x".repeat(HOOK_LIMIT + 1),
             ..Default::default()
@@ -158,10 +159,10 @@ fn more_than_five_traits_saves_and_raises_the_nudge() {
     let six = traits(&["a", "b", "c", "d", "e", "f"]);
     assert_eq!(six.len(), TRAIT_NUDGE_THRESHOLD + 1);
 
-    let saved = update_node(
+    let saved = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             traits: six.clone(),
             ..Default::default()
@@ -182,10 +183,10 @@ fn exactly_five_traits_does_not_raise_the_nudge() {
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
 
-    let saved = update_node(
+    let saved = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             traits: traits(&["a", "b", "c", "d", "e"]),
             ..Default::default()
@@ -203,17 +204,14 @@ fn blank_traits_are_dropped_and_titles_and_hooks_are_trimmed() {
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
 
-    let saved = update_node(
+    let saved = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "  The Old Inn  ".into(),
             hook: "  Smoky.  ".into(),
             traits: traits(&["  ", "Brave", ""]),
-            secrets: vec![SecretContent {
-                text: "   ".into(),
-                ..Default::default()
-            }],
+            secrets: vec![new_entry("   ", nobody())],
         },
         None,
     )
@@ -231,10 +229,10 @@ fn a_blank_title_is_rejected_on_update_and_the_node_is_unchanged() {
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
 
-    let err = update_node(
+    let err = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: " ".into(),
             ..Default::default()
         },
@@ -267,10 +265,10 @@ fn a_node_with_only_a_title_is_a_stub_until_any_content_is_added() {
     let id = create_node(&path, "The Old Inn").unwrap().id;
     assert!(get_node(&path, id).unwrap().stub);
 
-    let with_hook = update_node(
+    let with_hook = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             hook: "Smoky.".into(),
             ..Default::default()
@@ -280,10 +278,10 @@ fn a_node_with_only_a_title_is_a_stub_until_any_content_is_added() {
     .unwrap();
     assert!(!with_hook.stub);
 
-    let with_traits = update_node(
+    let with_traits = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             traits: traits(&["Brave"]),
             ..Default::default()
@@ -293,15 +291,12 @@ fn a_node_with_only_a_title_is_a_stub_until_any_content_is_added() {
     .unwrap();
     assert!(!with_traits.stub);
 
-    let with_secrets = update_node(
+    let with_secrets = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
-            secrets: vec![SecretContent {
-                text: "Hidden.".into(),
-                ..Default::default()
-            }],
+            secrets: vec![new_entry("Hidden.", nobody())],
             ..Default::default()
         },
         None,
@@ -315,10 +310,10 @@ fn a_node_goes_back_to_stub_when_its_content_is_cleared_and_whitespace_is_not_co
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "The Old Inn").unwrap().id;
-    update_node(
+    save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             hook: "Smoky.".into(),
             ..Default::default()
@@ -327,10 +322,10 @@ fn a_node_goes_back_to_stub_when_its_content_is_cleared_and_whitespace_is_not_co
     )
     .unwrap();
 
-    let cleared = update_node(
+    let cleared = save_card(
         &path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Old Inn".into(),
             hook: "   ".into(),
             ..Default::default()
@@ -348,7 +343,7 @@ fn updating_or_reading_a_missing_node_says_it_is_not_found() {
     let path = new_world(dir.path());
 
     let read = get_node(&path, 999).unwrap_err();
-    let write = update_node(&path, 999, content("Ghost"), None).unwrap_err();
+    let write = save_card(&path, 999, content("Ghost"), None).unwrap_err();
 
     assert!(
         matches!(read, EngineError::NodeNotFound(999)),
@@ -377,8 +372,8 @@ fn a_world_from_schema_version_two_gets_nodes_after_it_is_opened() {
     assert_eq!(get_node(&path, id).unwrap().title, "The Old Inn");
 }
 
-fn content(title: &str) -> NodeContent {
-    NodeContent {
+fn content(title: &str) -> CardContent {
+    CardContent {
         title: title.to_string(),
         ..Default::default()
     }

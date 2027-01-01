@@ -3,12 +3,14 @@
 //! tier's when none is loaded).
 mod support;
 
-use inference::{pinned_rules, suggest_session_proposals, Scripted, SESSION_PROPOSAL_KIND};
+use inference::{
+    pinned_rules_without_secret_texts, suggest_session_proposals, Scripted, SESSION_PROPOSAL_KIND,
+};
 use serde_json::json;
 use support::{gpu, rtx, Rig};
 use world_engine::{
-    create_node, create_world, list_labels, parse_model_tiers, set_node_labels, set_node_text,
-    update_node, NodeContent, TextField, WORLD_RULES_LABEL,
+    create_node, create_world, list_labels, parse_model_tiers, save_card, set_node_labels,
+    set_node_text, CardContent, TextField, WORLD_RULES_LABEL,
 };
 
 const HEADER: &str = "World Rules. These hold in this World";
@@ -24,10 +26,10 @@ fn world(rig: &Rig) -> (std::path::PathBuf, i64) {
         .unwrap()
         .id;
     let rule = create_node(&path, "No spellcasting").unwrap().id;
-    update_node(
+    save_card(
         &path,
         rule,
-        NodeContent {
+        CardContent {
             title: "No spellcasting".into(),
             hook: "Magic is not cast by anyone.".into(),
             ..Default::default()
@@ -66,7 +68,7 @@ fn the_session_prompt_opens_with_the_pinned_rules_before_the_session_instruction
     rig.fake.push_reply(Scripted::Reply(
         json!({ "edges": [], "flips": [] }).to_string(),
     ));
-    let rules = pinned_rules(&ai, &path, false).unwrap();
+    let rules = pinned_rules_without_secret_texts(&ai, &path).unwrap();
 
     suggest_session_proposals(&ai, &path, session).unwrap();
 

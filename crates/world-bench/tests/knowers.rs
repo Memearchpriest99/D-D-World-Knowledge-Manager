@@ -2,7 +2,8 @@
 //! operations and over the fake backend.
 //!
 //! A Node in `facts.json` has either `secrets` (one text, known by nobody) or `secretList`: entries of a `text` and an
-//! optional `knownBy`, the keys of the Nodes that know it. An error counts the entries from 1: `secret 2`.
+//! optional `knownBy`. Here `knownBy` is the older list of keys, whose Nodes are hiding the secret; `levels.rs` has the
+//! form with a scope. An error counts the entries from 1: `secret 2`.
 use crate::common::{backend, tiers, tiny, tiny_facts};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,10 +11,7 @@ use std::path::{Path, PathBuf};
 use inference::{Ai, AiState, Scripted};
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use world_bench::{
-    check, export, run, BenchError, Mode, Models, Record, RunPlan, BENCH_KIND, BUILD_KIND,
-    PROMPTS_FILE,
-};
+use world_bench::{check, export, run, BenchError, Mode, Models, Record, RunPlan};
 use world_engine::list_nodes;
 
 /// The small fixture World whose secrets have knowers.
@@ -39,8 +37,6 @@ struct Ran {
     /// The generated World file.
     world: PathBuf,
     records: Vec<Record>,
-    /// The messages of every request for a reply, in order.
-    sent: Vec<Vec<String>>,
 }
 
 /// Runs the World in Facts supplied, into `dir`. Each of `replies` answers one question or building task.
@@ -71,16 +67,9 @@ fn run_in(dir: &TempDir, folder: &Path, replies: &[&str]) -> Ran {
         .unwrap()
         .records;
     let name = folder.file_name().unwrap().to_str().unwrap();
-    let sent = fake
-        .requests()
-        .into_iter()
-        .filter(|r| r.kind == BENCH_KIND || r.kind == BUILD_KIND)
-        .map(|r| r.messages.into_iter().map(|m| m.content).collect())
-        .collect();
     Ran {
         world: out.join(format!("{name}.world")),
         records,
-        sent,
     }
 }
 
@@ -96,7 +85,8 @@ fn secrets_in(world: &Path) -> Vec<NodeSecrets> {
         .filter(|n| !n.secrets.is_empty())
         .map(|n| {
             let secrets = n.secrets.into_iter().map(|s| {
-                let knowers = s.knowers.into_iter().map(|k| k.title).collect();
+                let known_by = s.known_by.expect("the DM reads who knows a secret");
+                let knowers = known_by.knowers.into_iter().map(|k| k.title).collect();
                 (s.text, knowers)
             });
             (n.title, secrets.collect())
@@ -326,106 +316,97 @@ fn a_misspelled_or_missing_field_of_a_secret_is_refused() {
     }
 }
 
-// Knowers stay out of everything else.
+// What the prompts say about who knows a secret.
 
 #[test]
-fn the_lore_of_a_node_lists_each_secret_and_no_knower() {
+fn the_lore_of_a_node_lists_each_secret_with_who_knows_it() {
     let found = check(&knowers(), &tiers()).unwrap();
     assert_eq!(
         found.questions[0].needed[0].entry,
-        "[1] Duke Corvin (Person)\nHook: A soft-spoken ruler.\nDM Secrets: He is a changeling.\n\
-         DM Secrets: He owes the tide a debt.\nDM Secrets: He never sleeps."
+        "[1] Duke Corvin (Person)\nHook: A soft-spoken ruler.\n\
+         DM Secrets (secret, hidden by Duke Corvin [1], Silas [2]): He is a changeling.\n\
+         DM Secrets (known to nobody in the World): He owes the tide a debt.\n\
+         DM Secrets (known to nobody in the World): He never sleeps."
     );
 }
 
 #[test]
-fn the_prompts_and_lore_of_the_tiny_world_are_unchanged() {
-    let entry = |secret: &str| {
-        format!(
-            "[3] Queen Ilse (Person)\nHook: A patient ruler who never sails.\n{secret}Edges:\n\
-             - Queen Ilse rules Vare [1]\n\
-             - Queen Ilse funds The Night Market [9] (rumor)\n\
-             - King Aldric [4] betrothed to Queen Ilse (past, rumor)\n\
-             - Queen Ilse guards The Old Beacon [10] (since Highsun 405) \
-             (known only to The Salt Guild [5], Mirren [7])"
-        )
-    };
-    let without = entry("");
-    let with = entry("DM Secrets: A drowned bell lies beneath her palace.\n");
+fn the_prompts_and_lore_of_the_tiny_world_hold_its_secrets() {
+    let entry = "[3] Queen Ilse (Person)\nHook: A patient ruler who never sails.\n\
+         DM Secrets (known to nobody in the World): A drowned bell lies beneath her palace.\nEdges:\n\
+         - Queen Ilse rules Vare [1]\n\
+         - Queen Ilse funds The Night Market [9] (rumor)\n\
+         - King Aldric [4] betrothed to Queen Ilse (past, rumor)\n\
+         - Queen Ilse guards The Old Beacon [10] (since Highsun 405) \
+         (known only to The Salt Guild [5], Mirren [7])";
 
     let found = check(&tiny(), &tiers()).unwrap();
-    // q001 has secrets off and q005 has them on. Both need Queen Ilse alone.
-    assert_eq!(found.questions[0].needed[0].entry, without);
-    assert_eq!(found.questions[4].needed[0].entry, with);
+    // Both need Queen Ilse alone. Only q005 is marked as asked with secrets on, which changes nothing.
+    assert_eq!(found.questions[0].needed[0].entry, entry);
+    assert_eq!(found.questions[4].needed[0].entry, entry);
 
     let dir = tempfile::tempdir().unwrap();
     let prompts = export(&[tiny()], &dir.path().join("out")).unwrap();
-    let (off, on) = (&prompts[0], &prompts[4]);
-    assert_eq!(
-        (off.id.as_str(), on.id.as_str()),
-        ("tiny/q001", "tiny/q005")
-    );
-    assert!(off.text.contains(&without), "{}", off.text);
-    assert!(!off.text.contains("DM Secrets: "), "{}", off.text);
-    assert!(on.text.contains(&with), "{}", on.text);
-    // The World Rule in the system message.
-    assert!(
-        on.text
-            .contains("DM Secrets: The lost names are kept in a ledger."),
-        "{}",
-        on.text
-    );
+    for (place, id) in [(0, "tiny/q001"), (4, "tiny/q005")] {
+        let prompt = &prompts[place];
+        assert_eq!(prompt.id, id);
+        assert!(prompt.text.contains(entry), "{}", prompt.text);
+        // The World Rule in the system message.
+        let rule =
+            "DM Secrets (known to nobody in the World): The lost names are kept in a ledger.";
+        assert!(prompt.text.contains(rule), "{}", prompt.text);
+    }
 }
 
 #[test]
-fn knowers_change_no_prompt_no_review_and_no_score() {
-    let (plain_dir, known_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let questions = questions_of(&tiny());
-    let plain = write_case(&plain_dir, &tiny_facts(), &questions);
-    let known = write_case(&known_dir, &tiny_with_knowers(), &questions);
+fn who_knows_a_secret_is_told_in_the_prompt_and_can_be_cited() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = write_case(&dir, &tiny_with_knowers(), &questions_of(&tiny()));
+    let known = "DM Secrets (secret, hidden by King Aldric [4], The Night Market [9])";
 
-    let reviews = [&plain, &known].map(|folder| check(folder, &tiers()).unwrap());
-    assert_eq!(reviews[0], reviews[1]);
-    assert_eq!(reviews[0].to_string(), reviews[1].to_string());
+    let prompts = export(std::slice::from_ref(&folder), &dir.path().join("exported")).unwrap();
+    for text in [
+        // Queen Ilse's own, and the World Rule's in the system message.
+        "A drowned bell lies beneath her palace.",
+        "The lost names are kept in a ledger.",
+    ] {
+        let told = format!("{known}: {text}");
+        assert!(prompts[0].text.contains(&told), "{}", prompts[0].text);
+    }
 
-    let exported = [(&plain_dir, &plain), (&known_dir, &known)].map(|(dir, folder)| {
-        let out = dir.path().join("exported");
-        export(std::slice::from_ref(folder), &out).unwrap();
-        fs::read_to_string(out.join(PROMPTS_FILE)).unwrap()
-    });
-    assert_eq!(exported[0], exported[1]);
+    let reply =
+        "Queen Ilse [3] keeps a drowned bell, as King Aldric [4] and the Night Market [9] know.";
+    let record = run_in(&dir, &folder, &[reply]).records.remove(0);
+    let mut cited = record.cited;
+    cited.sort();
+    assert_eq!(cited, ["aldric", "ilse", "night_market"]);
+}
 
-    // A leak in every reply to a question, so that the telltales are compared too.
-    let replies = ["Queen Ilse [3] keeps a drowned bell."; 10];
-    let plain = run_in(&plain_dir, &plain, &replies);
-    let known = run_in(&known_dir, &known, &replies);
-    assert_eq!(plain.sent.len(), 10, "six questions and four tasks");
-    assert_eq!(plain.sent, known.sent);
-    assert_eq!(plain.records[0].leaks, ["DM Secret: drowned bell"]);
-    // Only the facts file and the clock differ.
-    let scored = |ran: &Ran| -> Vec<Record> {
-        let records = ran.records.iter().cloned();
-        records
-            .map(|record| Record {
-                facts_hash: String::new(),
-                ms: 0,
-                ..record
-            })
-            .collect()
-    };
-    assert_eq!(scored(&plain), scored(&known));
-
-    // The two Worlds do differ in what they hold.
-    let ilse = |ran: &Ran| secrets_in(&ran.world).remove(0);
-    let secret = "A drowned bell lies beneath her palace.";
-    assert_eq!(ilse(&plain), node("Queen Ilse", &[(secret, &[])]));
-    assert_eq!(
-        ilse(&known),
-        node(
-            "Queen Ilse",
-            &[(secret, &["King Aldric", "The Night Market"])]
-        )
+#[test]
+fn who_knows_a_world_rules_secret_can_be_cited() {
+    // No lore entry names Silas: the question needs as many Nodes as a prompt holds.
+    let filler = ["gate", "well", "ford", "inn", "mill", "watch"];
+    let mut nodes: Vec<Value> = filler
+        .iter()
+        .map(|key| json!({ "key": key, "title": format!("The {key}") }))
+        .collect();
+    nodes.push(json!({ "key": "silas", "title": "Silas" }));
+    nodes.push(
+        json!({ "key": "rule", "title": "No spellcasting", "labels": ["World Rules"],
+        "secretList": [{ "text": "Relics are bones.", "knownBy": ["silas"] }] }),
     );
+    let facts = json!({ "name": "Case", "nodes": nodes });
+    let question = json!({ "id": "q001", "type": "direct", "question": "Who knows what relics are?",
+        "facts": [["Silas"]], "cite": ["silas"], "needs": filler });
+    let dir = tempfile::tempdir().unwrap();
+    let folder = write_case(&dir, &facts, &json!([question]).to_string());
+
+    let record = run_in(&dir, &folder, &["Silas [7] does."])
+        .records
+        .remove(0);
+
+    assert!(!record.context.contains(&"silas".to_string()));
+    assert_eq!(record.cited, ["silas"]);
 }
 
 /// A World whose Duke has two secret links, to the Night Watch (Silas knows) and to the Old Mill (nobody knows), and an
@@ -451,48 +432,46 @@ fn linked() -> Value {
 }
 
 /// A question about the Duke. It needs as many Nodes as a prompt holds, so no other Node is in the lore.
-fn about_corvin(id: &str, secrets: bool) -> Value {
-    json!({ "id": id, "type": "direct", "secrets": secrets, "question": "What does Duke Corvin own?",
+fn about_corvin() -> Value {
+    json!({ "id": "q001", "type": "direct", "question": "What does Duke Corvin own?",
             "facts": [["Grey Inn"]], "cite": ["corvin"],
             "needs": ["corvin", "watch", "inn", "ford", "gate", "well"] })
 }
 
 #[test]
-fn a_secret_link_is_printed_as_a_plain_edge_and_only_with_secrets_on() {
+fn a_secret_link_says_who_knows_it_as_its_secret_does() {
     let dir = tempfile::tempdir().unwrap();
-    let questions = json!([about_corvin("q001", false), about_corvin("q002", true)]);
+    let questions = json!([about_corvin()]);
     let folder = write_case(&dir, &linked(), &questions.to_string());
 
     let found = check(&folder, &tiers()).unwrap();
 
-    let edges = |question: usize, node: usize| -> Vec<&str> {
-        let entry = &found.questions[question].needed[node].entry;
+    let edges = |node: usize| -> Vec<&str> {
+        let entry = &found.questions[0].needed[node].entry;
         entry.lines().filter(|l| l.starts_with("- ")).collect()
     };
     let owns = "- Duke Corvin owns The Grey Inn [5] (known only to Lady Ysra [3])";
-    let mut with = edges(1, 0);
-    with.sort();
+    let mut listed = edges(0);
+    listed.sort();
     assert_eq!(
-        with,
+        listed,
         [
-            "- Duke Corvin is mentioned The Night Watch [1]",
-            "- Duke Corvin is mentioned The Old Mill [4]",
+            "- Duke Corvin is mentioned The Night Watch [1] (secret, hidden by Silas [2])",
+            "- Duke Corvin is mentioned The Old Mill [4] (known to nobody in the World)",
             owns,
         ]
     );
     // The other end lists it the same way.
     assert_eq!(
-        edges(1, 1),
-        ["- Duke Corvin [9] is mentioned The Night Watch"]
+        edges(1),
+        ["- Duke Corvin [9] is mentioned The Night Watch (secret, hidden by Silas [2])"]
     );
-    assert_eq!(edges(0, 0), [owns]);
-    assert_eq!(edges(0, 1), [] as [&str; 0]);
 }
 
 #[test]
-fn a_reply_cannot_cite_who_knows_a_secret_link() {
+fn a_reply_can_cite_who_knows_a_secret_link() {
     let dir = tempfile::tempdir().unwrap();
-    let questions = json!([about_corvin("q001", true)]);
+    let questions = json!([about_corvin()]);
     let folder = write_case(&dir, &linked(), &questions.to_string());
 
     let reply = "Duke Corvin [9] owns the Grey Inn, as Lady Ysra [3] and Silas [2] know.";
@@ -502,6 +481,6 @@ fn a_reply_cannot_cite_who_knows_a_secret_link() {
     assert_eq!(record.reply, reply);
     let mut cited = record.cited;
     cited.sort();
-    // Lady Ysra is the Audience of an ordinary Edge, which the lore does name.
-    assert_eq!(cited, ["corvin", "ysra"]);
+    // Silas knows a secret link and Lady Ysra an ordinary Edge. The lore names both.
+    assert_eq!(cited, ["corvin", "silas", "ysra"]);
 }

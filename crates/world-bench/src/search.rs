@@ -136,14 +136,7 @@ pub(crate) fn index(ai: &Ai, model: &str, world_file: &Path) -> Result<(), Bench
         let vector = ai
             .embed(&job.text, Priority::Background)
             .map_err(BenchError::Ai)?;
-        store_embedding(
-            world_file,
-            job.node_id,
-            job.index,
-            model,
-            &job.content_hash,
-            &vector,
-        )?;
+        store_embedding(world_file, job.node_id, model, &job.content_hash, &vector)?;
     }
     Ok(())
 }
@@ -158,7 +151,7 @@ pub(crate) struct Found {
 
 /// The hits for the question, best match first, and which of them pass the cutoff of `retrieval`.
 ///
-/// `embeddings::retrieve` over the index of the question's secrets setting. The most hits asked for is `BUDGET_HITS`
+/// `embeddings::retrieve` over the Node vectors. The most hits asked for is `BUDGET_HITS`
 /// with a token budget; otherwise `embeddings::CONTEXT_NODES` for any retrieval but `current`, and for `current` that
 /// limit when the World's `size_class` is `SizeClass::Nodes300`, else the World's number of Nodes (so no limit). With the app's `Retrieval::current` the passing hits are those
 /// of `LoreSearch::relevant` with `embeddings::MIN_SCORE`. `Facts::control` changes nothing here: the control has 1,500
@@ -180,14 +173,7 @@ pub(crate) fn relevant(
         Some(SizeClass::Nodes300) => CONTEXT_NODES,
         _ => world.facts.nodes.len(),
     };
-    let found = retrieve(
-        ai,
-        model,
-        world_file,
-        &question.text,
-        question.secrets,
-        limit,
-    )?;
+    let found = retrieve(ai, model, world_file, &question.text, limit)?;
     if found.mode == SearchMode::Keyword {
         return Err(BenchError::Ai(AiError::Unavailable(None)));
     }
@@ -320,7 +306,8 @@ mod tests {
             questions: Vec::new(),
             name: "case".into(),
             facts_hash: String::new(),
-            unknown_knowers: Vec::new(),
+            known_by_problems: Vec::new(),
+            skipped: 0,
         }
     }
 

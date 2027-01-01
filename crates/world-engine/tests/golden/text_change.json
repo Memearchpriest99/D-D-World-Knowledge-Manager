@@ -4,6 +4,7 @@
       "certainty": "canon",
       "containment": false,
       "id": 11,
+      "level": "public",
       "predicate": "is mentioned",
       "secret": false,
       "source": 2,
@@ -16,6 +17,7 @@
       "certainty": "canon",
       "containment": false,
       "id": 11,
+      "level": "public",
       "predicate": "is mentioned",
       "secret": false,
       "source": 2,
@@ -27,7 +29,12 @@
     "hook": "Trade with @[Hollow Keep](node:3).",
     "id": 2,
     "is_session_log": false,
-    "knowers": [],
+    "known_by": {
+      "beingHidden": false,
+      "knowers": [],
+      "level": "public",
+      "scope": "everyone"
+    },
     "labels": [
       {
         "builtin": true,
@@ -35,8 +42,8 @@
         "name": "City"
       }
     ],
+    "level": "public",
     "over_trait_nudge": false,
-    "secret": false,
     "secrets": [],
     "stub": false,
     "title": "Vell",

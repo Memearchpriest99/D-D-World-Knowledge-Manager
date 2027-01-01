@@ -34,7 +34,7 @@ pub use onboarding_summary::{
     delete_onboarding_summary, list_onboarding_summaries, open_onboarding_summary, CreatedNode,
     OnboardingSummary, SavedOnboardingSummary,
 };
-pub use pinned::{pinned_rules, with_pinned_rules};
+pub use pinned::{pinned_rules, pinned_rules_without_secret_texts, with_pinned_rules};
 pub use scheduler::Priority;
 pub use session::{suggest_session_proposals, SessionSuggestError, SESSION_PROPOSAL_KIND};
 pub use sidecar::{embedding_args, generation_args, gpu_from_device, SidecarBackend};

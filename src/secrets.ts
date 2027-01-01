@@ -1,17 +1,18 @@
-// DM Secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
+// The secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
 // stored; this module holds the rows on screen, works out what a save sends, and merges what a save returns into the
 // rows the DM is still typing in.
 
-import type { AudienceNode } from "./audiences";
-import type { ViewAs } from "./viewAs";
+import type { AudienceNode } from "./audiences.ts";
+import { contentOf, sameKnownBy, type KnownBy, type KnownByContent, type KnownByLevel } from "./knownBy.ts";
+import type { ViewAs } from "./viewAs.ts";
 
-/** One secret as the engine returns it: its id, its position, its text and the Nodes that know it. */
+/** One secret as the engine returns it: its id, its position, its text and who knows it (ADR 0034). */
 export interface SecretData {
   id: number;
   nodeId: number;
   position: number;
   text: string;
-  knowers: AudienceNode[];
+  knownBy: KnownBy;
 }
 
 /**
@@ -23,19 +24,23 @@ export interface SecretRow {
   key: string;
   id: number | null;
   text: string;
-  knowers: AudienceNode[];
+  knownBy: SecretKnownBy;
 }
 
-/** One entry of the list a save sends: `knowerIds` are Node ids, and the engine trims the text it stores. */
+/** Who knows a secret on the card. The level is null until a save answers: only the engine says it. */
+export type SecretKnownBy = Omit<KnownBy, "level"> & { level: KnownByLevel | null };
+
+/** One entry of the list a save sends: its Known by is the choice, and the engine trims the text it stores. */
 export interface SecretEntry {
   id: number | null;
   text: string;
-  knowerIds: number[];
+  knownBy: KnownByContent;
 }
 
-export const REMOVE_SECRET_WARNING = "Older Checkpoints keep this text.";
+/** The Known by of a new secret: nobody knows it until the DM widens it. */
+const NEW_KNOWN_BY: SecretKnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: null };
 
-const NOBODY = "Known by nobody in the World. Only you know this.";
+export const REMOVE_SECRET_WARNING = "Older Checkpoints keep this text.";
 
 // The engine trims with Rust, which removes the Unicode White_Space characters. JS trim() differs: it also removes
 // U+FEFF and keeps U+0085. A row that one side calls blank and the other does not would shift every id after it
@@ -54,7 +59,7 @@ export function isBlank(text: string): boolean {
  */
 export function forgetMissingSecrets(rows: SecretRow[], held: SecretData[]): SecretRow[] {
   const ids = new Set(held.map((s) => s.id));
-  return rows.map((r) => (r.id !== null && !ids.has(r.id) ? { ...r, id: null } : r));
+  return rows.map((r) => (r.id !== null && !ids.has(r.id) ? { ...r, id: null, knownBy: { ...r.knownBy, level: null } } : r));
 }
 
 /**
@@ -69,7 +74,7 @@ export function secretRows(saved: SecretData[], shown: SecretRow[] = []): Secret
       key: onScreen?.key ?? String(s.id),
       id: s.id,
       text: s.text,
-      knowers: s.knowers,
+      knownBy: s.knownBy,
     };
   });
   const kept = shown.filter(
@@ -80,7 +85,7 @@ export function secretRows(saved: SecretData[], shown: SecretRow[] = []): Secret
 
 /** A blank row, last, known by nobody. `n` numbers the key, so each new row has its own. */
 export function addSecretRow(rows: SecretRow[], n: number): SecretRow[] {
-  return [...rows, { key: `new-${n}`, id: null, text: "", knowers: [] }];
+  return [...rows, { key: `new-${n}`, id: null, text: "", knownBy: NEW_KNOWN_BY }];
 }
 
 /** The rows with one row's text changed. */
@@ -88,17 +93,28 @@ export function editSecretText(rows: SecretRow[], key: string, text: string): Se
   return rows.map((r) => (r.key === key ? { ...r, text } : r));
 }
 
-/** The rows with one row's knowers set to these Node ids, in the order of the candidate Nodes' ids. */
-export function setSecretKnowers(
+/**
+ * The rows with one row's Known by set to this choice. The knowers are named from `nodes`, lowest id first. The row keeps
+ * its level: a saved row keeps the engine's until a save answers, and a row with no id has none (null). Other rows are
+ * the same objects.
+ */
+export function setSecretKnownBy(
   rows: SecretRow[],
   key: string,
-  ids: number[],
+  content: KnownByContent,
   nodes: AudienceNode[],
 ): SecretRow[] {
-  const knowers = nodes
-    .filter((n) => ids.includes(n.id))
-    .sort((a, b) => a.id - b.id);
-  return rows.map((r) => (r.key === key ? { ...r, knowers } : r));
+  const some = content.scope === "some";
+  const knowers = some
+    ? nodes.filter((n) => content.knowerIds.includes(n.id)).sort((a, b) => a.id - b.id)
+    : [];
+  return rows.map((r) => {
+    if (r.key !== key) return r;
+    return {
+      ...r,
+      knownBy: { scope: content.scope, beingHidden: some && content.beingHidden, knowers, level: r.knownBy.level },
+    };
+  });
 }
 
 /** The rows without the one with this key. */
@@ -113,7 +129,7 @@ export function removeSecretRow(rows: SecretRow[], key: string): SecretRow[] {
 export function secretContent(rows: SecretRow[]): SecretEntry[] {
   return rows
     .filter((r) => !isBlank(r.text))
-    .map((r) => ({ id: r.id, text: r.text, knowerIds: r.knowers.map((k) => k.id) }));
+    .map((r) => ({ id: r.id, text: r.text, knownBy: contentOf(r.knownBy) }));
 }
 
 /**
@@ -123,18 +139,23 @@ export function secretContent(rows: SecretRow[]): SecretEntry[] {
  * has no id. A row not sent is left as it is. The text and knowers on screen are kept as typed.
  */
 export function mergeSavedSecrets(now: SecretRow[], sent: SecretRow[], saved: SecretData[]): SecretRow[] {
-  const idByKey = new Map<string, number>();
+  const savedByKey = new Map<string, SecretData>();
   sent
     .filter((r) => !isBlank(r.text))
     .forEach((r, i) => {
       const s = saved[i];
-      if (s) idByKey.set(r.key, s.id);
+      if (s) savedByKey.set(r.key, s);
     });
-  const sentKeys = new Set(sent.map((r) => r.key));
+  const sentByKey = new Map(sent.map((r) => [r.key, r]));
   return now.map((r) => {
-    const id = idByKey.get(r.key);
-    if (id !== undefined) return { ...r, id };
-    if (sentKeys.has(r.key)) return { ...r, id: null };
+    const s = savedByKey.get(r.key);
+    if (s !== undefined) {
+      // The engine's Known by (with its level) replaces the row's only when the row still has the choice that was sent.
+      const sentRow = sentByKey.get(r.key);
+      const unchanged = sentRow !== undefined && sameKnownBy(r.knownBy, sentRow.knownBy);
+      return { ...r, id: s.id, knownBy: unchanged ? s.knownBy : r.knownBy };
+    }
+    if (sentByKey.has(r.key)) return { ...r, id: null, knownBy: { ...r.knownBy, level: null } };
     return r;
   });
 }
@@ -144,23 +165,18 @@ export function removalNeedsWarning(row: SecretRow): boolean {
   return row.id !== null || !isBlank(row.text);
 }
 
-/** The line under a secret's picker: who knows it, or that nobody does. */
-export function secretKnownBySummary(knowers: AudienceNode[]): string {
-  if (knowers.length === 0) return NOBODY;
-  return `Known by ${knowers.map((k) => k.title).join(", ")}.`;
-}
-
-/** The delete confirmation's line for the Known by entries that go with a Node. Nothing at zero. */
-export function knownByLossText(count: number): string {
-  if (count === 0) return "";
-  if (count === 1) return "1 Known by entry on a secret or a secret Node will be removed with it.";
-  return `${count} Known by entries on secrets or secret Nodes will be removed with it.`;
-}
-
-/** The badge a Node with at least one saved DM Secret shows. It is not a Label. */
+/** The badge a Node with at least one saved secret shows. It is not a Label. */
 export const HAS_SECRETS = "Has secrets";
+/** The name of the badge on the card, where it is a hint: a question, as every hint's name is. */
+export const HAS_SECRETS_QUESTION = "What does Has secrets mean?";
+/** The badge's tooltip: the badge is about a secret text on the card, not about who knows the Node. */
+export const HAS_SECRETS_NOTE = "This card holds a secret text. The badge does not say who knows the Node.";
+/** The filter's label on the canvas and the list. */
+export const SECRETS_FILTER_LABEL = "Only Nodes with a secret text on the card";
+/** The legend line of the "has secrets" mark. */
+export const HAS_SECRETS_LEGEND = "\"has secrets\" in brackets: the card holds a secret text";
 
-/** Whether a Node holds at least one saved DM Secret. The Secret Label alone does not count. */
+/** Whether a Node holds at least one saved secret. */
 export function holdsSecrets(node: { secrets?: readonly unknown[] }): boolean {
   return (node.secrets?.length ?? 0) > 0;
 }
@@ -202,5 +218,5 @@ export function secretsOnlyCanvas<T extends { node: { id: number; secrets?: read
 
 /** The line that says the filter left nothing with a secret on the canvas, or null when a Node with one is drawn. */
 export function secretsFilterNote(drawn: { node: { secrets?: readonly unknown[] } }[]): string | null {
-  return drawn.some((n) => holdsSecrets(n.node)) ? null : "No Nodes in this view hold DM Secrets.";
+  return drawn.some((n) => holdsSecrets(n.node)) ? null : "No Node in this view holds a secret text.";
 }

@@ -1,16 +1,18 @@
-//! Who knows a secret stays on the card (ADR 0034, secrets-and-knowers ticket 02): no text the engine hands to a model
-//! or a search names a knower, in any mode. The lore context's own test is `crates/embeddings/tests/secret_knowers.rs`.
+//! Who knows a secret stays out of the vectors, the keyword search and the Session Log prompt (ADR 0034, amendment of
+//! 2026-12-30). The pinned World Rules of the Lore Assistant do say it. The lore context's own tests are
+//! `crates/embeddings/tests/knowledge_levels.rs`.
 mod support;
 
 use std::path::{Path, PathBuf};
 
+use support::links::hidden_by;
 use support::open;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, edges_of_node, get_node, keyword_search, list_labels,
-    pinned_context, rename_edge, session_ai_request, set_node_knowers, set_node_labels,
-    stale_embeddings, update_node, NodeContent, SecretContent, VectorIndex, SECRET_LABEL,
-    SESSION_LOG_LABEL, WORLD_RULES_LABEL,
+    pinned_context, pinned_context_without_secret_texts, rename_edge, save_card,
+    session_ai_request, set_node_known_by, set_node_labels, stale_embeddings, CardContent,
+    SecretEntry, SESSION_LOG_LABEL, WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list.
@@ -43,19 +45,20 @@ fn world() -> World {
         )
         .unwrap();
     set_label(&path, rule, WORLD_RULES_LABEL);
-    let secret = |text: &str| SecretContent {
+    let secret = |text: &str| SecretEntry {
         id: None,
         text: text.into(),
-        knower_ids: vec![KNOWER_ID],
+        known_by: hidden_by(&[KNOWER_ID]),
     };
-    let content = NodeContent {
+    let content = CardContent {
         title: "No spellcasting".into(),
         hook: "Magic is not cast.".into(),
         secrets: vec![secret(SECRET), secret("Relics are bones.")],
         ..Default::default()
     };
-    let saved = update_node(&path, rule, content, None).unwrap();
-    assert_eq!(saved.secrets[1].knowers[0].title, KNOWER);
+    let saved = save_card(&path, rule, content, None).unwrap();
+    let known_by = saved.secrets[1].known_by.as_ref().unwrap();
+    assert_eq!(known_by.knowers[0].title, KNOWER);
     World {
         _dir: dir,
         path,
@@ -75,26 +78,28 @@ fn no_vector_text_names_who_knows_a_secret() {
     let jobs = stale_embeddings(&w.path, "model").unwrap();
 
     let of_rule: Vec<_> = jobs.iter().filter(|j| j.node_id == w.rule).collect();
-    assert_eq!(of_rule.len(), 2, "a public and a full text");
-    for job in of_rule {
-        assert_names_no_knower(&job.text, "a vector text");
-        let full = job.index == VectorIndex::Full;
-        assert_eq!(job.text.contains(SECRET), full, "{}", job.text);
-        assert_eq!(job.text.contains("Relics are bones."), full);
+    assert_eq!(of_rule.len(), 1);
+    let text = &of_rule[0].text;
+    assert_names_no_knower(text, "the vector text");
+    for secret in [SECRET, "Relics are bones."] {
+        assert!(text.contains(secret), "{text}");
     }
 }
 
 #[test]
-fn no_pinned_rule_names_who_knows_its_secrets() {
+fn only_the_pinned_rules_with_secret_texts_name_who_knows_them() {
     let w = world();
 
-    for include_secrets in [false, true] {
-        let text = pinned_context(&w.path, include_secrets, 10_000)
-            .unwrap()
-            .text;
-        assert_names_no_knower(&text, "the pinned rules");
-        assert_eq!(text.contains(SECRET), include_secrets, "{text}");
-    }
+    let text = pinned_context(&w.path, 10_000).unwrap().text;
+    let known = format!("DM Secrets (secret, hidden by {KNOWER} [{KNOWER_ID}]): {SECRET}");
+    assert!(text.contains(&known), "{text}");
+
+    let short = pinned_context_without_secret_texts(&w.path, 10_000).unwrap();
+    assert_names_no_knower(
+        &format!("{short:?}"),
+        "the pinned rules without secret texts",
+    );
+    assert!(!short.text.contains(SECRET), "{}", short.text);
 }
 
 #[test]
@@ -118,7 +123,7 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
     let relic = create_node(&w.path, "Relic").unwrap().id;
     let session = create_node(&w.path, "Session 1").unwrap().id;
     set_label(&w.path, session, SESSION_LOG_LABEL);
-    let content = NodeContent {
+    let content = CardContent {
         title: "Session 1".into(),
         traits: vec![format!(
             "@[No spellcasting](node:{}) broke @[Relic](node:{relic}).",
@@ -126,7 +131,7 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
         )],
         ..Default::default()
     };
-    update_node(&w.path, session, content, None).unwrap();
+    save_card(&w.path, session, content, None).unwrap();
 
     let prompt = session_ai_request(&w.path, session)
         .unwrap()
@@ -146,29 +151,28 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
 #[test]
 fn session_ai_request_never_sends_secret_text_or_a_known_by_list() {
     let w = world();
-    let known = |text: String| SecretContent {
+    let known = |text: String| SecretEntry {
         id: None,
         text,
-        knower_ids: vec![KNOWER_ID],
+        known_by: hidden_by(&[KNOWER_ID]),
     };
     let relic = create_node(&w.path, "Relic").unwrap().id;
     let cult = create_node(&w.path, "The Cult").unwrap().id;
-    set_label(&w.path, cult, SECRET_LABEL);
-    set_node_knowers(&w.path, cult, &[KNOWER_ID]).unwrap();
-    let content = NodeContent {
+    set_node_known_by(&w.path, cult, hidden_by(&[KNOWER_ID])).unwrap();
+    let content = CardContent {
         title: "The Cult".into(),
         secrets: vec![known(format!(
             "It feeds the @[Relic](node:{relic}) with blood."
         ))],
         ..Default::default()
     };
-    update_node(&w.path, cult, content, None).unwrap();
+    save_card(&w.path, cult, content, None).unwrap();
     // A renamed secret link is one of the Cult's current Edges, so the prompt lists it.
     let link = edges_of_node(&w.path, cult).unwrap()[0].edge.id;
     assert!(rename_edge(&w.path, link, "secretly tends").unwrap().secret);
     let session = create_node(&w.path, "Session 1").unwrap().id;
     set_label(&w.path, session, SESSION_LOG_LABEL);
-    let content = NodeContent {
+    let content = CardContent {
         title: "Session 1".into(),
         traits: vec![format!(
             "@[The Cult](node:{cult}) broke @[No spellcasting](node:{}).",
@@ -177,7 +181,7 @@ fn session_ai_request_never_sends_secret_text_or_a_known_by_list() {
         secrets: vec![known(format!("The @[Relic](node:{relic}) was a forgery."))],
         ..Default::default()
     };
-    update_node(&w.path, session, content, None).unwrap();
+    save_card(&w.path, session, content, None).unwrap();
 
     let request = session_ai_request(&w.path, session)
         .unwrap()

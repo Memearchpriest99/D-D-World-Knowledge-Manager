@@ -4,15 +4,15 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use support::links::{entries, new_entry, nobody};
 
-use support::{add_secret, as_list, open, stored_secrets, StoredSecret};
+use support::{add_secret, open, stored_secrets, StoredSecret};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, delete_edge, delete_node, edges_of_node, get_node, keyword_search,
     list_labels, list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, pinned_context,
-    semantic_search, set_node_labels, set_node_text, stale_embeddings, store_embedding,
-    update_node, EmbeddingJob, Node, NodeContent, Secret, SecretContent, TextField, VectorIndex,
-    EMBEDDING_DIMENSIONS,
+    save_card, semantic_search, set_node_labels, set_node_text, stale_embeddings, store_embedding,
+    CardContent, EmbeddingJob, Node, Secret, SecretEntry, TextField, EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "model";
@@ -35,26 +35,26 @@ impl World {
     }
 
     /// Saves the whole card with these fields and no traits.
-    fn save(&self, id: i64, title: &str, hook: &str, secrets: Vec<SecretContent>) -> Node {
-        let content = NodeContent {
+    fn save(&self, id: i64, title: &str, hook: &str, secrets: Vec<SecretEntry>) -> Node {
+        let content = CardContent {
             title: title.into(),
             hook: hook.into(),
             secrets,
             ..Default::default()
         };
-        update_node(&self.path, id, content, None).unwrap()
+        save_card(&self.path, id, content, None).unwrap()
     }
 
     /// Saves the Node's secrets as this list, and its title, hook and traits as they are.
-    fn save_secrets(&self, id: i64, secrets: Vec<SecretContent>) -> Node {
+    fn save_secrets(&self, id: i64, secrets: Vec<SecretEntry>) -> Node {
         let card = get_node(&self.path, id).unwrap();
-        let content = NodeContent {
+        let content = CardContent {
             title: card.title,
             hook: card.hook,
             traits: card.traits,
             secrets,
         };
-        update_node(&self.path, id, content, None).unwrap()
+        save_card(&self.path, id, content, None).unwrap()
     }
 
     fn set(&self, id: i64, field: TextField, text: &str) -> Node {
@@ -84,14 +84,7 @@ impl World {
     fn store(&self, job: &EmbeddingJob) {
         let mut vector = vec![0.0; EMBEDDING_DIMENSIONS];
         vector[0] = 1.0;
-        let stored = store_embedding(
-            &self.path,
-            job.node_id,
-            job.index,
-            MODEL,
-            &job.content_hash,
-            &vector,
-        );
+        let stored = store_embedding(&self.path, job.node_id, MODEL, &job.content_hash, &vector);
         assert!(stored.unwrap());
     }
 
@@ -101,19 +94,19 @@ impl World {
         }
     }
 
-    fn stale(&self) -> Vec<(i64, VectorIndex)> {
+    fn stale(&self) -> Vec<i64> {
         stale_embeddings(&self.path, MODEL)
             .unwrap()
             .iter()
-            .map(|j| (j.node_id, j.index))
+            .map(|j| j.node_id)
             .collect()
     }
 
-    fn vector_text(&self, id: i64, index: VectorIndex) -> String {
+    fn vector_text(&self, id: i64) -> String {
         stale_embeddings(&self.path, MODEL)
             .unwrap()
             .into_iter()
-            .find(|j| j.node_id == id && j.index == index)
+            .find(|j| j.node_id == id)
             .expect("the vector is not made yet")
             .text
     }
@@ -172,7 +165,7 @@ fn every_read_of_a_node_gives_all_of_its_secrets_in_order() {
 fn a_changed_secret_changes_its_text_and_nothing_else() {
     let d = duke();
     let mut expected = d.stored();
-    let mut list = as_list(&d.w.path, d.id);
+    let mut list = entries(&d.w.path, d.id);
     list[0].text = "  He is two changelings. ".into();
 
     let saved = d.w.save_secrets(d.id, list);
@@ -190,22 +183,10 @@ fn a_new_secret_is_one_that_nobody_knows_and_a_blank_one_is_no_secret() {
     let w = world();
     let id = w.node("Duke Perrin");
 
-    w.save_secrets(
-        id,
-        vec![SecretContent {
-            text: "   ".into(),
-            ..Default::default()
-        }],
-    );
+    w.save_secrets(id, vec![new_entry("   ", nobody())]);
     assert!(stored_secrets(&w.path, id).is_empty(), "blank text");
 
-    w.save_secrets(
-        id,
-        vec![SecretContent {
-            text: " He is a changeling. ".into(),
-            ..Default::default()
-        }],
-    );
+    w.save_secrets(id, vec![new_entry(" He is a changeling. ", nobody())]);
     let stored = stored_secrets(&w.path, id);
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].position, 0);
@@ -232,9 +213,9 @@ fn an_edit_of_another_field_leaves_every_secret_as_it_was() {
         d.id,
         "Duke Perrin II",
         "Lord of the marches.",
-        as_list(&d.w.path, d.id),
+        entries(&d.w.path, d.id),
     );
-    assert_eq!(d.stored(), before, "update_node with the list it read");
+    assert_eq!(d.stored(), before, "save_card with the list it read");
 }
 
 // ---- the Stub rule -----------------------------------------------------------------------------
@@ -249,7 +230,7 @@ fn a_node_is_a_stub_only_while_it_holds_no_secret_at_all() {
     };
     assert!(!is_stub());
 
-    let mut list = as_list(&d.w.path, d.id);
+    let mut list = entries(&d.w.path, d.id);
     list.remove(0);
     let saved = d.w.save_secrets(d.id, list);
     assert!(!saved.stub, "it still holds its second secret");
@@ -257,10 +238,7 @@ fn a_node_is_a_stub_only_while_it_holds_no_secret_at_all() {
 
     let w = world();
     let id = w.node("Lady Ysra");
-    let one = vec![SecretContent {
-        text: "She pays the guard.".into(),
-        ..Default::default()
-    }];
+    let one = vec![new_entry("She pays the guard.", nobody())];
     assert!(!w.save_secrets(id, one).stub);
     assert!(w.save_secrets(id, vec![]).stub);
 }
@@ -290,7 +268,7 @@ fn a_mention_in_any_secret_keeps_its_edge() {
     d.w.set(d.id, TextField::Hook, "Lord of the marches.");
     assert_eq!(d.w.linked(d.id), [guard], "the hook's mention is gone");
 
-    let mut list = as_list(&d.w.path, d.id);
+    let mut list = entries(&d.w.path, d.id);
     list[0].text = "He is cursed.".into();
     d.w.save_secrets(d.id, list.clone());
     assert_eq!(d.w.linked(d.id), [guard], "the first secret changed");
@@ -305,12 +283,12 @@ fn an_edge_goes_when_no_secret_mentions_its_node_any_more() {
     let d = duke();
     let guard = d.w.node("Boar Guard");
     let token = format!("@[Boar Guard](node:{guard})");
-    let mut list = as_list(&d.w.path, d.id);
+    let mut list = entries(&d.w.path, d.id);
     list[0].text = format!("He pays {token}.");
     d.w.save_secrets(d.id, list);
     assert_eq!(d.w.linked(d.id), [guard]);
 
-    let mut list = as_list(&d.w.path, d.id);
+    let mut list = entries(&d.w.path, d.id);
     list[0].text = "He pays no one.".into();
     d.w.save_secrets(d.id, list);
 
@@ -423,27 +401,23 @@ fn deleting_a_node_removes_its_secrets_and_who_knew_them() {
 // ---- vectors and search ------------------------------------------------------------------------
 
 #[test]
-fn the_full_text_has_a_line_for_each_secret_and_the_public_text_has_none() {
+fn the_vector_text_has_a_line_for_each_secret() {
     let (d, _guard) = duke_reporting_to_the_guard();
     d.w.set(d.id, TextField::Hook, "Lord of the marches.");
     d.w.set(d.id, TextField::Trait(0), "Rides a grey horse");
 
     // Whole texts, so nothing about who knows the secrets can be in them.
     assert_eq!(
-        d.w.vector_text(d.id, VectorIndex::Full),
+        d.w.vector_text(d.id),
         "Duke Perrin\nType: Unsorted\nHook: Lord of the marches.\n\
          DM Secrets: He is a changeling.\nDM Secrets: He reports to Boar Guard.\n\
          Traits:\n- Rides a grey horse"
     );
-    assert_eq!(
-        d.w.vector_text(d.id, VectorIndex::Public),
-        "Duke Perrin\nType: Unsorted\nHook: Lord of the marches.\nTraits:\n- Rides a grey horse"
-    );
 
-    let mut list = as_list(&d.w.path, d.id);
+    let mut list = entries(&d.w.path, d.id);
     list.remove(0);
     d.w.save_secrets(d.id, list);
-    let text = d.w.vector_text(d.id, VectorIndex::Full);
+    let text = d.w.vector_text(d.id);
     assert!(
         text.contains("\nDM Secrets: He reports to Boar Guard.\n"),
         "a secret after a removed first one is still read: {text}"
@@ -451,10 +425,10 @@ fn the_full_text_has_a_line_for_each_secret_and_the_public_text_has_none() {
 }
 
 #[test]
-fn a_change_to_any_secret_makes_only_that_nodes_full_vector_stale() {
+fn a_change_to_any_secret_makes_only_that_nodes_vector_stale() {
     let d = duke();
     d.w.embed_all();
-    assert_eq!(d.w.stale(), []);
+    assert_eq!(d.w.stale(), Vec::<i64>::new());
 
     open(&d.w.path)
         .execute(
@@ -462,28 +436,27 @@ fn a_change_to_any_secret_makes_only_that_nodes_full_vector_stale() {
             [d.id],
         )
         .unwrap();
-    assert_eq!(d.w.stale(), [(d.id, VectorIndex::Full)], "the second");
+    assert_eq!(d.w.stale(), [d.id], "the second");
     let query = {
         let mut query = vec![0.0; EMBEDDING_DIMENSIONS];
         query[0] = 1.0;
         query
     };
-    let found = |index| -> Vec<i64> {
-        semantic_search(&d.w.path, MODEL, &query, index, 10)
+    let found = || -> Vec<i64> {
+        semantic_search(&d.w.path, MODEL, &query, 10)
             .unwrap()
             .iter()
             .map(|h| h.id)
             .collect()
     };
-    assert!(!found(VectorIndex::Full).contains(&d.id), "not searched");
-    assert!(found(VectorIndex::Public).contains(&d.id));
+    assert!(!found().contains(&d.id), "not searched");
 
     d.w.embed_all();
-    assert!(found(VectorIndex::Full).contains(&d.id));
-    let mut list = as_list(&d.w.path, d.id);
+    assert!(found().contains(&d.id));
+    let mut list = entries(&d.w.path, d.id);
     list[0].text = "He is cursed.".into();
     d.w.save_secrets(d.id, list);
-    assert_eq!(d.w.stale(), [(d.id, VectorIndex::Full)], "the first");
+    assert_eq!(d.w.stale(), [d.id], "the first");
 }
 
 #[test]
@@ -495,7 +468,7 @@ fn who_knows_a_secret_is_not_embedded() {
         .execute("DELETE FROM secret_knowers", [])
         .unwrap();
 
-    assert_eq!(d.w.stale(), []);
+    assert_eq!(d.w.stale(), Vec::<i64>::new());
 }
 
 #[test]
@@ -510,12 +483,12 @@ fn keyword_search_finds_no_secret() {
 
 // ---- pinned World Rules ------------------------------------------------------------------------
 
-fn pinned(path: &Path, include_secrets: bool) -> String {
-    pinned_context(path, include_secrets, 10_000).unwrap().text
+fn pinned(path: &Path) -> String {
+    pinned_context(path, 10_000).unwrap().text
 }
 
 #[test]
-fn a_pinned_rule_gives_each_of_its_secrets_on_its_line_only_with_secrets_on() {
+fn a_pinned_rule_gives_each_of_its_secrets_on_its_line_with_who_knows_it() {
     let w = world();
     let silas = w.node("Silas Quint");
     let gods = w.node("The Gods");
@@ -531,15 +504,11 @@ fn a_pinned_rule_gives_each_of_its_secrets_on_its_line_only_with_secrets_on() {
     );
     add_secret(&w.path, rule, 0, "Relics are bones.", &[silas]);
 
-    // Whole lines, so nothing about who knows the secrets can be in them.
+    let known = format!("DM Secrets (secret, hidden by Silas Quint [{silas}])");
     assert_eq!(
-        pinned(&w.path, true).lines().skip(1).collect::<Vec<_>>(),
+        pinned(&w.path).lines().skip(1).collect::<Vec<_>>(),
         [format!(
-            "- [{rule}] No spellcasting: Magic is not cast. DM Secrets: Relics are bones. DM Secrets: The Gods sleep."
+            "- [{rule}] No spellcasting: Magic is not cast. {known}: Relics are bones. {known}: The Gods sleep."
         )]
-    );
-    assert_eq!(
-        pinned(&w.path, false).lines().skip(1).collect::<Vec<_>>(),
-        [format!("- [{rule}] No spellcasting: Magic is not cast.")]
     );
 }

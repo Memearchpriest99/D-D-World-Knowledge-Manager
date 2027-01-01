@@ -17,13 +17,11 @@ fn conversation_history_is_logged_without_its_text() {
     let world = dir.path().join("w.world");
     create_world(&world, "W").unwrap();
     let conversation = Conversation {
-        include_secrets: true,
         turns: vec![ChatTurn {
             question: "Where is the Velvet Crown buried?".into(),
             answer: Answer {
                 kind: AnswerKind::Answer,
                 text: "Beneath Stonemere Abbey [1].".into(),
-                include_secrets: true,
                 ..Answer::default()
             },
         }],
@@ -48,7 +46,6 @@ fn conversation_history_is_logged_without_its_text() {
     assert_eq!(saves[0]["new"], true);
     assert_eq!(saves[1]["new"], false);
     assert_eq!(saves[0]["turns"], 1);
-    assert_eq!(saves[0]["read_secrets"], true);
     assert!(saves[0]["body_chars"].is_u64());
     assert!(lines.iter().any(|l| l["event"] == "conversation_opened"));
     assert!(lines.iter().any(|l| l["event"] == "conversation_deleted"));

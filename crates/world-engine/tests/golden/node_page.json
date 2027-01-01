@@ -4,7 +4,12 @@
       "hook": "",
       "id": 6,
       "is_session_log": true,
-      "knowers": [],
+      "known_by": {
+        "beingHidden": false,
+        "knowers": [],
+        "level": "public",
+        "scope": "everyone"
+      },
       "labels": [
         {
           "builtin": true,
@@ -12,8 +17,8 @@
           "name": "Session Log"
         }
       ],
+      "level": "public",
       "over_trait_nudge": false,
-      "secret": false,
       "secrets": [],
       "stub": false,
       "title": "Session 1",
@@ -25,7 +30,12 @@
       "hook": "",
       "id": 7,
       "is_session_log": false,
-      "knowers": [],
+      "known_by": {
+        "beingHidden": false,
+        "knowers": [],
+        "level": "public",
+        "scope": "everyone"
+      },
       "labels": [
         {
           "builtin": true,
@@ -33,8 +43,8 @@
           "name": "Unsorted"
         }
       ],
+      "level": "public",
       "over_trait_nudge": false,
-      "secret": false,
       "secrets": [],
       "stub": true,
       "title": "Nowhere Stub",

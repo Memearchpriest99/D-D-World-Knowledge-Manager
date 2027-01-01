@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, expect, openSeededWorld } from "./harness";
-import { closeSettings, openSettings, readCanvas, selectNode } from "./helpers";
+import { closeSettings, nodeKnownBy, openSettings, readCanvas, selectNode } from "./helpers";
 import { CURRENT_SCHEMA_VERSION } from "./lib/schemaVersion";
 import type { Page } from "@playwright/test";
 
@@ -72,11 +72,12 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
 
     await openSeededWorld(app);
 
-    // Two notes only: the secret made from the old text and the link the DM renamed have none.
+    // Each change once, and true together: the link is not counted again, and the link the DM renamed has no note.
     const banner = page.getByRole("region", { name: "Upgrade notes" });
     await expect(banner.getByRole("listitem")).toHaveText([
-      "1 Node with your own Secret Label is now secret. Nobody is recorded as knowing it, so View as hides it until you fill in its Known by list.",
-      "1 link had its own Known by list. It comes from a secret, so it now follows the secret's list.",
+      "1 link had its own Known by list. It comes from a secret, so it now follows its secret's Known by.",
+      "1 Node and 1 secret are now Unknown: nobody in the World knows them, so View as leaves them out.",
+      "The Secret Label stays as an ordinary Label, because a Tier uses it. Who knows a Node is now set on its card, under Known by.",
     ]);
     expect(schemaVersion(app.worldPath)).toBe(String(CURRENT_SCHEMA_VERSION));
 
@@ -100,24 +101,25 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
 
     // The mention link is secret and has lost its own list (Lady Ysra). The renamed one is still public.
     const link = page.locator("#index-card .edge-row", { hasText: "is mentioned" });
-    await expect(link.locator(".audience-badge")).toHaveText("[Known by its secret]");
+    await expect(link.locator(".audience-badge")).toHaveText("[Unknown]");
     await expect(link).toContainText(NOBODY);
     const renamed = page.locator("#index-card .edge-row", { hasText: "secretly owns" });
     await expect(renamed.locator(".audience-badge")).toHaveCount(0);
     await expect(renamed.locator("p.known-by-summary")).toContainText("Known to everyone.");
-    await expect.poll(() => edgeLabels(page)).toEqual(["is mentioned (secret)", "secretly owns"]);
+    await expect.poll(() => edgeLabels(page)).toEqual(["is mentioned (unknown)", "secretly owns"]);
 
     // The link follows its secret's list from now on, and the renamed one does not.
+    await secrets.getByRole("radio", { name: "Only these, secret 1", exact: true }).click();
     await secrets.getByRole("checkbox", { name: "Silas Quint knows secret 1", exact: true }).click();
     await expect(link).toContainText("Known by Silas Quint.");
     await expect(renamed.locator("p.known-by-summary")).toContainText("Known to everyone.");
 
-    // The DM's own Label is the built-in one now, on the same Node and in the same Tier.
+    // The DM's own Label made its Node secret, so nobody knows it now. The Tier uses the Label, so it stays, as an ordinary
+    // one on the same Node.
     await selectNode(page, "The Drowned Hand");
-    await expect(page.locator("#index-card .chip-secret-node")).toHaveText("Secret");
+    await expect(nodeKnownBy(page).badge).toHaveText("Unknown");
     await expect(page.getByRole("list", { name: "Labels on this Node" }).locator(".label-chip > span")).toHaveText(["Secret"]);
-    const known = page.getByRole("region", { name: "Who knows this Node", exact: true });
-    await expect(known.locator("p.known-by-summary")).toHaveText(NOBODY);
+    await expect(nodeKnownBy(page).summary).toHaveText(NOBODY);
     await openSettings(page);
     const tier = page.getByRole("dialog", { name: "Settings" }).getByLabel("Tier for Secret", { exact: true });
     await expect(tier.locator("option:checked")).toHaveText("City");
@@ -131,5 +133,48 @@ test.describe("opening a World from before secrets had knowers (ADR 0034)", () =
     await selectNode(page, "Duke Perrin");
     await expect(page.locator("#index-card .edge-row", { hasText: "is mentioned" })).toContainText("Known by Silas Quint.");
     await expect(page.getByRole("region", { name: "Upgrade notes" })).toHaveCount(0);
+  });
+});
+
+test.describe("opening a World from before Known by had levels (ADR 0034, amendment of 2026-12-30)", () => {
+  test.use({ scenario: "frozen-levels" });
+
+  test("the DM reads what became Secret, Unknown and Little known, and finds it on the cards", { annotation: SOURCE }, async ({ app }) => {
+    const page = app.page;
+    const old = "18"; // schema-guard: frozen (the version the seed tool wrote)
+    expect(schemaVersion(app.worldPath)).toBe(old);
+
+    await openSeededWorld(app);
+
+    await expect(page.getByRole("region", { name: "Upgrade notes" }).getByRole("listitem")).toHaveText([
+      "1 Node and 1 secret are now Secret: those who know them are hiding them.",
+      "1 Node and 1 secret are now Unknown: nobody in the World knows them, so View as leaves them out.",
+      "1 Edge is now Little known: only some know it, and nothing says that they hide it.",
+      "The Secret Label is gone. Who knows a Node is now set on its card, under Known by.",
+    ]);
+    expect(checkpointVersions(app.dataDir)).toEqual([old]);
+
+    // The Nodes: what the Label and its list meant is now the Node's Known by, and the Label is gone.
+    const labels = page.getByRole("list", { name: "Labels on this Node" }).locator(".label-chip > span");
+    await selectNode(page, "The Cult");
+    await expect(nodeKnownBy(page).badge).toHaveText("Secret");
+    await expect(nodeKnownBy(page).summary).toHaveText("Known by Lady Ysra. They are hiding it.");
+    await expect(labels).toHaveText(["Faction"]);
+    await selectNode(page, "The Crypt");
+    await expect(nodeKnownBy(page).badge).toHaveText("Unknown");
+    await expect(labels).toHaveText(["Unsorted"]);
+
+    // The Duke's secrets and Edges.
+    await selectNode(page, "Duke Perrin");
+    await expect(nodeKnownBy(page).badge).toHaveCount(0);
+    const edge = (predicate: string) => page.locator("#index-card .edge-row", { hasText: predicate });
+    await expect(edge("owns").locator(".audience-badge")).toHaveText("[Little known]");
+    await expect(edge("owns").locator("p.known-by-summary")).toHaveText("Known by Lady Ysra.");
+    await expect(edge("loves").locator(".audience-badge")).toHaveCount(0);
+    const secrets = page.locator("details.card-secrets");
+    await secrets.locator("summary").click();
+    await expect(secrets.getByRole("textbox", { name: "Secret 1", exact: true })).toHaveValue("He gambles.");
+    await expect(secrets.getByRole("textbox", { name: "Secret 2", exact: true })).toHaveValue("He is a changeling.");
+    await expect(secrets.locator("p.known-by-summary")).toHaveText(["Known by Lady Ysra. They are hiding it.", NOBODY]);
   });
 });

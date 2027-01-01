@@ -8,8 +8,8 @@ use embeddings::{search, shared_embedding_model, FallbackReason, Progress, Refre
 use inference::{Ai, AiState, Cancel, FakeBackend, GenerateRequest, Gpu, Message};
 use tempfile::TempDir;
 use world_engine::{
-    create_node, create_world, embedding_progress, parse_model_tiers, stale_embeddings,
-    update_node, ModelTiers, NodeContent,
+    create_node, create_world, embedding_progress, parse_model_tiers, save_card, stale_embeddings,
+    CardContent, KnownByContent, KnownByScope, ModelTiers, SecretEntry,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -72,10 +72,10 @@ fn rig(devices: Vec<Gpu>, titles: &[&str]) -> Rig {
 }
 
 fn set_hook(world: &Path, id: i64, title: &str, hook: &str) {
-    update_node(
+    save_card(
         world,
         id,
-        NodeContent {
+        CardContent {
             title: title.into(),
             hook: hook.into(),
             ..Default::default()
@@ -116,10 +116,12 @@ fn embeds(fake: &FakeBackend) -> usize {
 fn opening_a_world_with_no_vectors_backfills_it_with_progress() {
     let rig = rig(vec![rtx()], &["Harasia", "Duke Arvel", "The Gilded Flagon"]);
     let (r, seen) = refresher(&rig, &model());
+    let before = embeds(&rig.fake);
 
     r.open(&rig.world);
     wait_for("the backfill", || fully_embedded(&r, 3));
 
+    assert_eq!(embeds(&rig.fake), before + 3, "one vector per Node");
     assert!(stale_embeddings(&rig.world, &model()).unwrap().is_empty());
     let seen = seen.lock().unwrap().clone();
     assert!(
@@ -135,6 +137,9 @@ fn opening_a_world_with_no_vectors_backfills_it_with_progress() {
         counts.windows(2).all(|w| w[0] <= w[1]),
         "progress only goes up: {counts:?}"
     );
+    for done in 0..3 {
+        assert!(counts.contains(&done), "no step at {done}: {counts:?}");
+    }
     assert!(seen.iter().all(|p| p.ai_ready && p.world == rig.world));
 }
 
@@ -154,7 +159,7 @@ fn an_edited_node_is_embedded_again_after_the_refresh_delay_not_before() {
         before,
         "nothing is embedded while the edit is fresh"
     );
-    assert_eq!(stale_embeddings(&rig.world, &model()).unwrap().len(), 2);
+    assert_eq!(stale_embeddings(&rig.world, &model()).unwrap().len(), 1);
 
     wait_for("the refresh", || {
         stale_embeddings(&rig.world, &model()).unwrap().is_empty()
@@ -166,8 +171,8 @@ fn an_edited_node_is_embedded_again_after_the_refresh_delay_not_before() {
     );
     assert_eq!(
         embeds(&rig.fake),
-        before + 2,
-        "only the edited Node's two vectors were made"
+        before + 1,
+        "only the edited Node's vector was made"
     );
     assert!(r
         .progress()
@@ -196,7 +201,7 @@ fn background_embedding_yields_to_a_foreground_request() {
     let embeds_after = calls[at..].iter().filter(|c| *c == "embed").count();
     assert!(
         embeds_after > 0,
-        "the reply did not wait for the whole backfill (40 vectors): {calls:?}"
+        "the reply did not wait for the whole backfill (20 vectors): {calls:?}"
     );
 }
 
@@ -235,7 +240,7 @@ fn a_different_embedding_model_backfills_the_world_again() {
     r.open(&rig.world);
     wait_for("the second backfill", || fully_embedded(&r, 2));
 
-    assert_eq!(embeds(&rig.fake), before + 4);
+    assert_eq!(embeds(&rig.fake), before + 2);
     assert!(seen.lock().unwrap().iter().any(|p| p.backfilling));
 }
 
@@ -279,14 +284,10 @@ fn closing_the_world_stops_the_refresh() {
 fn without_ai_search_falls_back_to_keywords_over_titles_and_hooks() {
     let rig = rig(vec![tiny_gpu()], &["Harasia", "The Gilded Flagon"]);
 
-    let result = search(&rig.ai, &model(), &rig.world, "where is the flagon", true).unwrap();
+    let result = search(&rig.ai, &model(), &rig.world, "where is the flagon").unwrap();
 
     assert_eq!(result.mode, SearchMode::Keyword);
     assert_eq!(result.fallback, Some(FallbackReason::AiUnavailable));
-    assert!(
-        !result.include_secrets,
-        "a keyword search never reads secrets"
-    );
     assert_eq!(
         result.hits.first().map(|h| h.title.as_str()),
         Some("The Gilded Flagon")
@@ -298,31 +299,62 @@ fn without_ai_search_falls_back_to_keywords_over_titles_and_hooks() {
 fn before_anything_is_indexed_search_falls_back_to_keywords() {
     let rig = rig(vec![rtx()], &["Harasia"]);
 
-    let result = search(&rig.ai, &model(), &rig.world, "Harasia", false).unwrap();
+    let result = search(&rig.ai, &model(), &rig.world, "Harasia").unwrap();
 
     assert_eq!(result.mode, SearchMode::Keyword);
     assert_eq!(result.fallback, Some(FallbackReason::NotIndexed));
 }
 
 #[test]
-fn with_ai_and_an_index_search_is_by_meaning_over_the_chosen_index() {
-    let rig = rig(vec![rtx()], &["Harasia", "Duke Arvel"]);
+fn with_ai_and_an_index_search_is_by_meaning_and_finds_a_node_by_its_secret_and_its_public_text() {
+    let rig = rig(vec![rtx()], &["Harasia"]);
+    let duke = create_node(&rig.world, "Duke Arvel").unwrap().id;
+    let content = CardContent {
+        title: "Duke Arvel".into(),
+        hook: "Lord of the river lands.".into(),
+        secrets: vec![SecretEntry {
+            id: None,
+            text: "He poisoned queen Ysolde.".into(),
+            known_by: KnownByContent {
+                scope: KnownByScope::Nobody,
+                being_hidden: false,
+                knower_ids: vec![],
+            },
+        }],
+        ..Default::default()
+    };
+    save_card(&rig.world, duke, content, None).unwrap();
     let (r, _) = refresher(&rig, &model());
     r.open(&rig.world);
     wait_for("the backfill", || fully_embedded(&r, 2));
 
-    let public = search(&rig.ai, &model(), &rig.world, "Who rules the city?", false).unwrap();
-    let full = search(&rig.ai, &model(), &rig.world, "Who rules the city?", true).unwrap();
+    for question in [
+        "Who poisoned queen Ysolde?",
+        "Who is lord of the river lands?",
+    ] {
+        let found = search(&rig.ai, &model(), &rig.world, question).unwrap();
 
-    assert_eq!(public.mode, SearchMode::Semantic);
-    assert_eq!(public.fallback, None);
-    assert!(!public.include_secrets && full.include_secrets);
-    assert!(public
-        .hits
-        .iter()
-        .chain(&full.hits)
-        .all(|h| h.score.is_some()));
-    let _ = &rig.dir;
+        assert_eq!(found.mode, SearchMode::Semantic);
+        assert_eq!(found.fallback, None);
+        assert_eq!(found.hits.first().map(|h| h.id), Some(duke), "{question}");
+        assert!(found.hits.iter().all(|h| h.score.is_some()));
+    }
+}
+
+#[test]
+fn a_search_result_tells_the_ui_its_mode_its_fallback_and_its_hits() {
+    let rig = rig(vec![rtx()], &["Harasia"]);
+    let result = search(&rig.ai, &model(), &rig.world, "Harasia").unwrap();
+
+    let wire = serde_json::to_value(&result).unwrap();
+    let keys: Vec<&str> = wire
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
+
+    assert_eq!(keys, ["fallback", "hits", "mode"]);
 }
 
 /// Khazan, the DM's test World, end to end. Local only: set DM_WORLD_KHAZAN to the World file (the test works
@@ -379,7 +411,7 @@ fn khazan_backfills_end_to_end() {
         "Who rules the dwarves?",
         "Where can the party rest and drink?",
     ] {
-        let result = search(&rig.ai, &model(), &world, query, false).unwrap();
+        let result = search(&rig.ai, &model(), &world, query).unwrap();
         assert_eq!(result.mode, SearchMode::Semantic);
         let top: Vec<String> = result
             .hits

@@ -4,7 +4,7 @@
 export type VocabTerm = "Stub" | "Hook" | "Tier" | "Containment";
 
 export const VOCABULARY: Record<VocabTerm, string> = {
-  Stub: "Stub: a Node with a title but no hook, traits or DM Secrets yet.",
+  Stub: "Stub: a Node with a title but no hook, traits or secrets yet.",
   Hook: "Hook: the one-line summary a Node carries under its title.",
   Tier: "Tier: a named height band, such as Planet or City, that groups Labels and orders Nodes in tree mode.",
   Containment: "Containment: an Edge that says its source Node is located in or part of its target, the container.",

@@ -2,13 +2,13 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use support::links::{new_entry, nobody};
 use world_engine::CURRENT_SCHEMA_VERSION;
 
 use tempfile::tempdir;
 use world_engine::{
     create_label, create_node, create_world, get_node, list_labels, list_nodes,
-    list_nodes_with_label, open_world, set_node_labels, update_node, EngineError, NodeContent,
-    SecretContent,
+    list_nodes_with_label, open_world, save_card, set_node_labels, CardContent, EngineError,
 };
 
 const CORE_LABELS: [&str; 15] = [
@@ -62,9 +62,9 @@ fn a_new_world_has_the_fifteen_built_in_core_labels_and_the_built_in_world_label
             .unwrap_or_else(|| panic!("missing {name}"));
         assert!(found.builtin, "{name} should be built in");
     }
-    // Fifteen core Labels, World and Unsorted, World Rules (ADR 0027), Needs detail (ADR 0030), Event and Period (ADR 0026)
-    // and Secret (ADR 0034).
-    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 22);
+    // Fifteen core Labels, World and Unsorted, World Rules (ADR 0027), Needs detail (ADR 0030), and Event and Period (ADR
+    // 0026). Secret was the last one until known-by ticket 06 (ADR 0034).
+    assert_eq!(labels.iter().filter(|l| l.builtin).count(), 21);
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn an_existing_world_at_schema_version_three_gets_the_core_labels_and_keeps_its_
             .iter()
             .filter(|l| l.builtin)
             .count(),
-        CORE_LABELS.len() + 7
+        CORE_LABELS.len() + 6
     );
     assert_eq!(get_node(&path, node_id).unwrap().title, "The Old Inn");
 }
@@ -138,16 +138,13 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "Brackwater").unwrap().id;
-    let content = NodeContent {
+    let content = CardContent {
         title: "Brackwater".into(),
         hook: "A fishing town on a tidal river.".into(),
         traits: vec!["smells of brine".into()],
-        secrets: vec![SecretContent {
-            text: "The mayor is a lich.".into(),
-            ..Default::default()
-        }],
+        secrets: vec![new_entry("The mayor is a lich.", nobody())],
     };
-    update_node(&path, id, content.clone(), None).unwrap();
+    save_card(&path, id, content.clone(), None).unwrap();
     let town = label_id(&path, "Town/Village");
     let city = label_id(&path, "City");
     let person = label_id(&path, "Person");

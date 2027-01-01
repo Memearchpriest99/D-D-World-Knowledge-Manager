@@ -19,7 +19,7 @@ const SAVED_BODY: &str = r#"{"mode":"conversational","modeName":"Conversational"
 const SAVED_BY_HAND_BODY: &str =
     r#"{"mode":"","modeName":"","text":"A quiet valley; nothing settled yet.","nodes":[]}"#;
 
-/// Stores a summary row as the save command did: its title, no turns, no secrets read.
+/// Stores a summary row as the save command did: its title and no turns.
 fn seed_saved_summary(path: &Path, title: &str, body: &str) -> world_engine::ConversationSummary {
     save_conversation(
         path,
@@ -28,7 +28,6 @@ fn seed_saved_summary(path: &Path, title: &str, body: &str) -> world_engine::Con
             kind: ConversationKind::OnboardingSummary,
             title: title.into(),
             turns: 0,
-            read_secrets: false,
             body: body.into(),
         },
     )
@@ -132,7 +131,6 @@ fn a_saved_summary_and_the_assistants_chats_are_kept_apart() {
             kind: ConversationKind::Assistant,
             title: "Q".into(),
             turns: 1,
-            read_secrets: false,
             body: "{}".into(),
         },
     )

@@ -1,17 +1,13 @@
 import { useState } from "react";
 import { MentionEditor } from "./Mentions";
-import { KnownByPicker } from "./KnownByPicker";
+import { KnownByField } from "./KnownByPicker";
 import type { AudienceNode } from "./audiences";
-import {
-  REMOVE_SECRET_WARNING,
-  removalNeedsWarning,
-  secretKnownBySummary,
-  type SecretRow,
-} from "./secrets";
+import { levelBadge, type KnownByContent } from "./knownBy";
+import { REMOVE_SECRET_WARNING, removalNeedsWarning, type SecretRow } from "./secrets";
 
-// The DM Secrets part of the index card (ADR 0034): each secret with its text, its Known by picker and a remove
-// control, and a control to add another. The rows and their saving belong to the card; this part only edits them
-// through the callbacks. `candidates` is every Node, the card's own included, since a Node may know its own secret.
+// The secrets part of the index card (ADR 0034): each secret with its text, its Known by field and a remove control,
+// and a control to add another. The rows and their saving belong to the card; this part only edits them through the
+// callbacks. `candidates` is every Node, the card's own included, since a Node may know its own secret.
 export function CardSecrets({
   worldPath,
   nodeId,
@@ -19,9 +15,10 @@ export function CardSecrets({
   candidates,
   knownBy,
   onText,
-  onKnowers,
+  onKnownBy,
   onAdd,
   onRemove,
+  warningOf,
 }: {
   worldPath: string;
   nodeId: number;
@@ -30,9 +27,12 @@ export function CardSecrets({
   // False during View as: no Known by list is drawn for an Audience (ADR 0034).
   knownBy: boolean;
   onText: (key: string, text: string) => void;
-  onKnowers: (key: string, ids: number[]) => void;
+  // Saves one secret's Known by as its own step, and says whether the engine accepted it.
+  onKnownBy: (key: string, content: KnownByContent) => Promise<boolean>;
   onAdd: () => void;
   onRemove: (key: string) => void;
+  // The warning under a secret, or null: a secret known to everyone that names a Node that is not Public.
+  warningOf: (row: SecretRow) => string | null;
 }) {
   // The row whose removal waits for the DM's confirmation, when the removal needs a warning.
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -45,12 +45,11 @@ export function CardSecrets({
 
   return (
     <details className="card-secrets">
-      <summary>
-        DM Secrets <span className="chip chip-secret">Hidden at the table</span>
-      </summary>
+      <summary>Secrets</summary>
       <ol className="secret-rows">
         {rows.map((row, index) => {
           const n = index + 1;
+          const warning = warningOf(row);
           return (
             <li key={row.key} className="secret-row">
               <MentionEditor
@@ -62,16 +61,20 @@ export function CardSecrets({
                 worldPath={worldPath}
                 excludeId={nodeId}
               />
+              {warning && (
+                <p role="note" aria-label={`Nodes that are not Public, named in secret ${n}`}>
+                  {warning}
+                </p>
+              )}
+              {levelBadge(row.knownBy.level) !== null && (
+                <span className="audience-badge">[{levelBadge(row.knownBy.level)}]</span>
+              )}
               {knownBy && (
-                <KnownByPicker
+                <KnownByField
                   subject={`secret ${n}`}
                   nodes={candidates}
-                  audiences={row.knowers}
-                  summary={secretKnownBySummary}
-                  onSave={async (ids) => {
-                    onKnowers(row.key, ids);
-                    return true;
-                  }}
+                  knownBy={row.knownBy}
+                  onSave={(content) => onKnownBy(row.key, content)}
                 />
               )}
               <button type="button" onClick={() => askRemove(row)}>

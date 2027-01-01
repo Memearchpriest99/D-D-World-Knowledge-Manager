@@ -127,10 +127,9 @@ export function ErasSettings({ worldPath }: { worldPath: string }) {
                   Secret Era: its name and span stay visible, and it is marked secret
                 </label>
                 <label>
-                  DM Secret for Era {number}
+                  Secret for Era {number}
                   <textarea value={draft.dmSecret} onChange={(e) => update(index, { dmSecret: e.target.value })} />
                 </label>
-                <p className="muted">The DM Secret stays out of search and the assistant unless secrets are included.</p>
                 <label>
                   Leading notation for Era {number}
                   <select value={draft.primary} onChange={(e) => update(index, { primary: e.target.value as EraDraft["primary"] })}>

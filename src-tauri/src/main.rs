@@ -24,9 +24,9 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use world_engine::{
-    Calendar, CalendarDate, CalendarInput, CalendarPreset, ChildNode, DateEntry, DatedNode,
-    DatedRename, Edge, EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label, Neighbourhood,
-    Node, NodeContent, NodeDates, NodeOccurrences, NodePage, NodeTier, Occurrence, RecentWorld,
+    Calendar, CalendarDate, CalendarInput, CalendarPreset, CardContent, ChildNode, DateEntry,
+    DatedNode, DatedRename, Edge, EdgeDates, Era, EraInput, HistoricalEvent, HopLimit, Label,
+    Neighbourhood, Node, NodeDates, NodeOccurrences, NodePage, NodeTier, Occurrence, RecentWorld,
     RenameInput, Repeat, SearchHit, TextChange, TextField, Tier, TreeView, WorldInfo,
 };
 
@@ -210,13 +210,13 @@ fn create_node(world_path: String, title: String) -> Result<Node, String> {
 }
 
 #[tauri::command]
-fn update_node(
+fn save_card(
     world_path: String,
     id: i64,
-    content: NodeContent,
+    content: CardContent,
     group: Option<String>,
 ) -> Result<Node, String> {
-    let node = world_engine::update_node(Path::new(&world_path), id, content, group.as_deref())
+    let node = world_engine::save_card(Path::new(&world_path), id, content, group.as_deref())
         .map_err(to_message)?;
     Ok(node)
 }
@@ -370,27 +370,23 @@ fn edge_dates_of_node(world_path: String, node_id: i64) -> Result<Vec<EdgeDates>
     Ok(dates)
 }
 
-/// The Audiences of every Edge of a Node that has any, in one read, for the Edges list and its badges (ADR 0028).
+/// The Known by of every Edge of a Node, whatever its level, in one read for the Edges list (ADR 0034).
 #[tauri::command]
-fn edge_audiences_of_node(
+fn edge_known_by_of_node(
     world_path: String,
     node_id: i64,
-) -> Result<Vec<world_engine::EdgeAudiences>, String> {
-    let found = world_engine::edge_audiences_of_node(Path::new(&world_path), node_id)
-        .map_err(to_message)?;
-    Ok(found)
+) -> Result<Vec<world_engine::EdgeKnownBy>, String> {
+    world_engine::edge_known_by_of_node(Path::new(&world_path), node_id).map_err(to_message)
 }
 
-/// Replaces the Audiences of an Edge with these Nodes; an empty list makes it known to everyone again.
+/// Sets who knows an Edge: Everyone, Only these (with a being-hidden switch) or Nobody (ADR 0034).
 #[tauri::command]
-fn set_edge_audiences(
+fn set_edge_known_by(
     world_path: String,
     edge_id: i64,
-    audience_ids: Vec<i64>,
-) -> Result<Vec<Node>, String> {
-    let nodes = world_engine::set_edge_audiences(Path::new(&world_path), edge_id, &audience_ids)
-        .map_err(to_message)?;
-    Ok(nodes)
+    known_by: world_engine::KnownByContent,
+) -> Result<world_engine::KnownBy, String> {
+    world_engine::set_edge_known_by(Path::new(&world_path), edge_id, known_by).map_err(to_message)
 }
 
 /// Sets the since and until dates of an Edge; a refused date is returned as the engine's message.
@@ -520,12 +516,16 @@ fn set_node_labels(world_path: String, id: i64, label_ids: Vec<i64>) -> Result<N
     Ok(node)
 }
 
-/// Replaces the Known by list of a secret Node; an empty list means nobody knows it (ADR 0034).
+/// Sets who knows a Node: Everyone, Only these (and whether they hide it) or Nobody (ADR 0034).
 #[tauri::command]
-fn set_node_knowers(world_path: String, id: i64, knower_ids: Vec<i64>) -> Result<Node, String> {
-    let node = world_engine::set_node_knowers(Path::new(&world_path), id, &knower_ids)
+fn set_node_known_by(
+    world_path: String,
+    id: i64,
+    known_by: world_engine::KnownByContent,
+) -> Result<world_engine::KnownBy, String> {
+    let known = world_engine::set_node_known_by(Path::new(&world_path), id, known_by)
         .map_err(to_message)?;
-    Ok(node)
+    Ok(known)
 }
 
 #[tauri::command]
@@ -574,43 +574,23 @@ fn create_edge(
     Ok(edge)
 }
 
-/// Accepts a session Proposal's new Edge, naming its Audience when the DM kept one (ticket 03).
-#[tauri::command]
-fn accept_session_edge(
-    world_path: String,
-    source: i64,
-    target: i64,
-    predicate: String,
-    audience: Option<String>,
-) -> Result<Edge, String> {
-    let edge = world_engine::accept_session_edge(
-        Path::new(&world_path),
-        source,
-        target,
-        &predicate,
-        audience.as_deref(),
-    )
-    .map_err(to_message)?;
-    Ok(edge)
-}
-
-/// Accepts a session Proposal's new Edge with the Nodes the DM chose who know it, or everyone (ADR 0034).
+/// Accepts a session Proposal's new Edge with the Known by the DM reviewed, and a title for a new knower (ADR 0034).
 #[tauri::command]
 fn accept_session_edge_known_by(
     world_path: String,
     source: i64,
     target: i64,
     predicate: String,
-    audience_ids: Vec<i64>,
-    everyone: bool,
+    known_by: world_engine::KnownByContent,
+    new_knower: Option<String>,
 ) -> Result<Edge, String> {
     let edge = world_engine::accept_session_edge_known_by(
         Path::new(&world_path),
         source,
         target,
         &predicate,
-        &audience_ids,
-        everyone,
+        known_by,
+        new_knower.as_deref(),
     )
     .map_err(to_message)?;
     Ok(edge)
@@ -822,16 +802,13 @@ fn node_deletion_impact(world_path: String, id: i64) -> Result<usize, String> {
 }
 
 #[tauri::command]
-fn node_known_by_count(world_path: String, id: i64) -> Result<usize, String> {
-    world_engine::node_known_by_count(Path::new(&world_path), id).map_err(to_message)
+fn facts_left_to_nobody(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::facts_left_to_nobody(Path::new(&world_path), id).map_err(to_message)
 }
 
 #[tauri::command]
-fn delete_node(world_path: String, id: i64) -> Result<usize, world_engine::DeleteNodeRefusal> {
-    world_engine::delete_node(Path::new(&world_path), id).map_err(|e| {
-        diag::record_failure(&e);
-        world_engine::delete_node_refusal(e)
-    })
+fn delete_node(world_path: String, id: i64) -> Result<usize, String> {
+    world_engine::delete_node(Path::new(&world_path), id).map_err(to_message)
 }
 
 #[tauri::command]
@@ -973,13 +950,13 @@ fn create_historical_event(
     world_path: String,
     session_node_id: i64,
     title: Option<String>,
-    secret: bool,
+    keep_known_by: bool,
 ) -> Result<HistoricalEvent, String> {
     let event = world_engine::create_historical_event(
         Path::new(&world_path),
         session_node_id,
         title.as_deref(),
-        secret,
+        keep_known_by,
     )
     .map_err(to_message)?;
     Ok(event)
@@ -1052,16 +1029,15 @@ fn main() {
             recent_worlds,
             list_nodes,
             create_node,
-            update_node,
+            save_card,
             list_labels,
             create_label,
             rename_label,
             delete_label,
             set_node_labels,
-            set_node_knowers,
+            set_node_known_by,
             list_nodes_with_label,
             create_edge,
-            accept_session_edge,
             accept_session_edge_known_by,
             create_child_node,
             rename_edge,
@@ -1079,7 +1055,7 @@ fn main() {
             list_unplaced,
             search_nodes,
             node_deletion_impact,
-            node_known_by_count,
+            facts_left_to_nobody,
             hook_length,
             delete_node,
             set_node_text,
@@ -1100,8 +1076,8 @@ fn main() {
             set_node_dates,
             edge_dates,
             edge_dates_of_node,
-            edge_audiences_of_node,
-            set_edge_audiences,
+            edge_known_by_of_node,
+            set_edge_known_by,
             set_edge_dates,
             set_node_repeat,
             list_dated,

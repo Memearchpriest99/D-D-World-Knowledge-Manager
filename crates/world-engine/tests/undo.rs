@@ -7,9 +7,9 @@ use rusqlite::{types::Value, Connection};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     add_hop_button, close_world, create_edge, create_label, create_node, create_world, delete_node,
-    edges_of_node, get_node, history_labels, list_hop_buttons, list_nodes, redo, search_nodes,
-    set_node_labels, set_node_text, set_undo_clock, undo, update_node, world_revision, EngineError,
-    NodeContent, SecretContent, TextField,
+    edges_of_node, get_node, history_labels, list_hop_buttons, list_nodes, redo, save_card,
+    search_nodes, set_node_labels, set_node_text, set_undo_clock, undo, world_revision,
+    CardContent, EngineError, KnownByContent, KnownByScope, SecretEntry, TextField,
 };
 
 /// The clock the grouping tests control. Nothing else reads it.
@@ -193,16 +193,21 @@ fn a_pause_or_a_different_key_starts_a_new_step() {
     set_node_text(&w.path, w.a, TextField::Hook, "two", Some("hook")).unwrap();
     NOW.store(30_100, Ordering::SeqCst);
     let card = get_node(&w.path, w.a).unwrap();
-    update_node(
+    save_card(
         &w.path,
         w.a,
-        NodeContent {
+        CardContent {
             title: card.title,
             hook: card.hook,
             traits: card.traits,
-            secrets: vec![SecretContent {
+            secrets: vec![SecretEntry {
+                id: None,
                 text: "three".into(),
-                ..Default::default()
+                known_by: KnownByContent {
+                    scope: KnownByScope::Nobody,
+                    being_hidden: false,
+                    knower_ids: vec![],
+                },
             }],
         },
         Some("secrets"),

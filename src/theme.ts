@@ -79,14 +79,20 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     // Above the label threshold, Predicates are hidden until a Node is hovered or the view is zoomed in.
     { selector: "edge.hide-label", style: { "text-opacity": 0, "text-background-opacity": 0 } },
     { selector: "edge.hide-label.show-label", style: { "text-opacity": 1, "text-background-opacity": 1 } },
-    // Secret links: a fine dash, with "(secret)" in the label (edgeState.ts) so the mark is not colour alone. Before past
+    // Edges at the Secret level: a fine dash, with "(secret)" in the label (edgeState.ts) so the mark is not colour alone. Before past
     // and rumor, so a rumored secret link stays dotted and a past one stays muted.
     { selector: "edge.secret", style: { "line-style": "dashed", "line-dash-pattern": [2, 4] } },
+    // Edges known to some or to nobody (ADR 0034): a fine dash, with the level in brackets in the label. Also before past
+    // and rumor, so a rumored or past one keeps its own style.
+    { selector: "edge.little-known", style: { "line-style": "dashed", "line-dash-pattern": [1, 3] } },
+    { selector: "edge.unknown", style: { "line-style": "dashed", "line-dash-pattern": [1, 3] } },
     // Past Edges: dashed and desaturated. Rumors: dotted, with a "?" in the label.
     { selector: "edge.past", style: { "line-style": "dashed", "line-color": muted, "target-arrow-color": muted, color: muted } },
     { selector: "edge.rumor", style: { "line-style": "dotted" } },
     // The selected Edge takes the accent colour, so the action bar's Edge is easy to find.
     { selector: "edge:selected", style: { width: 3, "line-color": accent, "target-arrow-color": accent } },
+    // A Node not known to everyone (ADR 0034): a dotted outline, and its level in words on the canvas (secretNodes.ts).
+    { selector: "node.not-public", style: { "border-width": 2, "border-style": "dotted" } as cytoscape.Css.Node },
     { selector: "node.far", style: { opacity: 0.35 } },
     { selector: "edge.far", style: { opacity: 0.3 } },
     // Ghosted by the "as of a date" view (ADR 0031): faded with a dashed outline and dashed line, so the cue is not colour alone.

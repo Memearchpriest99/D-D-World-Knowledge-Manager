@@ -12,7 +12,6 @@ use serde::Serialize;
 use serde_json::json;
 use world_engine::{
     embedding_progress, stale_embeddings, store_embedding, world_revision, EmbeddingJob,
-    VectorIndex,
 };
 
 /// How long a Node's text must stay unchanged before it is embedded again.
@@ -63,7 +62,7 @@ pub struct Progress {
     /// The World these counts are for.
     pub world: PathBuf,
     pub nodes: usize,
-    /// Nodes whose two vectors are fresh.
+    /// Nodes whose vector is fresh.
     pub embedded: usize,
     /// True while the vectors that were stale when the World opened (or when AI came on) are being made.
     pub backfilling: bool,
@@ -195,8 +194,8 @@ struct Watch {
     /// The next pass embeds everything stale at once.
     backfill: bool,
     last_revision: Option<u64>,
-    /// Stale vectors waiting for their text to settle: the hash seen and since when.
-    pending: HashMap<(i64, VectorIndex), (String, Instant)>,
+    /// Stale vectors waiting for their text to settle: the hash seen and since when, by Node.
+    pending: HashMap<i64, (String, Instant)>,
     was_ready: bool,
     /// Set after an embedding failure, so a broken model is not asked again every poll.
     backoff: Backoff,
@@ -304,7 +303,7 @@ fn pass(shared: &Shared, w: &mut Watch) {
     let mut pending = HashMap::new();
     let mut due: Vec<EmbeddingJob> = Vec::new();
     for job in jobs {
-        let key = (job.node_id, job.index);
+        let key = job.node_id;
         let since = match w.pending.get(&key) {
             Some((hash, since)) if *hash == job.content_hash => *since,
             _ => now,
@@ -333,10 +332,6 @@ fn embed_due(shared: &Shared, w: &mut Watch, due: Vec<EmbeddingJob>, backfill: b
         return;
     };
     shared.publish(w.generation, progress.clone());
-    let mut left_by_node: HashMap<i64, usize> = HashMap::new();
-    for job in &due {
-        *left_by_node.entry(job.node_id).or_default() += 1;
-    }
     let (mut stored, mut refused, mut failed) = (0usize, 0usize, false);
     for job in &due {
         if !shared.current(w.generation) {
@@ -358,7 +353,6 @@ fn embed_due(shared: &Shared, w: &mut Watch, due: Vec<EmbeddingJob>, backfill: b
         match store_embedding(
             &w.world,
             job.node_id,
-            job.index,
             &shared.model,
             &job.content_hash,
             &vector,
@@ -375,12 +369,10 @@ fn embed_due(shared: &Shared, w: &mut Watch, due: Vec<EmbeddingJob>, backfill: b
                 refused += 1;
             }
         }
-        if let Some(left) = left_by_node.get_mut(&job.node_id) {
-            *left -= 1;
-            if *left == 0 && progress.embedded < progress.nodes {
-                progress.embedded += 1;
-                shared.publish(w.generation, progress.clone());
-            }
+        // One job is one Node: stored or not, it has been looked at, so the count goes up.
+        if progress.embedded < progress.nodes {
+            progress.embedded += 1;
+            shared.publish(w.generation, progress.clone());
         }
     }
     log(

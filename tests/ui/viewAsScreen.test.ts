@@ -1,9 +1,10 @@
 // Pins what the card's Edges, the Timeline's axis and Tree mode draw for an Audience (ADR 0028 and 0034), and how Tree mode
-// marks a secret Node for the DM. A whole-module import, so one rule that is missing fails only its own tests.
+// marks a Node that is not Public. A whole-module import, so one rule that is missing fails only its own tests.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as secretNodes from "../../src/secretNodes.ts";
+import type { KnownBy, KnownByLevel } from "../../src/knownBy.ts";
 import * as treeModel from "../../src/treeModel.ts";
 import { buildAxisEras, dayIndex, timelineItems, type AxisCalendar, type DatedNodeLike } from "../../src/timelineAxis.ts";
 
@@ -17,24 +18,34 @@ const open = { id: 11, other_id: 2, secret: false };
 const silasOnly = { id: 12, other_id: 3, secret: false };
 const toHidden = { id: 13, other_id: 6, secret: false };
 const cardEdges = [open, silasOnly, toHidden];
-const audiences = new Map([[12, [silas]]]);
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const bySilas: KnownBy = { scope: "some", beingHidden: false, knowers: [silas], level: "littleKnown" };
+const known = new Map([[11, everyone], [12, bySilas], [13, everyone]]);
 // The ids of the Nodes on the list that the Audience sees: Node 6 is hidden from it.
 const visible = new Set([2, 3]);
 
 test("the card's Edges leave out one whose own Known by list leaves the Audience out", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], audiences, visible, aldric.id), [open]);
-  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], audiences, visible, silas.id), [open, silasOnly]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], known, visible, aldric.id), [open]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, silasOnly], known, visible, silas.id), [open, silasOnly]);
 });
 
 test("the card's Edges leave out one to a hidden Node, even when the Audience knows the Edge", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, audiences, visible, silas.id), [open, silasOnly]);
-  const known = new Map([[13, [silas]]]);
-  assert.deepEqual(secretNodes.cardEdgesInView([toHidden], known, visible, silas.id), []);
+  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, known, visible, silas.id), [open, silasOnly]);
+  const knownToSilas = new Map([[13, bySilas]]);
+  assert.deepEqual(secretNodes.cardEdgesInView([toHidden], knownToSilas, visible, silas.id), []);
 });
 
-test("an empty Known by list on an ordinary Edge still means everyone", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map([[11, []]]), visible, aldric.id), [open]);
-  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map(), visible, aldric.id), [open]);
+test("the card's Edges leave out one that nobody knows, for every Audience", () => {
+  const lists = new Map([[11, nobody]]);
+  for (const viewer of [aldric.id, silas.id, 0]) assert.deepEqual(secretNodes.cardEdgesInView([open], lists, visible, viewer), []);
+  assert.deepEqual(secretNodes.cardEdgesInView([open], lists, visible, null), [open], "the DM sees it");
+});
+
+test("an Edge whose Known by is not in the answer is left out for an Audience, never taken as public", () => {
+  // The engine lists every Edge of the Node, so a missing one is an Edge made since the answer.
+  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map(), visible, aldric.id), []);
+  assert.deepEqual(secretNodes.cardEdgesInView([open], new Map(), visible, null), [open]);
 });
 
 test("no Edge is drawn for an Audience until the Known by lists are read, and the DM does not wait", () => {
@@ -43,35 +54,36 @@ test("no Edge is drawn for an Audience until the Known by lists are read, and th
 });
 
 test("the DM's card keeps every Edge, and an Audience that is Node 0 is still an Audience", () => {
-  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, audiences, new Set(), null), cardEdges);
-  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, audiences, visible, 0), [open]);
+  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, known, new Set(), null), cardEdges);
+  assert.deepEqual(secretNodes.cardEdgesInView(cardEdges, known, visible, 0), [open]);
 });
 
 test("an Edge to a Node that is not in the loaded list is left out for an Audience, and drawn for the DM", () => {
   // An undone delete: the Edge is back before the Node list is, so nothing says yet whether its other end is secret.
   const returning = { id: 14, other_id: 99, secret: false };
-  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], audiences, visible, silas.id), [open]);
-  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], audiences, new Set(), null), [open, returning]);
+  const withIt = new Map([...known, [14, everyone] as const]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], withIt, visible, silas.id), [open]);
+  assert.deepEqual(secretNodes.cardEdgesInView([open, returning], known, new Set(), null), [open, returning]);
 });
 
-test("the ids an Audience sees leave out the secret Nodes it does not know", () => {
+test("the ids an Audience sees leave out the Nodes it does not know", () => {
   const nodes = [
-    { id: 2, title: "Market", secret: false, knowers: [] },
-    { id: 5, title: "The Cult", secret: true, knowers: [silas] },
-    { id: 6, title: "The Relic", secret: true, knowers: [] },
+    { id: 2, title: "Market", known_by: everyone },
+    { id: 5, title: "The Cult", known_by: bySilas },
+    { id: 6, title: "The Relic", known_by: nobody },
   ];
   assert.deepEqual([...secretNodes.visibleNodeIds(nodes, silas.id)], [2, 5]);
   assert.deepEqual([...secretNodes.visibleNodeIds(nodes, aldric.id)], [2]);
   assert.deepEqual([...secretNodes.visibleNodeIds(nodes, null)], [2, 5, 6]);
 });
 
-test("the badge and the Known by picker are drawn only for the DM, and only once the lists are read", () => {
+test("the knowers and the Known by picker are drawn only for the DM, and only once the lists are read", () => {
   // Over unread lists the picker would say "known to everyone", and a click would save that over the real list.
   assert.equal(secretNodes.edgeKnownByShown(null, null), false);
   assert.equal(secretNodes.edgeKnownByShown(null, new Map()), true);
-  assert.equal(secretNodes.edgeKnownByShown(null, audiences), true);
+  assert.equal(secretNodes.edgeKnownByShown(null, known), true);
   for (const viewer of [aldric.id, 0]) {
-    assert.equal(secretNodes.edgeKnownByShown(viewer, audiences), false);
+    assert.equal(secretNodes.edgeKnownByShown(viewer, known), false);
     assert.equal(secretNodes.edgeKnownByShown(viewer, null), false);
   }
 });
@@ -122,7 +134,7 @@ function unreadStaysNull(text: string, name: string, index: number): boolean {
 test("Edges.tsx hands on unread lists as null, so a failed read never passes for \"everyone knows\"", () => {
   const text = source("Edges.tsx");
   assert.ok(unreadStaysNull(text, "cardEdgesInView", 1), "what decides the drawn Edges");
-  assert.ok(unreadStaysNull(text, "edgeKnownByShown", 1), "what decides the badge and the picker");
+  assert.ok(unreadStaysNull(text, "edgeKnownByShown", 1), "what decides the knowers and the picker");
 });
 
 test("the unread-lists scan accepts null handed on, and flags an empty map in its place", () => {
@@ -134,6 +146,20 @@ test("the unread-lists scan accepts null handed on, and flags an empty map in it
   assert.equal(ok(`const lists = list === null ? new Map() : byId(list); ${call}`), false);
   assert.equal(ok("cardEdgesInView(edges, list === null ? null : (byId ?? new Map()), visible, viewAs)"), false);
   assert.equal(ok(""), false);
+});
+
+test("the card, the Edges list, the Edge bar and the secret rows draw the level with no condition on who is looking", () => {
+  // Each asks the one rule for a badge, of the value's own level. A test of the viewer beside it would hide it in View as.
+  for (const [file, value] of [
+    ["Nodes.tsx", "node.level"],
+    ["Edges.tsx", "edge.level"],
+    ["EdgeActionBar.tsx", "found.level"],
+    ["CardSecrets.tsx", "row.knownBy.level"],
+  ]) {
+    const line = source(file).split("\n").find((l) => l.includes("levelBadge(")) ?? "";
+    assert.equal(argsOf(line, "levelBadge")?.[0], value, file);
+    assert.doesNotMatch(line, /viewAs|showsKnownBy|knownBy &&/, file);
+  }
 });
 
 // ---- what closes when the View changes ---------------------------------------------------------
@@ -174,9 +200,9 @@ test("a hidden Event far away does not stretch the Timeline's axis or its Era", 
   const before = datedEvent(6, -9000);
   const after = datedEvent(7, 9000);
   const nodes = [
-    { id: 1, secret: false, knowers: [] },
-    { id: 6, secret: true, knowers: [silas] },
-    { id: 7, secret: true, knowers: [] },
+    { id: 1, known_by: everyone },
+    { id: 6, known_by: bySilas },
+    { id: 7, known_by: nobody },
   ];
   const present = { year: 1000, month: 1, day: 1 };
   const axis = (viewer: number | null) => {
@@ -197,8 +223,8 @@ test("a dated Node that is not in the Node list is left out for an Audience", ()
 
 // ---- Tree mode ---------------------------------------------------------------------------------
 
-const treeItem = (secret: boolean, over = {}) => ({
-  node: { id: 5, title: "The Cult", secret },
+const treeItem = (level: KnownByLevel, over = {}) => ({
+  node: { id: 5, title: "The Cult", level },
   depth: 0,
   tier: null,
   inferred: false,
@@ -208,23 +234,33 @@ const treeItem = (secret: boolean, over = {}) => ({
   ...over,
 });
 
-test("Tree mode's canvas label marks a secret Node, before the warning and the hidden children", () => {
-  assert.equal(treeModel.treeLabel(treeItem(true), new Set([5])), "The Cult (secret)");
-  assert.equal(treeModel.treeLabel(treeItem(true, { mismatch: true, child_ids: [7, 8] }), new Set([5, 7])), "The Cult (secret) (!) (+1 more)");
-  assert.equal(treeModel.treeLabel(treeItem(false, { mismatch: true }), new Set([5])), "The Cult (!)");
+test("Tree mode's canvas label marks a Node that is not Public, before the warning and the hidden children", () => {
+  for (const viewer of [null, silas.id, 0]) {
+    const label = (item: ReturnType<typeof treeItem>, loaded: number[]) => treeModel.treeLabel(item, new Set(loaded), viewer);
+    assert.equal(label(treeItem("littleKnown"), [5]), "The Cult (little known)");
+    assert.equal(label(treeItem("secret"), [5]), "The Cult (secret)");
+    assert.equal(label(treeItem("unknown"), [5]), "The Cult (unknown)");
+    assert.equal(label(treeItem("littleKnown", { mismatch: true, child_ids: [7, 8] }), [5, 7]), "The Cult (little known) (!) (+1 more)");
+    assert.equal(label(treeItem("public", { mismatch: true }), [5]), "The Cult (!)");
+  }
 });
 
-test("the Tree outline marks a secret Node", () => {
-  assert.equal(treeModel.outlineRows([treeItem(true)], new Set())[0].title, "The Cult (secret)");
-  assert.equal(treeModel.outlineRows([treeItem(false)], new Set())[0].title, "The Cult");
+test("the Tree outline marks a Node that is not Public", () => {
+  for (const viewer of [null, silas.id, 0]) {
+    const title = (level: KnownByLevel) => treeModel.outlineRows([treeItem(level)], new Set(), viewer)[0].title;
+    assert.equal(title("littleKnown"), "The Cult (little known)");
+    assert.equal(title("secret"), "The Cult (secret)");
+    assert.equal(title("unknown"), "The Cult (unknown)");
+    assert.equal(title("public"), "The Cult");
+  }
 });
 
 test("Tree mode's canvas label and outline mark a Node with secrets for the DM alone (ticket 08)", () => {
-  const item = treeItem(false, { node: { id: 5, title: "The Cult", secret: false, secrets: [{ id: 12 }] }, mismatch: true });
-  assert.equal(treeModel.treeLabel(item, new Set([5]), null), "The Cult (has secrets) (!)");
-  assert.equal(treeModel.treeLabel(item, new Set([5]), aldric.id), "The Cult (!)");
-  assert.equal(treeModel.outlineRows([item], new Set(), null)[0].title, "The Cult (has secrets)");
-  assert.equal(treeModel.outlineRows([item], new Set(), aldric.id)[0].title, "The Cult");
+  const item = treeItem("secret", { node: { id: 5, title: "The Cult", level: "secret", secrets: [{ id: 12 }] }, mismatch: true });
+  assert.equal(treeModel.treeLabel(item, new Set([5]), null), "The Cult (secret, has secrets) (!)");
+  assert.equal(treeModel.treeLabel(item, new Set([5]), aldric.id), "The Cult (secret) (!)");
+  assert.equal(treeModel.outlineRows([item], new Set(), null)[0].title, "The Cult (secret, has secrets)");
+  assert.equal(treeModel.outlineRows([item], new Set(), aldric.id)[0].title, "The Cult (secret)");
 });
 
 test("Tree mode says that the Audience does not know a hidden focus, not that it contains nothing", () => {

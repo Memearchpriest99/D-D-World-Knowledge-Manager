@@ -209,10 +209,18 @@ fn join_parts(parts: &[&str]) -> String {
     filled.join("\n\n")
 }
 
-/// The timeline summary with the question's secrets setting, within TIMELINE_BUDGET_TOKENS.
-fn timeline(world_file: &Path, question: &Question) -> Result<String, BenchError> {
-    let summary =
-        world_engine::timeline_summary(world_file, question.secrets, TIMELINE_BUDGET_TOKENS)?;
+/// Adds the knowers that the pinned World Rules name to `citable`, each once.
+fn cite_knowers(citable: &mut Vec<i64>, pinned: &PinnedContext) {
+    for knower in &pinned.knowers {
+        if !citable.contains(&knower.id) {
+            citable.push(knower.id);
+        }
+    }
+}
+
+/// The timeline summary, within TIMELINE_BUDGET_TOKENS.
+fn timeline(world_file: &Path) -> Result<String, BenchError> {
+    let summary = world_engine::timeline_summary(world_file, TIMELINE_BUDGET_TOKENS)?;
     Ok(summary.text)
 }
 
@@ -268,7 +276,7 @@ pub(crate) fn fitting(
     answering: Answering,
     compact: &[String],
 ) -> Result<Fit, BenchError> {
-    let timeline = timeline(world_file, question)?;
+    let timeline = timeline(world_file)?;
     let compact_ids: Vec<i64> = compact.iter().filter_map(|key| ids.id(key)).collect();
     let mut kept = Vec::new();
     let mut entries = String::new();
@@ -276,18 +284,7 @@ pub(crate) fn fitting(
         let id = ids
             .id(key)
             .ok_or_else(|| BenchError::World(format!("no Node has the key {key}")))?;
-        let entry = lore_entries(
-            world_file,
-            &[id],
-            question.secrets,
-            &compact_ids,
-            answering.edges_first,
-        )?
-        .text;
-        // A secret Node with secrets off has no entry, so it is not part of the context.
-        if entry.is_empty() {
-            continue;
-        }
+        let entry = lore_entries(world_file, &[id], &compact_ids, answering.edges_first)?.text;
         let candidate = if entries.is_empty() {
             entry
         } else {
@@ -327,22 +324,23 @@ pub(crate) struct Fit {
 /// order), rebuilt to score the reply: `embeddings::ask` does not give it back. Never sent.
 ///
 /// The system message is `system_message`. The entries are `embeddings::lore_context(..).to_text()`, without the dates
-/// and Audiences that `lore_entries` adds: the Lore Assistant was not given those, so a reply that names one invents
-/// it. When `LoreContext::provisional` is not empty, the entries are followed by a blank line and the Lore
+/// that `lore_entries` adds: the Lore Assistant is not given dates, only who knows each fact. When
+/// `LoreContext::provisional` is not empty, the entries are followed by a blank line and the Lore
 /// Assistant's note (`embeddings::provisional_note`), without the note's final
 /// blank line, which `messages` adds.
 ///
-/// `citable` is `LoreContext::citable`, then the pinned World Rules. `given` is as for `build`.
+/// `citable` is `LoreContext::citable`, then the pinned World Rules and their knowers. `given` is as for `build`.
 pub(crate) fn assistant(
     world_file: &Path,
     pinned: &PinnedContext,
     sources: &[i64],
     question: &Question,
 ) -> Result<Prompt, BenchError> {
-    let lore = embeddings::lore_context(world_file, sources, question.secrets)?;
+    let lore = embeddings::lore_context(world_file, sources)?;
     let mut citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
     citable.extend(pinned.ids());
-    let timeline = timeline(world_file, question)?;
+    cite_knowers(&mut citable, pinned);
+    let timeline = timeline(world_file)?;
     let mut entries = lore.to_text();
     let note = provisional_note(&lore);
     if !note.is_empty() {
@@ -367,8 +365,8 @@ pub(crate) fn assistant(
 }
 
 /// The request for `question` with these context Nodes (`request`): `system_message`, then one user message
-/// `Lore entries:\n<entries>\n\nQuestion: <question>` (`messages`). The entries are `lore_entries`, with DM Secrets only when
-/// the question has `secrets`. `wording` is as for `system_message`.
+/// `Lore entries:\n<entries>\n\nQuestion: <question>` (`messages`). The entries are `lore_entries`, with their DM
+/// Secrets. `wording` is as for `system_message`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build(
     world_file: &Path,
@@ -392,13 +390,13 @@ pub(crate) fn build(
     let lore = lore_entries(
         world_file,
         &context_ids,
-        question.secrets,
         &compact_ids,
         answering.edges_first,
     )?;
     let mut citable = lore.citable;
     citable.extend(pinned.ids());
-    let timeline = timeline(world_file, question)?;
+    cite_knowers(&mut citable, pinned);
+    let timeline = timeline(world_file)?;
     let given = join_parts(&[pinned.text.as_str(), &timeline, &lore.text]);
     let messages = messages(
         pinned, &timeline, &lore.text, question, wording, variant, answering,

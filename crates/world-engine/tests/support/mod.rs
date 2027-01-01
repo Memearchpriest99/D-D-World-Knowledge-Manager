@@ -13,7 +13,6 @@ use std::sync::OnceLock;
 
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
-use world_engine::SecretContent;
 
 /// Wall-clock budgets and `best_of` for the scale tests (`tests/*scale*.rs`).
 pub mod timing;
@@ -194,6 +193,17 @@ fn seed_needs_detail_v14(conn: &Connection) {
     .unwrap();
 }
 
+/// Schema version 15 (in-world calendar, ADR 0026): the built-in date Labels, given as rows only.
+fn seed_date_labels_v15(conn: &Connection) {
+    for name in ["Event", "Period"] {
+        conn.execute(
+            "INSERT INTO labels (name, builtin) VALUES (?1, 1)",
+            params![name],
+        )
+        .unwrap();
+    }
+}
+
 /// Schema version 15 (in-world calendar, ADR 0026): the calendar (one row when on), its months and its
 /// weekday names. A World with no calendar has no rows here.
 const STEP_15_CALENDAR: &str = "CREATE TABLE calendar (
@@ -339,10 +349,32 @@ const STEP_18_SECRET_EDGES: &str =
      );
      CREATE INDEX secret_edges_edge_id ON secret_edges(edge_id);";
 
-/// The schema versions a frozen World can be built at.
-pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=18;
+/// Schema version 19 (ADR 0034, amendment of 2026-12-30, known-by tickets 01, 04, 05 and 06): who knows an Edge, a secret
+/// or a Node and whether they are hiding it, as stored values; one vector per Node; no "read secrets" mark on a chat; and
+/// no Secret Label. No rows are written: a frozen World gets its content after it is built, so no Node carries the Label.
+const STEP_19_KNOWN_BY: &str = "ALTER TABLE edges ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
+         CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
+     ALTER TABLE edges ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
+     ALTER TABLE secrets ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'nobody'
+         CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
+     ALTER TABLE secrets ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
+     DROP TABLE node_vectors;
+     CREATE TABLE node_vectors (
+         node_id INTEGER PRIMARY KEY REFERENCES nodes (id) ON DELETE CASCADE,
+         model TEXT NOT NULL,
+         content_hash TEXT NOT NULL,
+         vector BLOB NOT NULL
+     );
+     ALTER TABLE conversations DROP COLUMN read_secrets;
+     ALTER TABLE nodes ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
+         CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));
+     ALTER TABLE nodes ADD COLUMN being_hidden INTEGER NOT NULL DEFAULT 0 CHECK (being_hidden IN (0, 1));
+     DELETE FROM labels WHERE name = 'Secret' AND builtin = 1;";
 
-/// Builds a World file at `version` (1 to 18) in `dir`, named `<stem>.world`, and returns its path.
+/// The schema versions a frozen World can be built at.
+pub const FROZEN_VERSIONS: std::ops::RangeInclusive<u32> = 1..=19;
+
+/// Builds a World file at `version` (1 to 19) in `dir`, named `<stem>.world`, and returns its path.
 /// The file is what that version of the app left on disk: no engine call is made, so it does not
 /// upgrade on the way. Open it with `open_world` to test the upgrade.
 pub fn frozen_world(dir: &Path, stem: &str, version: u32) -> PathBuf {
@@ -403,7 +435,10 @@ fn apply_step(conn: &Connection, to: u32) {
         12 => conn.execute_batch(STEP_12_CONVERSATION_KIND).unwrap(),
         13 => seed_world_rules_v13(conn),
         14 => seed_needs_detail_v14(conn),
-        15 => conn.execute_batch(STEP_15_CALENDAR).unwrap(),
+        15 => {
+            conn.execute_batch(STEP_15_CALENDAR).unwrap();
+            seed_date_labels_v15(conn);
+        }
         16 => conn.execute_batch(STEP_16_EDGE_AUDIENCES).unwrap(),
         17 => {
             conn.execute_batch(STEP_17_SECRETS).unwrap();
@@ -411,6 +446,7 @@ fn apply_step(conn: &Connection, to: u32) {
             seed_secret_label_v17(conn);
         }
         18 => conn.execute_batch(STEP_18_SECRET_EDGES).unwrap(),
+        19 => conn.execute_batch(STEP_19_KNOWN_BY).unwrap(),
         _ => unreachable!("step {to} is checked by frozen_world"),
     }
 }
@@ -561,7 +597,8 @@ pub struct StoredSecret {
 }
 
 /// Stores a secret on a Node and returns its id. For the states the text-field commands cannot make: a second
-/// secret, and knowers. Moves the revision on, as a write does, so no cached graph outlives it.
+/// secret, and knowers. From version 19 on, a secret with knowers is one they are hiding, as the upgrade makes it.
+/// Moves the revision on, as a write does, so no cached graph outlives it.
 pub fn add_secret(path: &Path, node_id: i64, position: i64, text: &str, knowers: &[i64]) -> i64 {
     let conn = open(path);
     conn.execute(
@@ -577,6 +614,20 @@ pub fn add_secret(path: &Path, node_id: i64, position: i64, text: &str, knowers:
         )
         .unwrap();
     }
+    let stores_a_scope: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('secrets') WHERE name = 'known_by_scope'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if stores_a_scope == 1 && !knowers.is_empty() {
+        conn.execute(
+            "UPDATE secrets SET known_by_scope = 'some', being_hidden = 1 WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+    }
     conn.execute(
         "INSERT INTO meta (key, value) VALUES ('revision', '1')
          ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
@@ -584,19 +635,6 @@ pub fn add_secret(path: &Path, node_id: i64, position: i64, text: &str, knowers:
     )
     .unwrap();
     id
-}
-
-/// The secrets a Node holds, as the card sends them back: each with its id, text and knowers. Saving this list
-/// unchanged keeps every secret, and a secret left out of it is deleted.
-pub fn as_list(path: &Path, node_id: i64) -> Vec<SecretContent> {
-    stored_secrets(path, node_id)
-        .into_iter()
-        .map(|s| SecretContent {
-            id: Some(s.id),
-            text: s.text,
-            knower_ids: s.knowers,
-        })
-        .collect()
 }
 
 /// The secrets stored on a Node, in the DM's order.
@@ -628,11 +666,23 @@ pub fn stored_secrets(path: &Path, node_id: i64) -> Vec<StoredSecret> {
     secrets
 }
 
-/// The ids stored as knowing a secret Node, lowest first.
+/// Who knows a Node as version 19 stores it: its scope, whether it is being hidden, and its knowers, lowest id first.
+pub fn stored_node_known_by(path: &Path, node_id: i64) -> (String, i64, Vec<i64>) {
+    let (scope, hidden) = open(path)
+        .query_row(
+            "SELECT known_by_scope, being_hidden FROM nodes WHERE id = ?1",
+            params![node_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("the World stores who knows a Node");
+    (scope, hidden, stored_node_knowers(path, node_id))
+}
+
+/// The ids stored as knowing a Node, lowest first.
 pub fn stored_node_knowers(path: &Path, node_id: i64) -> Vec<i64> {
     open(path)
         .prepare("SELECT knower_id FROM node_knowers WHERE node_id = ?1 ORDER BY knower_id")
-        .expect("the World stores who knows a secret Node")
+        .expect("the World stores the knowers of a Node")
         .query_map(params![node_id], |r| r.get(0))
         .unwrap()
         .map(|r| r.unwrap())

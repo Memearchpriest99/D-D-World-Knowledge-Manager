@@ -35,8 +35,8 @@ fn a_version_nine_world_is_upgraded_and_every_node_needs_its_vectors() {
     assert!(has_table(&path, "node_vectors"));
     assert_eq!(
         stale_embeddings(&path, "any-model").unwrap().len(),
-        4,
-        "an upgraded World has no vectors yet, so both of each Node's are stale"
+        2,
+        "an upgraded World has no vectors yet, so each Node needs one"
     );
 }
 

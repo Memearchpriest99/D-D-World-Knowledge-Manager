@@ -266,6 +266,7 @@ fn judge_gives_the_ready_line_then_one_verdict_per_reply() {
         (Some(0), Some(0))
     );
     assert_eq!(out[3]["correct"], false);
+    assert!(out[2].get("leaks").is_none(), "{}", out[2]);
     assert!(!out[3]["failures"].as_array().unwrap().is_empty());
     assert!(out[4]["error"].is_string());
     assert!(out[5]["error"].as_str().unwrap().contains("q404"));

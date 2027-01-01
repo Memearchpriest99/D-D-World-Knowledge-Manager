@@ -3,6 +3,7 @@
     "certainty": "canon",
     "containment": true,
     "id": 11,
+    "level": "public",
     "predicate": "within",
     "secret": false,
     "source": 8,
@@ -13,7 +14,12 @@
     "hook": "",
     "id": 8,
     "is_session_log": false,
-    "knowers": [],
+    "known_by": {
+      "beingHidden": false,
+      "knowers": [],
+      "level": "public",
+      "scope": "everyone"
+    },
     "labels": [
       {
         "builtin": true,
@@ -21,8 +27,8 @@
         "name": "Unsorted"
       }
     ],
+    "level": "public",
     "over_trait_nudge": false,
-    "secret": false,
     "secrets": [],
     "stub": true,
     "title": "Stable Yard",

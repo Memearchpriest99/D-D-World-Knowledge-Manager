@@ -10,8 +10,8 @@ use serde_json::json;
 use tempfile::TempDir;
 use world_engine::{
     create_child_node, create_historical_event, create_label, edges_of_node, list_labels,
-    list_nodes, search_nodes, set_edge_certainty, set_node_text, update_node, Certainty,
-    NodeContent, TextField,
+    list_nodes, save_card, search_nodes, set_edge_certainty, set_node_text, CardContent, Certainty,
+    TextField,
 };
 
 fn fixtures() -> std::path::PathBuf {
@@ -125,14 +125,18 @@ fn a_historical_event_serialises_to_the_golden_fixture() {
 fn the_node_content_input_takes_the_ui_keys_and_a_saved_node_reads_them_back() {
     let (_dir, path) = sample();
     let vell = id_of(&path, "Vell");
-    let content: NodeContent = serde_json::from_value(json!({
+    let content: CardContent = serde_json::from_value(json!({
         "title": "Vell",
         "hook": "A quiet port.",
         "traits": ["Fog", "Gulls"],
-        "secrets": [{ "id": null, "text": "The harbour master smuggles.", "knowerIds": [] }]
+        "secrets": [{
+            "id": null,
+            "text": "The harbour master smuggles.",
+            "knownBy": { "scope": "nobody", "beingHidden": false, "knowerIds": [] }
+        }]
     }))
     .expect("the UI's keys deserialise");
-    let node = update_node(&path, vell, content, None).unwrap();
+    let node = save_card(&path, vell, content, None).unwrap();
     assert_eq!(node.hook, "A quiet port.");
     assert_eq!(node.traits, vec!["Fog".to_string(), "Gulls".to_string()]);
     let texts: Vec<&str> = node.secrets.iter().map(|s| s.text.as_str()).collect();

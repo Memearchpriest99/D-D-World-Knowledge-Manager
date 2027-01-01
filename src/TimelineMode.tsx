@@ -8,8 +8,8 @@ import { useWorldRevision } from "./WorldRevision";
 import { meanYearDays, type Calendar, type DatedRename } from "./calendar";
 import { readCalendar } from "./useCalendar";
 import type { Era } from "./eras";
-import type { AudienceNode } from "./audiences";
-import { canvasTitle, datedInView, nodesInView } from "./secretNodes";
+import { canvasTitle, datedInView, levelClass, NODE_LEVEL_LEGEND, nodesInView } from "./secretNodes";
+import type { KnownBy, KnownByLevel } from "./knownBy";
 import type { ViewAs } from "./viewAs";
 import {
   DEFAULT_MIN_ERA_PX,
@@ -57,8 +57,8 @@ interface ListedNode {
   id: number;
   title: string;
   labels: { name: string }[];
-  secret: boolean;
-  knowers: AudienceNode[];
+  known_by: KnownBy | null;
+  level: KnownByLevel;
 }
 
 interface Loaded {
@@ -69,8 +69,8 @@ interface Loaded {
   nodes: ListedTimelineNode[];
 }
 
-// A Node on the Timeline, with what View as needs to leave out a secret Node (ADR 0034).
-type ListedTimelineNode = TimelineNode & Pick<ListedNode, "secret" | "knowers">;
+// A Node on the Timeline, with what View as needs to leave out a Node that is not Public (ADR 0034).
+type ListedTimelineNode = TimelineNode & Pick<ListedNode, "known_by" | "level">;
 
 const EPOCH_TOP_PX = 0;
 const RENAME_TOP_PX = 16;
@@ -127,8 +127,8 @@ export function TimelineMode({
           id: n.id,
           title: n.title,
           labels: n.labels.map((l) => l.name),
-          secret: n.secret,
-          knowers: n.knowers,
+          known_by: n.known_by,
+          level: n.level,
         }));
         setLoaded(calendar ? { calendar, eras, dated, renames, nodes: listed } : null);
         setError("");
@@ -243,7 +243,7 @@ export function TimelineMode({
   }
 
   const { layout, fitShown, fitting, axisWidth, pxPerDay: scale } = scene;
-  // What the Audience may see: a secret Node it does not know is out of the Timeline, its Events and its tray alike.
+  // What the Audience may see: a Node that is not Public and that it does not know is out of the Timeline, its Events and its tray alike.
   const visibleNodes = nodesInView(loaded.nodes, viewAs);
   const nodeById = new Map(visibleNodes.map((node) => [node.id, node]));
   const datedIds = new Set(model.items.map((item) => item.id));
@@ -276,10 +276,16 @@ export function TimelineMode({
   }));
   const periodLanes = assignLanes(periodBars);
   const axisHeight = periodTop + Math.max(1, periodLanes.count) * PERIOD_ROW_PX + 24;
-  // A secret Node's title carries its marker on the Timeline too (ADR 0034).
+  // The title of a Node that is not Public carries its marker on the Timeline too (ADR 0034).
   const titleOf = (id: number) => {
     const node = nodeById.get(id);
     return node ? canvasTitle(node, viewAs) : "";
+  };
+  // The class that marks a Node not known to everyone (known-by ticket 07), added to its button's own class.
+  const withLevel = (base: string, id: number) => {
+    const node = nodeById.get(id);
+    const mark = node ? levelClass(node) : "";
+    return [base, mark].filter(Boolean).join(" ");
   };
 
   return (
@@ -308,6 +314,11 @@ export function TimelineMode({
           Neighbours of the focus Node
         </label>
       </div>
+      <ul className="graph-legend" aria-label="Legend">
+        <li>
+          <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+        </li>
+      </ul>
       {chipNames.length > 0 && (
         <div role="group" aria-label="Labels" className="timeline-chips">
           {chipNames.map((name) => {
@@ -339,6 +350,7 @@ export function TimelineMode({
             {tray.map((node) => (
               <li key={node.id}>
                 <ItemButton
+                  className={levelClass(node)}
                   title={canvasTitle(node, viewAs)}
                   label={canvasTitle(node, viewAs)}
                   onOpen={() => onOpenCard(node.id)}
@@ -403,7 +415,7 @@ export function TimelineMode({
               return (
                 <ItemButton
                   key={`event-${id}`}
-                  className="timeline-event"
+                  className={withLevel("timeline-event", id)}
                   style={{ position: "absolute", left: stack.x - EVENT_HALF_PX, top: EVENT_TOP_PX + row * EVENT_ROW_PX }}
                   title={titleOf(id)}
                   label={titleOf(id)}
@@ -439,6 +451,7 @@ export function TimelineMode({
                     {stack.ids.map((id) => (
                       <li key={id}>
                         <ItemButton
+                          className={withLevel("", id)}
                           label={titleOf(id)}
                           title={titleOf(id)}
                           onOpen={() => onOpenCard(id)}
@@ -458,7 +471,7 @@ export function TimelineMode({
             return (
               <ItemButton
                 key={`period-${item.id}`}
-                className="timeline-period"
+                className={withLevel("timeline-period", item.id)}
                 style={{ position: "absolute", left: x0, width: Math.max(2, x1 - x0), top: periodTop + lane * PERIOD_ROW_PX }}
                 title={titleOf(item.id)}
                 label={titleOf(item.id)}

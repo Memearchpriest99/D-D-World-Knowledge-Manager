@@ -2,13 +2,15 @@
 //! write that returns an Edge says whether it is secret, and the DM cannot limit or open a secret one by hand.
 mod support;
 
-use support::links::{assert_known_by, assert_public, cards, secret};
-use support::{as_list, content};
+use support::content;
+use support::links::{
+    assert_known_by, assert_public, cards, entries, everyone, nobody, only, secret, sent_back,
+};
 use world_engine::{
-    accept_session_edge, clear_undo_history, create_child_node, create_edge, edges_of_node,
-    get_edge, history_labels, neighbourhood, rename_edge, reverse_edge, set_edge_audiences,
-    set_edge_certainty, set_edge_containment, set_edge_time_state, set_node_text, tree_view,
-    Certainty, EdgeFilter, EngineError, HopLimit, TextField, TimeState,
+    accept_session_edge_known_by, clear_undo_history, create_child_node, create_edge,
+    edges_of_node, get_edge, history_labels, neighbourhood, rename_edge, reverse_edge,
+    set_edge_certainty, set_edge_containment, set_edge_known_by, set_edge_time_state,
+    set_node_text, tree_view, Certainty, EdgeFilter, EngineError, HopLimit, TextField, TimeState,
 };
 
 #[test]
@@ -111,7 +113,8 @@ fn an_edge_made_by_hand_or_from_a_session_proposal_is_never_secret() {
     let text = format!("{} hides at {}.", w.at(w.guard), w.at(w.mill));
     let own = create_edge(&w.path, w.duke, w.guard, "is mentioned", false).unwrap();
     let accepted =
-        accept_session_edge(&w.path, w.duke, w.mill, "owns", Some("Silas Quint")).unwrap();
+        accept_session_edge_known_by(&w.path, w.duke, w.mill, "owns", only(&[w.silas]), None)
+            .unwrap();
     let child = create_child_node(&w.path, w.duke, "Duke's Hound", "belongs to", false).unwrap();
 
     w.write(w.duke, "", vec![secret(text, &[w.ysra])]);
@@ -127,7 +130,7 @@ fn an_edge_by_hand_beside_a_link_is_public_and_the_link_stays_secret() {
     let w = cards();
     let link = w.duke_reports(&[w.silas]);
     let own = create_edge(&w.path, w.duke, w.guard, "commands", false).unwrap();
-    w.write(w.duke, "Of the marches.", as_list(&w.path, w.duke));
+    w.write(w.duke, "Of the marches.", entries(&w.path, w.duke));
     assert_public(&w.path, own.id);
     assert_known_by(&w.path, link, &[w.silas]);
 }
@@ -144,11 +147,10 @@ fn a_secret_link_refuses_an_audience_of_its_own_and_nothing_changes() {
         clear_undo_history(&w.path);
         let before = content(&w.path);
 
-        // Neither someone, nor everyone (an empty list on an ordinary Edge).
-        for audience in [vec![w.ysra], vec![w.silas], vec![]] {
-            let refused = set_edge_audiences(&w.path, link, &audience).unwrap_err();
+        for sent in [only(&[w.ysra]), only(&[w.silas]), everyone(), nobody()] {
+            let refused = set_edge_known_by(&w.path, link, sent).unwrap_err();
             assert!(
-                matches!(refused, EngineError::SecretEdge(id) if id == link),
+                matches!(refused, EngineError::SecretEdge { edge_id, .. } if edge_id == link),
                 "{refused:?}"
             );
             assert_eq!(refused.kind(), "SecretEdge");
@@ -169,7 +171,7 @@ fn a_link_that_became_public_takes_an_audience_as_any_edge_does() {
     let hook = format!("Seen with {}.", w.at(w.guard));
     set_node_text(&w.path, w.duke, TextField::Hook, &hook, None).unwrap();
 
-    let known = set_edge_audiences(&w.path, link, &[w.ysra]).unwrap();
+    let known = set_edge_known_by(&w.path, link, only(&[w.ysra])).unwrap();
 
-    assert_eq!(known.iter().map(|n| n.id).collect::<Vec<_>>(), [w.ysra]);
+    assert_eq!(sent_back(&known), only(&[w.ysra]));
 }

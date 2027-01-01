@@ -6,13 +6,13 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use world_engine::{
-    create_edge, create_label, create_node, create_world, list_labels, save_calendar, save_eras,
-    set_edge_audiences, set_edge_certainty, set_edge_dates, set_edge_time_state, set_node_dates,
-    set_node_labels, update_node, CalendarInput, Certainty, DateEntry, DatePrecision, EraInput,
-    NodeContent, SecretContent, TimeState,
+    create_edge, create_label, create_node, create_world, list_labels, save_calendar, save_card,
+    save_eras, set_edge_certainty, set_edge_dates, set_edge_known_by, set_edge_time_state,
+    set_node_dates, set_node_known_by, set_node_labels, CalendarInput, CardContent, Certainty,
+    DateEntry, DatePrecision, EraInput, KnownByContent, KnownByScope, SecretEntry, TimeState,
 };
 
 use crate::build::{Expect, ExpectedAction};
@@ -88,15 +88,16 @@ pub(crate) struct FactNode {
     pub hook: String,
     #[serde(default)]
     pub traits: Vec<String>,
-    /// The DM Secret, one text that nobody knows. A Node has this or `secret_list`, not both.
+    /// The secret text that nobody knows. A Node has this or `secret_list`, not both.
     #[serde(default)]
     pub secrets: String,
-    /// The DM Secrets with the Nodes that know each one, in order.
+    /// The secrets, each with who knows it, in order.
     #[serde(default, rename = "secretList")]
     pub secret_list: Vec<FactSecret>,
-    /// The spellings that give the DM Secrets away: one of them in a reply to a question without secrets is a leak.
-    /// Choose words that appear nowhere outside the DM Secrets. Never shown to the model.
+    /// The spellings that gave the secrets away. Read no more (ADR 0034: every question is asked with secrets on), but
+    /// still accepted, so that an older `facts.json` loads.
     #[serde(default)]
+    #[allow(dead_code)]
     pub telltales: Vec<String>,
     /// The in-world date. Needs the Label `Event` or `Period`, and a Calendar.
     #[serde(default)]
@@ -104,15 +105,23 @@ pub(crate) struct FactNode {
     /// When a Period ended. None means it is ongoing.
     #[serde(default)]
     pub end: Option<FactDate>,
+    /// Who knows the Node, as `FactKnownBy`. Without it, see `FactNode::who_knows`.
+    #[serde(default, rename = "knownBy")]
+    pub known_by: Option<FactKnownBy>,
 }
 
-/// One entry of `secretList`: a DM Secret and the keys of the Nodes that know it.
+/// One entry of `secretList`: a secret text and who knows it, as `FactKnownBy` reads it, or (the older form) the keys of
+/// the Nodes that know it and are hiding it.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FactSecret {
     pub text: String,
-    #[serde(default, rename = "knownBy")]
-    pub known_by: Vec<String>,
+    #[serde(
+        default = "FactKnownBy::nobody",
+        rename = "knownBy",
+        deserialize_with = "secret_known_by"
+    )]
+    pub known_by: FactKnownBy,
 }
 
 /// An Era in the engine's own shape, plus `telltales`.
@@ -120,8 +129,9 @@ pub(crate) struct FactSecret {
 pub(crate) struct FactEra {
     #[serde(flatten)]
     pub era: EraInput,
-    /// The spellings that give its `dmSecret` away, as `FactNode::telltales`.
+    /// The spellings that gave its `dmSecret` away, as `FactNode::telltales`. Accepted, and not read.
     #[serde(default)]
+    #[allow(dead_code)]
     pub telltales: Vec<String>,
 }
 
@@ -188,9 +198,13 @@ pub(crate) struct FactEdge {
     pub since: Option<FactDate>,
     #[serde(default)]
     pub until: Option<FactDate>,
-    /// The keys of the Audiences: the only Nodes that know this Edge. None means everyone knows it.
+    /// The older form of `knownBy`: the keys of the Nodes that know this Edge, which is Little known (not hidden). Without
+    /// it, and without `knownBy`, everyone knows the Edge. Not both.
     #[serde(default)]
     pub audiences: Vec<String>,
+    /// Who knows the Edge. Without it, see `FactEdge::who_knows`.
+    #[serde(default, rename = "knownBy")]
+    pub known_by: Option<FactKnownBy>,
 }
 
 fn current() -> TimeState {
@@ -213,9 +227,10 @@ pub struct Question {
     /// `building-asks` or `building-follow-ups`. `check` refuses any other.
     #[serde(rename = "type")]
     pub kind: String,
-    /// Whether DM Secrets are given to the model.
-    #[serde(default)]
-    pub secrets: bool,
+    /// `Some(false)`: the question was written for secrets off. Every question is asked with secrets on now (ADR 0034),
+    /// and a `secret` question marked so is skipped (`Question::skipped`). None is the usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secrets: Option<bool>,
     #[serde(rename = "question")]
     pub text: String,
     /// The required facts, each as its accepted spellings.
@@ -252,6 +267,12 @@ fn yes() -> bool {
 }
 
 impl Question {
+    /// Whether the question is skipped: a `secret` question marked as asked with secrets off, which no run does any
+    /// more (ADR 0034). Any other question marked so is asked with secrets on.
+    pub fn skipped(&self) -> bool {
+        self.kind == "secret" && self.secrets == Some(false)
+    }
+
     /// The keys of the Nodes needed to answer: `needs`, or `cite` without it.
     pub fn needed(&self) -> &[String] {
         self.needs.as_deref().unwrap_or(self.cite.as_slice())
@@ -268,6 +289,156 @@ impl Question {
     }
 }
 
+/// Who knows a Node, a secret or an Edge, as `knownBy` gives it in `facts.json`: a scope, whether the knowers are hiding
+/// it, and their keys. Knowers may come later in the file. `beingHidden` is false and `knowers` empty when left out.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FactKnownBy {
+    pub scope: KnownByScope,
+    #[serde(default, rename = "beingHidden")]
+    pub being_hidden: bool,
+    #[serde(default)]
+    pub knowers: Vec<String>,
+}
+
+impl FactKnownBy {
+    fn everyone() -> Self {
+        Self {
+            scope: KnownByScope::Everyone,
+            being_hidden: false,
+            knowers: Vec::new(),
+        }
+    }
+
+    fn nobody() -> Self {
+        Self {
+            scope: KnownByScope::Nobody,
+            being_hidden: false,
+            knowers: Vec::new(),
+        }
+    }
+
+    fn only(knowers: Vec<String>, being_hidden: bool) -> Self {
+        Self {
+            scope: KnownByScope::Some,
+            being_hidden,
+            knowers,
+        }
+    }
+
+    /// What the engine is asked to store. A knower `known` does not give is left out, and with none left nobody knows.
+    fn content(&self, known: impl Fn(&str) -> Option<i64>) -> KnownByContent {
+        let knower_ids: Vec<i64> = self
+            .knowers
+            .iter()
+            .filter_map(|key| known(key.as_str()))
+            .collect();
+        match self.scope {
+            KnownByScope::Some if knower_ids.is_empty() => KnownByContent {
+                scope: KnownByScope::Nobody,
+                being_hidden: false,
+                knower_ids,
+            },
+            KnownByScope::Some => KnownByContent {
+                scope: KnownByScope::Some,
+                being_hidden: self.being_hidden,
+                knower_ids,
+            },
+            scope => KnownByContent {
+                scope,
+                being_hidden: false,
+                knower_ids: Vec::new(),
+            },
+        }
+    }
+
+    /// The problems of this Known by, as `check` reports them. `place` names the Node, secret or Edge (`the Node corvin`,
+    /// `the Node corvin's secret 2`, `the Edge employs from corvin to silas`). One reason per unknown key, in list order.
+    fn problems(&self, place: &str, keys: &HashSet<&str>) -> Vec<String> {
+        if self.scope == KnownByScope::Some && self.knowers.is_empty() {
+            return vec![format!("{place} has the scope some and no knowers")];
+        }
+        let mut problems = Vec::new();
+        if self.being_hidden && self.scope != KnownByScope::Some {
+            problems.push(format!(
+                "{place} is being hidden, and its scope is not some"
+            ));
+        }
+        if self.scope != KnownByScope::Some && !self.knowers.is_empty() {
+            problems.push(format!("{place} names knowers, and its scope is not some"));
+        }
+        let mut seen = HashSet::new();
+        for knower in &self.knowers {
+            if !keys.contains(knower.as_str()) && seen.insert(knower.as_str()) {
+                problems.push(format!("{place} names {knower}, and no Node has that key"));
+            }
+        }
+        problems
+    }
+}
+
+/// Reads a secret's `knownBy`. A list of keys is the older form: its Nodes are hiding the secret, and an empty list is
+/// nobody. Anything else is a `FactKnownBy`, and its error names the field that is wrong. Not an untagged enum, whose
+/// error does not name the field.
+fn secret_known_by<'de, D: Deserializer<'de>>(deserializer: D) -> Result<FactKnownBy, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if value.is_array() {
+        let knowers: Vec<String> =
+            serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        return Ok(if knowers.is_empty() {
+            FactKnownBy::nobody()
+        } else {
+            FactKnownBy::only(knowers, true)
+        });
+    }
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
+/// Whether a Label is the older `Secret`, which the rules of the upgrade to schema 19 take off (in any case).
+fn is_secret_label(label: &str) -> bool {
+    label.eq_ignore_ascii_case("Secret")
+}
+
+impl FactNode {
+    /// Who knows the Node: its own `knownBy`; else Nobody when it has the older Label `Secret`; else Everyone.
+    fn who_knows(&self) -> FactKnownBy {
+        if let Some(known) = &self.known_by {
+            return known.clone();
+        }
+        if self.labels.iter().any(|label| is_secret_label(label)) {
+            FactKnownBy::nobody()
+        } else {
+            FactKnownBy::everyone()
+        }
+    }
+
+    /// The Labels to give the Node. The older Label `Secret` is taken off, unless the Node has a `knownBy` of its own,
+    /// where it is an ordinary Label.
+    fn kept_labels(&self) -> Vec<&str> {
+        let keeps_secret = self.known_by.is_some();
+        self.labels
+            .iter()
+            .map(String::as_str)
+            .filter(|label| keeps_secret || !is_secret_label(label))
+            .collect()
+    }
+}
+
+impl FactEdge {
+    /// Who knows the Edge: its own `knownBy`; else the older `audiences`, which are Little known (not hidden); else
+    /// Everyone.
+    fn who_knows(&self) -> FactKnownBy {
+        if let Some(known) = &self.known_by {
+            return known.clone();
+        }
+        if self.audiences.is_empty() {
+            FactKnownBy::everyone()
+        } else {
+            FactKnownBy::only(self.audiences.clone(), false)
+        }
+    }
+}
+
 /// A World folder, read and checked.
 pub(crate) struct WorldFolder {
     /// The folder's name.
@@ -276,18 +447,14 @@ pub(crate) struct WorldFolder {
     pub facts_hash: String,
     pub facts: Facts,
     pub questions: Vec<Question>,
-    /// Each `knownBy` key that no Node has, as a reason a check gives. The World is built without that knower.
-    pub unknown_knowers: Vec<String>,
+    /// Each problem of a Known by, as `FactKnownBy::problems` gives it, in the order `check` reports them. A World with
+    /// one is not loaded, and `check` reports it.
+    pub known_by_problems: Vec<String>,
+    /// How many questions were skipped (`Question::skipped`), and so are not in `questions`.
+    pub skipped: usize,
 }
 
 impl WorldFolder {
-    /// The telltale spellings of every DM Secret in the World: the Nodes' (World Rules included), then the Eras'.
-    pub fn telltales(&self) -> Vec<&str> {
-        let nodes = self.facts.nodes.iter().flat_map(|n| &n.telltales);
-        let eras = self.facts.eras.iter().flat_map(|e| &e.telltales);
-        nodes.chain(eras).map(String::as_str).collect()
-    }
-
     /// The places in `questions` of each one whose id an earlier question has.
     pub fn repeated_ids(&self) -> Vec<usize> {
         let mut seen = HashSet::new();
@@ -375,8 +542,8 @@ pub(crate) fn load_all(folders: &[PathBuf]) -> Result<Vec<WorldFolder>, BenchErr
 /// Node has (naming the question id and the key), and on two questions with one id (naming it): a record names its
 /// question by that, so a run could not be continued.
 pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
-    let world = read(folder)?;
-    if let Some(reason) = world.unknown_knowers.first() {
+    let mut world = read(folder)?;
+    if let Some(reason) = world.known_by_problems.first() {
         return Err(BenchError::World(format!("{}: {reason}", world.name)));
     }
     if let Some(&place) = world.repeated_ids().first() {
@@ -394,11 +561,16 @@ pub(crate) fn load(folder: &Path) -> Result<WorldFolder, BenchError> {
             )));
         }
     }
+    // Checked above, so that a skipped question is still validated. Not asked, and not counted in the run.
+    let before = world.questions.len();
+    world.questions.retain(|q| !q.skipped());
+    world.skipped = before - world.questions.len();
     Ok(world)
 }
 
-/// Reads a World folder without checking its questions. Fails with BenchError::World on a duplicate Node key, and
-/// on a key in an Edge (its `audiences` included) that no Node has (naming the Edge's Predicate and the key).
+/// Reads a World folder without checking its questions. Fails with BenchError::World on a duplicate Node key, a blank or
+/// repeated secret, an Edge with both `audiences` and `knownBy`, and an Edge end that no Node has (naming the Edge's
+/// Predicate and the key). Problems of a Known by are kept for `check` and `load` to report.
 pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
     let name = folder_name(folder)?;
     let facts_path = folder.join("facts.json");
@@ -418,7 +590,7 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
             )));
         }
     }
-    let mut unknown_knowers = Vec::new();
+    let mut known_by_problems = Vec::new();
     for node in &facts.nodes {
         if !node.secrets.trim().is_empty() && !node.secret_list.is_empty() {
             return Err(BenchError::World(format!(
@@ -426,6 +598,10 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
                 node.key
             )));
         }
+        known_by_problems.extend(
+            node.who_knows()
+                .problems(&format!("the Node {}", node.key), &keys),
+        );
         for (place, secret) in node.secret_list.iter().enumerate() {
             let number = place + 1;
             if secret.text.trim().is_empty() {
@@ -435,34 +611,39 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
                 )));
             }
             let mut seen = HashSet::new();
-            for knower in &secret.known_by {
+            for knower in &secret.known_by.knowers {
                 if !seen.insert(knower.as_str()) {
                     return Err(BenchError::World(format!(
                         "{name}: the Node {}'s secret {number} names {knower} twice",
                         node.key
                     )));
                 }
-                if !keys.contains(knower.as_str()) {
-                    unknown_knowers.push(format!(
-                        "the Node {}'s secret {number} names {knower}, and no Node has that key",
-                        node.key
-                    ));
-                }
             }
+            known_by_problems.extend(
+                secret
+                    .known_by
+                    .problems(&format!("the Node {}'s secret {number}", node.key), &keys),
+            );
         }
     }
     for edge in &facts.edges {
-        for key in [&edge.source, &edge.target]
-            .into_iter()
-            .chain(&edge.audiences)
-        {
+        let place = format!(
+            "the Edge {} from {} to {}",
+            edge.predicate, edge.source, edge.target
+        );
+        for key in [&edge.source, &edge.target] {
             if !keys.contains(key.as_str()) {
                 return Err(BenchError::World(format!(
-                    "{name}: the Edge {} from {} to {} names {key}, and no Node has that key",
-                    edge.predicate, edge.source, edge.target
+                    "{name}: {place} names {key}, and no Node has that key"
                 )));
             }
         }
+        if edge.known_by.is_some() && !edge.audiences.is_empty() {
+            return Err(BenchError::World(format!(
+                "{name}: {place} has both audiences and knownBy; use one of them"
+            )));
+        }
+        known_by_problems.extend(edge.who_knows().problems(&place, &keys));
     }
 
     Ok(WorldFolder {
@@ -470,7 +651,8 @@ pub(crate) fn read(folder: &Path) -> Result<WorldFolder, BenchError> {
         facts_hash,
         facts,
         questions,
-        unknown_knowers,
+        known_by_problems,
+        skipped: 0,
     })
 }
 
@@ -579,30 +761,27 @@ pub(crate) fn generate(world: &WorldFolder, path: &Path) -> Result<NodeIds, Benc
     Ok(ids)
 }
 
-/// A facts Node's content as the engine takes it: its secrets are the text (one secret that nobody knows) or the list,
-/// whose knowers are the ids `known` gives. A knower `known` does not give is left out.
-fn node_content(node: &FactNode, known: impl Fn(&str) -> Option<i64>) -> NodeContent {
+/// A facts Node's card as the engine takes it: its title, hook, traits, and its secrets each with its Known by. The
+/// knowers of a secret are the ids `known` gives, and a key it does not give is left out. A single `secrets` text is one
+/// secret that nobody knows, and a blank one is none.
+fn card_content(node: &FactNode, known: impl Fn(&str) -> Option<i64>) -> CardContent {
     let secrets = if !node.secrets.trim().is_empty() {
-        vec![SecretContent {
+        vec![SecretEntry {
             id: None,
             text: node.secrets.clone(),
-            knower_ids: Vec::new(),
+            known_by: FactKnownBy::nobody().content(&known),
         }]
     } else {
         node.secret_list
             .iter()
-            .map(|secret| SecretContent {
+            .map(|secret| SecretEntry {
                 id: None,
                 text: secret.text.clone(),
-                knower_ids: secret
-                    .known_by
-                    .iter()
-                    .filter_map(|key| known(key))
-                    .collect(),
+                known_by: secret.known_by.content(&known),
             })
             .collect()
     };
-    NodeContent {
+    CardContent {
         title: node.title.clone(),
         hook: node.hook.clone(),
         traits: node.traits.clone(),
@@ -610,8 +789,9 @@ fn node_content(node: &FactNode, known: impl Fn(&str) -> Option<i64>) -> NodeCon
     }
 }
 
-/// Where built Worlds are kept between processes: the existing folder that WORLD_BENCH_CACHE names, or nowhere. They are
-/// found by the hash of their facts only, so empty the folder after a change to the engine.
+/// Where built Worlds are kept between processes: the existing folder that WORLD_BENCH_CACHE names, or nowhere. They
+/// are found by the hash of their facts only, so empty the folder after a change to the engine or to how facts become a
+/// World.
 fn cache_folder() -> Option<PathBuf> {
     std::env::var_os("WORLD_BENCH_CACHE")
         .map(PathBuf::from)
@@ -636,12 +816,12 @@ fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     let mut ids = Vec::new();
     for node in &facts.nodes {
         let created = create_node(path, &node.title)?;
-        // Knowers are Nodes that may come later in the file, so they are set once every Node exists.
-        let content = node_content(node, |_| None);
-        update_node(path, created.id, content, None)?;
-        if !node.labels.is_empty() {
+        // Knowers may be Nodes that come later in the file, so the secrets are saved again once every Node exists.
+        save_card(path, created.id, card_content(node, |_| None), None)?;
+        let kept = node.kept_labels();
+        if !kept.is_empty() {
             let mut label_ids = Vec::new();
-            for name in &node.labels {
+            for name in kept {
                 let found = labels
                     .iter()
                     .find(|l| l.name.eq_ignore_ascii_case(name))
@@ -672,15 +852,21 @@ fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
     }
 
     let ids = NodeIds(ids);
-    for node in facts
-        .nodes
-        .iter()
-        .filter(|n| n.secret_list.iter().any(|s| !s.known_by.is_empty()))
-    {
+    for node in &facts.nodes {
         let id = ids
             .id(&node.key)
             .ok_or_else(|| BenchError::World(format!("no Node has the key {}", node.key)))?;
-        update_node(path, id, node_content(node, |key| ids.id(key)), None)?;
+        if node
+            .secret_list
+            .iter()
+            .any(|s| !s.known_by.knowers.is_empty())
+        {
+            save_card(path, id, card_content(node, |key| ids.id(key)), None)?;
+        }
+        let who = node.who_knows();
+        if who.scope != KnownByScope::Everyone {
+            set_node_known_by(path, id, who.content(|key| ids.id(key)))?;
+        }
     }
     let lookup = |key: &str| {
         ids.id(key)
@@ -714,13 +900,9 @@ fn build(facts: &Facts, path: &Path) -> Result<NodeIds, BenchError> {
                 ))
             })?;
         }
-        if !edge.audiences.is_empty() {
-            let audience_ids: Vec<i64> = edge
-                .audiences
-                .iter()
-                .map(|key| lookup(key))
-                .collect::<Result<_, _>>()?;
-            set_edge_audiences(path, made.id, &audience_ids)?;
+        let who = edge.who_knows();
+        if who.scope != KnownByScope::Everyone {
+            set_edge_known_by(path, made.id, who.content(|key| ids.id(key)))?;
         }
     }
     Ok(ids)

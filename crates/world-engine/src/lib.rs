@@ -48,9 +48,8 @@ pub use checkpoint::{
 };
 mod embeddings;
 pub use embeddings::{
-    embedding_progress, keyword_search, keyword_search_with_secrets, semantic_search,
-    stale_embeddings, store_embedding, EmbeddingJob, EmbeddingProgress, SemanticHit, VectorIndex,
-    EMBEDDING_DIMENSIONS, EMBED_TEXT_LIMIT,
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
+    EmbeddingJob, EmbeddingProgress, SemanticHit, EMBEDDING_DIMENSIONS, EMBED_TEXT_LIMIT,
 };
 mod model_tiers;
 pub use model_tiers::{
@@ -69,15 +68,14 @@ pub use conversations::{
     ConversationKind, ConversationRecord, ConversationSummary, StoredConversation,
 };
 mod audiences;
+mod known_by;
+pub use known_by::{
+    edge_known_by_of_node, facts_left_to_nobody, set_edge_known_by, EdgeKnownBy, KnownBy,
+    KnownByContent, KnownByLevel, KnownByScope,
+};
 mod secrets;
-pub use audiences::{
-    accept_session_edge, accept_session_edge_known_by, delete_node_refusal, edge_audiences_of_node,
-    set_edge_audiences, DeleteNodeRefusal, EdgeAudiences,
-};
-pub use secrets::{
-    node_known_by_count, secret_node_ids, secret_node_titles, secret_texts, set_node_knowers,
-    AudienceNode, Secret, SecretContent,
-};
+pub use audiences::accept_session_edge_known_by;
+pub use secrets::{set_node_known_by, AudienceNode, CardContent, Secret, SecretEntry};
 mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
@@ -94,25 +92,25 @@ pub use dates::{
     NodeOccurrences, Occurrence, Repeat, EVENT_LABEL, PERIOD_LABEL,
 };
 pub use eras::{
-    delete_era, era_of, era_retrieval_text, list_eras, notations_for_date, save_eras,
-    timeline_summary, Epoch, EpochInput, Era, EraInput, EraStart, Notation, NotationKind,
-    TimelineSummary,
+    delete_era, era_of, list_eras, notations_for_date, save_eras, timeline_summary, Epoch,
+    EpochInput, Era, EraInput, EraStart, Notation, NotationKind, TimelineSummary,
 };
 mod world_rules;
 pub use world_rules::{
-    estimate_tokens, pinned_context, PinnedContext, PinnedRule, WORLD_RULES_LABEL,
+    estimate_tokens, knowers_named, known_by_words, pinned_context,
+    pinned_context_without_secret_texts, PinnedContext, PinnedRule, WORLD_RULES_LABEL,
 };
 mod session_ai;
 pub use session_ai::{
     session_ai_request, AiEdgeChoice, AiFlipChoice, AiFlipSuggestion, AiPredicateSuggestion,
-    AiSessionReply, AiSessionSuggestions, SessionAiRequest, AI_AUDIENCE_MAX_CHARS,
+    AiSessionReply, AiSessionSuggestions, NamedKnownBy, SessionAiRequest, AI_AUDIENCE_MAX_CHARS,
     AI_PREDICATE_MAX_CHARS, SESSION_AI_SYSTEM,
 };
 use undo::write_world;
 
 /// The schema version this build writes. Older files are migrated on open;
 /// newer files are refused.
-pub const CURRENT_SCHEMA_VERSION: u32 = 18;
+pub const CURRENT_SCHEMA_VERSION: u32 = 19;
 
 /// The most characters a Node hook may have. Counted in characters, not bytes.
 pub const HOOK_LIMIT: usize = 200;
@@ -145,10 +143,6 @@ pub const DEFAULT_LABEL: &str = "Unsorted";
 /// The built-in Label that marks a Node as provisional (ADR 0030). Recognised by name, cannot be renamed or
 /// deleted. The Label has no other behaviour: the list of its Nodes and the provisional mark are the only uses.
 pub const NEEDS_DETAIL_LABEL: &str = "Needs detail";
-
-/// The built-in Label that marks a whole Node as secret (ADR 0034). Recognised by name, cannot be renamed or deleted.
-/// A Node that carries it has a Known by list, and the list is empty when nobody knows the Node.
-pub const SECRET_LABEL: &str = "Secret";
 
 /// How many entries the recent-Worlds list keeps.
 pub const RECENT_LIMIT: usize = 10;
@@ -220,15 +214,6 @@ pub enum EngineError {
         count: usize,
         node_ids: Vec<i64>,
     },
-    /// A Node that is the only Audience of some Edges cannot be deleted while those Edges would stay (ADR 0028).
-    /// Carries the Node's title, how many Edges it would leave unknown to anyone else, each Edge id, and each Edge
-    /// as "Source —predicate→ Target" in the same order.
-    SoleAudience {
-        name: String,
-        count: usize,
-        edge_ids: Vec<i64>,
-        edge_names: Vec<String>,
-    },
     /// A session Edge names an Audience title that more than one Node has, so the engine will not pick one. Carries
     /// the title and the candidate Node ids, lowest first.
     AmbiguousAudience {
@@ -242,13 +227,14 @@ pub enum EngineError {
     LabelNotFound(i64),
     /// A Node must keep at least one Label, so an empty Label set is refused and nothing changes.
     NodeNeedsLabel,
-    /// A Known by list is set on a Node without the Secret Label. Nothing is saved.
-    NotSecret(i64),
-    /// An Audience is set on a secret link, which follows its secret. Nothing is saved (ADR 0034).
-    SecretEdge(i64),
-    /// A suggested Edge has a Secret Node at one end and no Audience was chosen, so it would be public by accident.
-    /// Carries the secret end's id. Nothing is saved (ADR 0034).
-    AudienceNeeded(i64),
+    /// A Known by is set on a secret link, which follows its secrets. `secrets` names them, never their text. Nothing is
+    /// saved (ADR 0034, known-by ticket 04).
+    SecretEdge {
+        edge_id: i64,
+        secrets: Vec<String>,
+    },
+    /// Known by is set to Only these with nobody picked. Nothing is saved (ADR 0034, known-by ticket 01).
+    NoKnowers,
     /// An Edge needs a Predicate.
     InvalidPredicate,
     /// A Time State word that is neither `current` nor `past`.
@@ -344,13 +330,11 @@ impl EngineError {
             EngineError::NotDatable(_) => "NotDatable",
             EngineError::InvalidDate(_) => "InvalidDate",
             EngineError::LabelInUse { .. } => "LabelInUse",
-            EngineError::SoleAudience { .. } => "SoleAudience",
             EngineError::AmbiguousAudience { .. } => "AmbiguousAudience",
             EngineError::CalendarInUse(_) => "CalendarInUse",
             EngineError::NodeNeedsLabel => "NodeNeedsLabel",
-            EngineError::NotSecret(_) => "NotSecret",
-            EngineError::SecretEdge(_) => "SecretEdge",
-            EngineError::AudienceNeeded(_) => "AudienceNeeded",
+            EngineError::SecretEdge { .. } => "SecretEdge",
+            EngineError::NoKnowers => "NoKnowers",
             EngineError::InvalidPredicate => "InvalidPredicate",
             EngineError::UnknownTimeState(_) => "UnknownTimeState",
             EngineError::UnknownCertainty(_) => "UnknownCertainty",
@@ -439,13 +423,6 @@ impl fmt::Display for EngineError {
                 "The Label \"{name}\" is on {count} {} and cannot be deleted until none use it. Nothing was saved.",
                 if *count == 1 { "Node" } else { "Nodes" }
             ),
-            EngineError::SoleAudience { name, count, edge_names, .. } => write!(
-                f,
-                "\"{name}\" is the only Audience of {count} {}: {}. Give {} another Audience or clear it first. Nothing was saved.",
-                if *count == 1 { "Edge" } else { "Edges" },
-                edge_names.join("; "),
-                if *count == 1 { "that Edge" } else { "those Edges" }
-            ),
             EngineError::AmbiguousAudience { title, node_ids } => {
                 let ids: Vec<String> = node_ids.iter().map(|id| format!("Node {id}")).collect();
                 write!(
@@ -459,17 +436,24 @@ impl fmt::Display for EngineError {
             EngineError::NodeNeedsLabel => {
                 write!(f, "A Node needs at least one Label. Nothing was changed.")
             }
-            EngineError::NotSecret(id) => write!(
+            EngineError::SecretEdge { edge_id, secrets } => match secrets.as_slice() {
+                [] => write!(
+                    f,
+                    "Edge {edge_id} is a secret link, so it follows its secret, and no secret names it now. Delete it, or name its Node in a text again. Nothing was saved."
+                ),
+                [one] => write!(
+                    f,
+                    "Edge {edge_id} is a secret link, so it follows its secret: {one}. Change who knows it there. Nothing was saved."
+                ),
+                many => write!(
+                    f,
+                    "Edge {edge_id} is a secret link, so it follows its secrets: {}. Change who knows it there. Nothing was saved.",
+                    many.join(", ")
+                ),
+            },
+            EngineError::NoKnowers => write!(
                 f,
-                "Node {id} needs the Secret Label before it can have a Known by list. Nothing was saved."
-            ),
-            EngineError::AudienceNeeded(id) => write!(
-                f,
-                "Node {id} is secret, so this Edge would be public by accident. Pick who knows it, or tick Known by everyone. Nothing was saved."
-            ),
-            EngineError::SecretEdge(id) => write!(
-                f,
-                "Edge {id} is a secret link, so it follows its secret. Change who knows it in the secret's Known by list. Nothing was saved."
+                "Only these needs at least one Node. Pick who knows it, or choose Nobody. Nothing was saved."
             ),
             EngineError::InvalidPredicate => write!(f, "An Edge needs a predicate. Nothing was saved."),
             EngineError::UnknownTimeState(word) => {
@@ -760,6 +744,8 @@ fn read_meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
 fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
     let mut version = from;
     let mut notes = Vec::new();
+    // The DM saw the built-in Secret Label from version 17 on, and before that only if it had a Label of that name.
+    let mut label_seen = from >= 17;
     while version < CURRENT_SCHEMA_VERSION {
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|e| classify(path, e))?;
@@ -780,8 +766,9 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             13 => upgrade_13_to_14(&tx, path)?,
             14 => calendar::upgrade_14_to_15(&tx, path)?,
             15 => audiences::upgrade_15_to_16(&tx, path)?,
-            16 => notes.extend(secrets::upgrade_16_to_17(&tx, path)?),
+            16 => label_seen |= secrets::upgrade_16_to_17(&tx, path)?,
             17 => notes.extend(secrets::upgrade_17_to_18(&tx, path)?),
+            18 => notes.extend(known_by::upgrade_18_to_19(&tx, path, label_seen)?),
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
@@ -811,7 +798,7 @@ fn upgrade_1_to_2(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
 
 /// Adds Nodes and the full-text index over title, hook and traits.
 /// The index is an external-content FTS5 table kept in step by triggers, so
-/// every write in the same transaction updates it. DM Secrets are not indexed.
+/// every write in the same transaction updates it. Secrets are not indexed.
 fn upgrade_2_to_3(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     tx.execute_batch(
         "CREATE TABLE nodes (
@@ -1240,7 +1227,7 @@ pub struct Node {
     /// The Labels on this Node, sorted by name.
     pub labels: Vec<Label>,
     pub traits: Vec<String>,
-    /// Every DM Secret of this Node in the DM's order, each with the Nodes that know it.
+    /// Every secret of this Node in the DM's order, each with the Nodes that know it.
     pub secrets: Vec<Secret>,
     /// True while the Node has a title and nothing else (no hook, no traits and no secret).
     pub stub: bool,
@@ -1248,21 +1235,11 @@ pub struct Node {
     pub over_trait_nudge: bool,
     /// True when the Node carries the Session Log Label (ignoring case). The panel reads this flag.
     pub is_session_log: bool,
-    /// True when the Node carries the built-in Secret Label (ADR 0034).
-    pub secret: bool,
-    /// The Nodes that know this secret Node, lowest id first. Empty means nobody. Empty for a Node without the Label.
-    pub knowers: Vec<AudienceNode>,
-}
-
-/// The editable fields of a Node. Title is required; the rest may be empty.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NodeContent {
-    pub title: String,
-    pub hook: String,
-    pub traits: Vec<String>,
-    /// The whole list of secrets (see `secrets::write_list`). An empty list deletes every secret of the Node, so there
-    /// is no default: a call without it is an error.
-    pub secrets: Vec<SecretContent>,
+    /// Who knows this Node, with its level (ADR 0034, amendment of 2026-12-30). `Some` in every answer to the DM, `None`
+    /// in an answer for an Audience (View as), which never says who else knows a Node.
+    pub known_by: Option<known_by::KnownBy>,
+    /// How widely the Node is known: the level of `known_by`, on its own so that View as can show it without the knowers.
+    pub level: KnownByLevel,
 }
 
 /// The number of characters a hook shows: mentions count as the title they display.
@@ -1286,10 +1263,14 @@ pub fn hook_length(text: &str) -> HookLength {
     }
 }
 
-/// Trims the content and enforces the hard rules. Blank traits are dropped.
-fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
-    let title = validate_title(&content.title)?;
-    let hook = content.hook.trim().to_string();
+/// Trims the card's text and enforces the hard rules. Blank traits are dropped.
+fn normalize_text(
+    title: &str,
+    hook: &str,
+    traits: &[String],
+) -> Result<(String, String, Vec<String>), EngineError> {
+    let title = validate_title(title)?;
+    let hook = hook.trim().to_string();
     // A mention counts as the title it shows, not as its stored token.
     let length = mentions::visible_text(&hook).chars().count();
     if length > HOOK_LIMIT {
@@ -1298,34 +1279,38 @@ fn normalize(content: NodeContent) -> Result<NodeContent, EngineError> {
             limit: HOOK_LIMIT,
         });
     }
-    Ok(NodeContent {
-        title,
-        hook,
-        traits: content
-            .traits
-            .iter()
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .collect(),
-        secrets: content.secrets,
-    })
+    let traits = traits
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    Ok((title, hook, traits))
 }
 
-/// Replaces every editable field of a Node. Returns the saved Node. Edits that pass the same
+/// Saves a Node's whole card as the UI sends it: its title, hook, traits, and every secret with its Known by (ADR 0034).
+/// Nothing is saved when a check fails, and a save that changes nothing records no Undo step. Edits that pass the same
 /// group key within a short pause are one undo step.
-pub fn update_node(
+pub fn save_card(
     path: &Path,
     id: i64,
-    content: NodeContent,
+    content: CardContent,
     group: Option<&str>,
 ) -> Result<Node, EngineError> {
-    let content = normalize(content)?;
+    let (title, hook, traits) = normalize_text(&content.title, &content.hook, &content.traits)?;
+    let content = CardContent {
+        title,
+        hook,
+        traits,
+        secrets: content.secrets,
+    };
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
     write_world(path, group, |tx| {
         let old_title = title_of(tx, path, id)?;
         let before = mentions::mentions_of(tx, path, id)?;
+        // Only a changed card is written, so a save that changes nothing leaves no journal entry.
         tx.execute(
-            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3 WHERE id = ?4",
+            "UPDATE nodes SET title = ?1, hook = ?2, traits = ?3
+             WHERE id = ?4 AND (title <> ?1 OR hook <> ?2 OR traits <> ?3)",
             params![content.title, content.hook, traits_json, id],
         )
         .map_err(|e| classify(path, e))?;
@@ -1362,7 +1347,7 @@ pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
 }
 
 /// Inserts a Node with only a title and gives it the default Label. The caller validates the title and runs
-/// inside a write. Shared by every path that creates a Stub (create_node, accept_session_edge).
+/// inside a write. Shared by every path that creates a Stub (create_node, accept_session_edge_known_by).
 pub(crate) fn insert_stub(tx: &Transaction, path: &Path, title: &str) -> Result<i64, EngineError> {
     tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
         .map_err(|e| classify(path, e))?;
@@ -1397,10 +1382,12 @@ fn count_edges_touching(conn: &Connection, path: &Path, id: i64) -> Result<usize
 
 /// Deletes a Node. Its Edges and Label assignments go with it (ON DELETE CASCADE),
 /// and its full-text entry is removed by trigger. Returns how many Edges were removed.
+/// A fact that only this Node knows (an Edge, a secret or the Node itself) is set to Nobody in the same write, so
+/// the delete is never refused for that reason and nothing becomes known to everyone.
 pub fn delete_node(path: &Path, id: i64) -> Result<usize, EngineError> {
     write_world(path, None, |tx| {
         let title = title_of(tx, path, id)?;
-        audiences::refuse_sole_audience(tx, path, id, &title)?;
+        known_by::leave_to_nobody(tx, path, id)?;
         let removed = count_edges_touching(tx, path, id)?;
         mentions::show_as_plain_text(tx, path, id, &title)?;
         tx.execute("DELETE FROM nodes WHERE id = ?1", params![id])
@@ -1538,8 +1525,9 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         stub,
         over_trait_nudge,
         is_session_log: false,
-        secret: false,
-        knowers: Vec::new(),
+        known_by: None,
+        // `secrets::attach` sets the level. Until then the Node never reads as Public.
+        level: KnownByLevel::Unknown,
     })
 }
 
@@ -1746,7 +1734,6 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
         for id in label_ids {
             require_label(tx, path, *id)?;
         }
-        let was_secret = secrets::has_secret_label(tx, path, node_id)?;
         tx.execute(
             "DELETE FROM node_labels WHERE node_id = ?1",
             params![node_id],
@@ -1758,12 +1745,6 @@ pub fn set_node_labels(path: &Path, node_id: i64, label_ids: &[i64]) -> Result<N
                 params![node_id, *id],
             )
             .map_err(|e| classify(path, e))?;
-        }
-        // A secret Node keeps no public vector, and the one it had goes in this write, not at the next refresh.
-        embeddings::drop_secret_public_vectors(tx, path, Some(node_id))?;
-        // A Node that loses the Secret Label loses its Known by list too, so adding the Label again starts empty.
-        if was_secret && !secrets::has_secret_label(tx, path, node_id)? {
-            secrets::clear_node_knowers(tx, path, node_id)?;
         }
         let node = load_node(tx, path, node_id)?;
         Ok((node, format!("Change Labels on {title}")))
@@ -1920,6 +1901,8 @@ pub struct Edge {
     pub containment: bool,
     /// True when the Edge comes from a secret and follows it: who knows it is the knowers of those secrets (ADR 0034).
     pub secret: bool,
+    /// How widely the Edge is known (ADR 0034). Every answer says it, View as included: a level names nobody.
+    pub level: KnownByLevel,
 }
 
 impl Edge {
@@ -2001,7 +1984,7 @@ pub fn create_edge(
 }
 
 /// Inserts a current, canon Edge and returns it. The caller has checked the Nodes and the Predicate and runs inside
-/// a write. Shared by create_edge and accept_session_edge.
+/// a write. Shared by create_edge and accept_session_edge_known_by.
 pub(crate) fn insert_edge(
     tx: &Transaction,
     path: &Path,
@@ -2155,12 +2138,15 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
     require_node(&conn, path, node_id)?;
     let mut stmt = conn
         .prepare(
-            "SELECT e.id, e.source, e.target, e.predicate, e.time_state, e.certainty, e.containment,
-                    e.secret, n.id, n.title
-             FROM edges e
-             JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
-             WHERE e.source = ?1 OR e.target = ?1
-             ORDER BY e.id",
+            &format!(
+                "SELECT e.id, e.source, e.target, e.predicate, e.time_state, e.certainty, e.containment,
+                        e.secret{}, n.id, n.title
+                 FROM edges e
+                 JOIN nodes n ON n.id = CASE WHEN e.source = ?1 THEN e.target ELSE e.source END
+                 WHERE e.source = ?1 OR e.target = ?1
+                 ORDER BY e.id",
+                known_by::known_by_columns("e")
+            ),
         )
         .map_err(|e| classify(path, e))?;
     let rows = stmt
@@ -2173,8 +2159,8 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
                 } else {
                     EdgeDirection::Incoming
                 },
-                other_id: row.get(8)?,
-                other_title: row.get(9)?,
+                other_id: row.get(12)?,
+                other_title: row.get(13)?,
             })
         })
         .map_err(|e| classify(path, e))?;
@@ -2184,8 +2170,11 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
 
 pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge, EngineError> {
     match conn.query_row(
-        "SELECT id, source, target, predicate, time_state, certainty, containment, secret
-         FROM edges WHERE id = ?1",
+        &format!(
+            "SELECT id, source, target, predicate, time_state, certainty, containment, secret{}
+             FROM edges WHERE id = ?1",
+            known_by::known_by_columns("edges")
+        ),
         params![id],
         edge_from_row,
     ) {
@@ -2195,8 +2184,8 @@ pub(crate) fn load_edge(conn: &Connection, path: &Path, id: i64) -> Result<Edge,
     }
 }
 
-/// Reads the first eight columns of an Edge row. The CHECK constraints in the
-/// schema guarantee the enum text is one of the known values.
+/// Reads the first eight columns of an Edge row, then the Known by columns (`known_by::known_by_columns`). The CHECK
+/// constraints in the schema guarantee the enum text is one of the known values.
 pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
     let time_text: String = row.get(4)?;
     let certainty_text: String = row.get(5)?;
@@ -2222,6 +2211,14 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
             ))
         }
     };
+    let secret: bool = row.get(7)?;
+    let scope_text: String = row.get(8)?;
+    let scope = known_by::scope_from_text(&scope_text).ok_or_else(|| {
+        rusqlite::Error::InvalidColumnType(8, scope_text, rusqlite::types::Type::Text)
+    })?;
+    let being_hidden: bool = row.get(9)?;
+    let link_level: String = row.get(10)?;
+    let has_knowers: bool = row.get(11)?;
     Ok(Edge {
         id: row.get(0)?,
         source: row.get(1)?,
@@ -2230,6 +2227,7 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
         time_state,
         certainty,
         containment: row.get(6)?,
-        secret: row.get(7)?,
+        secret,
+        level: known_by::edge_level(secret, scope, being_hidden, &link_level, has_knowers),
     })
 }

@@ -1,4 +1,4 @@
-// Pins how Session proposals are presented in the UI model: the create-Edge arguments, the direction swap,
+// Pins how Session proposals are presented in the UI model: the accept arguments, the direction swap,
 // the Accept gate, the polite status lines and how AI suggestions attach to rows. The rules that decide what
 // a proposal is (the count, the rows, the groups, the plain text) are the engine's and are tested there.
 import { test } from "node:test";
@@ -10,8 +10,7 @@ import {
   aiSuggestionsMessage,
   canAskAi,
   canAccept,
-  acceptSessionEdgeArgs,
-  createEdgeArgs,
+  acceptEdgeArgs,
   edgeCreatedMessage,
   historicalEventMessage,
   markedPastMessage,
@@ -20,29 +19,35 @@ import {
   type EdgeDraft,
   type SessionProposals,
 } from "../../src/proposals.ts";
+import { contentOf, type KnownBy } from "../../src/knownBy.ts";
 
 const draft: EdgeDraft = { sourceId: 3, sourceTitle: "Lord Mire", targetId: 9, targetTitle: "The Far Isles" };
 
-test("accepting a new Edge creates it from the proposal's source and target with the typed Predicate, not containment", () => {
-  assert.deepEqual(createEdgeArgs(draft, "  located in "), {
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const shown = { content: contentOf(everyone), newKnower: null };
+
+test("accepting a new Edge sends the proposal's source and target, the typed Predicate and who the row shows knows it", () => {
+  assert.deepEqual(acceptEdgeArgs(draft, "  located in ", shown), {
     source: 3,
     target: 9,
     predicate: "located in",
-    containment: false,
+    knownBy: { scope: "everyone", beingHidden: false, knowerIds: [] },
+    newKnower: null,
   });
 });
 
 test("after a swap the Edge is created the other way round", () => {
   const swapped = swapDirection(draft);
-  assert.deepEqual(createEdgeArgs(swapped, "rules"), { source: 9, target: 3, predicate: "rules", containment: false });
+  const args = acceptEdgeArgs(swapped, "rules", shown);
+  assert.deepEqual([args.source, args.target], [9, 3]);
   assert.equal(swapped.sourceTitle, "The Far Isles");
   assert.equal(swapped.targetTitle, "Lord Mire");
 });
 
 test("Accept stays disabled while the Predicate is blank or only spaces", () => {
-  assert.equal(canAccept(""), false);
-  assert.equal(canAccept("   "), false);
-  assert.equal(canAccept("located in"), true);
+  assert.equal(canAccept("", shown.content), false);
+  assert.equal(canAccept("   ", shown.content), false);
+  assert.equal(canAccept("located in", shown.content), true);
 });
 
 test("the polite status lines name what happened", () => {
@@ -64,7 +69,7 @@ const suggestions: AiSessionSuggestions = {
       targetId: 1,
       targetTitle: "Lord Mire",
       predicate: "harbours",
-      audience: null,
+      namedKnownBy: null,
     },
   ],
   flips: [{ fingerprints: ["end:aa:9"], edgeId: 9 }],
@@ -102,7 +107,7 @@ test("the DM can ask the model only when AI is on and there are Edge candidates"
     count: 2,
     hasEdgeCandidates: true,
     newEdges: [
-      { fingerprint: "new:aa:1:2", sourceId: 1, sourceTitle: "A", targetId: 2, targetTitle: "B", suggestedPredicates: [], evidence: [] },
+      { fingerprint: "new:aa:1:2", sourceId: 1, sourceTitle: "A", targetId: 2, targetTitle: "B", suggestedPredicates: [], knownBy: everyone, evidence: [] },
     ],
   };
   assert.equal(canAskAi("ready", withEdges), true);
@@ -138,6 +143,7 @@ test("the view's field names match what the panel reads, and the helpers run ove
         targetId: 2,
         targetTitle: "B",
         suggestedPredicates: ["rules"],
+        knownBy: everyone,
         evidence: [{ bulletIndex: 0, bulletText: "A met B" }],
       },
     ],
@@ -153,7 +159,7 @@ test("the view's field names match what the panel reads, and the helpers run ove
   };
   assert.deepEqual(Object.keys(view).sort(), ["convert", "count", "endEdgeGroups", "hasEdgeCandidates", "newEdges", "sessionNodeId"]);
   assert.deepEqual(Object.keys(view.newEdges[0]).sort(), [
-    "evidence", "fingerprint", "sourceId", "sourceTitle", "suggestedPredicates", "targetId", "targetTitle",
+    "evidence", "fingerprint", "knownBy", "sourceId", "sourceTitle", "suggestedPredicates", "targetId", "targetTitle",
   ]);
   assert.deepEqual(Object.keys(view.newEdges[0].evidence[0]).sort(), ["bulletIndex", "bulletText"]);
   assert.deepEqual(Object.keys(view.endEdgeGroups[0]).sort(), ["edgeIds", "nodeId", "nodeTitle", "rows"]);
@@ -163,28 +169,3 @@ test("the view's field names match what the panel reads, and the helpers run ove
   assert.equal(canAskAi("ready", view), true);
   assert.equal(aiFlipFor(null, view.endEdgeGroups[0].rows[0].edgeId, new Set()), null);
 });
-
-test("accepting an AI-suggested Edge with an Audience sends the Audience's title, trimmed", () => {
-  assert.deepEqual(acceptSessionEdgeArgs(draft, " conquered ", "  Ashen Cult "), {
-    source: 3,
-    target: 9,
-    predicate: "conquered",
-    audience: "Ashen Cult",
-  });
-});
-
-test("a cleared or blank Audience field accepts the Edge with no Audience, as before", () => {
-  assert.deepEqual(acceptSessionEdgeArgs(draft, "conquered", "   "), {
-    source: 3,
-    target: 9,
-    predicate: "conquered",
-    audience: null,
-  });
-  assert.deepEqual(acceptSessionEdgeArgs(draft, "conquered", ""), {
-    source: 3,
-    target: 9,
-    predicate: "conquered",
-    audience: null,
-  });
-});
-

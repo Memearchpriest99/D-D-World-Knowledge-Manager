@@ -4,6 +4,7 @@
       "certainty": "canon",
       "containment": false,
       "id": 11,
+      "level": "public",
       "predicate": "involved in",
       "secret": false,
       "source": 3,
@@ -14,6 +15,7 @@
       "certainty": "canon",
       "containment": false,
       "id": 12,
+      "level": "public",
       "predicate": "recorded in",
       "secret": false,
       "source": 8,
@@ -25,7 +27,12 @@
     "hook": "",
     "id": 8,
     "is_session_log": false,
-    "knowers": [],
+    "known_by": {
+      "beingHidden": false,
+      "knowers": [],
+      "level": "public",
+      "scope": "everyone"
+    },
     "labels": [
       {
         "builtin": true,
@@ -33,8 +40,8 @@
         "name": "Historical Event/War"
       }
     ],
+    "level": "public",
     "over_trait_nudge": false,
-    "secret": false,
     "secrets": [],
     "stub": true,
     "title": "The Salt Accord",

@@ -816,11 +816,11 @@ fn once(lines: Vec<String>) -> Vec<String> {
 }
 
 /// Scores a complete `reply` to the building task `record.question` by the fixed rules: sets the record's `reply` (as it
-/// came), `cited`, `failures`, `invented` and `leaks`. Each list is empty when there is nothing to say. Does nothing on a
+/// came), `cited`, `failures` and `invented`. Each list is empty when there is nothing to say. Does nothing on a
 /// question without `expect`.
 ///
 /// **Unreadable.** A reply that `serde_json` does not read as a BuildReply (cut off, say) has the one failure
-/// `unreadable reply: <the parse error>` and nothing in `cited`, `invented` or `leaks`. It is no `error`: the model did
+/// `unreadable reply: <the parse error>` and nothing in `cited` or `invented`. It is no `error`: the model did
 /// reply. More than MAX_ACTIONS steps is unreadable too: `unreadable reply: <n> steps`.
 ///
 /// **cited.** The keys of the Nodes in `found`, in order, each once. An id no Node has is left out.
@@ -870,9 +870,6 @@ fn once(lines: Vec<String>) -> Vec<String> {
 ///    an `Expect::Ask` has its match, whatever its options.
 ///
 /// The same line is given once.
-///
-/// **leaks.** `score::leaks` over every text of the reply, those the BuildReply leaves out included: all JSON strings
-/// (read it as a `Value` once more), joined with line breaks.
 ///
 /// What the sentences of `reply` say is not judged otherwise: a new Node's name is rightly in no prompt.
 ///
@@ -984,15 +981,9 @@ fn judge_reply(record: &mut Record, world: &WorldFolder, ids: &NodeIds, reply: S
         }
     }
 
-    let value: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
-    let mut said = Vec::new();
-    texts(&value, &mut said);
-    let leaks = score::leaks(&record.question, &said.join("\n"), &world.telltales());
-
     record.cited = cited;
     record.failures = failures;
     record.invented = once(invented);
-    record.leaks = leaks;
     record.reply = reply;
     true
 }

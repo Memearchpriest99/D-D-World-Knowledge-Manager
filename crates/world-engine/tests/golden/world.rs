@@ -9,7 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use world_engine::{Certainty, Label, NodeContent, SecretContent, TextField, TimeState};
+use world_engine::{
+    CardContent, Certainty, KnownByContent, KnownByScope, Label, SecretEntry, TextField, TimeState,
+};
 
 /// The World's name, as stored.
 pub const NAME: &str = "Golden World";
@@ -126,7 +128,7 @@ pub fn node(path: &Path, title: &str, labels: &[i64]) -> i64 {
 /// Saves a Node's editable fields, keeping its title.
 pub fn set_content(path: &Path, id: i64, hook: &str, traits: &[&str], secrets: &str) {
     let title = world_engine::get_node(path, id).expect("read a Node").title;
-    let content = NodeContent {
+    let content = CardContent {
         title,
         hook: hook.to_string(),
         traits: traits.iter().map(|t| t.to_string()).collect(),
@@ -134,13 +136,18 @@ pub fn set_content(path: &Path, id: i64, hook: &str, traits: &[&str], secrets: &
         secrets: if secrets.trim().is_empty() {
             Vec::new()
         } else {
-            vec![SecretContent {
+            vec![SecretEntry {
+                id: None,
                 text: secrets.to_string(),
-                ..Default::default()
+                known_by: KnownByContent {
+                    scope: KnownByScope::Nobody,
+                    being_hidden: false,
+                    knower_ids: vec![],
+                },
             }]
         },
     };
-    world_engine::update_node(path, id, content, None).expect("save a Node");
+    world_engine::save_card(path, id, content, None).expect("save a Node");
 }
 
 /// Adds a containment or other Edge from `source` to `target` and returns its id.

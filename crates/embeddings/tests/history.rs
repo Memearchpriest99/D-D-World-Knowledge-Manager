@@ -1,9 +1,11 @@
 //! Saved assistant conversations (ticket 10, ADR 0023): a conversation saved after an answer reopens as the
-//! same value, its title is its first question, and it is marked once any answer read DM Secrets.
+//! same value, its title is its first question, and one saved with the old secrets switch on or off opens like any other
+//! (ADR 0034, amendment of 2026-12-30).
 use embeddings::{
     delete_saved_conversation, list_saved_conversations, open_saved_conversation, save_chat,
     Answer, AnswerKind, ChatTurn, Citation, Conversation, TITLE_CHARS,
 };
+use serde_json::json;
 use tempfile::TempDir;
 use world_engine::{
     create_world, save_conversation, ConversationKind, ConversationRecord, EngineError,
@@ -16,7 +18,7 @@ fn world() -> (TempDir, std::path::PathBuf) {
     (dir, path)
 }
 
-fn turn(question: &str, text: &str, include_secrets: bool) -> ChatTurn {
+fn turn(question: &str, text: &str) -> ChatTurn {
     ChatTurn {
         question: question.into(),
         answer: Answer {
@@ -26,7 +28,6 @@ fn turn(question: &str, text: &str, include_secrets: bool) -> ChatTurn {
                 id: 1,
                 title: "Eldermarch".into(),
             }],
-            include_secrets,
             ..Answer::default()
         },
     }
@@ -36,10 +37,9 @@ fn turn(question: &str, text: &str, include_secrets: bool) -> ChatTurn {
 fn a_saved_conversation_reopens_as_the_same_value() {
     let (_dir, w) = world();
     let conversation = Conversation {
-        include_secrets: false,
         turns: vec![
-            turn("Who rules Eldermarch?", "The Duke [1].", false),
-            turn("And before him?", "His mother [1].", false),
+            turn("Who rules Eldermarch?", "The Duke [1]."),
+            turn("And before him?", "His mother [1]."),
         ],
     };
 
@@ -47,7 +47,6 @@ fn a_saved_conversation_reopens_as_the_same_value() {
 
     assert_eq!(saved.title, "Who rules Eldermarch?");
     assert_eq!(saved.turns, 2);
-    assert!(!saved.read_secrets);
     let opened = open_saved_conversation(&w, &saved.id).unwrap();
     assert_eq!(opened.summary, saved);
     assert_eq!(opened.conversation, conversation);
@@ -59,8 +58,7 @@ fn a_long_first_question_is_cut_for_the_title() {
     let (_dir, w) = world();
     let question = format!("  Tell me   about {}", "the salt roads ".repeat(20));
     let conversation = Conversation {
-        include_secrets: false,
-        turns: vec![turn(&question, "Nothing.", false)],
+        turns: vec![turn(&question, "Nothing.")],
     };
 
     let saved = save_chat(&w, None, &conversation).unwrap();
@@ -72,47 +70,72 @@ fn a_long_first_question_is_cut_for_the_title() {
     assert_eq!(saved.title.chars().count(), TITLE_CHARS + 1);
 }
 
-#[test]
-fn a_conversation_is_marked_once_an_answer_read_secrets_even_after_the_toggle_is_off() {
-    let (_dir, w) = world();
-    let mut conversation = Conversation {
-        include_secrets: true,
-        turns: vec![turn("Where is the crown?", "Under Stonemere [1].", true)],
+/// Stores a chat as an older version saved it: with its switch, and with whether each answer read secrets.
+fn save_old_chat(world: &std::path::Path, switch: bool) -> String {
+    let old_turn = |question: &str, text: &str, read: bool| {
+        json!({
+            "question": question,
+            "answer": {
+                "kind": "answer",
+                "text": text,
+                "citations": [{ "id": 1, "title": "Eldermarch" }],
+                "sources": [],
+                "hits": [],
+                "fallback": null,
+                "includeSecrets": read,
+                "provisional": [],
+                "cancelled": false,
+            },
+        })
     };
-    let saved = save_chat(&w, None, &conversation).unwrap();
-    assert!(saved.read_secrets);
-
-    conversation.include_secrets = false;
-    conversation
-        .turns
-        .push(turn("Who guards it?", "Nobody [1].", false));
-    let later = save_chat(&w, Some(&saved.id), &conversation).unwrap();
-
-    assert!(later.read_secrets);
-    let opened = open_saved_conversation(&w, &saved.id).unwrap();
-    assert!(
-        !opened.conversation.include_secrets,
-        "the toggle reopens as it was left"
-    );
+    let body = json!({
+        "includeSecrets": switch,
+        "turns": [
+            old_turn("Where is the crown?", "Under Stonemere [1].", true),
+            old_turn("Who guards it?", "Nobody [1].", false),
+        ],
+    });
+    let record = ConversationRecord {
+        kind: ConversationKind::Assistant,
+        title: "Where is the crown?".into(),
+        turns: 2,
+        body: body.to_string(),
+    };
+    save_conversation(world, None, &record).unwrap().id
 }
 
 #[test]
-fn the_toggle_alone_does_not_mark_a_conversation() {
-    let (_dir, w) = world();
-    let conversation = Conversation {
-        include_secrets: true,
-        turns: vec![turn("Who rules?", "The Duke [1].", false)],
-    };
+fn a_chat_saved_with_the_switch_on_or_off_opens_whole_and_is_saved_without_it() {
+    for switch in [true, false] {
+        let (_dir, w) = world();
+        let id = save_old_chat(&w, switch);
 
-    assert!(!save_chat(&w, None, &conversation).unwrap().read_secrets);
+        let mut chat = open_saved_conversation(&w, &id).unwrap().conversation;
+
+        assert_eq!(
+            chat.turns,
+            [
+                turn("Where is the crown?", "Under Stonemere [1]."),
+                turn("Who guards it?", "Nobody [1]."),
+            ],
+            "saved with the switch {switch}"
+        );
+
+        // It continues under the same id, and nothing of the switch is saved again.
+        chat.turns.push(turn("Since when?", "For a century [1]."));
+        let saved = save_chat(&w, Some(&id), &chat).unwrap();
+        assert_eq!((saved.id.as_str(), saved.turns), (id.as_str(), 3));
+        assert_eq!(open_saved_conversation(&w, &id).unwrap().conversation, chat);
+        let body = serde_json::to_string(&chat).unwrap();
+        assert!(!body.to_lowercase().contains("secret"), "{body}");
+    }
 }
 
 #[test]
 fn a_deleted_conversation_cannot_be_opened() {
     let (_dir, w) = world();
     let conversation = Conversation {
-        include_secrets: false,
-        turns: vec![turn("Q", "A", false)],
+        turns: vec![turn("Q", "A")],
     };
     let saved = save_chat(&w, None, &conversation).unwrap();
 
@@ -135,7 +158,6 @@ fn an_onboarding_summary_is_not_an_assistant_chat() {
             kind: ConversationKind::OnboardingSummary,
             title: "Conversational onboarding".into(),
             turns: 0,
-            read_secrets: false,
             body: "{}".into(),
         },
     )

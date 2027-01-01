@@ -1,7 +1,7 @@
-//! Embeddings (ADR 0012): two vectors per Node, kept in a derived table in the World file. The public
-//! vector is built from the title, the Labels, the hook and the traits; the full vector also from the DM
-//! Secrets. Each vector is tagged with the embedding model that made it and a hash of the text it was
-//! made from, so a vector whose model or text no longer matches is stale.
+//! Embeddings (ADR 0012): one vector per Node, kept in a derived table in the World file. The vector is
+//! built from the title, the Labels, the hook, the secrets and the traits. It is tagged with the embedding
+//! model that made it and a hash of the text it was made from, so a vector whose model or text no longer
+//! matches is stale.
 //!
 //! The engine never runs a model. It says which vectors are stale and what text each should embed,
 //! stores the vectors it is given, and searches them by brute-force cosine similarity. Vectors are derived
@@ -25,37 +25,15 @@ pub const EMBEDDING_DIMENSIONS: usize = 1024;
 /// The most characters embedded for one vector: the embedding model reads 512 tokens.
 pub const EMBED_TEXT_LIMIT: usize = 1600;
 
-/// Which of a Node's two vectors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VectorIndex {
-    /// Title, Labels, hook and traits. Searched unless the DM includes secrets.
-    Public,
-    /// Everything in the public vector plus the DM Secrets.
-    Full,
-}
-
-impl VectorIndex {
-    const ALL: [VectorIndex; 2] = [VectorIndex::Public, VectorIndex::Full];
-
-    fn as_str(self) -> &'static str {
-        match self {
-            VectorIndex::Public => "public",
-            VectorIndex::Full => "full",
-        }
-    }
-}
-
 /// A vector to (re)compute: the text to embed and the hash to store it under.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmbeddingJob {
     pub node_id: i64,
-    pub index: VectorIndex,
     pub text: String,
     pub content_hash: String,
 }
 
-/// How many Nodes have both vectors fresh for the model.
+/// How many Nodes have a fresh vector for the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmbeddingProgress {
     pub nodes: usize,
@@ -73,9 +51,8 @@ pub struct SemanticHit {
 }
 
 /// The text a Node's vector is made from. Mentions read as the title they show. The secrets go before
-/// the traits in the full text, one line each in the DM's order, so a long trait list cannot push them past the
-/// length limit.
-fn vector_text(node: &Node, secrets: &[String], index: VectorIndex) -> String {
+/// the traits, one line each in the DM's order, so a long trait list cannot push them past the length limit.
+fn vector_text(node: &Node, secrets: &[String]) -> String {
     let mut text = node.title.clone();
     if !node.labels.is_empty() {
         let names: Vec<&str> = node.labels.iter().map(|l| l.name.as_str()).collect();
@@ -84,10 +61,8 @@ fn vector_text(node: &Node, secrets: &[String], index: VectorIndex) -> String {
     if !node.hook.is_empty() {
         text += &format!("\nHook: {}", visible_text(&node.hook));
     }
-    if index == VectorIndex::Full {
-        for secret in secrets {
-            text += &format!("\nDM Secrets: {}", visible_text(secret));
-        }
+    for secret in secrets {
+        text += &format!("\nDM Secrets: {}", visible_text(secret));
     }
     if !node.traits.is_empty() {
         text += "\nTraits:";
@@ -108,11 +83,10 @@ fn hash_of(text: &str) -> String {
         .collect()
 }
 
-fn job(node: &Node, secrets: &[String], index: VectorIndex) -> EmbeddingJob {
-    let text = vector_text(node, secrets, index);
+fn job(node: &Node, secrets: &[String]) -> EmbeddingJob {
+    let text = vector_text(node, secrets);
     EmbeddingJob {
         node_id: node.id,
-        index,
         content_hash: hash_of(&text),
         text,
     }
@@ -131,21 +105,19 @@ fn all_node_ids(conn: &Connection, path: &Path) -> Result<Vec<i64>, EngineError>
     Ok(ids)
 }
 
-/// The (node, index) pairs whose stored vector was made by `model`, with the hash it was made from.
+/// The hash each Node's stored vector was made from, for the vectors made by `model`.
 fn stored_tags(
     conn: &Connection,
     path: &Path,
     model: &str,
-) -> Result<HashMap<(i64, String), String>, EngineError> {
+) -> Result<HashMap<i64, String>, EngineError> {
     let mut stmt = conn
-        .prepare("SELECT node_id, kind, content_hash FROM node_vectors WHERE model = ?1")
+        .prepare("SELECT node_id, content_hash FROM node_vectors WHERE model = ?1")
         .map_err(|e| classify(path, e))?;
     let rows = stmt
-        .query_map(params![model], |row| {
-            Ok(((row.get(0)?, row.get(1)?), row.get(2)?))
-        })
+        .query_map(params![model], |row| Ok((row.get(0)?, row.get(1)?)))
         .map_err(|e| classify(path, e))?
-        .collect::<rusqlite::Result<HashMap<(i64, String), String>>>()
+        .collect::<rusqlite::Result<HashMap<i64, String>>>()
         .map_err(|e| classify(path, e))?;
     Ok(rows)
 }
@@ -156,33 +128,25 @@ fn stale_on(conn: &Connection, path: &Path, model: &str) -> Result<Vec<Embedding
     let mut nodes = load_nodes(conn, path, &ids)?;
     nodes.sort_by_key(|n| n.id);
     let secret_texts = secrets::texts_of_many(conn, path, &ids)?;
-    let secret = secrets::secret_ids_of(conn, path, &ids)?;
     let mut jobs = Vec::new();
     for node in &nodes {
         let texts = secret_texts.get(&node.id).map_or(&[][..], Vec::as_slice);
-        for index in VectorIndex::ALL {
-            // A secret Node has only the full vector: its public text is never made (ADR 0034).
-            if index == VectorIndex::Public && secret.contains(&node.id) {
-                continue;
-            }
-            let wanted = job(node, texts, index);
-            let stored = tags.get(&(node.id, index.as_str().to_string()));
-            if stored != Some(&wanted.content_hash) {
-                jobs.push(wanted);
-            }
+        let wanted = job(node, texts);
+        if tags.get(&node.id) != Some(&wanted.content_hash) {
+            jobs.push(wanted);
         }
     }
     Ok(jobs)
 }
 
 /// Every vector that is missing or stale for `model` (made by another model, or from text the Node no
-/// longer has), oldest Node first, public before full.
+/// longer has), oldest Node first.
 pub fn stale_embeddings(path: &Path, model: &str) -> Result<Vec<EmbeddingJob>, EngineError> {
     let conn = connect(path)?;
     stale_on(&conn, path, model)
 }
 
-/// How many Nodes there are and how many have both vectors fresh for `model`.
+/// How many Nodes there are and how many have a fresh vector for `model`.
 pub fn embedding_progress(path: &Path, model: &str) -> Result<EmbeddingProgress, EngineError> {
     let conn = connect(path)?;
     let nodes = all_node_ids(&conn, path)?.len();
@@ -202,7 +166,6 @@ pub fn embedding_progress(path: &Path, model: &str) -> Result<EmbeddingProgress,
 pub fn store_embedding(
     path: &Path,
     node_id: i64,
-    index: VectorIndex,
     model: &str,
     content_hash: &str,
     vector: &[f32],
@@ -223,19 +186,16 @@ pub fn store_embedding(
     let node = load_nodes(&conn, path, &[node_id])?
         .pop()
         .ok_or(EngineError::NodeNotFound(node_id))?;
-    if index == VectorIndex::Public && secrets::has_secret_label(&conn, path, node_id)? {
-        return Ok(false);
-    }
     let texts = secrets::texts_of(&conn, path, node_id)?;
-    if job(&node, &texts, index).content_hash != content_hash {
+    if job(&node, &texts).content_hash != content_hash {
         return Ok(false);
     }
     conn.execute(
-        "INSERT INTO node_vectors (node_id, kind, model, content_hash, vector)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (node_id, kind) DO UPDATE SET
+        "INSERT INTO node_vectors (node_id, model, content_hash, vector)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (node_id) DO UPDATE SET
              model = excluded.model, content_hash = excluded.content_hash, vector = excluded.vector",
-        params![node_id, index.as_str(), model, content_hash, to_blob(&unit)],
+        params![node_id, model, content_hash, to_blob(&unit)],
     )
     .map_err(|e| classify(path, e))?;
     Ok(true)
@@ -273,64 +233,29 @@ pub(crate) fn mark_vectors_stale(conn: &Connection, path: &Path) -> Result<(), E
     Ok(())
 }
 
-/// Deletes the public vector of each secret Node, or of just `node_id` when given (ADR 0034). Called in the write that
-/// adds the Secret Label, and in undo's replay, which does not go through the label write. Vectors are not journaled.
-pub(crate) fn drop_secret_public_vectors(
-    conn: &Connection,
-    path: &Path,
-    node_id: Option<i64>,
-) -> Result<(), EngineError> {
-    conn.execute(
-        &format!(
-            "DELETE FROM node_vectors WHERE kind = 'public' AND (?1 IS NULL OR node_id = ?1)
-             AND node_id IN ({})",
-            secrets::secret_ids_sql(2)
-        ),
-        params![node_id, super::SECRET_LABEL],
-    )
-    .map_err(|e| classify(path, e))?;
-    Ok(())
-}
-
-/// The Nodes whose `index` vector from `model` is most similar to `query` (cosine), best first, at most
-/// `limit`. Nodes scoring zero or less are left out. The public index holds no secrets, so a phrase found
-/// only in DM Secrets is never returned from it. A stale vector (its Node's text has changed since it was
+/// The Nodes whose vector from `model` is most similar to `query` (cosine), best first, at most `limit`.
+/// Nodes scoring zero or less are left out. A stale vector (its Node's text has changed since it was
 /// made, or a restore marked it) is skipped until the refresh replaces it, so a moved sentence cannot match
 /// through its old text; a stale Node is not an error. Vectors from another model never count.
 pub fn semantic_search(
     path: &Path,
     model: &str,
     query: &[f32],
-    index: VectorIndex,
     limit: usize,
 ) -> Result<Vec<SemanticHit>, EngineError> {
     let conn = connect(path)?;
     let query = normalized(query);
-    // The public index never returns a secret Node, even one whose public vector a past write left in the file.
-    let hide_secrets = index == VectorIndex::Public;
-    let sql = format!(
-        "SELECT node_id, vector, content_hash FROM node_vectors
-         WHERE model = ?1 AND kind = ?2
-           AND (?3 = 0 OR node_id NOT IN ({}))",
-        secrets::secret_ids_sql(4)
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
+    let mut stmt = conn
+        .prepare("SELECT node_id, vector, content_hash FROM node_vectors WHERE model = ?1")
+        .map_err(|e| classify(path, e))?;
     let rows = stmt
-        .query_map(
-            params![
-                model,
-                index.as_str(),
-                hide_secrets as i64,
-                super::SECRET_LABEL
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Vec<u8>>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )
+        .query_map(params![model], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
         .map_err(|e| classify(path, e))?;
     let mut scored: Vec<(f32, i64, String)> = Vec::new();
     for row in rows {
@@ -363,7 +288,7 @@ pub fn semantic_search(
                 continue;
             };
             let texts = secret_texts.get(id).map_or(&[][..], Vec::as_slice);
-            if job(&node, texts, index).content_hash != *stored_hash {
+            if job(&node, texts).content_hash != *stored_hash {
                 continue;
             }
             hits.push(SemanticHit {
@@ -383,30 +308,11 @@ pub fn semantic_search(
 
 /// The fallback when the embedding model is unavailable: Nodes whose title or hook contains any word of
 /// `query` (or a word starting with it), best first by full-text rank with titles weighted above hooks.
-/// Traits and DM Secrets are never searched. Secret Nodes (ADR 0034) are left out, before the limit: the DM's
-/// own title search is `search_nodes`, and the assistant with secrets on uses `keyword_search_with_secrets`.
+/// Traits and secrets are never searched, and every Node is searched, whatever its level (ADR 0034).
 pub fn keyword_search(
     path: &Path,
     query: &str,
     limit: usize,
-) -> Result<Vec<SearchHit>, EngineError> {
-    keyword_search_on(path, query, limit, false)
-}
-
-/// `keyword_search`, with the secret Nodes included: for the assistant when it includes DM Secrets (ADR 0034).
-pub fn keyword_search_with_secrets(
-    path: &Path,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<SearchHit>, EngineError> {
-    keyword_search_on(path, query, limit, true)
-}
-
-fn keyword_search_on(
-    path: &Path,
-    query: &str,
-    limit: usize,
-    include_secrets: bool,
 ) -> Result<Vec<SearchHit>, EngineError> {
     let words: Vec<String> = query
         .split(|c: char| !c.is_alphanumeric())
@@ -418,23 +324,16 @@ fn keyword_search_on(
     }
     let expression = format!("{{title hook}} : ({})", words.join(" OR "));
     let conn = connect(path)?;
-    let sql = format!(
-        "SELECT rowid FROM node_fts WHERE node_fts MATCH ?1
-           AND (?3 = 0 OR rowid NOT IN ({}))
-         ORDER BY bm25(node_fts, 4.0, 1.0, 0.0), rowid LIMIT ?2",
-        secrets::secret_ids_sql(4)
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| classify(path, e))?;
-    let ids = stmt
-        .query_map(
-            params![
-                expression,
-                limit as i64,
-                !include_secrets as i64,
-                super::SECRET_LABEL
-            ],
-            |row| row.get::<_, i64>(0),
+    let mut stmt = conn
+        .prepare(
+            "SELECT rowid FROM node_fts WHERE node_fts MATCH ?1
+             ORDER BY bm25(node_fts, 4.0, 1.0, 0.0), rowid LIMIT ?2",
         )
+        .map_err(|e| classify(path, e))?;
+    let ids = stmt
+        .query_map(params![expression, limit as i64], |row| {
+            row.get::<_, i64>(0)
+        })
         .map_err(|e| classify(path, e))?
         .collect::<rusqlite::Result<Vec<i64>>>()
         .map_err(|e| classify(path, e))?;

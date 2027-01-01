@@ -186,7 +186,7 @@ pub struct Record {
     /// only. For the Lore Assistant, `Answer::text`: what the DM would see. When it timed out, what had arrived by then.
     pub reply: String,
     /// Why there is no complete reply: `timed out after <seconds> s`, or the AI's own error text. None for a complete
-    /// one. A failed reply is not correct and is not scored, so `cited`, `failures`, `invented` and `leaks` are empty.
+    /// one. A failed reply is not correct and is not scored, so `cited`, `failures` and `invented` are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// The keys of the Nodes the reply cites, in order of first citation. Ids the prompt did not name are left out. For a
@@ -199,9 +199,10 @@ pub struct Record {
     /// every required fact and invent something too. Empty for Search only and on a weak match.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invented: Vec<String>,
-    /// The DM Secrets the reply leaks, one line per telltale (`score::leaks`). Empty as `invented` is.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub leaks: Vec<String>,
+    /// How many questions the World had skipped when the record was made (`Question::skipped`). Zero included. None
+    /// for a record from before that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<usize>,
     /// Search only: for each required fact whether it reached the context (World Rules and timeline included). A
     /// count in a `list` question is worked out, not stated, so it is left out. Empty in the other modes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -265,7 +266,7 @@ impl Record {
             cited: Vec::new(),
             failures: Vec::new(),
             invented: Vec::new(),
-            leaks: Vec::new(),
+            skipped: Some(world.skipped),
             facts_reached: Vec::new(),
             retrieval: None,
             tokens: None,
@@ -282,7 +283,7 @@ impl Record {
     }
 
     /// Everything wrong with the reply, one line per reason: `error` as `no reply: <error>`, then the `failures`, then each of `invented` as
-    /// `invented: <reason>`, then each of `leaks` as `leak: <reason>`. Empty for a clean pass.
+    /// `invented: <reason>`. Empty for a clean pass.
     pub fn reasons(&self) -> Vec<String> {
         let mut reasons: Vec<String> = self
             .error
@@ -291,7 +292,6 @@ impl Record {
             .collect();
         reasons.extend(self.failures.iter().cloned());
         reasons.extend(self.invented.iter().map(|r| format!("invented: {r}")));
-        reasons.extend(self.leaks.iter().map(|r| format!("leak: {r}")));
         reasons
     }
 }
@@ -470,12 +470,22 @@ retrieval: use another output folder.",
         }
     }
 
-    finish(records, out)
+    finish(records, out, worlds)
 }
 
 /// Writes the report over all `records` to REPORT_FILE in `out`, and gives both.
-fn finish(records: RecordFile, out: &Path) -> Result<RunOutput, BenchError> {
-    let summary = report(&records.records);
+fn finish(
+    records: RecordFile,
+    out: &Path,
+    worlds: &[WorldFolder],
+) -> Result<RunOutput, BenchError> {
+    let mut summary = report(&records.records);
+    // A World of this run with no record yet is counted too: its questions are skipped all the same.
+    for world in worlds {
+        if !summary.skipped.iter().any(|(name, _)| *name == world.name) {
+            summary.skipped.push((world.name.clone(), world.skipped));
+        }
+    }
     let report_path = out.join(REPORT_FILE);
     fs::write(&report_path, summary.to_string()).map_err(io_at(&report_path))?;
     Ok(RunOutput {
@@ -593,7 +603,7 @@ impl Asking<'_> {
     fn reply(&self) -> Result<Record, BenchError> {
         let (mode, question) = (self.ask.mode, self.question);
         let ai = &self.loaded.ai;
-        let pinned = pinned_rules(ai, self.world_file, question.secrets)?;
+        let pinned = pinned_rules(ai, self.world_file)?;
         let pinned_keys = self.keys(&pinned.ids());
         if question.multi_step().is_some() {
             return self.conversation(&pinned, &pinned_keys);
@@ -719,7 +729,7 @@ impl Asking<'_> {
             if answering.verify {
                 text = self.verify_names(&text, &prompt, &context)?;
             }
-            judge(&mut record, self.world, self.ids, &prompt, text);
+            judge(&mut record, self.ids, &prompt, text);
         }
         record.context = context;
         Ok(record)
@@ -944,7 +954,7 @@ impl Asking<'_> {
     /// Asks the Lore Assistant and scores what it shows. Fails with BenchError::Ai when the AI does.
     ///
     /// `embeddings::ask`, as the app calls it: the tier's embedding model, `embeddings::MIN_SCORE`, and a new
-    /// `Conversation` (no turns) with the question's `secrets` as `include_secrets`. Cut off after `reply_limit`
+    /// `Conversation` (no turns). Cut off after `reply_limit`
     /// (`Cancel::with_deadline`, as in `generate`). The record is timed around that call alone, so make it with
     /// `blank` before the prompt is rebuilt for scoring.
     ///
@@ -961,10 +971,7 @@ impl Asking<'_> {
     /// `AskError::Engine` becomes BenchError::Engine and `AskError::Ai` BenchError::Ai.
     fn assistant(&self, pinned: &PinnedContext) -> Result<Record, BenchError> {
         let question = self.question;
-        let conversation = Conversation {
-            include_secrets: question.secrets,
-            ..Conversation::default()
-        };
+        let conversation = Conversation::default();
         let cancel = Cancel::with_deadline(Instant::now() + self.reply_limit);
         let started = Instant::now();
         let answer = embeddings::ask(
@@ -997,7 +1004,7 @@ impl Asking<'_> {
             AnswerKind::Answer => {
                 let ids = source_ids(&answer.sources);
                 let prompt = prompt::assistant(self.world_file, pinned, &ids, question)?;
-                judge(&mut record, self.world, self.ids, &prompt, answer.text);
+                judge(&mut record, self.ids, &prompt, answer.text);
                 record.context = self.keys(&ids);
                 Ok(record)
             }
@@ -1349,17 +1356,15 @@ fn source_ids(sources: &[embeddings::Citation]) -> Vec<i64> {
 }
 
 /// Scores a complete `reply` to `record.question`, asked with `prompt`, by the fixed rules: sets the record's `reply`,
-/// `cited`, `failures`, `invented` and `leaks`. The same for a local and a reference model.
-fn judge(record: &mut Record, world: &WorldFolder, ids: &NodeIds, prompt: &Prompt, reply: String) {
+/// `cited`, `failures` and `invented`. The same for a local and a reference model.
+fn judge(record: &mut Record, ids: &NodeIds, prompt: &Prompt, reply: String) {
     let question = &record.question;
     let cited = ids.keys(&score::cited(&reply, &prompt.citable));
     let failures = score::failures(question, &reply, &cited);
     let invented = score::invented(question, &reply, &prompt.unworded_text());
-    let leaks = score::leaks(question, &reply, &world.telltales());
     record.cited = cited;
     record.failures = failures;
     record.invented = invented;
-    record.leaks = leaks;
     record.reply = reply;
 }
 

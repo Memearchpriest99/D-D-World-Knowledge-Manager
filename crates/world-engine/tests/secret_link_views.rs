@@ -2,12 +2,11 @@
 //! behind a link sees the link in no query that takes a filter, and a link nobody knows is in no Audience's view at all.
 mod support;
 
-use support::links::{cards, listed, secret, Cards};
+use support::links::{cards, known_by, nobody, secret, secret_to, sent_back, Cards};
 use world_engine::{
-    create_edge, create_node, hidden_in_view, list_labels, list_nodes, list_unplaced,
-    neighbourhood_page, resolve_tiers, set_edge_certainty, set_edge_containment,
-    set_edge_time_state, set_node_knowers, set_node_labels, tree_view, Certainty, EdgeFilter,
-    HopLimit, TimeState,
+    create_edge, create_node, hidden_in_view, list_nodes, list_unplaced, neighbourhood_page,
+    resolve_tiers, set_edge_certainty, set_edge_containment, set_edge_time_state,
+    set_node_known_by, tree_view, Certainty, EdgeFilter, HopLimit, TimeState,
 };
 
 fn as_seen_by(audience: i64) -> EdgeFilter {
@@ -24,10 +23,7 @@ fn edge(w: &Cards, source: i64, target: i64) -> i64 {
 }
 
 fn make_secret(w: &Cards, node: i64, knowers: &[i64]) {
-    let labels = list_labels(&w.path).unwrap();
-    let label = labels.iter().find(|l| l.name == "Secret").unwrap().id;
-    set_node_labels(&w.path, node, &[label]).unwrap();
-    set_node_knowers(&w.path, node, knowers).unwrap();
+    set_node_known_by(&w.path, node, secret_to(knowers)).unwrap();
 }
 
 fn hidden(w: &Cards, filter: EdgeFilter) -> (Vec<i64>, Vec<i64>) {
@@ -93,7 +89,7 @@ fn a_link_nobody_knows_is_in_no_audiences_view_and_in_the_dms() {
     for viewer in [w.silas, w.ysra, w.guard, w.mill, w.duke, 9999] {
         assert_drawn(&w, link, as_seen_by(viewer), false);
     }
-    assert_eq!(listed(&w.path, link), Some(vec![]), "its badge");
+    assert_eq!(sent_back(&known_by(&w.path, link)), nobody());
     assert_drawn(&w, link, EdgeFilter::default(), true);
     assert_eq!(hidden(&w, EdgeFilter::default()), (vec![], vec![]));
 }

@@ -43,8 +43,8 @@ import {
   type ViewAnswer,
   type ViewAs,
 } from "./viewAs";
-import { canvasTitle } from "./secretNodes";
-import { secretsFilterNote, secretsFilterOn, secretsOnlyCanvas } from "./secrets";
+import { canvasTitle, levelClass, NODE_LEVEL_LEGEND } from "./secretNodes";
+import { HAS_SECRETS_LEGEND, SECRETS_FILTER_LABEL, secretsFilterNote, secretsFilterOn, secretsOnlyCanvas } from "./secrets";
 import { useCalendar } from "./useCalendar";
 import { E2E, setCanvasProbe } from "./e2eProbe";
 
@@ -538,7 +538,7 @@ export function EgoGraph({
         {viewAs === null && (
           <label>
             <input type="checkbox" checked={secretsOnly} onChange={(ev) => onSecretsOnly(ev.target.checked)} />
-            Only Nodes with secrets
+            {SECRETS_FILTER_LABEL}
           </label>
         )}
         <ViewAsPicker
@@ -562,7 +562,7 @@ export function EgoGraph({
         )}
       </div>
       {selectedEdge && (
-        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} viewAs={viewAs} />
+        <EdgeActionBar worldPath={worldPath} edge={selectedEdge} onClose={() => setSelectedEdge(null)} />
       )}
       {mode === "tree" ? (
         <TreeMode
@@ -631,8 +631,12 @@ export function EgoGraph({
           <span className="legend-rumor" aria-hidden="true" /> Dotted, "?": rumored
         </li>
         <li>
-          <span className="legend-secret" aria-hidden="true" /> Fine dashes, "(secret)": secret link
+          <span className="legend-secret" aria-hidden="true" /> Fine dashes, with the level in brackets: not known to everyone
         </li>
+        <li>
+          <span className="legend-node-level" aria-hidden="true" /> {NODE_LEVEL_LEGEND}
+        </li>
+        {viewAs === null && <li>{HAS_SECRETS_LEGEND}</li>}
         <li>Click a Node to re-centre</li>
       </ul>
       <div className="graph-stage">
@@ -675,7 +679,7 @@ function ringOf(hopOf: Map<number, number>, edge: GraphEdge): number {
 }
 
 function labelText(e: GraphEdge): string {
-  // Past and rumored Edges carry text cues in the label: "(past)" and "?".
+  // Past and rumored Edges carry text cues in the label: "(past)" and "?". A level not Public is in brackets too.
   return edgeLabel(e.predicate, e);
 }
 
@@ -703,13 +707,20 @@ function toElements(hood: Neighbourhood, labelsOn: boolean, ghost: GhostSet | nu
     data: {
       id: String(n.node.id),
       title: n.node.title,
-      // The text the canvas draws: a secret Node carries its marker (ADR 0034). `title` stays plain for the probe.
+      // The text the canvas draws: a Node that is not Public carries its marker (ADR 0034). `title` stays plain for the probe.
       label: canvasTitle(n.node, viewAs),
       hook: n.node.hook,
       labels: n.node.labels.map((l) => l.name).join(", "),
       hops: n.hops,
     },
-    classes: [n.hops === 0 ? "focus" : "", n.hops === 2 ? "far" : "", ghostClass(ghost, n.node.id, "nodes")].filter(Boolean).join(" "),
+    classes: [
+      n.hops === 0 ? "focus" : "",
+      n.hops === 2 ? "far" : "",
+      levelClass(n.node),
+      ghostClass(ghost, n.node.id, "nodes"),
+    ]
+      .filter(Boolean)
+      .join(" "),
   }));
   const edges: ElementDefinition[] = hood.edges.map((e) => ({
     data: {

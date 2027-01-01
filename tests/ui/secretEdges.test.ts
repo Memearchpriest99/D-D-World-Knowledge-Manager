@@ -1,9 +1,11 @@
-// Pins how a secret link is drawn and who sees it on the card (ADR 0034, secrets-and-knowers ticket 06). The engine derives
-// who knows it from its secrets, and an empty list is nobody. Ordinary Edges are pinned in viewAsScreen and edgeState.
+// Pins how a secret link, and an Edge that is not Public, is drawn, and who sees a secret link on the card (ADR 0034 and its
+// amendment of 2026-12-30). The engine derives who knows a link from its secrets. Ordinary Edges on the card are pinned in
+// viewAsScreen, and their other marks in edgeState.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { edgeClasses, edgeLabel } from "../../src/edgeState.ts";
+import type { KnownBy } from "../../src/knownBy.ts";
 import { cardEdgesInView } from "../../src/secretNodes.ts";
 
 const aldric = { id: 1, title: "Aldric" };
@@ -11,18 +13,49 @@ const silas = { id: 4, title: "Silas Quint" };
 
 // ---- the canvas mark ---------------------------------------------------------------------------
 
-test("a secret link says so in words on the canvas, before its other marks", () => {
-  const state = { time_state: "current", certainty: "canon", secret: true } as const;
-  assert.equal(edgeLabel("is mentioned", state), "is mentioned (secret)");
-  assert.equal(edgeLabel("secretly serves", { ...state, time_state: "past", certainty: "rumor" }), "secretly serves (secret) (past) ?");
-  assert.equal(edgeLabel("rules", { ...state, secret: false }), "rules");
+const edge = { time_state: "current", certainty: "canon", secret: false } as const;
+const secretLink = { ...edge, secret: true } as const;
+
+test("a secret link is marked by the level its secrets give it, as any other Edge is", () => {
+  for (const [level, words, cssClass] of [
+    ["littleKnown", "is mentioned (little known)", "little-known"],
+    ["secret", "is mentioned (secret)", "secret"],
+    ["unknown", "is mentioned (unknown)", "unknown"],
+  ] as const) {
+    assert.equal(edgeLabel("is mentioned", { ...secretLink, level }), words);
+    assert.deepEqual(edgeClasses({ ...secretLink, level }), [cssClass]);
+  }
+  assert.equal(edgeLabel("is mentioned", { ...secretLink, level: "public" }), "is mentioned", "everyone knows its secret");
+  assert.deepEqual(edgeClasses({ ...secretLink, level: "public" }), []);
 });
 
-test("a secret link has its own class, beside the past and rumor ones", () => {
-  const state = { time_state: "current", certainty: "canon", secret: true } as const;
-  assert.deepEqual(edgeClasses(state), ["secret"]);
-  assert.deepEqual(edgeClasses({ ...state, time_state: "past", certainty: "rumor" }).sort(), ["past", "rumor", "secret"]);
-  assert.deepEqual(edgeClasses({ ...state, secret: false }), []);
+test("a secret link's mark comes before its other marks, and its class beside theirs", () => {
+  const past = { ...secretLink, level: "secret", time_state: "past", certainty: "rumor" } as const;
+  assert.equal(edgeLabel("secretly serves", past), "secretly serves (secret) (past) ?");
+  assert.deepEqual(edgeClasses(past).sort(), ["past", "rumor", "secret"]);
+});
+
+test("an Edge that is not Public says its level in words, before its other marks", () => {
+  assert.equal(edgeLabel("rules", { ...edge, level: "public" }), "rules");
+  assert.equal(edgeLabel("rules", { ...edge, level: "littleKnown" }), "rules (little known)");
+  assert.equal(edgeLabel("rules", { ...edge, level: "secret" }), "rules (secret)");
+  assert.equal(edgeLabel("rules", { ...edge, level: "unknown" }), "rules (unknown)");
+  const past = { ...edge, time_state: "past", certainty: "rumor", level: "littleKnown" } as const;
+  assert.equal(edgeLabel("ruled", past), "ruled (little known) (past) ?");
+});
+
+test("an Edge that is not Public has a class for its level, beside the past and rumor ones", () => {
+  assert.deepEqual(edgeClasses({ ...edge, level: "public" }), []);
+  assert.deepEqual(edgeClasses({ ...edge, level: "littleKnown" }), ["little-known"]);
+  assert.deepEqual(edgeClasses({ ...edge, level: "secret" }), ["secret"]);
+  assert.deepEqual(edgeClasses({ ...edge, level: "unknown" }), ["unknown"]);
+  const past = { ...edge, time_state: "past", certainty: "rumor", level: "unknown" } as const;
+  assert.deepEqual(edgeClasses(past).sort(), ["past", "rumor", "unknown"]);
+});
+
+test("an Edge with no level given has no mark", () => {
+  assert.equal(edgeLabel("rules", edge), "rules");
+  assert.deepEqual(edgeClasses(edge), []);
 });
 
 // theme.ts reads its colours from the page, so its rules are read from the source. As in Cytoscape, the last rule that
@@ -37,7 +70,7 @@ function canvasStyle(...classes: string[]): Record<string, string> {
   return style;
 }
 
-test("a secret link has a fine dash, a rumored one stays dotted and a past one stays muted", () => {
+test("a hidden Edge has a fine dash, a rumored one stays dotted and a past one stays muted", () => {
   const plain = canvasStyle("secret");
   assert.equal(plain["line-style"], '"dashed"');
   assert.ok(plain["line-dash-pattern"], "its dash is not that of a past Edge");
@@ -50,24 +83,44 @@ test("a secret link has a fine dash, a rumored one stays dotted and a past one s
   assert.equal(past["line-style"], '"dashed"');
 });
 
+test("each level that is not Public has a fine dash too, and a rumored or past one keeps its own style", () => {
+  for (const level of ["little-known", "unknown"]) {
+    const plain = canvasStyle(level);
+    assert.equal(plain["line-style"], '"dashed"', level);
+    assert.ok(plain["line-dash-pattern"], `${level}: its dash is not that of a past Edge`);
+    assert.equal(plain["line-color"], undefined, `${level}: its colour is the ordinary one`);
+    assert.equal(canvasStyle(level, "rumor")["line-style"], '"dotted"', level);
+    assert.equal(canvasStyle(level, "past")["line-color"], "muted", level);
+  }
+});
+
 // ---- the card during View as -------------------------------------------------------------------
 
 const link = { id: 11, other_id: 2, secret: true };
 const road = { id: 12, other_id: 3, secret: false };
 const visible = new Set([2, 3]);
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const bySilas: KnownBy = { scope: "some", beingHidden: true, knowers: [silas], level: "secret" };
 
-test("the card's Edges leave out a secret link nobody knows, whether its list is empty or missing", () => {
-  for (const lists of [new Map([[11, []]]), new Map()]) {
-    for (const viewer of [aldric.id, silas.id, 0]) {
-      assert.deepEqual(cardEdgesInView([link, road], lists, visible, viewer), [road]);
-    }
-    assert.deepEqual(cardEdgesInView([link, road], lists, visible, null), [link, road], "the DM sees it");
+test("the card's Edges leave out a secret link nobody knows", () => {
+  const known = new Map([[11, nobody], [12, everyone]]);
+  for (const viewer of [aldric.id, silas.id, 0]) {
+    assert.deepEqual(cardEdgesInView([link, road], known, visible, viewer), [road]);
+  }
+  assert.deepEqual(cardEdgesInView([link, road], known, visible, null), [link, road], "the DM sees it");
+});
+
+test("the card's Edges show every Audience a secret link that everyone knows", () => {
+  const known = new Map([[11, everyone], [12, nobody]]);
+  for (const viewer of [aldric.id, silas.id, 0]) {
+    assert.deepEqual(cardEdgesInView([link, road], known, visible, viewer), [link]);
   }
 });
 
 test("the card's Edges show a secret link to an Audience that knows it, and only when it sees the other Node", () => {
-  const lists = new Map([[11, [silas]]]);
-  assert.deepEqual(cardEdgesInView([link, road], lists, visible, silas.id), [link, road]);
-  assert.deepEqual(cardEdgesInView([link, road], lists, visible, aldric.id), [road]);
-  assert.deepEqual(cardEdgesInView([link, road], lists, new Set([3]), silas.id), [road]);
+  const known = new Map([[11, bySilas], [12, everyone]]);
+  assert.deepEqual(cardEdgesInView([link, road], known, visible, silas.id), [link, road]);
+  assert.deepEqual(cardEdgesInView([link, road], known, visible, aldric.id), [road]);
+  assert.deepEqual(cardEdgesInView([link, road], known, new Set([3]), silas.id), [road]);
 });

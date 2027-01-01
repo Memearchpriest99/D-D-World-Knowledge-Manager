@@ -81,7 +81,7 @@ test("a typed whole number is read and anything else is not a year", () => {
   assert.equal(parseWhole("about 300"), null);
 });
 
-test("a secret Era keeps its hook, its secret flag and its DM Secret through the draft", () => {
+test("a secret Era keeps its hook, its secret flag and its secret text through the draft", () => {
   const lost: Era = {
     position: 2,
     name: "The Lost Century",
@@ -104,7 +104,7 @@ test("a secret Era keeps its hook, its secret flag and its DM Secret through the
   assert.equal(payload.dmSecret, "The empire fell in its third winter.");
 });
 
-test("a blank hook or DM Secret is sent as null, and a new Era is not secret", () => {
+test("a blank hook or secret text is sent as null, and a new Era is not secret", () => {
   const drafts = [newEraDraft(1), { ...newEraDraft(2), year: "3", hook: "  ", dmSecret: "" }];
 
   assert.equal(newEraDraft(2).secret, false);

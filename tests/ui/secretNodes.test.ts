@@ -1,35 +1,85 @@
-// Pins what the UI does with a secret Node (ADR 0034, secrets-and-knowers ticket 04): its marker on the DM's canvas, and
-// what the card and the Timeline leave out during View as. They read unfiltered lists, so the UI applies the rule there.
+// Pins what the UI does with a Node that is not Public (ADR 0034, known-by tickets 06 and 14): its marker on the canvas, the
+// same for the DM and during View as, and what the card and the Timeline leave out during View as. They read unfiltered
+// lists, so the UI applies the rule there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import type { AudienceNode } from "../../src/audiences.ts";
+import { isPublic, type KnownBy } from "../../src/knownBy.ts";
+import * as secretNodes from "../../src/secretNodes.ts";
 import {
   canvasTitle,
   hiddenFocusText,
   hiddenFromView,
   nodesInView,
   secretsInView,
-  SECRET_NODE_NOTE,
   showsKnownBy,
 } from "../../src/secretNodes.ts";
 
+const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
+const nobody: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const only = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: false, knowers, level: "littleKnown" });
+const hiddenBy = (...knowers: AudienceNode[]): KnownBy => ({ scope: "some", beingHidden: true, knowers, level: "secret" });
 const aldric = { id: 1, title: "Aldric" };
 const silas = { id: 4, title: "Silas Quint" };
-const market = { id: 2, title: "Market", secret: false, knowers: [] };
-const cult = { id: 5, title: "The Cult", secret: true, knowers: [silas] };
-const relic = { id: 6, title: "The Relic", secret: true, knowers: [] };
+const market = { id: 2, title: "Market", known_by: everyone, level: "public" as const };
+const cult = { id: 5, title: "The Cult", known_by: hiddenBy(silas), level: "secret" as const };
+const relic = { id: 6, title: "The Relic", known_by: nobody, level: "unknown" as const };
+const guild = { id: 7, title: "The Guild", known_by: only(silas), level: "littleKnown" as const };
 
 // ---- the marker --------------------------------------------------------------------------------
 
-test("a secret Node's title on the canvas says so in words, and a public Node's is its title alone", () => {
-  assert.equal(canvasTitle(cult), "The Cult (secret)");
-  assert.equal(canvasTitle(market), "Market");
+test("the canvas says the level of a Node that is not Public in words, and a public Node has its title alone", () => {
+  // The DM, an Audience (Node 0 too), and a caller that names no viewer: a level names nobody.
+  for (const viewer of [null, silas.id, aldric.id, 0, undefined]) {
+    assert.equal(canvasTitle(cult, viewer), "The Cult (secret)");
+    assert.equal(canvasTitle(relic, viewer), "The Relic (unknown)");
+    assert.equal(canvasTitle(guild, viewer), "The Guild (little known)");
+    assert.equal(canvasTitle(market, viewer), "Market");
+  }
 });
 
-test("the canvas title says which marks a Node has: secret, has secrets, or both (ticket 08)", () => {
+test("the mark is the engine's level, which an Audience's answer has without who knows the Node", () => {
+  // Nothing is worked out from the scope and the switch, and no knower is needed.
+  assert.equal(canvasTitle({ ...cult, level: "littleKnown" }, null), "The Cult (little known)");
+  for (const node of [cult, relic, guild, market]) {
+    const seen = { ...node, known_by: null };
+    assert.equal(canvasTitle(seen, silas.id), canvasTitle(node, null));
+    assert.equal(secretNodes.levelClass(seen), secretNodes.levelClass(node));
+  }
+});
+
+test("a Node has a style of its own exactly when it has a level in words", () => {
+  for (const node of [cult, relic, guild]) assert.equal(secretNodes.levelClass(node), "not-public");
+  assert.equal(secretNodes.levelClass(market), "");
+});
+
+test("the legend explains the style and the words", () => {
+  assert.equal(secretNodes.NODE_LEVEL_LEGEND, "Dotted outline, with the level in brackets: a Node not known to everyone");
+});
+
+test("the canvas style of a Node that is not Public is a dotted outline, which a ghosted or blocked Node replaces", () => {
+  // theme.ts reads its colours from the page, so its rules are read from the source. In Cytoscape the last rule wins.
+  const theme = readFileSync(new URL("../../src/theme.ts", import.meta.url), "utf8");
+  const body = /selector: "node\.not-public",\s*style: \{([^}]*)\}/.exec(theme)?.[1];
+  assert.ok(body, "theme.ts has a rule for node.not-public");
+  assert.match(body, /"border-style": "dotted"/);
+  assert.doesNotMatch(body, /color/, "its colour is the ordinary one");
+  const at = (name: string) => theme.indexOf(`selector: "node.${name}"`);
+  assert.ok(at("focus") < at("not-public"), "after the focus, or the focus would hide it");
+  for (const later of ["as-of-ghost", "blocked"]) assert.ok(at("not-public") < at(later), `before ${later}`);
+});
+
+test("a Node is public only at that level, and one whose level is not said is not taken as public", () => {
+  assert.equal(isPublic(everyone), true);
+  for (const known of [nobody, only(silas), hiddenBy(silas), null]) assert.equal(isPublic(known), false);
+});
+
+test("the canvas title says which marks a Node has: its level, has secrets, or both (ticket 08)", () => {
   const secrets = [{ id: 12 }];
   assert.equal(canvasTitle({ ...market, secrets }, null), "Market (has secrets)");
   assert.equal(canvasTitle({ ...cult, secrets }, null), "The Cult (secret, has secrets)");
+  assert.equal(canvasTitle({ ...guild, secrets }, null), "The Guild (little known, has secrets)");
   assert.equal(canvasTitle({ ...cult, secrets: [] }, null), "The Cult (secret)");
 });
 
@@ -40,47 +90,59 @@ test("the canvas title leaves out has secrets for an Audience, and where no view
   assert.equal(canvasTitle({ ...market, secrets }), "Market");
 });
 
-test("the card says what the Secret Label does", () => {
-  assert.equal(SECRET_NODE_NOTE, "Hidden from everyone except those who know it.");
-});
-
 // ---- View as -----------------------------------------------------------------------------------
 
-test("View as hides a secret Node from an Audience that is not on its list, and an empty list means nobody", () => {
-  assert.equal(hiddenFromView(cult, aldric.id), true);
-  assert.equal(hiddenFromView(cult, silas.id), false);
+test("View as hides a Node from an Audience that does not know it, whether or not those who do hide it", () => {
+  for (const known of [cult, guild]) {
+    assert.equal(hiddenFromView(known, aldric.id), true);
+    assert.equal(hiddenFromView(known, silas.id), false);
+  }
   assert.equal(hiddenFromView(market, aldric.id), false);
   for (const viewer of [aldric.id, silas.id, market.id, relic.id]) {
-    assert.equal(hiddenFromView(relic, viewer), true, `Node ${viewer} is not on the empty list`);
+    assert.equal(hiddenFromView(relic, viewer), true, `Node ${viewer} is nobody who knows it`);
   }
 });
 
-test("viewing as the secret Node itself hides it unless it is listed", () => {
+test("viewing as the Node itself hides it unless it is listed", () => {
   assert.equal(hiddenFromView(cult, cult.id), true);
-  assert.equal(hiddenFromView({ ...cult, knowers: [{ id: cult.id, title: "The Cult" }] }, cult.id), false);
+  assert.equal(hiddenFromView({ known_by: hiddenBy({ id: cult.id, title: "The Cult" }) }, cult.id), false);
+});
+
+test("only these with no knower left, and a Node whose Known by is not said, are hidden from every Audience", () => {
+  for (const known_by of [only(), hiddenBy(), null]) {
+    for (const viewer of [aldric.id, silas.id, 0]) assert.equal(hiddenFromView({ known_by }, viewer), true);
+  }
 });
 
 test("the DM's view hides no Node, no secret and no Edge", () => {
   const all = [market, cult, relic];
   assert.deepEqual(nodesInView(all, null), all);
-  assert.deepEqual(secretsInView([{ text: "a", knowers: [] }], null), [{ text: "a", knowers: [] }]);
+  const lie = { text: "a", knownBy: nobody };
+  assert.deepEqual(secretsInView([lie], null), [lie]);
   assert.equal(showsKnownBy(null), true);
 });
 
-test("the Timeline's Nodes under View as leave out the secret ones the Audience does not know, in the same order", () => {
+test("the Timeline's Nodes under View as leave out those the Audience does not know, in the same order", () => {
   const all = [relic, market, cult];
   assert.deepEqual(nodesInView(all, silas.id), [market, cult]);
   assert.deepEqual(nodesInView(all, aldric.id), [market]);
 });
 
-test("the card under View as shows only the secrets the Audience knows, and one with an empty list never", () => {
-  const known = { key: "12", id: 12, text: "He gambles.", knowers: [silas] };
-  const nobody = { key: "15", id: 15, text: "He is a changeling.", knowers: [] };
-  const rows = [nobody, known];
-  assert.deepEqual(secretsInView(rows, silas.id), [known]);
-  assert.deepEqual(secretsInView(rows, aldric.id), []);
+test("the card under View as shows only the secrets the Audience knows", () => {
+  const unknown = { key: "15", id: 15, text: "He is a changeling.", knownBy: nobody };
+  const hidden = { key: "12", id: 12, text: "He gambles.", knownBy: hiddenBy(silas) };
+  const told = { key: "13", id: 13, text: "He limps.", knownBy: only(silas) };
+  const open = { key: "14", id: 14, text: "He is a duke.", knownBy: everyone };
+  const rows = [unknown, hidden, told, open];
+  assert.deepEqual(secretsInView(rows, silas.id), [hidden, told, open]);
+  for (const viewer of [aldric.id, 0]) assert.deepEqual(secretsInView(rows, viewer), [open]);
   // The card still holds every row, since a save sends the whole list and the engine deletes what is not in it.
-  assert.deepEqual(rows, [nobody, known]);
+  assert.deepEqual(rows, [unknown, hidden, told, open]);
+});
+
+test("a secret for only these with nobody left in the list is shown to no Audience", () => {
+  const left: KnownBy = { scope: "some", beingHidden: false, knowers: [], level: "littleKnown" };
+  for (const viewer of [aldric.id, silas.id, 0]) assert.deepEqual(secretsInView([{ knownBy: left }], viewer), []);
 });
 
 test("no Known by list is shown during View as, not even to an Audience that is Node 0", () => {
@@ -138,7 +200,7 @@ test("the scan flags a call without the Audience and accepts one with it", () =>
 
 // ---- the card's queries name no Audience, so the file that asks them applies the rule ----------
 
-const CARD_QUERIES = ["edge_audiences_of_node", "node_edges"];
+const CARD_QUERIES = ["edge_known_by_of_node", "node_edges"];
 // The Selected Edge bar reads the one Edge the DM tapped, and closes when View as changes (view-as.e2e.ts).
 const ONE_TAPPED_EDGE = "EdgeActionBar.tsx";
 

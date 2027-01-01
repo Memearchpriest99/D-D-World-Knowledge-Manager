@@ -1,8 +1,7 @@
 //! The Lore Assistant's saved conversations (Phase 3 ticket 10, ADR 0023) and the saved onboarding summaries
 //! (ADR 0037: kept and deletable, none are made). Each is one row of the World file's `conversations` table:
 //! a random id never reused, its kind (an assistant chat or a saved onboarding summary), times, a title, the
-//! number of turns, whether any answer read DM Secrets, and the conversation itself as JSON, which the engine
-//! stores without reading.
+//! number of turns, and the conversation itself as JSON, which the engine stores without reading.
 //!
 //! These writes are outside the shared write path, like saved hop buttons: not undoable and not counted in
 //! the revision. Every write runs with SQLite's `secure_delete` on, so text that is deleted or replaced is
@@ -48,7 +47,7 @@ impl ConversationKind {
 }
 
 /// What the caller saves: its kind, the title shown in the list (the first question), the number of turns,
-/// whether any answer read DM Secrets, and the conversation as JSON.
+/// and the conversation as JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationRecord {
@@ -56,7 +55,6 @@ pub struct ConversationRecord {
     pub kind: ConversationKind,
     pub title: String,
     pub turns: u32,
-    pub read_secrets: bool,
     pub body: String,
 }
 
@@ -70,8 +68,6 @@ pub struct ConversationSummary {
     pub created_ms: u64,
     pub updated_ms: u64,
     pub turns: u32,
-    /// True once any answer in it read DM Secrets; it stays true.
-    pub read_secrets: bool,
 }
 
 /// A saved conversation with its JSON.
@@ -89,7 +85,7 @@ pub(crate) struct ConversationRow {
     body: String,
 }
 
-const SUMMARY_COLUMNS: &str = "id, title, created_ms, updated_ms, turns, read_secrets, kind";
+const SUMMARY_COLUMNS: &str = "id, title, created_ms, updated_ms, turns, kind";
 
 fn summary_of(row: &Row) -> rusqlite::Result<ConversationSummary> {
     Ok(ConversationSummary {
@@ -98,12 +94,11 @@ fn summary_of(row: &Row) -> rusqlite::Result<ConversationSummary> {
         created_ms: row.get::<_, i64>(2)?.max(0) as u64,
         updated_ms: row.get::<_, i64>(3)?.max(0) as u64,
         turns: row.get::<_, i64>(4)?.clamp(0, i64::from(u32::MAX)) as u32,
-        read_secrets: row.get::<_, i64>(5)? != 0,
         kind: {
-            let text: String = row.get(6)?;
+            let text: String = row.get(5)?;
             ConversationKind::parse(&text).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(
-                    6,
+                    5,
                     rusqlite::types::Type::Text,
                     format!("unknown conversation kind {text}").into(),
                 )
@@ -120,7 +115,7 @@ fn now_ms() -> u64 {
 }
 
 /// Overwrites deleted and replaced content with zeros on this connection.
-fn secure(conn: &Connection, path: &Path) -> Result<(), EngineError> {
+pub(crate) fn secure(conn: &Connection, path: &Path) -> Result<(), EngineError> {
     conn.pragma_update(None, "secure_delete", true)
         .map_err(|e| classify(path, e))
 }
@@ -148,7 +143,7 @@ fn summary_on(
 }
 
 /// Saves a conversation: a new one when `id` is None, else the one with that id and the record's kind. Its updated time is later
-/// than every other conversation's, so the list shows it first. The secrets mark only ever turns on.
+/// than every other conversation's, so the list shows it first.
 /// Not undoable and does not move the revision.
 pub fn save_conversation(
     path: &Path,
@@ -169,15 +164,13 @@ pub fn save_conversation(
         Some(id) => {
             let changed = conn
                 .execute(
-                    "UPDATE conversations SET updated_ms = ?2, title = ?3, turns = ?4,
-                         read_secrets = MAX(read_secrets, ?5), body = ?6
-                     WHERE id = ?1 AND kind = ?7",
+                    "UPDATE conversations SET updated_ms = ?2, title = ?3, turns = ?4, body = ?5
+                     WHERE id = ?1 AND kind = ?6",
                     params![
                         id,
                         stamp,
                         record.title,
                         turns,
-                        record.read_secrets,
                         record.body,
                         record.kind.as_str()
                     ],
@@ -191,14 +184,13 @@ pub fn save_conversation(
         None => {
             let id = super::checkpoint::random_uuid()?;
             conn.execute(
-                "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body, kind)
-                 VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, body, kind)
+                 VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     id,
                     stamp,
                     record.title,
                     turns,
-                    record.read_secrets,
                     record.body,
                     record.kind.as_str()
                 ],
@@ -310,7 +302,7 @@ pub(crate) fn read_all(path: &Path) -> Result<Vec<ConversationRow>, EngineError>
         .query_map([], |row| {
             Ok(ConversationRow {
                 summary: summary_of(row)?,
-                body: row.get(7)?,
+                body: row.get(6)?,
             })
         })
         .map_err(|e| classify(path, e))?
@@ -331,15 +323,14 @@ pub(crate) fn replace_all(path: &Path, rows: &[ConversationRow]) -> Result<(), E
     for row in rows {
         let s = &row.summary;
         tx.execute(
-            "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, read_secrets, body, kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO conversations (id, created_ms, updated_ms, title, turns, body, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 s.id,
                 s.created_ms as i64,
                 s.updated_ms as i64,
                 s.title,
                 i64::from(s.turns),
-                s.read_secrets,
                 row.body,
                 s.kind.as_str()
             ],

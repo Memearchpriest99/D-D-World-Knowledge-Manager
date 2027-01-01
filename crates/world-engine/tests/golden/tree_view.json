@@ -4,6 +4,7 @@
       "certainty": "canon",
       "containment": true,
       "id": 3,
+      "level": "public",
       "predicate": "within",
       "secret": false,
       "source": 2,
@@ -14,6 +15,7 @@
       "certainty": "canon",
       "containment": true,
       "id": 4,
+      "level": "public",
       "predicate": "within",
       "secret": false,
       "source": 3,
@@ -24,6 +26,7 @@
       "certainty": "canon",
       "containment": true,
       "id": 6,
+      "level": "public",
       "predicate": "lives in",
       "secret": false,
       "source": 5,
@@ -45,7 +48,12 @@
         "hook": "A river kingdom of salt and grain.",
         "id": 1,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -54,16 +62,21 @@
           },
           {
             "builtin": false,
-            "id": 23,
+            "id": 22,
             "name": "Ruin"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [
           {
             "id": 1,
-            "knowers": [],
+            "knownBy": {
+              "beingHidden": false,
+              "knowers": [],
+              "level": "unknown",
+              "scope": "nobody"
+            },
             "nodeId": 1,
             "position": 0,
             "text": "The king is ill."
@@ -96,7 +109,12 @@
         "hook": "A port city. Its king sits in @[Kessel](node:1).",
         "id": 2,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -104,8 +122,8 @@
             "name": "City"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [],
         "stub": false,
         "title": "Vell",
@@ -130,7 +148,12 @@
         "hook": "A ruined keep above the harbour.",
         "id": 3,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -138,8 +161,8 @@
             "name": "Dungeon/POI"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [],
         "stub": false,
         "title": "Hollow Keep",
@@ -162,7 +185,12 @@
         "hook": "A courier between the two courts.",
         "id": 5,
         "is_session_log": false,
-        "knowers": [],
+        "known_by": {
+          "beingHidden": false,
+          "knowers": [],
+          "level": "public",
+          "scope": "everyone"
+        },
         "labels": [
           {
             "builtin": true,
@@ -170,8 +198,8 @@
             "name": "Person"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
-        "secret": false,
         "secrets": [],
         "stub": false,
         "title": "Ilse Varr",

@@ -1,6 +1,6 @@
-// Audiences on Edges (ADR 0028, ticket 01). Pure: no DOM, no Tauri. The engine decides who knows an Edge; this module
-// reads the engine's batch into a lookup, words the badge, and works out the picker's choices.
-import { secretKnownBySummary } from "./secrets.ts";
+// The Known by picker's choices, and the Edges list's words for who knows an Edge (ADR 0028 and ADR 0034). Pure: no DOM,
+// no Tauri. The engine decides who knows an Edge.
+import { knownByWho, type KnownBy } from "./knownBy.ts";
 
 /** A Node named as an Audience, as the engine returns it. Only the fields the picker needs. */
 export interface AudienceNode {
@@ -8,49 +8,32 @@ export interface AudienceNode {
   title: string;
 }
 
-/** One Edge that has Audiences, as the engine returns it in a single batch for a Node's Edges. */
-export interface EdgeAudiences {
-  edgeId: number;
-  audiences: AudienceNode[];
-}
-
 /** How many Nodes the picker lists at most, so a large World stays usable. Selected Nodes always show. */
 export const PICKER_LIMIT = 50;
 
-/** The batch keyed by Edge id, so each Edge row finds its own Audiences. An Edge absent here is known to everyone. */
-export function audiencesById(list: EdgeAudiences[]): Map<number, AudienceNode[]> {
-  return new Map(list.map((entry) => [entry.edgeId, entry.audiences]));
-}
-
-/** The badge text for an Edge with Audiences, or null when it is known to everyone. */
-export function knownByBadge(audiences: AudienceNode[]): string | null {
-  if (audiences.length === 0) return null;
-  if (audiences.length === 1) return `Known by ${audiences[0].title}`;
-  return `Known by ${audiences.length} Nodes`;
+/** The line that says which secrets a secret link's Known by comes from, or that none names the link now. */
+function sourceSentence(secrets: string[]): string {
+  if (secrets.length === 0) return "Its Known by comes from its secret, and no secret names it now.";
+  if (secrets.length === 1) return `Its Known by comes from its secret: ${secrets[0]}.`;
+  return `Its Known by comes from its secrets: ${secrets.join(", ")}.`;
 }
 
 /**
- * What the Edges list says about who knows an Edge (ADR 0034). A secret link has its secret's badge and its knowers as
- * text, with nobody to pick, and an empty list is nobody, never everyone. An ordinary Edge keeps its badge and its picker.
+ * What the Edges list says about who knows an Edge (ADR 0034). An ordinary Edge has a picker with nobody to name here. A
+ * secret link also has its knowers as text with nobody to pick, and the secrets it comes from (`secrets`, named by the
+ * engine). Nobody is never everyone. The level badge is not here: the caller draws it from the Edge's level.
  */
 export function edgeKnownBy(
   edge: { secret: boolean },
-  audiences: AudienceNode[],
-): { badge: string | null; knowers: string | null; editable: boolean } {
-  if (!edge.secret) return { badge: knownByBadge(audiences), knowers: null, editable: true };
-  return { badge: "Known by its secret", knowers: secretKnownBySummary(audiences), editable: false };
-}
-
-/** The sentence under the picker: who knows the Edge, or that everyone does. */
-export function knownBySummary(audiences: AudienceNode[]): string {
-  if (audiences.length === 0) return "Known to everyone. Pick Nodes to limit who knows it.";
-  return `Known by ${audiences.map((a) => a.title).join(", ")}.`;
-}
-
-/** The Audience ids after one Node is checked or unchecked: sorted, each id once. */
-export function toggleAudience(selected: number[], id: number): number[] {
-  const next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
-  return [...new Set(next)].sort((a, b) => a - b);
+  known: KnownBy,
+  secrets: string[] = [],
+): { knowers: string | null; editable: boolean; source: string | null } {
+  if (!edge.secret) return { knowers: null, editable: true, source: null };
+  return {
+    knowers: knownByWho(known),
+    editable: false,
+    source: sourceSentence(secrets),
+  };
 }
 
 /**

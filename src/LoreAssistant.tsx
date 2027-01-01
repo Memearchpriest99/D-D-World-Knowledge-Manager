@@ -8,12 +8,9 @@ import {
   assistantOffNotice,
   newConversation,
   questionCount,
-  secretsMarking,
   withSaved,
-  withSecrets,
   withoutSaved,
   withTurn,
-  SECRETS_READ_MARK,
   type Answer,
   type ChatTurn,
   type Conversation,
@@ -106,7 +103,7 @@ export function LoreAssistant({ worldPath, onJump }: { worldPath: string; onJump
     try {
       const opened = await invoke<SavedConversation>("load_conversation", { worldPath, id });
       if (currentWorld.current !== worldPath) return;
-      logUi("assistant.history-open", { turns: opened.conversation.turns.length, readSecrets: opened.summary.readSecrets });
+      logUi("assistant.history-open", { turns: opened.conversation.turns.length });
       setConversation(opened.conversation);
       setConversationId(id);
     } catch (err) {
@@ -158,7 +155,7 @@ export function LoreAssistant({ worldPath, onJump }: { worldPath: string; onJump
     setPending({ id, question: q, text: "" });
     setQuestion("");
     setError("");
-    logUi("assistant.ask", { request: id, includeSecrets: conversation.includeSecrets, turns: conversation.turns.length });
+    logUi("assistant.ask", { request: id, turns: conversation.turns.length });
     try {
       const answer = await invoke<Answer>("ask_lore", { worldPath, requestId: id, conversation, question: q, onToken });
       const next = withTurn(conversation, { question: q, answer });
@@ -172,18 +169,12 @@ export function LoreAssistant({ worldPath, onJump }: { worldPath: string; onJump
     }
   }
 
-  function setIncludeSecrets(on: boolean) {
-    logUi("assistant.secrets", { on });
-    setConversation((c) => withSecrets(c, on));
-  }
-
   const aiOn = status?.state === "ready";
   const offNotice = status
     ? assistantOffNotice(status.state, status.unavailable ? unavailableText(status.unavailable) : null)
     : null;
-  const marking = secretsMarking(conversation);
   return (
-    <section className={`lore-assistant${conversation.includeSecrets ? " secrets-included" : ""}`}>
+    <section className="lore-assistant">
       <h2>
         <button type="button" aria-expanded={open} onClick={() => void toggle()}>
           Lore Assistant
@@ -197,15 +188,6 @@ export function LoreAssistant({ worldPath, onJump }: { worldPath: string; onJump
             </p>
           )}
           <div className="assistant-controls">
-            <label className={conversation.includeSecrets ? "secrets-on" : undefined}>
-              <input
-                type="checkbox"
-                checked={conversation.includeSecrets}
-                disabled={!aiOn || pending !== null}
-                onChange={(e) => setIncludeSecrets(e.target.checked)}
-              />{" "}
-              Include DM Secrets in this conversation
-            </label>
             <button
               type="button"
               disabled={pending !== null || conversation.turns.length === 0}
@@ -218,11 +200,6 @@ export function LoreAssistant({ worldPath, onJump }: { worldPath: string; onJump
               New Conversation
             </button>
           </div>
-          {marking && (
-            <p role="status" aria-label="Secrets marking" className="secrets-on">
-              {marking}
-            </p>
-          )}
           {(conversation.turns.length > 0 || pending) && (
             <ol aria-label="Conversation" className="assistant-turns">
               {conversation.turns.map((turn, i) => (
@@ -270,7 +247,6 @@ export function LoreAssistant({ worldPath, onJump }: { worldPath: string; onJump
                       {s.title}
                     </button>{" "}
                     <span className="muted">{questionCount(s.turns)}</span>{" "}
-                    {s.readSecrets && <span className="secrets-on secrets-read">{SECRETS_READ_MARK}</span>}{" "}
                     {confirmDelete === s.id ? (
                       <span role="group" aria-label="Confirm delete">
                         This deletes it for good, from the World and its automatic copies. It cannot be undone.{" "}
@@ -327,7 +303,7 @@ function TurnView({ turn, onJump }: { turn: ChatTurn; onJump: (nodeId: number) =
       {answer.kind === "keyword" ? (
         <div className="assistant-answer">
           <p className="lore-fallback">
-            {fallbackNotice({ mode: "keyword", fallback: answer.fallback, includeSecrets: false, hits: answer.hits })}
+            {fallbackNotice({ mode: "keyword", fallback: answer.fallback, hits: answer.hits })}
           </p>
           {answer.hits.length === 0 ? (
             <p>Nothing in this World matches.</p>
@@ -356,7 +332,6 @@ function TurnView({ turn, onJump }: { turn: ChatTurn; onJump: (nodeId: number) =
           <span className="muted">{chips.label}:</span> {chips.nodes.map((c) => cite(c.id, c.title, `s${c.id}`))}
         </div>
       )}
-      {answer.includeSecrets && <p className="secrets-on muted">This answer could read DM Secrets.</p>}
     </li>
   );
 }

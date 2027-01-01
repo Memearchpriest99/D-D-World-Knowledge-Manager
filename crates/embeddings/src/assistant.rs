@@ -2,11 +2,10 @@
 //! the top retrieved Nodes and each one's 1-hop Edges, cites the Nodes it used, and says "I don't have that
 //! in your world" when retrieval is weak instead of guessing. Without AI it gives keyword results.
 //!
-//! A conversation is a small serialisable value the caller keeps and saves after each answer (history.rs). Its
-//! include-secrets toggle is off by default and selects the full index for retrieval (DM Secrets in the
-//! context) for the questions asked while it is on. Nothing here writes the World.
+//! A conversation is a small serialisable value the caller keeps and saves after each answer (history.rs). Every
+//! answer reads every secret (ADR 0034, amendment of 2026-12-30). Nothing here writes the World.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -15,8 +14,8 @@ use inference::{with_pinned_rules, Ai, AiError, Cancel, GenerateRequest, Message
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use world_engine::{
-    edges_of_node, get_node, secret_node_ids, secret_node_titles, visible_text, Certainty,
-    EngineError, NodeEdge, PinnedContext, TimeState, NEEDS_DETAIL_LABEL,
+    edge_known_by_of_node, edges_of_node, get_node, knowers_named, known_by_words, visible_text,
+    Certainty, EngineError, KnownBy, PinnedContext, TimeState, NEEDS_DETAIL_LABEL,
 };
 
 use crate::search::{retrieve, FallbackReason, LoreHit, SearchMode};
@@ -48,7 +47,9 @@ Use only the World Rules and the lore entries given with the question; never add
 are not in them. \
 Each entry starts with its number in square brackets. Cite every entry you use with that number in square \
 brackets, for example [12]. Lines under Edges are relationships; (past) means it is no longer true and \
-(rumor) means it is unconfirmed. If the entries do not answer the question, reply exactly: \
+(rumor) means it is unconfirmed. \
+Notes say who in the World knows an entry, a World Rule, a DM Secrets line or an Edge: (known only to ...), (secret, hidden by ...) or (known to nobody in the World). Without such a note, everyone knows it. If a Node is only named, who knows it is not given. Say who knows something, or that it is secret, only when the question asks. \
+If the entries do not answer the question, reply exactly: \
 I don't have that in your world. Otherwise answer in one to three plain sentences.";
 
 /// What kind of answer this is.
@@ -88,9 +89,6 @@ pub struct Answer {
     pub hits: Vec<LoreHit>,
     /// Why the answer is keyword results.
     pub fallback: Option<FallbackReason>,
-    /// Whether the answer read secrets: for a search by meaning, the full index was searched with the toggle on; for
-    /// keyword results, which read no secret text, a secret Node is among the hits.
-    pub include_secrets: bool,
     /// The retrieved Nodes this answer rests on that carry the Needs detail Label (ADR 0030), so the DM can see
     /// that a guess may be behind it. The harness sets it, not the model.
     pub provisional: Vec<Citation>,
@@ -105,12 +103,10 @@ pub struct ChatTurn {
     pub answer: Answer,
 }
 
-/// One conversation with the assistant. Starts with secrets off.
+/// One conversation with the assistant: the question and answer turns so far.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
-    /// Searches the full index (with DM Secrets) and gives secrets to the model while on.
-    pub include_secrets: bool,
     pub turns: Vec<ChatTurn>,
 }
 
@@ -126,9 +122,16 @@ pub struct ContextEdge {
     pub other_title: String,
     pub past: bool,
     pub rumor: bool,
-    /// True for a secret link. It is printed as a plain Edge: `to_text` never reads this field, so no knower or flag
-    /// reaches the prompt (ADR 0034).
-    pub secret: bool,
+    /// Who knows the Edge, with its level (ADR 0034).
+    pub known_by: Option<KnownBy>,
+}
+
+/// One of a context Node's secrets, with who knows it (ADR 0034).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextSecret {
+    pub text: String,
+    pub known_by: Option<KnownBy>,
 }
 
 /// One retrieved Node as the model reads it.
@@ -140,9 +143,10 @@ pub struct ContextNode {
     pub labels: Vec<String>,
     pub hook: String,
     pub traits: Vec<String>,
-    /// The DM Secrets, one entry per secret in the DM's order. Only when the conversation includes them and the
-    /// Node has any. Who knows a secret is never given.
-    pub secrets: Option<Vec<String>>,
+    /// Who knows the Node, with its level (ADR 0034).
+    pub known_by: Option<KnownBy>,
+    /// The secrets, one entry per secret in the DM's order, each with who knows it.
+    pub secrets: Vec<ContextSecret>,
     pub edges: Vec<ContextEdge>,
 }
 
@@ -170,7 +174,8 @@ impl LoreContext {
             .collect()
     }
 
-    /// Every Node the context names: the retrieved Nodes, then the Nodes at the other end of their Edges.
+    /// Every Node the context names: the retrieved Nodes, then the Nodes at the other end of their Edges, then the
+    /// knowers that are named (`knowers_named`) of each Node, its secrets and its Edges, in that order.
     pub fn citable(&self) -> Vec<Citation> {
         let mut citable: Vec<Citation> = self
             .nodes
@@ -188,11 +193,26 @@ impl LoreContext {
                 });
             }
         }
+        let knowers = self.nodes.iter().flat_map(|n| {
+            n.known_by
+                .iter()
+                .chain(n.secrets.iter().filter_map(|s| s.known_by.as_ref()))
+                .chain(n.edges.iter().filter_map(|e| e.known_by.as_ref()))
+                .flat_map(|k| knowers_named(k).iter())
+        });
+        for knower in knowers {
+            if !citable.iter().any(|c| c.id == knower.id) {
+                citable.push(Citation {
+                    id: knower.id,
+                    title: knower.title.clone(),
+                });
+            }
+        }
         citable
     }
 
-    /// The context as the model reads it: per Node its number, title and Labels, hook, traits, secrets (when
-    /// included) and Edges.
+    /// The context as the model reads it: per Node its number, title, Labels and who knows it in words, then its hook,
+    /// traits, its secrets (each with who knows it in words) and its Edges (each with its notes, then who knows it).
     pub fn to_text(&self) -> String {
         let mut text = String::new();
         for node in &self.nodes {
@@ -200,6 +220,7 @@ impl LoreContext {
             if !node.labels.is_empty() {
                 text.push_str(&format!(" ({})", node.labels.join(", ")));
             }
+            text.push_str(&words(node.known_by.as_ref()));
             text.push('\n');
             if !node.hook.is_empty() {
                 text.push_str(&format!("Hook: {}\n", node.hook));
@@ -207,8 +228,9 @@ impl LoreContext {
             if !node.traits.is_empty() {
                 text.push_str(&format!("Traits: {}\n", node.traits.join("; ")));
             }
-            for secret in node.secrets.iter().flatten() {
-                text.push_str(&format!("DM Secrets: {secret}\n"));
+            for secret in &node.secrets {
+                let secret_words = words(secret.known_by.as_ref());
+                text.push_str(&format!("DM Secrets{secret_words}: {}\n", secret.text));
             }
             if !node.edges.is_empty() {
                 text.push_str("Edges:\n");
@@ -231,7 +253,11 @@ impl LoreContext {
                     } else {
                         format!(" ({})", notes.join(", "))
                     };
-                    text.push_str(&format!("- {from} {} {to}{notes}\n", edge.predicate));
+                    let edge_words = words(edge.known_by.as_ref());
+                    text.push_str(&format!(
+                        "- {from} {} {to}{notes}{edge_words}\n",
+                        edge.predicate
+                    ));
                 }
             }
             text.push('\n');
@@ -240,39 +266,24 @@ impl LoreContext {
     }
 }
 
-/// The context for these Nodes, in the order given: title, Labels, hook, traits, the DM Secrets only when
-/// `include_secrets`, and up to CONTEXT_EDGES_PER_NODE of each Node's 1-hop Edges. Mentions read as the
-/// title they show. With secrets off a secret Node is no entry, and no Edge that touches one or is a secret link is
-/// listed; all are left out before the per-Node limit, and the Labels of every end are read in one query (ADR 0034).
-/// With secrets on a secret link is listed as a plain Edge, with no knowers.
-pub fn lore_context(
-    world: &Path,
-    ids: &[i64],
-    include_secrets: bool,
-) -> Result<LoreContext, EngineError> {
-    let mut listed: Vec<(i64, Vec<NodeEdge>)> = Vec::with_capacity(ids.len());
-    for &id in ids {
-        listed.push((id, edges_of_node(world, id)?));
-    }
-    let hidden: HashSet<i64> = if include_secrets {
-        HashSet::new()
-    } else {
-        let ends = listed
-            .iter()
-            .flat_map(|(_, edges)| edges.iter().map(|e| e.other_id));
-        let all: Vec<i64> = ids.iter().copied().chain(ends).collect();
-        secret_node_ids(world, &all)?
-    };
+/// The words of who knows a fact, or nothing when there is no Known by (`known_by_words`).
+fn words(known_by: Option<&KnownBy>) -> String {
+    known_by.map(known_by_words).unwrap_or_default()
+}
+
+/// The context for these Nodes, in the order given: title, Labels, who knows it, hook, traits, the secrets, and up
+/// to CONTEXT_EDGES_PER_NODE of each Node's 1-hop Edges, each with who knows it. Mentions read as the title they show.
+/// The Known by of the Edges is read once per Node and paired by Edge id; it is the DM's read, never a View's.
+pub fn lore_context(world: &Path, ids: &[i64]) -> Result<LoreContext, EngineError> {
     let mut nodes = Vec::new();
-    for (id, edges) in listed {
-        if hidden.contains(&id) {
-            continue;
-        }
+    for &id in ids {
         let node = get_node(world, id)?;
-        let edges = edges
+        let edge_known_by: HashMap<i64, KnownBy> = edge_known_by_of_node(world, id)?
             .into_iter()
-            .filter(|e| !hidden.contains(&e.other_id))
-            .filter(|e| include_secrets || !e.edge.secret)
+            .map(|k| (k.edge_id, k.known_by))
+            .collect();
+        let edges = edges_of_node(world, id)?
+            .into_iter()
             .take(CONTEXT_EDGES_PER_NODE)
             .map(|e| ContextEdge {
                 edge_id: e.edge.id,
@@ -282,24 +293,25 @@ pub fn lore_context(
                 other_title: e.other_title,
                 past: e.edge.time_state == TimeState::Past,
                 rumor: e.edge.certainty == Certainty::Rumor,
-                secret: e.edge.secret,
+                known_by: edge_known_by.get(&e.edge.id).cloned(),
             })
             .collect();
-        let secrets: Vec<String> = if include_secrets {
-            world_engine::secret_texts(world, id)?
-                .iter()
-                .map(|s| visible_text(s))
-                .filter(|s| !s.trim().is_empty())
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let secrets: Vec<ContextSecret> = node
+            .secrets
+            .iter()
+            .map(|s| ContextSecret {
+                text: visible_text(&s.text),
+                known_by: s.known_by.clone(),
+            })
+            .filter(|s| !s.text.trim().is_empty())
+            .collect();
         nodes.push(ContextNode {
             id: node.id,
             labels: node.labels.into_iter().map(|l| l.name).collect(),
             hook: visible_text(&node.hook),
             traits: node.traits.iter().map(|t| visible_text(t)).collect(),
-            secrets: (!secrets.is_empty()).then_some(secrets),
+            known_by: node.known_by,
+            secrets,
             edges,
             title: node.title,
         });
@@ -331,48 +343,8 @@ impl From<EngineError> for AskError {
     }
 }
 
-/// The Nodes that are secret now, as the earlier turns need them with secrets off: their ids and their titles in
-/// lower case. Empty when secrets are on or there are no turns, so nothing is read then (ADR 0034).
-struct SecretNames {
-    ids: HashSet<i64>,
-    titles: Vec<String>,
-}
-
-fn secret_names(world: &Path, conversation: &Conversation) -> Result<SecretNames, EngineError> {
-    if conversation.include_secrets || conversation.turns.is_empty() {
-        return Ok(SecretNames {
-            ids: HashSet::new(),
-            titles: Vec::new(),
-        });
-    }
-    let secret = secret_node_titles(world)?;
-    Ok(SecretNames {
-        ids: secret.iter().map(|(id, _)| *id).collect(),
-        titles: secret
-            .into_iter()
-            .map(|(_, title)| title.to_lowercase())
-            .filter(|t| !t.trim().is_empty())
-            .collect(),
-    })
-}
-
-impl SecretNames {
-    /// Whether an earlier turn is left out with secrets off: it used or cited a secret Node, or names one in its
-    /// text. Its Edges do not count, so a turn about a public Node is kept.
-    fn withholds(&self, turn: &ChatTurn) -> bool {
-        let cited = turn
-            .answer
-            .sources
-            .iter()
-            .chain(&turn.answer.citations)
-            .any(|c| self.ids.contains(&c.id));
-        let text = turn.answer.text.to_lowercase();
-        cited || self.titles.iter().any(|t| text.contains(t.as_str()))
-    }
-}
-
-/// Answers `question` in `conversation`. Retrieves the top CONTEXT_NODES Nodes from the public index, or the
-/// full index when the conversation includes secrets, keeping those scoring at least `min_score`. None left
+/// Answers `question` in `conversation`. Retrieves the top CONTEXT_NODES Nodes by their vectors, keeping those
+/// scoring at least `min_score`. None left
 /// is weak retrieval: NOT_IN_WORLD, and the model is not asked. Otherwise the model answers from those Nodes
 /// and their 1-hop Edges, streaming each piece to `on_token`; `cancel` stops it. Without AI, or before the
 /// World is indexed, the answer is keyword results over titles and hooks. The log gets ids, lengths and
@@ -389,14 +361,11 @@ pub fn ask(
     cancel: &Cancel,
 ) -> Result<Answer, AskError> {
     let started = Instant::now();
-    let include_secrets = conversation.include_secrets;
-    let found = retrieve(ai, model, world, question, include_secrets, CONTEXT_NODES)?;
+    let found = retrieve(ai, model, world, question, CONTEXT_NODES)?;
     let top_score = found.hits.first().and_then(|h| h.score);
-    let names = secret_names(world, conversation)?;
     let answer = if found.mode == SearchMode::Keyword {
         Answer {
             kind: AnswerKind::Keyword,
-            include_secrets: found.include_secrets,
             hits: found.hits,
             fallback: found.fallback,
             ..Answer::default()
@@ -404,25 +373,23 @@ pub fn ask(
     } else {
         let relevant = found.relevant(min_score);
         if relevant.is_empty() {
-            not_in_world(include_secrets)
+            not_in_world()
         } else {
             // The World Rules are pinned at the start of the prompt (ADR 0027). A rule that retrieval also found
             // is not sent again in the lore entries, nor listed as a retrieved source.
-            let pinned = inference::pinned_rules(ai, world, include_secrets)?;
+            let pinned = inference::pinned_rules(ai, world)?;
             let pinned_ids = pinned.ids();
             let ids: Vec<i64> = relevant
                 .iter()
                 .map(|h| h.id)
                 .filter(|id| !pinned_ids.contains(id))
                 .collect();
-            let context = lore_context(world, &ids, include_secrets)?;
-            let timeline =
-                world_engine::timeline_summary(world, include_secrets, TIMELINE_BUDGET_TOKENS)?;
+            let context = lore_context(world, &ids)?;
+            let timeline = world_engine::timeline_summary(world, TIMELINE_BUDGET_TOKENS)?;
             let request = GenerateRequest::chat(
                 ASSISTANT_KIND,
                 messages(
                     conversation,
-                    &names,
                     &pinned_and_timeline(&pinned.text, &timeline.text),
                     &context,
                     question,
@@ -441,7 +408,7 @@ pub fn ask(
                 })
                 .collect();
             if refuses(&reply.text) && !reply.cancelled {
-                not_in_world(include_secrets)
+                not_in_world()
             } else {
                 Answer {
                     kind: AnswerKind::Answer,
@@ -449,7 +416,6 @@ pub fn ask(
                     provisional: context.provisional(),
                     text: reply.text,
                     sources,
-                    include_secrets,
                     cancelled: reply.cancelled,
                     ..Answer::default()
                 }
@@ -463,7 +429,6 @@ pub fn ask(
         json!({
             "kind": answer.kind,
             "fallback": answer.fallback,
-            "include_secrets": answer.include_secrets,
             "question_chars": question.chars().count(),
             "history_turns": conversation.turns.len(),
             "top_score": top_score,
@@ -478,16 +443,15 @@ pub fn ask(
     Ok(answer)
 }
 
-fn not_in_world(include_secrets: bool) -> Answer {
+fn not_in_world() -> Answer {
     Answer {
         kind: AnswerKind::NotInWorld,
         text: NOT_IN_WORLD.to_string(),
-        include_secrets,
         ..Answer::default()
     }
 }
 
-/// Every Node the answer may cite: the context's, then the pinned rules' (which the prompt also names).
+/// Every Node the answer may cite: the context's, then the pinned rules', then the knowers the pinned rules name.
 fn citable(context: &LoreContext, pinned: &PinnedContext) -> Vec<Citation> {
     let mut citable = context.citable();
     for rule in &pinned.included {
@@ -495,6 +459,14 @@ fn citable(context: &LoreContext, pinned: &PinnedContext) -> Vec<Citation> {
             citable.push(Citation {
                 id: rule.id,
                 title: rule.title.clone(),
+            });
+        }
+    }
+    for knower in &pinned.knowers {
+        if !citable.iter().any(|c| c.id == knower.id) {
+            citable.push(Citation {
+                id: knower.id,
+                title: knower.title.clone(),
             });
         }
     }
@@ -511,12 +483,10 @@ fn pinned_and_timeline(pinned: &str, timeline: &str) -> String {
     }
 }
 
-/// The system prompt, with the pinned World Rules in front, then the last few turns (a turn that read secrets
-/// only while secrets are on, and with secrets off none that used or named a Node secret now), then the context
-/// and the question.
+/// The system prompt, with the pinned World Rules in front, then the last few turns, then the context and the
+/// question.
 fn messages(
     conversation: &Conversation,
-    names: &SecretNames,
     rules: &str,
     context: &LoreContext,
     question: &str,
@@ -525,8 +495,6 @@ fn messages(
         .turns
         .iter()
         .filter(|t| t.answer.kind != AnswerKind::Keyword && !t.answer.cancelled)
-        .filter(|t| conversation.include_secrets || !t.answer.include_secrets)
-        .filter(|t| !names.withholds(t))
         .collect();
     let mut messages = vec![Message::system(with_pinned_rules(rules, SYSTEM_PROMPT))];
     for turn in &earlier[earlier.len().saturating_sub(HISTORY_TURNS)..] {

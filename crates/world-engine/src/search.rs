@@ -1,6 +1,6 @@
 //! Title search for the DM's search box and, later, the `@` autocomplete.
 //! Titles are matched case-insensitively with a small scorer: exact, prefix, word
-//! prefix, substring, all words, then a typo allowance. DM Secrets, hooks and traits
+//! prefix, substring, all words, then a typo allowance. secrets, hooks and traits
 //! are never searched.
 
 use std::path::Path;

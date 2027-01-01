@@ -14,26 +14,26 @@ use world_engine::{
     list_calendar_renames, list_checkpoints, list_dated, list_eras, list_hop_buttons, list_labels,
     list_needs_detail, list_nodes, list_nodes_with_label, list_stubs, list_tiers, list_unplaced,
     neighbourhood, neighbourhood_page, neighbourhood_uncapped, node_dates, node_deletion_impact,
-    notations_for_date, open_world, pinned_context, read_calendar, recent_worlds,
-    record_recent_world, redo, remove_hop_button, rename_edge, rename_label, repeat_occurrences,
-    repeat_occurrences_in_range, resolve_tiers, restore_checkpoint, reverse_edge, save_calendar,
-    save_eras, search_nodes, session_ai_request, session_proposals, set_checkpoint_dir,
-    set_edge_containment, set_node_dates, set_node_labels, set_node_repeat, set_node_text,
-    timeline_summary, tree_view, turn_off_calendar, turn_on_calendar, unassign_label_from_tier,
-    undo, update_node, world_revision, CalendarDate, CalendarPreset, DateEntry, DatePrecision,
-    EngineError, EraInput, EraStart, HopLimit, NodeContent, NotationKind, RenameInput, RenameKind,
-    Repeat, RestoreChats, TextField,
+    notations_for_date, open_world, pinned_context, pinned_context_without_secret_texts,
+    read_calendar, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
+    rename_label, repeat_occurrences, repeat_occurrences_in_range, resolve_tiers,
+    restore_checkpoint, reverse_edge, save_calendar, save_card, save_eras, search_nodes,
+    session_ai_request, session_proposals, set_checkpoint_dir, set_edge_containment,
+    set_node_dates, set_node_labels, set_node_repeat, set_node_text, timeline_summary, tree_view,
+    turn_off_calendar, turn_on_calendar, unassign_label_from_tier, undo, world_revision,
+    CalendarDate, CalendarPreset, CardContent, DateEntry, DatePrecision, EngineError, EraInput,
+    EraStart, HopLimit, NotationKind, RenameInput, RenameKind, Repeat, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
-    ConversationKind, ConversationRecord, SecretContent,
+    ConversationKind, ConversationRecord, SecretEntry,
 };
 use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
-    embedding_progress, keyword_search, keyword_search_with_secrets, secret_node_ids,
-    secret_node_titles, semantic_search, stale_embeddings, store_embedding, VectorIndex,
+    embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
     EMBEDDING_DIMENSIONS,
 };
+use world_engine::{KnownByContent, KnownByScope};
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
 #[derive(Clone)]
@@ -115,14 +115,19 @@ fn fixture() -> Fixture {
     .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
-    update_node(
+    save_card(
         &path,
         a,
-        NodeContent {
+        CardContent {
             title: "Harasia".into(),
-            secrets: vec![SecretContent {
+            secrets: vec![SecretEntry {
+                id: None,
                 text: "It is sinking.".into(),
-                ..Default::default()
+                known_by: KnownByContent {
+                    scope: KnownByScope::Nobody,
+                    being_hidden: false,
+                    knower_ids: vec![],
+                },
             }],
             ..Default::default()
         },
@@ -170,13 +175,6 @@ fn fixture() -> Fixture {
     )
     .unwrap();
     let cult = create_node(&path, "The Cult").unwrap().id;
-    let secret_label = list_labels(&path)
-        .unwrap()
-        .into_iter()
-        .find(|l| l.name == "Secret")
-        .unwrap()
-        .id;
-    set_node_labels(&path, cult, &[secret_label]).unwrap();
     Fixture {
         _dir: Arc::new(dir),
         dir: dir_path,
@@ -212,7 +210,6 @@ fn conversation() -> ConversationRecord {
         kind: ConversationKind::Assistant,
         title: "Who rules Harasia?".into(),
         turns: 1,
-        read_secrets: false,
         body: "{}".into(),
     }
 }
@@ -252,7 +249,14 @@ fn commands() -> Vec<Command> {
             name: "pinned_context",
             kind: Reads,
             run: |f| {
-                pinned_context(&f.path, false, 384).unwrap();
+                pinned_context(&f.path, 384).unwrap();
+            },
+        },
+        Command {
+            name: "pinned_context_without_secret_texts",
+            kind: Reads,
+            run: |f| {
+                pinned_context_without_secret_texts(&f.path, 384).unwrap();
             },
         },
         Command {
@@ -277,7 +281,6 @@ fn commands() -> Vec<Command> {
                 let stored = store_embedding(
                     &f.path,
                     job.node_id,
-                    job.index,
                     "model",
                     &job.content_hash,
                     &[0.5; EMBEDDING_DIMENSIONS],
@@ -290,14 +293,7 @@ fn commands() -> Vec<Command> {
             name: "semantic_search",
             kind: Reads,
             run: |f| {
-                semantic_search(
-                    &f.path,
-                    "model",
-                    &[0.5; EMBEDDING_DIMENSIONS],
-                    VectorIndex::Public,
-                    5,
-                )
-                .unwrap();
+                semantic_search(&f.path, "model", &[0.5; EMBEDDING_DIMENSIONS], 5).unwrap();
             },
         },
         Command {
@@ -305,27 +301,6 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 keyword_search(&f.path, "Harasia", 5).unwrap();
-            },
-        },
-        Command {
-            name: "keyword_search_with_secrets",
-            kind: Reads,
-            run: |f| {
-                keyword_search_with_secrets(&f.path, "Harasia", 5).unwrap();
-            },
-        },
-        Command {
-            name: "secret_node_ids",
-            kind: Reads,
-            run: |f| {
-                secret_node_ids(&f.path, &[f.cult]).unwrap();
-            },
-        },
-        Command {
-            name: "secret_node_titles",
-            kind: Reads,
-            run: |f| {
-                secret_node_titles(&f.path).unwrap();
             },
         },
         Command {
@@ -340,6 +315,19 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 session_ai_request(&f.path, f.session).unwrap();
+            },
+        },
+        // A method of the request: it reads who knows the ends once the model has answered.
+        Command {
+            name: "suggestions",
+            kind: Reads,
+            run: |f| {
+                let request = session_ai_request(&f.path, f.session).unwrap().unwrap();
+                let nothing = world_engine::AiSessionReply {
+                    edges: vec![],
+                    flips: vec![],
+                };
+                request.suggestions(&f.path, &nothing).unwrap();
             },
         },
         Command {
@@ -520,7 +508,7 @@ fn commands() -> Vec<Command> {
             name: "timeline_summary",
             kind: Reads,
             run: |f| {
-                timeline_summary(&f.path, true, 192).unwrap();
+                timeline_summary(&f.path, 192).unwrap();
             },
         },
         Command {
@@ -806,17 +794,10 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
-            name: "secret_texts",
+            name: "facts_left_to_nobody",
             kind: Reads,
             run: |f| {
-                world_engine::secret_texts(&f.path, f.a).unwrap();
-            },
-        },
-        Command {
-            name: "node_known_by_count",
-            kind: Reads,
-            run: |f| {
-                world_engine::node_known_by_count(&f.path, f.a).unwrap();
+                world_engine::facts_left_to_nobody(&f.path, f.a).unwrap();
             },
         },
         Command {
@@ -967,16 +948,36 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
-            name: "update_node",
+            name: "save_card",
             kind: Writes,
             run: |f| {
-                update_node(
+                save_card(
                     &f.path,
                     f.a,
-                    NodeContent {
+                    CardContent {
                         title: "Harasia".into(),
                         hook: "A changed hook".into(),
-                        ..Default::default()
+                        traits: vec![],
+                        secrets: vec![
+                            SecretEntry {
+                                id: None,
+                                text: "It is built on bones.".into(),
+                                known_by: KnownByContent {
+                                    scope: KnownByScope::Some,
+                                    being_hidden: true,
+                                    knower_ids: vec![f.b],
+                                },
+                            },
+                            SecretEntry {
+                                id: None,
+                                text: "The gate is never shut.".into(),
+                                known_by: KnownByContent {
+                                    scope: KnownByScope::Everyone,
+                                    being_hidden: false,
+                                    knower_ids: vec![],
+                                },
+                            },
+                        ],
                     },
                     None,
                 )
@@ -1061,25 +1062,27 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
-            name: "set_edge_audiences",
+            name: "set_edge_known_by",
             kind: Writes,
             run: |f| {
-                world_engine::set_edge_audiences(&f.path, f.edge, &[f.a]).unwrap();
+                let hidden_by_a = world_engine::KnownByContent {
+                    scope: world_engine::KnownByScope::Some,
+                    being_hidden: true,
+                    knower_ids: vec![f.a],
+                };
+                world_engine::set_edge_known_by(&f.path, f.edge, hidden_by_a).unwrap();
             },
         },
         Command {
-            name: "set_node_knowers",
+            name: "set_node_known_by",
             kind: Writes,
             run: |f| {
-                world_engine::set_node_knowers(&f.path, f.cult, &[f.a]).unwrap();
-            },
-        },
-        Command {
-            name: "accept_session_edge",
-            kind: Writes,
-            run: |f| {
-                world_engine::accept_session_edge(&f.path, f.b, f.a, "rules", Some("Harasia"))
-                    .unwrap();
+                let hidden_by_a = world_engine::KnownByContent {
+                    scope: world_engine::KnownByScope::Some,
+                    being_hidden: true,
+                    knower_ids: vec![f.a],
+                };
+                world_engine::set_node_known_by(&f.path, f.cult, hidden_by_a).unwrap();
             },
         },
         Command {
@@ -1091,17 +1094,21 @@ fn commands() -> Vec<Command> {
                     f.b,
                     f.cult,
                     "rules",
-                    &[f.a],
-                    false,
+                    world_engine::KnownByContent {
+                        scope: world_engine::KnownByScope::Some,
+                        being_hidden: true,
+                        knower_ids: vec![f.a],
+                    },
+                    Some("Ashen Cult"),
                 )
                 .unwrap();
             },
         },
         Command {
-            name: "edge_audiences_of_node",
+            name: "edge_known_by_of_node",
             kind: Reads,
             run: |f| {
-                world_engine::edge_audiences_of_node(&f.path, f.a).unwrap();
+                world_engine::edge_known_by_of_node(&f.path, f.a).unwrap();
             },
         },
         Command {
@@ -1170,7 +1177,7 @@ fn commands() -> Vec<Command> {
 }
 
 // The engine sources, embedded at compile time so the scan needs no file system lookups.
-const ENGINE_SOURCES: [&str; 19] = [
+const ENGINE_SOURCES: [&str; 20] = [
     include_str!("../src/audiences.rs"),
     include_str!("../src/calendar.rs"),
     include_str!("../src/dates.rs"),
@@ -1184,6 +1191,7 @@ const ENGINE_SOURCES: [&str; 19] = [
     include_str!("../src/edge_states.rs"),
     include_str!("../src/lib.rs"),
     include_str!("../src/graph.rs"),
+    include_str!("../src/known_by.rs"),
     include_str!("../src/mentions.rs"),
     include_str!("../src/search.rs"),
     include_str!("../src/secrets.rs"),

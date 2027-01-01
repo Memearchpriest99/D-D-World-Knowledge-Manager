@@ -9,8 +9,8 @@ use world_engine::PinnedContext;
 
 use crate::ai::AiShell;
 
-/// The World Rules pinned text for the Label catalogue, with the public text only, as every prompt sends it
-/// without the Secrets tickbox (ADR 0027).
+/// The World Rules pinned text for the Label catalogue, with each rule's secrets, as the Lore Assistant sends it
+/// (ADR 0027, ADR 0034).
 #[tauri::command]
 pub async fn world_rules_status(
     state: State<'_, AiShell>,
@@ -19,7 +19,7 @@ pub async fn world_rules_status(
     crate::diag::tracked("world_rules_status", async move {
         let ai = state.ai();
         tauri::async_runtime::spawn_blocking(move || {
-            inference::pinned_rules(&ai, Path::new(&world_path), false).map_err(crate::to_message)
+            inference::pinned_rules(&ai, Path::new(&world_path)).map_err(crate::to_message)
         })
         .await
         .map_err(|e| e.to_string())?

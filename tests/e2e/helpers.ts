@@ -19,11 +19,25 @@ export async function closeSettings(page: Page): Promise<void> {
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
 }
 
-/** Puts a Label on the Node whose card is open, from the card's Add label list. */
-export async function addLabel(page: Page, name: string): Promise<void> {
-  await page.getByRole("button", { name: "Add label", exact: true }).click();
-  await page.getByRole("list", { name: "Labels you can add" }).getByRole("button", { name, exact: true }).click();
-  await expect(page.getByRole("button", { name: `Remove ${name}`, exact: true })).toBeVisible();
+/** Who knows the Node whose card is open: its Known by field, and the level badge in the card heading (ADR 0034). */
+export function nodeKnownBy(page: Page) {
+  const region = page.getByRole("region", { name: "Who knows this Node", exact: true });
+  return {
+    region,
+    badge: page.locator("#index-card .chip-level"),
+    summary: region.locator("p.known-by-summary"),
+    scope: (words: string) => region.getByRole("radio", { name: `${words}, this Node`, exact: true }),
+    hiding: region.getByRole("checkbox", { name: "They are hiding it, this Node", exact: true }),
+    knower: (title: string) => region.getByRole("checkbox", { name: `${title} knows this Node`, exact: true }),
+  };
+}
+
+/** Makes the Node whose card is open known to nobody, and waits until that is saved. */
+export async function makeUnknown(page: Page): Promise<void> {
+  const known = nodeKnownBy(page);
+  await known.scope("Nobody").click();
+  // The sentence says what is saved, so it changes only once the engine has answered.
+  await expect(known.summary).toHaveText("Known by nobody in the World. Only you know this.");
 }
 
 /** Selects a Node from the Nodes list by its exact title. */

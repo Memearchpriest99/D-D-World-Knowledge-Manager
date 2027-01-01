@@ -6,10 +6,11 @@ import { DeleteNode } from "./DeleteNode";
 import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
 import { NeedsDetailList } from "./NeedsDetailList";
-import { VocabHint } from "./VocabHint";
+import { Hint, VocabHint } from "./VocabHint";
 import { ChildCreator } from "./ChildCreator";
 import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
+import type { KnownByContent } from "./knownBy";
 import { useWorldRevision } from "./WorldRevision";
 import { useRegisterFlush } from "./FlushContext";
 import { SessionProposalsSection } from "./SessionProposals";
@@ -17,6 +18,8 @@ import { useLabelHighlight } from "./LabelHighlight";
 import { labelFilterAfter, type LabelFilterRequest } from "./settingsSections";
 import {
   keepLabelFilter,
+  keepLevelFilter,
+  levelFilterFor,
   nodeListView,
   type ListNode,
   type MeaningSearch,
@@ -33,19 +36,23 @@ import { DEFAULT_OPEN, toggleOpen, type OpenState } from "./cardSections";
 import { cardPrompt, listShowsFirstStep } from "./emptyStates";
 import { FirstStepPrompt, focusNewNode } from "./FirstStepPrompt";
 import { CardSecrets } from "./CardSecrets";
-import { SecretNode } from "./SecretNode";
+import { NodeKnownBy } from "./NodeKnownBy";
 import {
   hiddenFocusText,
   hiddenFromView,
   proposalsShown,
   publicMentionWarning,
+  secretMentionWarning,
   secretsInView,
   showsKnownBy,
 } from "./secretNodes";
+import { LEVELS, levelBadge, levelWords, type KnownBy, type KnownByLevel } from "./knownBy";
 import { DM_EVERYTHING, type ViewAs } from "./viewAs";
 import type { AudienceNode } from "./audiences";
 import {
   HAS_SECRETS,
+  HAS_SECRETS_NOTE,
+  HAS_SECRETS_QUESTION,
   addSecretRow,
   badgedIds,
   editSecretText,
@@ -56,7 +63,7 @@ import {
   secretContent,
   secretRows,
   secretsFilterOn,
-  setSecretKnowers,
+  setSecretKnownBy,
   showsHasSecrets,
   type SecretData,
   type SecretRow,
@@ -74,15 +81,16 @@ export interface NodeData {
   hook: string;
   labels: LabelData[];
   traits: string[];
-  // Every DM Secret of the Node, in order, with the Nodes that know it (ADR 0034).
+  // Every secret of the Node, in order, with the Nodes that know it (ADR 0034).
   secrets: SecretData[];
   stub: boolean;
   over_trait_nudge: boolean;
   // True when the World Engine sees the Session Log Label (ignoring case).
   is_session_log: boolean;
-  // True when the Node carries the Secret Label, and the Nodes that know it (ADR 0034). Empty means nobody.
-  secret: boolean;
-  knowers: AudienceNode[];
+  // Who knows the Node, with its level (ADR 0034). Null only in an answer for an Audience (View as).
+  known_by: KnownBy | null;
+  // How widely the Node is known. Drawn the same in View as: a level names nobody.
+  level: KnownByLevel;
 }
 
 // Edits save on their own this long after the DM stops typing.
@@ -114,12 +122,13 @@ export function Nodes({
   const [labels, setLabels] = useState<LabelData[]>([]);
   // The Label chip that filters the list, or null for all Nodes.
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
-  // The has secrets filter (ticket 08): only Nodes with a saved DM Secret are listed and drawn. Off during View as.
+  // The has secrets filter (ticket 08): only Nodes with a saved secret are listed and drawn. Off during View as.
   const [secretsOnly, setSecretsOnly] = useState(false);
-  // The one search field: its text, its mode, the Include DM Secrets switch (meaning mode only) and the last results.
+  // The level filter (known-by ticket 07): only Nodes at this level are listed, or every level when null. Off during View as.
+  const [level, setLevel] = useState<KnownByLevel | null>(null);
+  // The one search field: its text, its mode and the last results.
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<SearchMode>("title");
-  const [includeSecrets, setIncludeSecrets] = useState(false);
   const [titleSearch, setTitleSearch] = useState<TitleSearch | null>(null);
   const [meaningSearch, setMeaningSearch] = useState<MeaningSearch | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -180,9 +189,9 @@ export function Nodes({
   async function searchByMeaning() {
     const asked = query;
     const mine = ++latestMeaning.current;
-    logUi("lore.search", { includeSecrets });
+    logUi("lore.search");
     try {
-      const result = await invoke<LoreSearchResult>("search_lore", { worldPath, query: asked, includeSecrets });
+      const result = await invoke<LoreSearchResult>("search_lore", { worldPath, query: asked });
       if (mine !== latestMeaning.current) return;
       setMeaningSearch({ query: asked, result });
       setSearchError("");
@@ -191,10 +200,9 @@ export function Nodes({
     }
   }
 
-  // Switching mode keeps the text and clears the results; Include DM Secrets goes back to off.
+  // Switching mode keeps the text and clears the results.
   function changeMode(next: SearchMode) {
     setMode(next);
-    setIncludeSecrets(false);
     setTitleSearch(null);
     setMeaningSearch(null);
   }
@@ -229,12 +237,14 @@ export function Nodes({
   useEffect(() => {
     setViewAs(DM_EVERYTHING);
     setSecretsOnly(false);
+    setLevel(null);
   }, [worldPath]);
-  // What the list shows: the Node list, or the results of the search, both narrowed by the Label chip and the secrets filter.
+  // What the list shows: the Node list, or the results of the search, narrowed by the Label chip, the level and the secrets filter.
   const view = nodeListView({
     nodes: allNodes,
     labelId: filterLabelId,
     secretsOnly: secretsFilterOn(secretsOnly, viewAs),
+    level: levelFilterFor(level, viewAs),
     query,
     mode,
     titleSearch,
@@ -261,6 +271,7 @@ export function Nodes({
     setFilterLabelId(null);
     const target = allNodes.find((n) => n.id === id);
     if (!target || !holdsSecrets(target)) setSecretsOnly(false);
+    setLevel((current) => keepLevelFilter(current, target));
   }
 
   // A jump to a Node's card: clears the Label filter so the Node is listed, then scrolls to the card.
@@ -323,7 +334,7 @@ export function Nodes({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, selectedVisible, childOpen, filterLabelId]);
+  }, [selectedId, selectedVisible, childOpen, filterLabelId, allNodes]);
 
   return (
     <>
@@ -353,12 +364,25 @@ export function Nodes({
           mode={mode}
           onModeChange={changeMode}
           onSubmitMeaning={() => void searchByMeaning()}
-          includeSecrets={includeSecrets}
-          onIncludeSecrets={setIncludeSecrets}
           labels={labels}
           labelId={filterLabelId}
           onLabel={setFilterLabelId}
         />
+        {viewAs === null && (
+          <div className="label-chips" role="group" aria-label="Filter by level">
+            {LEVELS.map((l) => (
+              <button
+                key={l}
+                type="button"
+                className="chip chip-filter"
+                aria-pressed={level === l}
+                onClick={() => setLevel(level === l ? null : l)}
+              >
+                {levelWords(l)}
+              </button>
+            ))}
+          </div>
+        )}
         {searchError && <p role="alert">{searchError}</p>}
         {listShowsFirstStep({ nodeCount: allNodes.length, showingResults: view.showingResults }) ? (
           <FirstStepPrompt onCreate={focusNewNode} />
@@ -381,7 +405,11 @@ export function Nodes({
                 <button onClick={() => setSelectedId(n.id)} aria-pressed={n.id === selectedId}>
                   {n.title}
                 </button>
-                {badged.has(n.id) && <span className="chip chip-has-secrets">{HAS_SECRETS}</span>}
+                {badged.has(n.id) && (
+                  <span className="chip chip-has-secrets" title={HAS_SECRETS_NOTE}>
+                    {HAS_SECRETS}
+                  </span>
+                )}
                 {n.stub && <VocabHint term="Stub" className="chip chip-stub">Stub</VocabHint>}
                 {n.labels.map((l) => (
                   <span key={l.id} className="chip">
@@ -495,21 +523,29 @@ function NodeCard({
 
   // Saves run one after another. A flush that starts during an autosave waits for it, then saves what is still unsaved.
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
-  function persist(): Promise<void> {
-    const next = saveQueue.current.then(savePending);
-    saveQueue.current = next;
+  // Queues one job behind the saves already running, and returns its result.
+  function queued<T>(job: () => Promise<T>): Promise<T> {
+    const next = saveQueue.current.then(job);
+    saveQueue.current = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   }
+  function persist(): Promise<void> {
+    return queued(savePending).then(() => undefined);
+  }
 
-  async function savePending() {
+  // Saves the card. Returns whether the engine accepted it (true also when there is nothing to save).
+  async function savePending(): Promise<boolean> {
     const current = latest.current;
-    if (gone.current || current.key === accepted.current.key) return;
+    if (gone.current || current.key === accepted.current.key) return true;
     setStatus("Saving…");
     try {
       // Typing in one field then pausing is one undo step: the group key names the field that changed.
       const group = autosaveGroup(node.id, accepted.current.text, current.text) ?? null;
       const sent = current.text.secrets;
-      const saved = await mutate<NodeData>("update_node", { id: node.id, content: toContent(current.text), group });
+      const saved = await mutate<NodeData>("save_card", { id: node.id, content: toContent(current.text), group });
       // The engine now holds the sent secrets with their ids. Record that here, before the next queued save starts,
       // so it updates those secrets rather than making them again. Rows typed while the save ran get their ids too.
       const acceptedText = { ...current.text, secrets: mergeSavedSecrets(sent, sent, saved.secrets) };
@@ -522,10 +558,34 @@ function NodeCard({
       setNudge(saved.over_trait_nudge);
       setStatus("Saved.");
       setError("");
+      return true;
     } catch (e) {
       setStatus("");
       setError(String(e));
+      return false;
     }
+  }
+
+  // One secret's Known by is a step of its own, also right after typing and after another quick choice. The typing is
+  // saved first, then the choice is applied and saved, all in one queued job. A refused choice puts the row's old
+  // Known by back, so it does not block the saves after it.
+  function saveKnownBy(rowKey: string, content: KnownByContent): Promise<boolean> {
+    return queued(async () => {
+      if (!(await savePending())) return false;
+      const previous = latest.current.text.secrets.find((r) => r.key === rowKey)?.knownBy;
+      if (previous === undefined) return true;
+      const candidates = [node, ...others];
+      const applied = setSecretKnownBy(latest.current.text.secrets, rowKey, content, candidates);
+      const appliedText = { ...latest.current.text, secrets: applied };
+      latest.current = { text: appliedText, key: textKey(appliedText) };
+      setSecrets((rows) => setSecretKnownBy(rows, rowKey, content, candidates));
+      if (await savePending()) return true;
+      const back = (rows: SecretRow[]) => rows.map((r) => (r.key === rowKey ? { ...r, knownBy: previous } : r));
+      const restored = { ...latest.current.text, secrets: back(latest.current.text.secrets) };
+      latest.current = { text: restored, key: textKey(restored) };
+      setSecrets(back);
+      return false;
+    });
   }
 
   // Autosave: once typing pauses, save the card.
@@ -583,10 +643,12 @@ function NodeCard({
     };
   }, [hook]);
 
-  // Public text that names a secret Node is warned about, and saved as written (ADR 0034). Read from the live text.
+  // Public text that names a Node that is not Public is warned about, and saved as written (ADR 0034). Read from the live text.
   const allNodes = [node, ...others];
   const hookWarning = publicMentionWarning(hook, node, allNodes, viewAs);
   const traitsWarning = publicMentionWarning(traits, node, allNodes, viewAs);
+  // The level of the Node on its card: none for Public, in the DM's view and in View as alike.
+  const levelChip = levelBadge(node.level);
 
   return (
     <article
@@ -599,8 +661,12 @@ function NodeCard({
     >
       {/* The card is headed by the Node's own title, live as the DM types. */}
       <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
-      {node.secret && <span className="chip chip-secret-node">Secret</span>}
-      {showsHasSecrets(node, viewAs) && <span className="chip chip-has-secrets">{HAS_SECRETS}</span>}
+      {levelChip && <span className="chip chip-level">{levelChip}</span>}
+      {showsHasSecrets(node, viewAs) && (
+        <Hint name={HAS_SECRETS_QUESTION} text={HAS_SECRETS_NOTE} className="chip chip-has-secrets">
+          {HAS_SECRETS}
+        </Hint>
+      )}
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
       <label>
@@ -614,7 +680,7 @@ function NodeCard({
         </p>
       )}
       {hookWarning && (
-        <p role="note" aria-label="Secret Nodes named in the hook">
+        <p role="note" aria-label="Nodes that are not Public, named in the hook">
           {hookWarning}
         </p>
       )}
@@ -627,7 +693,7 @@ function NodeCard({
         excludeId={node.id}
       />
       {traitsWarning && (
-        <p role="note" aria-label="Secret Nodes named in the traits">
+        <p role="note" aria-label="Nodes that are not Public, named in the traits">
           {traitsWarning}
         </p>
       )}
@@ -650,8 +716,8 @@ function NodeCard({
       />
       <CardLabels node={node} labels={labels} open={sectionsOpen.labels} onToggle={() => onToggleSection("labels")} />
       <InWorldDateSection node={node} worldPath={worldPath} />
-      {node.secret && showsKnownBy(viewAs) && (
-        <SecretNode nodeId={node.id} knowers={node.knowers} candidates={[node, ...others]} />
+      {node.known_by && showsKnownBy(viewAs) && (
+        <NodeKnownBy nodeId={node.id} knownBy={node.known_by} candidates={[node, ...others]} />
       )}
       <CardSecrets
         worldPath={worldPath}
@@ -663,7 +729,8 @@ function NodeCard({
         // The Node itself is offered too: a Node may know its own secret.
         candidates={[node, ...others]}
         onText={(rowKey, value) => setSecrets((rows) => editSecretText(rows, rowKey, value))}
-        onKnowers={(rowKey, ids) => setSecrets((rows) => setSecretKnowers(rows, rowKey, ids, [node, ...others]))}
+        onKnownBy={saveKnownBy}
+        warningOf={(row) => secretMentionWarning(row, allNodes, viewAs)}
         onAdd={() => {
           const n = ++newSecrets.current;
           setSecrets((rows) => addSecretRow(rows, n));
@@ -684,10 +751,9 @@ function NodeCard({
   );
 }
 
-// The class of a notice above the list: a fallback is a warning, a secrets note is marked, a truncation is quiet text.
+// The class of a notice above the list: a fallback is a warning, a truncation is quiet text.
 function noticeClass(kind: Notice["kind"]): string {
   if (kind === "fallback") return "lore-fallback";
-  if (kind === "secrets") return "secrets-on";
   return "muted";
 }
 
@@ -706,7 +772,7 @@ function textKey(text: CardText): string {
   return JSON.stringify({ title: text.title, hook: text.hook, traits: text.traits, secrets: secretContent(text.secrets) });
 }
 
-// The content update_node takes: traits as a list, and the whole list of secrets.
+// The content save_card takes: the title, the hook, traits as a list, and the whole list of secrets with their Known by.
 function toContent(text: CardText) {
   return {
     title: text.title,

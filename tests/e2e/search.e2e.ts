@@ -1,7 +1,7 @@
 // The merged search and the Label chips (ticket 03): one search field for titles and for meaning, and one Label filter
 // that combines with the query.
 import { test, expect, openSeededWorld, type AppSession } from "./harness";
-import { selectNode } from "./helpers";
+import { makeUnknown, selectNode } from "./helpers";
 
 const NO_GPU = [{ name: "Intel(R) UHD Graphics", totalMib: 4096, freeMib: 1800, integrated: true }];
 
@@ -14,12 +14,11 @@ function chip(app: AppSession, name: string) {
 }
 
 test.describe("title search and Label chips", () => {
-  test("there is one search field, in title mode, with no secrets switch and no index line", async ({ app }) => {
+  test("there is one search field, in title mode, with no index line", async ({ app }) => {
     await openSeededWorld(app);
     await expect(searchField(app)).toBeVisible();
     await expect(app.page.getByRole("searchbox")).toHaveCount(1);
     await expect(app.page.getByRole("radio", { name: "By title" })).toBeChecked();
-    await expect(app.page.getByRole("checkbox", { name: "Include DM Secrets" })).toHaveCount(0);
     await expect(app.page.getByRole("status", { name: "Search index" })).toHaveCount(0);
     await expect(app.page.getByLabel("Show Nodes with Label")).toHaveCount(0);
   });
@@ -87,7 +86,7 @@ test.describe("title search and Label chips", () => {
 test.describe("search by meaning with AI unavailable", () => {
   test.use({ fakeAi: { devices: NO_GPU } });
 
-  test("the mode switch keeps the text, clears the results, and shows the index line and the secrets switch only here", async ({ app }) => {
+  test("the mode switch keeps the text, clears the results, and shows the index line only here, with no secrets switch", async ({ app }) => {
     await openSeededWorld(app);
     const page = app.page;
     await searchField(app).fill("salt roads");
@@ -98,23 +97,31 @@ test.describe("search by meaning with AI unavailable", () => {
     await expect(page.getByRole("status", { name: "Search index" })).toHaveText(
       "Search by meaning is off while AI is off. Searches use keywords in titles and hooks.",
     );
-    await expect(page.getByRole("checkbox", { name: "Include DM Secrets" })).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /include.*secrets/i })).toHaveCount(0);
     // Results were cleared by the switch: the list waits for Enter.
     await expect(page.getByText("Press Enter to search by meaning.")).toBeVisible();
 
-    await page.getByRole("checkbox", { name: "Include DM Secrets" }).check();
     await searchField(app).press("Enter");
     await expect(page.locator(".lore-fallback")).toHaveText(
       "AI is off, so these are keyword matches in titles and hooks, not a search by meaning.",
     );
-    // The keyword fallback never searches DM Secrets (the engine reports includeSecrets false), so no secrets notice here.
     await expect(page.getByRole("list", { name: "Search results" }).getByRole("button", { name: "Khazan", exact: true })).toBeVisible();
 
-    // Back to titles: the secrets switch is gone and the next meaning search starts with it off.
+    // Back to titles: the index line is gone.
     await page.getByRole("radio", { name: "By title" }).check();
-    await expect(page.getByRole("checkbox", { name: "Include DM Secrets" })).toHaveCount(0);
+    await expect(page.getByRole("status", { name: "Search index" })).toHaveCount(0);
+  });
+
+  // ADR 0034, amendment of 2026-12-30: nothing is hidden from the DM.
+  test("the keyword fallback of a meaning search finds a Node that nobody knows", async ({ app }) => {
+    await openSeededWorld(app);
+    const page = app.page;
+    await selectNode(page, "Khazan");
+    await makeUnknown(page);
     await page.getByRole("radio", { name: "By meaning" }).check();
-    await expect(page.getByRole("checkbox", { name: "Include DM Secrets" })).not.toBeChecked();
+    await searchField(app).fill("salt roads");
+    await searchField(app).press("Enter");
+    await expect(page.getByRole("list", { name: "Search results" }).getByRole("button", { name: "Khazan", exact: true })).toBeVisible();
   });
 
   test("a meaning result opens its card, and a Label chip narrows meaning results too", async ({ app }) => {

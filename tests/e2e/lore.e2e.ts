@@ -21,11 +21,6 @@ test.describe("with AI on and a World that has no vectors yet", () => {
     const results = app.page.getByRole("list", { name: "Search results" });
     await expect(results.getByRole("listitem").first()).toContainText("% match");
     await expect(app.page.locator(".lore-fallback")).toHaveCount(0);
-
-    // Include DM Secrets searches the full index, and the results say so.
-    await app.page.getByRole("checkbox", { name: "Include DM Secrets" }).check();
-    await app.page.getByRole("searchbox", { name: "Search Nodes" }).press("Enter");
-    await expect(app.page.getByRole("status").filter({ hasText: "These results searched DM Secrets too." })).toBeVisible();
   });
 });
 

@@ -74,7 +74,7 @@ pub fn write_requests(
             if question.multi_step().is_some() {
                 continue;
             }
-            let pinned = pinned_context(&file, question.secrets, budget)?;
+            let pinned = pinned_context(&file, budget)?;
             let pinned_keys = ids.keys(&pinned.ids());
             let context = match given.and_then(|g| g.get(&question.id)) {
                 Some(keys) => keys.clone(),

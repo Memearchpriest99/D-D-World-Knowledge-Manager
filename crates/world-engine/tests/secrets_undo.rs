@@ -3,12 +3,13 @@
 mod support;
 
 use std::path::PathBuf;
+use support::links::{entries, new_entry, nobody};
 
-use support::{add_secret, as_list, assert_sound, content, stored_secrets};
+use support::{add_secret, assert_sound, content, stored_secrets};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     clear_undo_history, create_node, create_world, delete_node, get_node, history_labels, redo,
-    set_node_text, set_undo_clock, undo, update_node, NodeContent, SecretContent, TextField,
+    save_card, set_node_text, set_undo_clock, undo, CardContent, SecretEntry, TextField,
 };
 
 /// Duke Perrin holds two secrets and knows one of them himself, the second mentions the Boar Guard. Lady Ysra holds
@@ -111,8 +112,8 @@ fn check(write: impl Fn(&World)) {
 }
 
 /// The Node's secrets as the card holds them, with the first one's text changed. Blank text removes the first one.
-fn with_first(w: &World, id: i64, text: &str) -> Vec<SecretContent> {
-    let mut list = as_list(&w.path, id);
+fn with_first(w: &World, id: i64, text: &str) -> Vec<SecretEntry> {
+    let mut list = entries(&w.path, id);
     if text.trim().is_empty() {
         if !list.is_empty() {
             list.remove(0);
@@ -126,39 +127,36 @@ fn with_first(w: &World, id: i64, text: &str) -> Vec<SecretContent> {
 }
 
 /// The Node's secrets with a new one typed in first, which takes no id of an old secret.
-fn with_new_first(w: &World, id: i64, text: &str) -> Vec<SecretContent> {
-    let mut list = as_list(&w.path, id);
+fn with_new_first(w: &World, id: i64, text: &str) -> Vec<SecretEntry> {
+    let mut list = entries(&w.path, id);
     list.insert(0, new(text));
     list
 }
 
-fn new(text: &str) -> SecretContent {
-    SecretContent {
-        text: text.into(),
-        ..Default::default()
-    }
+fn new(text: &str) -> SecretEntry {
+    new_entry(text, nobody())
 }
 
 /// Saves the Node's secrets as this list, with its title, hook and traits as they are, in the undo group `group`.
-fn save_list(w: &World, id: i64, secrets: Vec<SecretContent>, group: Option<&str>) {
+fn save_list(w: &World, id: i64, secrets: Vec<SecretEntry>, group: Option<&str>) {
     let card = get_node(&w.path, id).unwrap();
-    let content = NodeContent {
+    let content = CardContent {
         title: card.title,
         hook: card.hook,
         traits: card.traits,
         secrets,
     };
-    update_node(&w.path, id, content, group).unwrap();
+    save_card(&w.path, id, content, group).unwrap();
 }
 
-fn save(w: &World, id: i64, title: &str, secrets: Vec<SecretContent>) {
-    let content = NodeContent {
+fn save(w: &World, id: i64, title: &str, secrets: Vec<SecretEntry>) {
+    let content = CardContent {
         title: title.into(),
         hook: "A new hook.".into(),
         secrets,
         ..Default::default()
     };
-    update_node(&w.path, id, content, None).unwrap();
+    save_card(&w.path, id, content, None).unwrap();
 }
 
 #[test]

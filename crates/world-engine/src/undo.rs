@@ -38,12 +38,26 @@ struct TableSpec {
 const JOURNALED: [TableSpec; 18] = [
     TableSpec {
         name: "nodes",
-        columns: &["id", "title", "hook", "traits"],
+        columns: &[
+            "id",
+            "title",
+            "hook",
+            "traits",
+            "known_by_scope",
+            "being_hidden",
+        ],
         key: &["id"],
     },
     TableSpec {
         name: "secrets",
-        columns: &["id", "node_id", "position", "text"],
+        columns: &[
+            "id",
+            "node_id",
+            "position",
+            "text",
+            "known_by_scope",
+            "being_hidden",
+        ],
         key: &["id"],
     },
     TableSpec {
@@ -77,6 +91,8 @@ const JOURNALED: [TableSpec; 18] = [
             "certainty",
             "containment",
             "secret",
+            "known_by_scope",
+            "being_hidden",
             "from_mention",
             "since_year",
             "since_month",
@@ -551,8 +567,6 @@ fn replay_and_bump(path: &Path, changes: &[Change], forward: bool) -> Result<(),
     let mut conn = connect(path)?;
     let tx = conn.transaction().map_err(|e| classify(path, e))?;
     replay(&tx, path, changes, forward)?;
-    // Replay does not go through set_node_labels, so a Label put back or taken away is handled here as well.
-    super::embeddings::drop_secret_public_vectors(&tx, path, None)?;
     bump_revision(&tx, path)?;
     tx.commit().map_err(|e| classify(path, e))
 }

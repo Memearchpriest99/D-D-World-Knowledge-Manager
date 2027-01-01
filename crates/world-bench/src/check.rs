@@ -17,7 +17,8 @@ use crate::wording::Wording;
 use crate::world::{self, expect_keys, Question, SizeClass, WorldFolder};
 use crate::BenchError;
 
-/// The question types and how many of each a World of 300, 700 and 1,500 Nodes has (ADR 0033).
+/// The question types and how many of each a World of 300, 700 and 1,500 Nodes has (ADR 0033). The 300-Node World has five
+/// more `secret` questions than that table says: ones on who knows a fact and whether they hide it (ADR 0034).
 const TYPE_COUNTS: [(&str, [usize; 3]); 9] = [
     ("direct", [3, 7, 15]),
     ("relationship", [4, 9, 20]),
@@ -25,7 +26,7 @@ const TYPE_COUNTS: [(&str, [usize; 3]); 9] = [
     ("time", [5, 12, 25]),
     ("list", [3, 7, 15]),
     ("rumor", [2, 5, 10]),
-    ("secret", [3, 7, 15]),
+    ("secret", [8, 7, 15]),
     ("unanswerable", [4, 9, 20]),
     ("membership", [4, 9, 20]),
 ];
@@ -61,8 +62,11 @@ pub struct Check {
     pub world: String,
     /// The World's own problems first, then each question's in file order. Empty when the World is ready to run.
     pub problems: Vec<Problem>,
-    /// Every question, in file order, with or without problems.
+    /// Every question, in file order, with or without problems. Not the skipped ones.
     pub questions: Vec<Review>,
+    /// How many questions are skipped (`Question::skipped`): no problems, and not in `questions`, but counted for the
+    /// mix of types all the same.
+    pub skipped: usize,
 }
 
 /// Checks the World `folder` for a run on any of `tiers`, and reports every problem at once.
@@ -93,11 +97,11 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
     // Everything the World holds, to tell a wrong fact from one the question's Nodes do not give.
     let everything = {
         let keys: Vec<String> = world.facts.nodes.iter().map(|n| n.key.clone()).collect();
-        let pinned = pinned_context(&world_file, true, usize::MAX)?;
+        let pinned = pinned_context(&world_file, usize::MAX)?;
         let question = Question {
             id: String::new(),
             kind: String::new(),
-            secrets: true,
+            secrets: None,
             text: String::new(),
             facts: Vec::new(),
             cite: Vec::new(),
@@ -137,15 +141,20 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             reason,
         });
     }
-    for reason in &world.unknown_knowers {
+    for reason in &world.known_by_problems {
         problems.push(Problem {
             question: None,
             reason: reason.clone(),
         });
     }
     let mut questions = Vec::new();
+    let mut skipped = 0;
     let repeated = world.repeated_ids();
     for (place, question) in world.questions.iter().enumerate() {
+        if question.skipped() {
+            skipped += 1;
+            continue;
+        }
         let mut reasons = Vec::new();
         if repeated.contains(&place) {
             reasons.push("another question has the same id".to_string());
@@ -164,7 +173,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
         if unknown.is_empty() {
             let asked = whole_script(question);
             for &(context_length, rules_budget) in &limits {
-                let pinned = pinned_context(&world_file, question.secrets, rules_budget)?;
+                let pinned = pinned_context(&world_file, rules_budget)?;
                 let pinned_keys: Vec<String> = pinned
                     .ids()
                     .into_iter()
@@ -213,7 +222,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
             if let Some(id) = ids.id(key) {
                 needed.push(NeededNode {
                     key: key.to_string(),
-                    entry: lore_entries(&world_file, &[id], question.secrets, &[], false)?.text,
+                    entry: lore_entries(&world_file, &[id], &[], false)?.text,
                 });
             }
         }
@@ -226,6 +235,7 @@ pub fn check(folder: &Path, tiers: &ModelTiers) -> Result<Check, BenchError> {
         world: world.name,
         problems,
         questions,
+        skipped,
     })
 }
 
@@ -647,7 +657,7 @@ fn does_not_fit(prompt: &Prompt, context_length: usize) -> Option<String> {
 /// - type time: 4 questions, not 5
 /// - q001: the question contains its own answer: Ilse
 ///
-/// q001 (relationship, secrets off)
+/// q001 (relationship)
 /// Question: Who rules Vare?
 /// Fact: Queen Ilse / Ilse
 /// Wrong value: Aldric
@@ -677,11 +687,21 @@ impl fmt::Display for Check {
                 None => writeln!(f, "- {}", problem.reason)?,
             }
         }
+        match self.skipped {
+            0 => {}
+            1 => writeln!(
+                f,
+                "Skipped 1 secret question marked as asked with secrets off."
+            )?,
+            n => writeln!(
+                f,
+                "Skipped {n} secret questions marked as asked with secrets off."
+            )?,
+        }
         for review in &self.questions {
             let q = &review.question;
-            let secrets = if q.secrets { "on" } else { "off" };
             writeln!(f)?;
-            writeln!(f, "{} ({}, secrets {secrets})", q.id, q.kind)?;
+            writeln!(f, "{} ({})", q.id, q.kind)?;
             match &q.expect {
                 Some(expect) => {
                     writeln!(f, "Request: {}", q.text)?;

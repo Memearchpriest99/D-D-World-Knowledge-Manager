@@ -1,13 +1,14 @@
 //! World Rules as pinned context (ADR 0027): the built-in `World Rules` Label, its upgrade from a custom Label of
-//! that name, the protection of the Label, and the pinned text the AI sees (public text, creation order, the
+//! that name, the protection of the Label, and the pinned text the AI sees (each rule whole, creation order, the
 //! token budget with the rest named as left out).
 mod support;
 
+use support::links::{new_entry, nobody};
 use support::{frozen_world, meta, open, use_temp_checkpoints};
 use tempfile::tempdir;
 use world_engine::{
     create_label, create_node, create_world, delete_label, estimate_tokens, list_labels,
-    open_world, pinned_context, rename_label, update_node, EngineError, NodeContent, SecretContent,
+    open_world, pinned_context, rename_label, save_card, CardContent, EngineError,
     CURRENT_SCHEMA_VERSION, WORLD_RULES_LABEL,
 };
 
@@ -34,10 +35,10 @@ fn world_with_rules(stem: &str) -> (tempfile::TempDir, std::path::PathBuf, i64, 
         ),
         (second, "A relic has one attuner.", vec![], ""),
     ] {
-        update_node(
+        save_card(
             &path,
             id,
-            NodeContent {
+            CardContent {
                 title: list_title(&path, id),
                 hook: hook.into(),
                 traits: traits.into_iter().map(String::from).collect(),
@@ -45,10 +46,7 @@ fn world_with_rules(stem: &str) -> (tempfile::TempDir, std::path::PathBuf, i64, 
                 secrets: if secrets.trim().is_empty() {
                     Vec::new()
                 } else {
-                    vec![SecretContent {
-                        text: secrets.into(),
-                        ..Default::default()
-                    }]
+                    vec![new_entry(secrets, nobody())]
                 },
             },
             None,
@@ -175,10 +173,10 @@ fn a_version_twelve_world_without_the_label_gets_the_built_in_one_on_upgrade() {
 }
 
 #[test]
-fn the_pinned_text_holds_the_public_text_of_each_rule_in_creation_order_and_no_ordinary_node() {
-    let (_dir, path, first, second) = world_with_rules("public");
+fn the_pinned_text_holds_each_rule_with_its_secrets_in_creation_order_and_no_ordinary_node() {
+    let (_dir, path, first, second) = world_with_rules("whole");
 
-    let pinned = pinned_context(&path, false, 10_000).unwrap();
+    let pinned = pinned_context(&path, 10_000).unwrap();
 
     assert_eq!(pinned.ids(), vec![first, second]);
     assert!(pinned.text.contains("No spellcasting"));
@@ -189,29 +187,19 @@ fn the_pinned_text_holds_the_public_text_of_each_rule_in_creation_order_and_no_o
         !pinned.text.contains("Harasia"),
         "ordinary Nodes are not pinned"
     );
-    assert!(
-        !pinned.text.contains("The Gods fear magic."),
-        "DM Secrets stay out without the Secrets tickbox"
-    );
+    assert!(pinned
+        .text
+        .contains("DM Secrets (known to nobody in the World): The Gods fear magic."));
     assert!(pinned.left_out.is_empty());
     assert!(pinned.tokens <= pinned.budget_tokens);
-}
-
-#[test]
-fn the_pinned_text_includes_dm_secrets_only_when_asked() {
-    let (_dir, path, _, _) = world_with_rules("secrets");
-
-    let with = pinned_context(&path, true, 10_000).unwrap();
-
-    assert!(with.text.contains("The Gods fear magic."));
 }
 
 #[test]
 fn the_pinned_text_is_identical_on_every_call() {
     let (_dir, path, _, _) = world_with_rules("stable");
 
-    let first = pinned_context(&path, false, 10_000).unwrap();
-    let second = pinned_context(&path, false, 10_000).unwrap();
+    let first = pinned_context(&path, 10_000).unwrap();
+    let second = pinned_context(&path, 10_000).unwrap();
 
     assert_eq!(first.text, second.text);
 }
@@ -219,14 +207,14 @@ fn the_pinned_text_is_identical_on_every_call() {
 #[test]
 fn rules_past_the_budget_are_left_out_in_order_and_named() {
     let (_dir, path, _, _) = world_with_rules("budget");
-    let full = pinned_context(&path, false, 10_000).unwrap();
+    let full = pinned_context(&path, 10_000).unwrap();
     // A budget that holds the first rule's line but not the second.
     let first_line_budget = {
         let first_only = full.text.lines().take(2).collect::<Vec<_>>().join("\n");
         estimate_tokens(&first_only)
     };
 
-    let cut = pinned_context(&path, false, first_line_budget).unwrap();
+    let cut = pinned_context(&path, first_line_budget).unwrap();
 
     assert_eq!(cut.rules_included(), 1, "the first rule fits");
     let left: Vec<&str> = cut.left_out.iter().map(|r| r.title.as_str()).collect();
@@ -241,7 +229,7 @@ fn no_rules_means_empty_text_and_nothing_left_out() {
     let path = dir.path().join("bare.world");
     create_world(&path, "Eldermarch").unwrap();
 
-    let pinned = pinned_context(&path, false, 384).unwrap();
+    let pinned = pinned_context(&path, 384).unwrap();
 
     assert!(pinned.text.is_empty());
     assert!(pinned.ids().is_empty());

@@ -16,11 +16,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::calendar::CalendarDate;
 use crate::dates::{self, Timeline};
+use crate::known_by::{known_by_columns, KnownByLevel};
 use crate::secrets::for_audience;
 use crate::tiers::{place_nodes, NodeTier, TierRef};
 use crate::{
     classify, connect, edge_from_row, load_nodes, require_node, revision_on, Certainty, Edge,
-    EngineError, Node, TimeState, SECRET_LABEL,
+    EngineError, Node, TimeState,
 };
 
 /// How many Worlds keep a loaded graph at once. The least recently used graph is dropped first.
@@ -378,11 +379,13 @@ struct Graph {
     node_ids: Vec<i64>,
     /// The dates the "as of" view reads; None when the World has no calendar.
     timeline: Option<Timeline>,
-    /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
-    /// known to everyone. A secret link is always here, with the knowers of its secrets, empty when nobody knows it.
+    /// The knowers of each Edge that is not Public, by Edge id, lowest first (ADR 0034). An empty list is nobody. An Edge
+    /// absent here is known to everyone. A secret link has the knowers of its secrets.
     audiences: HashMap<i64, Vec<i64>>,
-    /// Every secret Node (one that carries the Secret Label) and the Nodes on its Known by list, lowest id first. A Node
-    /// absent here is public. An empty list is nobody (ADR 0034).
+    /// The Edges known to nobody (ADR 0034). Not a secret link: one of those has its knowers in `audiences`.
+    nobody: HashSet<i64>,
+    /// Every Node that is not known to everyone, and the Nodes on its Known by list, lowest id first. A Node absent here is
+    /// public. An empty list is nobody (ADR 0034).
     secret_knowers: HashMap<i64, Vec<i64>>,
     /// Every Node that touches at least one Edge, whatever the Edge's state. A Node outside this set has no Edges.
     nodes_with_edges: HashSet<i64>,
@@ -409,10 +412,11 @@ struct View {
 impl Graph {
     fn load(conn: &Connection, path: &Path) -> Result<Self, EngineError> {
         let mut stmt = conn
-            .prepare(
-                "SELECT id, source, target, predicate, time_state, certainty, containment, secret
+            .prepare(&format!(
+                "SELECT id, source, target, predicate, time_state, certainty, containment, secret{}
                  FROM edges ORDER BY id",
-            )
+                known_by_columns("edges")
+            ))
             .map_err(|e| classify(path, e))?;
         let edges = stmt
             .query_map([], edge_from_row)
@@ -444,15 +448,32 @@ impl Graph {
             }
         }
         // A secret link is known by the knowers of its secrets. It always has an entry, so nobody is an empty list and
-        // never the "known to everyone" of an Edge with no entry (ADR 0034).
+        // never the "known to everyone" of an Edge with no entry (ADR 0034). A Public link has no entry at all: that is
+        // what known to everyone means (known-by ticket 04).
         {
-            for edge in edges.iter().filter(|e| e.secret) {
+            let public_links: HashSet<i64> = edges
+                .iter()
+                .filter(|e| e.secret && e.level == KnownByLevel::Public)
+                .map(|e| e.id)
+                .collect();
+            for edge in edges
+                .iter()
+                .filter(|e| e.secret && !public_links.contains(&e.id))
+            {
+                audiences.entry(edge.id).or_default();
+            }
+            // An Edge that is not Public has its knowers listed too, so Only these with nobody picked is an empty list.
+            for edge in edges
+                .iter()
+                .filter(|e| !e.secret && e.level != KnownByLevel::Public)
+            {
                 audiences.entry(edge.id).or_default();
             }
             let mut stmt = conn
                 .prepare(
                     "SELECT DISTINCT se.edge_id, k.node_id FROM secret_edges se
-                     JOIN secret_knowers k ON k.secret_id = se.secret_id
+                     JOIN secrets s ON s.id = se.secret_id AND s.known_by_scope = 'some'
+                     JOIN secret_knowers k ON k.secret_id = s.id
                      ORDER BY se.edge_id, k.node_id",
                 )
                 .map_err(|e| classify(path, e))?;
@@ -461,19 +482,18 @@ impl Graph {
                 .map_err(|e| classify(path, e))?;
             for row in rows {
                 let (edge_id, node_id) = row.map_err(|e| classify(path, e))?;
-                audiences.entry(edge_id).or_default().push(node_id);
+                if audiences.contains_key(&edge_id) {
+                    audiences.entry(edge_id).or_default().push(node_id);
+                }
             }
         }
         let mut secret_knowers: HashMap<i64, Vec<i64>> = HashMap::new();
         {
             let mut stmt = conn
-                .prepare(
-                    "SELECT nl.node_id FROM node_labels nl
-                     JOIN labels l ON l.id = nl.label_id WHERE l.name = ?1",
-                )
+                .prepare("SELECT id FROM nodes WHERE known_by_scope <> 'everyone'")
                 .map_err(|e| classify(path, e))?;
             let rows = stmt
-                .query_map([SECRET_LABEL], |row| row.get::<_, i64>(0))
+                .query_map([], |row| row.get::<_, i64>(0))
                 .map_err(|e| classify(path, e))?;
             for row in rows {
                 secret_knowers
@@ -481,7 +501,11 @@ impl Graph {
                     .or_default();
             }
             let mut stmt = conn
-                .prepare("SELECT node_id, knower_id FROM node_knowers ORDER BY node_id, knower_id")
+                .prepare(
+                    "SELECT k.node_id, k.knower_id FROM node_knowers k
+                     JOIN nodes n ON n.id = k.node_id AND n.known_by_scope = 'some'
+                     ORDER BY k.node_id, k.knower_id",
+                )
                 .map_err(|e| classify(path, e))?;
             let rows = stmt
                 .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
@@ -495,11 +519,17 @@ impl Graph {
         }
         let nodes_with_edges: HashSet<i64> =
             edges.iter().flat_map(|e| [e.source, e.target]).collect();
+        let nobody: HashSet<i64> = edges
+            .iter()
+            .filter(|e| !e.secret && e.level == KnownByLevel::Unknown)
+            .map(|e| e.id)
+            .collect();
         Ok(Graph {
             edges,
             node_ids,
             timeline,
             audiences,
+            nobody,
             secret_knowers,
             nodes_with_edges,
             views: std::array::from_fn(|_| OnceLock::new()),
@@ -529,7 +559,7 @@ impl Graph {
             })
     }
 
-    /// Whether the Audience is left out of a secret Node (ADR 0034): the Node carries the Secret Label, the view has an
+    /// Whether the Audience is left out of a secret Node (ADR 0034): the Node is not known to everyone, the view has an
     /// Audience, and that Audience is not on its Known by list. An empty list leaves everybody out, and so does an
     /// Audience id that is no Node. A public Node, and every Node with no Audience, is never hidden this way.
     ///
@@ -538,7 +568,7 @@ impl Graph {
         audience.is_some() && self.is_secret(node_id) && !self.secret_known(node_id, audience)
     }
 
-    /// Whether the Node carries the Secret Label.
+    /// Whether the Node is not known to everyone (ADR 0034, amendment of 2026-12-30).
     fn is_secret(&self, node_id: i64) -> bool {
         self.secret_knowers.contains_key(&node_id)
     }
@@ -616,6 +646,7 @@ impl Graph {
     fn known_to(&self, edge_id: i64, audience: Option<i64>) -> bool {
         match audience {
             None => true,
+            Some(_) if self.nobody.contains(&edge_id) => false,
             Some(node) => self
                 .audiences
                 .get(&edge_id)
