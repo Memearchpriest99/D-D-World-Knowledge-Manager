@@ -1,4 +1,4 @@
-// Secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
+// The secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
 // stored; this module holds the rows on screen, works out what a save sends, and merges what a save returns into the
 // rows the DM is still typing in.
 
