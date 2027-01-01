@@ -29,7 +29,7 @@ fn secret_text_and_knowers_never_reach_the_log() {
             known_by: KnownByContent {
                 scope: KnownByScope::Some,
                 being_hidden: true,
-                knower_ids: knower_ids,
+                knower_ids,
             },
         };
         let content = CardContent {

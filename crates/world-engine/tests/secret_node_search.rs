@@ -29,7 +29,7 @@ fn node(path: &Path, title: &str, hook: &str, secrets: &[&str]) -> i64 {
         hook: hook.into(),
         secrets: secrets
             .iter()
-            .map(|text| new_entry(text, nobody()))
+            .map(|text| new_entry(*text, nobody()))
             .collect(),
         ..Default::default()
     };

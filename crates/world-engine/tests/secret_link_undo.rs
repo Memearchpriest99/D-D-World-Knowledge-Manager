@@ -352,7 +352,7 @@ fn each_change_of_the_list_is_its_own_step() {
     let steps = [vec![w.silas], vec![], vec![w.silas, w.duke]];
     for knowers in &steps {
         let mut list = entries(&w.path, w.duke);
-        list[1].known_by = secret_to(&knowers);
+        list[1].known_by = secret_to(knowers);
         w.write(w.duke, "", list);
     }
     for knowers in [&steps[1], &steps[0], &vec![w.ysra]] {

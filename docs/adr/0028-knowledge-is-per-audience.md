@@ -10,7 +10,7 @@ Nodes and secrets have Known by too (ADR 0034). Audience filtering is a separate
 
 Until then, model a belief as a Faction Node with a rumor Edge ("believes").
 
-**Setting an Audience.** A "Known by" field in the Edge editor, with a Node picker that takes several Nodes, is the only manual way. Edges made from `@` mentions start with no Audience. An Edge with an Audience shows a small badge on the canvas.
+**Setting an Audience.** A "Known by" field in the Edge editor, with a Node picker that takes several Nodes, is the only manual way. Edges made from `@` mentions in public text start as Everyone; one made in a secret follows that secret (ADR 0034). An Edge with an Audience shows a small badge on the canvas.
 
 **View as.** A picker beside the filter toggles, default "DM (everything)", working in Graph and Tree mode. The DM chooses whether Edges the Audience does not know are **hidden** or **ghosted** (the faded style of past and rumor Edges); the default is hidden, and the choice is remembered as an app preference, not per World. A small "N hidden" chip shows what was left out, and one click returns to everything. The same hidden-or-ghosted choice applies to the "as of a date" view (ADR 0031), and the two filters combine.
 
