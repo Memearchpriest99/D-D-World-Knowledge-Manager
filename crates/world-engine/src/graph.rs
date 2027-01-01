@@ -379,8 +379,8 @@ struct Graph {
     node_ids: Vec<i64>,
     /// The dates the "as of" view reads; None when the World has no calendar.
     timeline: Option<Timeline>,
-    /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
-    /// known to everyone. A secret link is always here, with the knowers of its secrets, empty when nobody knows it.
+    /// The knowers of each Edge that is not Public, by Edge id, lowest first (ADR 0034). An empty list is nobody. An Edge
+    /// absent here is known to everyone. A secret link has the knowers of its secrets.
     audiences: HashMap<i64, Vec<i64>>,
     /// The Edges known to nobody (ADR 0034). Not a secret link: one of those has its knowers in `audiences`.
     nobody: HashSet<i64>,

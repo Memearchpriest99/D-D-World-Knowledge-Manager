@@ -1,5 +1,5 @@
-// Who knows a name in the picker (ADR 0028, ticket 01, and ADR 0034). Pure: no DOM, no Tauri. The engine decides who
-// knows an Edge; this module works out the picker's choices and the Edges list's words for it.
+// The Known by picker's choices, and the Edges list's words for who knows an Edge (ADR 0028 and ADR 0034). Pure: no DOM,
+// no Tauri. The engine decides who knows an Edge.
 import { knownByWho, type KnownBy } from "./knownBy.ts";
 
 /** A Node named as an Audience, as the engine returns it. Only the fields the picker needs. */

@@ -1,7 +1,8 @@
-//! Known by on an Edge (ADR 0034, amendment of 2026-12-30). One value says who knows a fact: a scope (Everyone, Only
-//! these, or Nobody), whether the knowers are hiding it, and the knowers themselves. The scope is stored, so an empty
-//! list never has a meaning of its own. The level (Public, Little known, Secret or Unknown) is derived here, and the UI
-//! shows it as the engine gives it. A secret link has no Known by of its own: its knowers are those of its secrets.
+//! Who knows a fact: an Edge, a Node or a secret (ADR 0034, amendment of 2026-12-30). One value says who knows it: a
+//! scope (Everyone, Only these, or Nobody), whether the knowers are hiding it, and the knowers themselves. The scope is
+//! stored, so an empty list never has a meaning of its own. The level (Public, Little known, Secret or Unknown) is
+//! derived here, and the UI shows it as the engine gives it. A secret link has no Known by of its own: its knowers are
+//! those of its secrets.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -238,8 +239,8 @@ pub(crate) fn validated_known_by(
     }
 }
 
-/// Writes the Known by of an Edge inside an open write, and returns it with its Undo label. The one place a stored
-/// Known by is written; the older Audiences operation calls it too.
+/// Writes the Known by of an Edge inside an open write, and returns it with its Undo label. The one place an Edge's
+/// Known by is written. An accepted session Proposal uses it too.
 pub(crate) fn write_known_by(
     tx: &Transaction,
     path: &Path,

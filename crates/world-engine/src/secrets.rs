@@ -3,7 +3,7 @@
 //!
 //! The card saves the whole list (`write_list`), and the list is the whole truth. Rows are updated in place, never
 //! replaced, because a replaced row would take its knowers with it by cascade and break undo. The engine's readers that
-//! need only the texts (vectors, mentions, the Lore Assistant) use `texts_of` and `texts_of_many`.
+//! need only the texts (the search vectors) use `texts_of` and `texts_of_many`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -254,7 +254,7 @@ pub struct SecretEntry {
     pub known_by: KnownByContent,
 }
 
-/// What the Duke's card holds when saved as one: the Node's title, hook, traits and its whole list of secrets.
+/// What a card holds when saved as one: the Node's title, hook, traits and its whole list of secrets.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardContent {

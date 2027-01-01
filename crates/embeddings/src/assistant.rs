@@ -126,7 +126,7 @@ pub struct ContextEdge {
     pub known_by: Option<KnownBy>,
 }
 
-/// One of a context Node's DM Secrets, with who knows it (ADR 0034).
+/// One of a context Node's secrets, with who knows it (ADR 0034).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextSecret {
@@ -145,7 +145,7 @@ pub struct ContextNode {
     pub traits: Vec<String>,
     /// Who knows the Node, with its level (ADR 0034).
     pub known_by: Option<KnownBy>,
-    /// The DM Secrets, one entry per secret in the DM's order, each with who knows it.
+    /// The secrets, one entry per secret in the DM's order, each with who knows it.
     pub secrets: Vec<ContextSecret>,
     pub edges: Vec<ContextEdge>,
 }
@@ -271,7 +271,7 @@ fn words(known_by: Option<&KnownBy>) -> String {
     known_by.map(known_by_words).unwrap_or_default()
 }
 
-/// The context for these Nodes, in the order given: title, Labels, who knows it, hook, traits, the DM Secrets, and up
+/// The context for these Nodes, in the order given: title, Labels, who knows it, hook, traits, the secrets, and up
 /// to CONTEXT_EDGES_PER_NODE of each Node's 1-hop Edges, each with who knows it. Mentions read as the title they show.
 /// The Known by of the Edges is read once per Node and paired by Edge id; it is the DM's read, never a View's.
 pub fn lore_context(world: &Path, ids: &[i64]) -> Result<LoreContext, EngineError> {

@@ -1,6 +1,7 @@
-//! Edges made from session Proposals, and the Edge-to-Audience relation of schema 16 (ADR 0028). Since ADR 0034 an
-//! Edge's Known by is stored on the Edge itself (`known_by.rs`); the `edge_audiences` rows are read only by the
-//! upgrades. Writes go through the shared write path (ADR 0020), so undo, redo and Checkpoints carry them.
+//! Edges made from session Proposals, and the table of an Edge's knowers (ADR 0028, schema 16). The scope and the
+//! being-hidden flag of an Edge's Known by are columns of the Edge, and its knowers are the rows of `edge_audiences`
+//! (`known_by.rs` reads and writes both). Writes go through the shared write path (ADR 0020), so undo, redo and
+//! Checkpoints carry them.
 
 use std::path::Path;
 
