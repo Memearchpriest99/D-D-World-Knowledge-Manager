@@ -488,30 +488,27 @@ test("View as shows a secret link only to an Audience that knows its secret, and
   await audience.selectOption({ label: "Aldric" });
   await expect(viewAs.getByRole("button", { name: "1 hidden" })).toBeVisible();
   await expect(mentionRow(page)).toHaveCount(1);
+  // The row says the link's level, and neither who knows it nor which secret it comes from.
+  await expect(mentionRow(page).locator(".audience-badge")).toHaveText("[Secret]");
   await expect(card).not.toContainText("Known by");
-  await expect(mentionRow(page)).not.toContainText("secret");
-  // Nothing on the canvas says that it comes from a secret, in words or in its style.
-  await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
-  expect(await mentionClasses(page)).not.toContain("secret");
-  // The bar of a tapped Edge names it and what can be changed, and not its level.
-  await tapEdge(page, "mentioned");
-  await expect(bar).toContainText("is mentioned");
-  await expect(bar.locator(".audience-badge")).toHaveCount(0);
-  await viewAs.getByRole("radio", { name: /^Ghosted/ }).check();
-  await expect(bar).toHaveCount(0);
-  await expect.poll(() => mentionLabel(page)).toBe("is mentioned");
-  expect(await mentionClasses(page)).not.toContain("secret");
-  await tapEdge(page, "mentioned");
-  await expect(bar).toContainText("is mentioned");
-  await expect(bar.locator(".audience-badge")).toHaveCount(0);
-  // Nor the level of an ordinary Edge: `rules` is the Cult's, and ghosting still draws it.
+  await expect(mentionRow(page)).not.toContainText("its secret");
+  for (const choice of ["Hidden", "Ghosted (dashed and faded)"]) {
+    await viewAs.getByRole("radio", { name: choice, exact: true }).check();
+    await expect(bar).toHaveCount(0);
+    await expect.poll(() => mentionLabel(page)).toBe("is mentioned (secret)");
+    expect(await mentionClasses(page)).toContain("secret");
+    await tapEdge(page, "mentioned");
+    await expect(bar).toContainText("is mentioned");
+    await expect(bar.locator(".audience-badge")).toHaveText("[Secret]");
+  }
+  // An ordinary Edge that Aldric does not know says its level too while ghosting draws it: `rules` is the Cult's.
   await selectNode(page, "Aldric");
   await tapEdge(page, "rules");
   await expect(bar).toContainText("rules");
-  await expect(bar.locator(".audience-badge")).toHaveCount(0);
+  await expect(bar.locator(".audience-badge")).toHaveText("[Little known]");
 });
 
-test("View as shows a secret that everyone knows, with its link, and no level", { annotation: SOURCE }, async ({ app }) => {
+test("View as shows a secret that everyone knows, with its link, and neither has a badge", { annotation: SOURCE }, async ({ app }) => {
   const page = app.page;
   await marketNamesHarbour(app);
   await known(page, 1).scope("Everyone").click();
@@ -751,7 +748,7 @@ test("a Node leaves the level's list when its level changes, and opening the car
   await expect(items).toContainText("Harbour");
 });
 
-test("View as shows no level filter, no mark and no legend for it, and the filter is on again afterwards", { annotation: LEVEL_SOURCE }, async ({ app }) => {
+test("View as shows the levels and no level filter, and the filter is on again afterwards", { annotation: LEVEL_SOURCE }, async ({ app }) => {
   const page = app.page;
   const items = page.locator("[data-node-item]");
   const filter = levelFilter(page);
@@ -768,13 +765,22 @@ test("View as shows no level filter, no mark and no legend for it, and the filte
   await expect(filter.group).toHaveCount(0);
   // The list shows every Node again: a shorter one would say which are Little known.
   await expect(items).toHaveCount(4);
-  await expect(legend).toBeVisible();
-  await expect(legend).not.toContainText("in brackets");
-  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Market"]);
-  // Ghosted asks the engine for the DM's answer, which has every level, and still draws none.
+  await expect(legend).toContainText("Fine dashes, with the level in brackets: not known to everyone");
+  await expect(legend).toContainText(NODE_LEGEND);
+  await expect(legend).not.toContainText("has secrets");
+  const marked = async () =>
+    ((await readCanvas(page, "graph"))?.nodes ?? []).filter((n) => n.classes.includes("not-public")).map((n) => n.title).sort();
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Market (little known)"]);
+  expect(await marked()).toEqual(["Market"]);
+  // Another Audience knows neither, and the first one has the same marks when it is chosen again.
+  await audience.selectOption({ label: "Cult of the Seven" });
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric"]);
+  await audience.selectOption({ label: "Aldric" });
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Market (little known)"]);
+  // Ghosted adds what Aldric does not know, with its level.
   await viewAs.getByRole("radio", { name: /^Ghosted/ }).check();
-  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour", "Market"]);
-  expect((await readCanvas(page, "graph"))!.nodes.filter((n) => n.classes.includes("not-public"))).toEqual([]);
+  await expect.poll(() => canvasLabels(page)).toEqual(["Aldric", "Harbour (unknown)", "Market (little known)"]);
+  expect(await marked()).toEqual(["Harbour", "Market"]);
 
   await audience.selectOption("");
   await expect(filter.level("Little known")).toHaveAttribute("aria-pressed", "true");
