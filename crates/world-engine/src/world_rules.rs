@@ -31,7 +31,7 @@ const ASCII_CHARS_PER_TOKEN: usize = 3;
 const NON_ASCII_TOKENS: usize = 2;
 
 /// The most knowers named for one fact, so that a fact many know does not fill a small prompt.
-const KNOWERS_NAMED: usize = 8;
+const KNOWERS_NAMED: usize = 10;
 
 /// One rule, by id and title: what the pinned text names, and what a warning names when it is left out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

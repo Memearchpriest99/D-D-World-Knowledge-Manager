@@ -2159,8 +2159,8 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
                 } else {
                     EdgeDirection::Incoming
                 },
-                other_id: row.get(11)?,
-                other_title: row.get(12)?,
+                other_id: row.get(12)?,
+                other_title: row.get(13)?,
             })
         })
         .map_err(|e| classify(path, e))?;
@@ -2218,6 +2218,7 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
     })?;
     let being_hidden: bool = row.get(9)?;
     let link_level: String = row.get(10)?;
+    let has_knowers: bool = row.get(11)?;
     Ok(Edge {
         id: row.get(0)?,
         source: row.get(1)?,
@@ -2232,6 +2233,7 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
             scope,
             being_hidden,
             &link_level,
+            has_knowers,
         )),
     })
 }

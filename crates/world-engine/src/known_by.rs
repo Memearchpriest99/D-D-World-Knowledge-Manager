@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::audiences::predicate_and_secret_of;
-use crate::secrets::{effective_known_by, AudienceNode};
+use crate::secrets::AudienceNode;
 use crate::undo::write_world;
 use crate::{classify, connect, load_nodes, require_node, EngineError, Node, DEFAULT_LABEL};
 
@@ -73,6 +73,36 @@ pub(crate) fn level_of(scope: KnownByScope, being_hidden: bool) -> KnownByLevel 
     }
 }
 
+/// What a stored scope and being-hidden flag mean. The one place that says it, for an Edge, a Node and a secret: Some with
+/// no knowers is Nobody, and only Some keeps the flag.
+fn meaning(scope: KnownByScope, being_hidden: bool, has_knowers: bool) -> (KnownByScope, bool) {
+    match scope {
+        KnownByScope::Some if has_knowers => (scope, being_hidden),
+        KnownByScope::Everyone => (scope, false),
+        _ => (KnownByScope::Nobody, false),
+    }
+}
+
+/// The Known by a stored fact has once the engine reads it (see `meaning`).
+pub(crate) fn effective_known_by(
+    scope: KnownByScope,
+    being_hidden: bool,
+    knowers: Vec<AudienceNode>,
+) -> KnownBy {
+    let (scope, being_hidden) = meaning(scope, being_hidden, !knowers.is_empty());
+    let knowers = if scope == KnownByScope::Some {
+        knowers
+    } else {
+        Vec::new()
+    };
+    KnownBy {
+        scope,
+        being_hidden,
+        knowers,
+        level: level_of(scope, being_hidden),
+    }
+}
+
 /// The level of an Edge. A secret link has no stored Known by: its level is computed from its secrets (see
 /// `known_by_columns`), read here as the word the SQL gives.
 pub(crate) fn edge_level(
@@ -80,12 +110,13 @@ pub(crate) fn edge_level(
     scope: KnownByScope,
     being_hidden: bool,
     link_level: &str,
+    has_knowers: bool,
 ) -> KnownByLevel {
     if secret {
-        level_from_text(link_level)
-    } else {
-        level_of(scope, being_hidden)
+        return level_from_text(link_level);
     }
+    let (scope, being_hidden) = meaning(scope, being_hidden, has_knowers);
+    level_of(scope, being_hidden)
 }
 
 /// The level a word from `known_by_columns` names. Anything else is Unknown, which hides the link.
@@ -132,11 +163,13 @@ pub(crate) fn scope_from_text(text: &str) -> Option<KnownByScope> {
 
 /// The SQL columns, after the eight an Edge reads first, that its level needs: the stored scope, the being-hidden flag,
 /// and the level of its secrets as a word (`public`, `littleKnown`, `secret` or `unknown`, see `SECRET_LEVEL_SQL`). The
-/// word only matters for a secret link. `alias` is the table name or alias of the Edge row in the query.
+/// word only matters for a secret link, and the last is whether the Edge has any knower of its own. `alias` is the table
+/// name or alias of the Edge row in the query.
 pub(crate) fn known_by_columns(alias: &str) -> String {
     format!(
         ", {alias}.known_by_scope, {alias}.being_hidden,
-         {}",
+         {},
+         EXISTS (SELECT 1 FROM edge_audiences a WHERE a.edge_id = {alias}.id)",
         secret_level_sql(alias)
     )
 }
@@ -181,6 +214,30 @@ pub fn set_edge_known_by(
     write_world(path, None, |tx| write_known_by(tx, path, edge_id, &content))
 }
 
+/// Checks a Known by before a write and returns what is stored, for an Edge, a Node or a secret: the scope, the flag, and
+/// the knowers sorted and each once. `Some` needs a knower, and each knower must be a Node.
+pub(crate) fn validated_known_by(
+    tx: &Transaction,
+    path: &Path,
+    known_by: &KnownByContent,
+) -> Result<(KnownByScope, bool, Vec<i64>), EngineError> {
+    match known_by.scope {
+        KnownByScope::Some => {
+            let mut ids = known_by.knower_ids.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.is_empty() {
+                return Err(EngineError::NoKnowers);
+            }
+            for &knower in &ids {
+                require_node(tx, path, knower)?;
+            }
+            Ok((KnownByScope::Some, known_by.being_hidden, ids))
+        }
+        other => Ok((other, false, Vec::new())),
+    }
+}
+
 /// Writes the Known by of an Edge inside an open write, and returns it with its Undo label. The one place a stored
 /// Known by is written; the older Audiences operation calls it too.
 pub(crate) fn write_known_by(
@@ -196,25 +253,7 @@ pub(crate) fn write_known_by(
             .unwrap_or_default();
         return Err(EngineError::SecretEdge { edge_id, secrets });
     }
-    let unique: Vec<i64> = content
-        .knower_ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<i64>>()
-        .into_iter()
-        .collect();
-    let (scope, being_hidden, knowers) = match content.scope {
-        KnownByScope::Some => {
-            if unique.is_empty() {
-                return Err(EngineError::NoKnowers);
-            }
-            for &id in &unique {
-                require_node(tx, path, id)?;
-            }
-            (KnownByScope::Some, content.being_hidden, unique)
-        }
-        other => (other, false, Vec::new()),
-    };
+    let (scope, being_hidden, knowers) = validated_known_by(tx, path, content)?;
     let stored_scope: String = tx
         .query_row(
             "SELECT known_by_scope FROM edges WHERE id = ?1",
@@ -262,12 +301,7 @@ pub(crate) fn write_known_by(
             .map_err(|e| classify(path, e))?;
         }
     }
-    let known = KnownBy {
-        scope,
-        being_hidden,
-        knowers: named(&load_nodes(tx, path, &knowers)?),
-        level: level_of(scope, being_hidden),
-    };
+    let known = effective_known_by(scope, being_hidden, named(&load_nodes(tx, path, &knowers)?));
     Ok((known, format!("Set who knows {predicate}")))
 }
 
@@ -367,17 +401,8 @@ pub fn edge_known_by_of_node(path: &Path, node_id: i64) -> Result<Vec<EdgeKnownB
             (known_by, names.get(&edge.id).cloned().unwrap_or_default())
         } else {
             let scope = scope_from_text(&edge.scope_word).unwrap_or(KnownByScope::Everyone);
-            let knowers = if scope == KnownByScope::Some {
-                stored.get(&edge.id).cloned().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let known_by = KnownBy {
-                scope,
-                being_hidden: edge.being_hidden,
-                knowers: named_ids(&knowers),
-                level: level_of(scope, edge.being_hidden),
-            };
+            let knowers = stored.get(&edge.id).cloned().unwrap_or_default();
+            let known_by = effective_known_by(scope, edge.being_hidden, named_ids(&knowers));
             (known_by, Vec::new())
         };
         listed.push(EdgeKnownBy {
