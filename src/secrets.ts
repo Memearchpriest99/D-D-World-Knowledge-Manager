@@ -167,6 +167,8 @@ export function removalNeedsWarning(row: SecretRow): boolean {
 
 /** The badge a Node with at least one saved secret shows. It is not a Label. */
 export const HAS_SECRETS = "Has secrets";
+/** The name of the badge on the card, where it is a hint: a question, as every hint's name is. */
+export const HAS_SECRETS_QUESTION = "What does Has secrets mean?";
 /** The badge's tooltip: the badge is about a secret text on the card, not about who knows the Node. */
 export const HAS_SECRETS_NOTE = "This card holds a secret text. The badge does not say who knows the Node.";
 /** The filter's label on the canvas and the list. */
