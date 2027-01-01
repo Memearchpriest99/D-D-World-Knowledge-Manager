@@ -1,4 +1,4 @@
-//! Secrets (ADR 0034). A Node's DM Secrets are rows of the `secrets` table, one row per secret, in the DM's order
+//! Secrets (ADR 0034). A Node's secrets are rows of the `secrets` table, one row per secret, in the DM's order
 //! (`position`, from 0). Each secret may have knowers in `secret_knowers` (schema 17): Nodes that know it, by id.
 //!
 //! The card saves the whole list (`write_list`), and the list is the whole truth. Rows are updated in place, never
@@ -15,7 +15,7 @@ use crate::known_by::{
     level_of, scope_from_text, scope_text, KnownBy, KnownByContent, KnownByScope,
 };
 use crate::mentions::{mentioned_ids, parse_traits};
-use crate::{classify, connect, require_node, EngineError, Node};
+use crate::{classify, require_node, EngineError, Node};
 
 /// Ids per query, the same chunk size `load_nodes` uses.
 const CHUNK: usize = 500;
@@ -232,7 +232,7 @@ pub struct AudienceNode {
     pub title: String,
 }
 
-/// One of a Node's DM Secrets, in the DM's order, with who knows it (ADR 0034). `known_by` is `None` only in an answer
+/// One of a Node's secrets, in the DM's order, with who knows it (ADR 0034). `known_by` is `None` only in an answer
 /// for an Audience, which never says who knows a secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -260,6 +260,8 @@ pub struct CardContent {
     pub title: String,
     pub hook: String,
     pub traits: Vec<String>,
+    /// The whole list of secrets (see `write_list`). An empty list deletes every secret of the Node, so there is no
+    /// default: a card without it is an error.
     pub secrets: Vec<SecretEntry>,
 }
 
@@ -290,16 +292,6 @@ pub(crate) fn effective_known_by(
             level: level_of(KnownByScope::Nobody, false),
         },
     }
-}
-
-/// One entry of a Node's secret list as the card sends it. An entry with no id is a new secret. Its knowers are the
-/// ids of Nodes, and a Node may name itself.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SecretContent {
-    pub id: Option<i64>,
-    pub text: String,
-    pub knower_ids: Vec<i64>,
 }
 
 /// The secrets of each of these Nodes, in the DM's order, without their knowers. The Known by of each is the stored scope
@@ -409,29 +401,6 @@ pub(crate) fn texts_of(
     Ok(texts_of_many(conn, path, &[node_id])?
         .remove(&node_id)
         .unwrap_or_default())
-}
-
-/// Every secret text of a Node, in the DM's order, for a caller outside the engine (the Lore Assistant).
-/// Nothing about who knows a secret is returned.
-pub fn secret_texts(path: &Path, node_id: i64) -> Result<Vec<String>, EngineError> {
-    let conn = connect(path)?;
-    texts_of(&conn, path, node_id)
-}
-
-/// How many Known by entries a Node has: the secrets that name it as a knower, and the secret Nodes that do. A Node's
-/// own secrets count when it knows them. Edge Audiences are not counted. Deleting the Node removes exactly these entries.
-pub fn node_known_by_count(path: &Path, node_id: i64) -> Result<usize, EngineError> {
-    let conn = connect(path)?;
-    require_node(&conn, path, node_id)?;
-    let count: i64 = conn
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM secret_knowers WHERE node_id = ?1)
-                  + (SELECT COUNT(*) FROM node_knowers WHERE knower_id = ?1)",
-            params![node_id],
-            |row| row.get(0),
-        )
-        .map_err(|e| classify(path, e))?;
-    Ok(count as usize)
 }
 
 /// The Known by list of each of these Nodes, lowest id first. One query per chunk of ids.

@@ -74,14 +74,8 @@ pub use known_by::{
     KnownByContent, KnownByLevel, KnownByScope,
 };
 mod secrets;
-pub use audiences::{
-    accept_session_edge, accept_session_edge_known_by, edge_audiences_of_node, set_edge_audiences,
-    EdgeAudiences,
-};
-pub use secrets::{
-    node_known_by_count, secret_texts, set_node_known_by, AudienceNode, CardContent, Secret,
-    SecretContent, SecretEntry,
-};
+pub use audiences::accept_session_edge_known_by;
+pub use secrets::{set_node_known_by, AudienceNode, CardContent, Secret, SecretEntry};
 mod calendar;
 pub use calendar::{
     add_calendar_rename, calendar_is_off, calendar_preset, calendar_write_error,
@@ -1248,17 +1242,6 @@ pub struct Node {
     pub level: KnownByLevel,
 }
 
-/// The editable fields of a Node. Title is required; the rest may be empty.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NodeContent {
-    pub title: String,
-    pub hook: String,
-    pub traits: Vec<String>,
-    /// The whole list of secrets (see `secrets::write_list`). An empty list deletes every secret of the Node, so there
-    /// is no default: a call without it is an error.
-    pub secrets: Vec<SecretContent>,
-}
-
 /// The number of characters a hook shows: mentions count as the title they display.
 pub fn visible_hook_length(text: &str) -> usize {
     mentions::visible_text(text.trim()).chars().count()
@@ -1304,57 +1287,9 @@ fn normalize_text(
     Ok((title, hook, traits))
 }
 
-/// The Known by a secret of the older list gets (`update_node`): nobody when the list names no knower, otherwise its
-/// knowers, hiding it. The older list cannot say anything else, so it overwrites whatever the secret had.
-fn legacy_known_by(knower_ids: &[i64]) -> KnownByContent {
-    if knower_ids.is_empty() {
-        KnownByContent {
-            scope: KnownByScope::Nobody,
-            being_hidden: false,
-            knower_ids: Vec::new(),
-        }
-    } else {
-        KnownByContent {
-            scope: KnownByScope::Some,
-            being_hidden: true,
-            knower_ids: knower_ids.to_vec(),
-        }
-    }
-}
-
-/// Replaces every editable field of a Node, with its secrets in the older list form (see `legacy_known_by`). Returns the
-/// saved Node. Edits that pass the same group key within a short pause are one undo step.
-pub fn update_node(
-    path: &Path,
-    id: i64,
-    content: NodeContent,
-    group: Option<&str>,
-) -> Result<Node, EngineError> {
-    let (title, hook, traits) = normalize_text(&content.title, &content.hook, &content.traits)?;
-    let secrets = content
-        .secrets
-        .into_iter()
-        .map(|s| SecretEntry {
-            known_by: legacy_known_by(&s.knower_ids),
-            id: s.id,
-            text: s.text,
-        })
-        .collect();
-    write_card(
-        path,
-        id,
-        CardContent {
-            title,
-            hook,
-            traits,
-            secrets,
-        },
-        group,
-    )
-}
-
 /// Saves a Node's whole card as the UI sends it: its title, hook, traits, and every secret with its Known by (ADR 0034).
-/// Nothing is saved when a check fails, and a save that changes nothing records no Undo step.
+/// Nothing is saved when a check fails, and a save that changes nothing records no Undo step. Edits that pass the same
+/// group key within a short pause are one undo step.
 pub fn save_card(
     path: &Path,
     id: i64,
@@ -1362,26 +1297,12 @@ pub fn save_card(
     group: Option<&str>,
 ) -> Result<Node, EngineError> {
     let (title, hook, traits) = normalize_text(&content.title, &content.hook, &content.traits)?;
-    write_card(
-        path,
-        id,
-        CardContent {
-            title,
-            hook,
-            traits,
-            secrets: content.secrets,
-        },
-        group,
-    )
-}
-
-/// The one write behind `save_card` and `update_node`. The content is already trimmed and checked.
-fn write_card(
-    path: &Path,
-    id: i64,
-    content: CardContent,
-    group: Option<&str>,
-) -> Result<Node, EngineError> {
+    let content = CardContent {
+        title,
+        hook,
+        traits,
+        secrets: content.secrets,
+    };
     let traits_json = serde_json::to_string(&content.traits).map_err(io::Error::other)?;
     write_world(path, group, |tx| {
         let old_title = title_of(tx, path, id)?;
@@ -1426,7 +1347,7 @@ pub fn create_node(path: &Path, title: &str) -> Result<Node, EngineError> {
 }
 
 /// Inserts a Node with only a title and gives it the default Label. The caller validates the title and runs
-/// inside a write. Shared by every path that creates a Stub (create_node, accept_session_edge).
+/// inside a write. Shared by every path that creates a Stub (create_node, accept_session_edge_known_by).
 pub(crate) fn insert_stub(tx: &Transaction, path: &Path, title: &str) -> Result<i64, EngineError> {
     tx.execute("INSERT INTO nodes (title) VALUES (?1)", params![title])
         .map_err(|e| classify(path, e))?;
@@ -2063,7 +1984,7 @@ pub fn create_edge(
 }
 
 /// Inserts a current, canon Edge and returns it. The caller has checked the Nodes and the Predicate and runs inside
-/// a write. Shared by create_edge and accept_session_edge.
+/// a write. Shared by create_edge and accept_session_edge_known_by.
 pub(crate) fn insert_edge(
     tx: &Transaction,
     path: &Path,
