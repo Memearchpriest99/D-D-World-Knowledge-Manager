@@ -18,6 +18,7 @@ export function CardSecrets({
   onKnownBy,
   onAdd,
   onRemove,
+  warningOf,
 }: {
   worldPath: string;
   nodeId: number;
@@ -30,6 +31,8 @@ export function CardSecrets({
   onKnownBy: (key: string, content: KnownByContent) => Promise<boolean>;
   onAdd: () => void;
   onRemove: (key: string) => void;
+  // The warning under a secret, or null: a secret known to everyone that names a Node that is not Public.
+  warningOf: (row: SecretRow) => string | null;
 }) {
   // The row whose removal waits for the DM's confirmation, when the removal needs a warning.
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export function CardSecrets({
       <ol className="secret-rows">
         {rows.map((row, index) => {
           const n = index + 1;
+          const warning = warningOf(row);
           return (
             <li key={row.key} className="secret-row">
               <MentionEditor
@@ -57,6 +61,11 @@ export function CardSecrets({
                 worldPath={worldPath}
                 excludeId={nodeId}
               />
+              {warning && (
+                <p role="note" aria-label={`Nodes that are not Public, named in secret ${n}`}>
+                  {warning}
+                </p>
+              )}
               {levelBadge(row.knownBy.level) !== null && (
                 <span className="audience-badge">[{levelBadge(row.knownBy.level)}]</span>
               )}

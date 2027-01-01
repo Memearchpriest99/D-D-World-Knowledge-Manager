@@ -42,6 +42,7 @@ import {
   hiddenFromView,
   proposalsShown,
   publicMentionWarning,
+  secretMentionWarning,
   secretsInView,
   showsKnownBy,
 } from "./secretNodes";
@@ -728,6 +729,7 @@ function NodeCard({
         candidates={[node, ...others]}
         onText={(rowKey, value) => setSecrets((rows) => editSecretText(rows, rowKey, value))}
         onKnownBy={saveKnownBy}
+        warningOf={(row) => secretMentionWarning(row, allNodes, viewAs)}
         onAdd={() => {
           const n = ++newSecrets.current;
           setSecrets((rows) => addSecretRow(rows, n));
