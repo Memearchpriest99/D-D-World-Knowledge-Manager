@@ -306,7 +306,7 @@ mod tests {
             questions: Vec::new(),
             name: "case".into(),
             facts_hash: String::new(),
-            unknown_knowers: Vec::new(),
+            known_by_problems: Vec::new(),
             skipped: 0,
         }
     }
