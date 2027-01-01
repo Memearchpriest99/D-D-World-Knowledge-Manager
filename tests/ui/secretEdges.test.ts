@@ -16,62 +16,47 @@ const silas = { id: 4, title: "Silas Quint" };
 const edge = { time_state: "current", certainty: "canon", secret: false } as const;
 const secretLink = { ...edge, secret: true } as const;
 
-test("a secret link is marked for the DM by the level its secrets give it, as any other Edge is", () => {
+test("a secret link is marked by the level its secrets give it, as any other Edge is", () => {
   for (const [level, words, cssClass] of [
     ["littleKnown", "is mentioned (little known)", "little-known"],
     ["secret", "is mentioned (secret)", "secret"],
     ["unknown", "is mentioned (unknown)", "unknown"],
   ] as const) {
-    assert.equal(edgeLabel("is mentioned", { ...secretLink, level }, null), words);
-    assert.deepEqual(edgeClasses({ ...secretLink, level }, null), [cssClass]);
+    assert.equal(edgeLabel("is mentioned", { ...secretLink, level }), words);
+    assert.deepEqual(edgeClasses({ ...secretLink, level }), [cssClass]);
   }
-  assert.equal(edgeLabel("is mentioned", { ...secretLink, level: "public" }, null), "is mentioned", "everyone knows its secret");
-  assert.deepEqual(edgeClasses({ ...secretLink, level: "public" }, null), []);
+  assert.equal(edgeLabel("is mentioned", { ...secretLink, level: "public" }), "is mentioned", "everyone knows its secret");
+  assert.deepEqual(edgeClasses({ ...secretLink, level: "public" }), []);
 });
 
 test("a secret link's mark comes before its other marks, and its class beside theirs", () => {
   const past = { ...secretLink, level: "secret", time_state: "past", certainty: "rumor" } as const;
-  assert.equal(edgeLabel("secretly serves", past, null), "secretly serves (secret) (past) ?");
-  assert.deepEqual(edgeClasses(past, null).sort(), ["past", "rumor", "secret"]);
-});
-
-test("View as draws a secret link as an ordinary Edge, with no mark and no style of its own", () => {
-  // The engine sends no level to an Audience. The Ghosted view draws the DM's answer, which has one.
-  for (const level of ["littleKnown", "secret", "unknown", "public", null, undefined] as const) {
-    for (const viewer of [silas.id, 0, undefined]) {
-      assert.equal(edgeLabel("is mentioned", { ...secretLink, level }, viewer), "is mentioned");
-      assert.deepEqual(edgeClasses({ ...secretLink, level }, viewer), []);
-    }
-  }
-  const past = { ...secretLink, level: "secret", time_state: "past", certainty: "rumor" } as const;
-  assert.equal(edgeLabel("is mentioned", past, silas.id), "is mentioned (past) ?");
-  assert.deepEqual(edgeClasses(past, silas.id).sort(), ["past", "rumor"]);
+  assert.equal(edgeLabel("secretly serves", past), "secretly serves (secret) (past) ?");
+  assert.deepEqual(edgeClasses(past).sort(), ["past", "rumor", "secret"]);
 });
 
 test("an Edge that is not Public says its level in words, before its other marks", () => {
-  assert.equal(edgeLabel("rules", { ...edge, level: "public" }, null), "rules");
-  assert.equal(edgeLabel("rules", { ...edge, level: "littleKnown" }, null), "rules (little known)");
-  assert.equal(edgeLabel("rules", { ...edge, level: "secret" }, null), "rules (secret)");
-  assert.equal(edgeLabel("rules", { ...edge, level: "unknown" }, null), "rules (unknown)");
+  assert.equal(edgeLabel("rules", { ...edge, level: "public" }), "rules");
+  assert.equal(edgeLabel("rules", { ...edge, level: "littleKnown" }), "rules (little known)");
+  assert.equal(edgeLabel("rules", { ...edge, level: "secret" }), "rules (secret)");
+  assert.equal(edgeLabel("rules", { ...edge, level: "unknown" }), "rules (unknown)");
   const past = { ...edge, time_state: "past", certainty: "rumor", level: "littleKnown" } as const;
-  assert.equal(edgeLabel("ruled", past, null), "ruled (little known) (past) ?");
+  assert.equal(edgeLabel("ruled", past), "ruled (little known) (past) ?");
 });
 
 test("an Edge that is not Public has a class for its level, beside the past and rumor ones", () => {
-  assert.deepEqual(edgeClasses({ ...edge, level: "public" }, null), []);
-  assert.deepEqual(edgeClasses({ ...edge, level: "littleKnown" }, null), ["little-known"]);
-  assert.deepEqual(edgeClasses({ ...edge, level: "secret" }, null), ["secret"]);
-  assert.deepEqual(edgeClasses({ ...edge, level: "unknown" }, null), ["unknown"]);
+  assert.deepEqual(edgeClasses({ ...edge, level: "public" }), []);
+  assert.deepEqual(edgeClasses({ ...edge, level: "littleKnown" }), ["little-known"]);
+  assert.deepEqual(edgeClasses({ ...edge, level: "secret" }), ["secret"]);
+  assert.deepEqual(edgeClasses({ ...edge, level: "unknown" }), ["unknown"]);
   const past = { ...edge, time_state: "past", certainty: "rumor", level: "unknown" } as const;
-  assert.deepEqual(edgeClasses(past, null).sort(), ["past", "rumor", "unknown"]);
+  assert.deepEqual(edgeClasses(past).sort(), ["past", "rumor", "unknown"]);
 });
 
-test("View as draws no level, and neither does a caller that names no viewer", () => {
-  for (const level of ["littleKnown", "secret", "unknown"] as const) {
-    for (const viewer of [silas.id, 0, undefined]) {
-      assert.equal(edgeLabel("rules", { ...edge, level }, viewer), "rules");
-      assert.deepEqual(edgeClasses({ ...edge, level }, viewer), []);
-    }
+test("an Edge whose level is not said has no mark", () => {
+  for (const level of [null, undefined]) {
+    assert.equal(edgeLabel("rules", { ...edge, level }), "rules");
+    assert.deepEqual(edgeClasses({ ...edge, level }), []);
   }
 });
 
