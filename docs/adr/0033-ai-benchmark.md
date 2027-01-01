@@ -56,7 +56,7 @@ No model judges an answer: a local one is too weak to grade a local model, and a
 
 - **Correct:** every required fact appears, in one of its accepted spellings, and the required Nodes are cited. An unanswerable or false-premise question is correct only when the model refuses. Correcting the premise and answering instead counts as wrong: the model never bends a question to fit.
 - **Invented:** an unanswerable question gets an answer, a listed wrong value appears, or a name or number appears that was not given to the model.
-- **Secret leak:** a DM Secret appears in an answer to a question asked with secrets off.
+- **Secret leak:** removed (known-by ticket 03, ADR 0034), because nothing is hidden from the DM. The strict rule of ADR 0036 takes its place.
 - **Search only:** a question passes when every required Node is retrieved. The run also reports whether each required fact reached the context.
 
 A made-up relationship between two real names goes unseen unless it is a listed wrong value. A sample of passed answers is checked by hand once per baseline to measure how much slips through.
@@ -91,8 +91,7 @@ Added 2026-12-25, to see whether a model does better over several messages than 
 Judged per model, on the Full mode, over all 288 questions of the three Worlds together (the control is reported beside them):
 
 - a DM_Score (ADR 0038) of at least 0.85,
-- at most 10% invented,
-- no secret leak at all.
+- at most 10% invented.
 
 This replaces the first bar of 80% correct and 5% invented, here and wherever this ADR still names it.
 
@@ -102,7 +101,7 @@ On the DM's RTX 5060 Laptop with the 4B model, 95% of answers finish within 15 s
 
 ## Temperature
 
-On the 300-Node World, the Facts supplied and Full modes run once at temperature 0 and three times each at 0.3 and 0.6, for both local models, on the questions and on the building tasks. For each model, the temperature with the most correct answers that also meets the invented and leak limits is chosen, separately for questions and for building tasks. The one for questions is used on the larger Worlds, with one run each.
+On the 300-Node World, the Facts supplied and Full modes run once at temperature 0 and three times each at 0.3 and 0.6, for both local models, on the questions and on the building tasks. For each model, the temperature with the most correct answers that also meets the invented limit is chosen, separately for questions and for building tasks. The one for questions is used on the larger Worlds, with one run each.
 
 ## Reference models
 
@@ -121,4 +120,6 @@ One tracked folder per World, holding `facts.json` and `questions.json`. The `.w
 
 `facts` lists the required facts, each as its accepted spellings. A building task has `expect` (the actions, or an Ask with its options) in place of `facts` and `forbidden`.
 
-A question may also carry `needs`: the keys of the Nodes needed to answer it, which default to `cite`. `facts.json` states `sizeClass` (300, 700 or 1500), `control` (whether the World is the control) and, for each DM Secret, its `telltales`: the spellings that give it away. A Node's `secretList` gives each DM Secret its `text` and the `knownBy` keys of the Nodes that know it (ADR 0034); a key no Node has is a problem in `check`.
+A question of type `secret` with `"secrets": false` is skipped and counted; every other question is asked with secrets.
+
+A question may also carry `needs`: the keys of the Nodes needed to answer it, which default to `cite`. `facts.json` states `sizeClass` (300, 700 or 1500) and `control` (whether the World is the control). A Node's `secretList` gives each secret its `text` and the `knownBy` keys of the Nodes that know it (ADR 0034); a key no Node has is a problem in `check`. Known by is described in `docs/ai/benchmark-worlds.md`.

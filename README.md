@@ -15,7 +15,9 @@ Wikis cause "wiki-fatigue" and blank-canvas paralysis: too much prose to write, 
 - a title and one or more **Labels** (Town, Faction, Person, Artifact, Session Log, or any label you create). Labels are free tags with no rules attached, so a Town can become a City at any time. Every Node keeps at least one Label; a Node created without one gets the built-in `Unsorted` Label. Custom Labels can be renamed and deleted, but built-in Labels cannot, and a Label still on Nodes can only be deleted after those Nodes are relabelled.
 - a **one-line hook** (max 200 characters, a hard limit), used on hover-cards and as the search anchor
 - **3–5 trait bullets** (a soft guideline)
-- **DM secrets**, a separate section kept apart from the rest of the card. Each secret has a **Known by** list of the Nodes that know it; with none, only you know it. A whole Node can be secret too, with the built-in `Secret` Label.
+- **Secrets**, a separate section of the card. Each says who knows it.
+
+Nodes, secrets and Edges each have a **Known by** field: Everyone, Only these (named Nodes), or Nobody. With Only these, a switch says whether they are hiding it. Together they give four levels: **Public**, **Little known**, **Secret** and **Unknown**. Nothing is hidden from you; **View as** shows the World as one Node knows it.
 
 **Edges** are directed, named relationships: `King Aldric --[secretly funds]--> The Red Hand`. Each edge has two independent properties:
 
@@ -38,7 +40,7 @@ Any edge can be reversed with **Reverse direction** on its action bar. It swaps 
 
 **Session logs.** After a session, write short bullets with `@mentions`. The app turns them into one-click proposals: flip an edge to past, add a new edge, or convert the session into a permanent historical event. Mentions alone produce candidates; if the local model is available it also proposes predicates and flips. Nothing changes canon without your click.
 
-**Safety.** Checkpoints are automatic and kept outside the World file: one is taken when a World opens (if it changed since its last Checkpoint), during long sessions (about every 30 minutes of editing), when it closes (Close World, or the window's X button) if it changed, and before any upgrade or restore. The newest 20 are kept. **Restore an earlier version** (in the World header) lists them by time and number of changes; restoring first keeps your current work as a Checkpoint, so restoring can itself be undone. There are no backup or save buttons. Undo and redo cover all graph edits within a session. Deleting a node asks for confirmation and tells you how many edges go with it.
+**Safety.** Checkpoints are automatic and kept outside the World file: one is taken when a World opens (if it changed since its last Checkpoint), during long sessions (about every 30 minutes of editing), when it closes (Close World, or the window's X button) if it changed, and before any upgrade or restore. The newest 20 are kept. **Restore an earlier version** (in the World header) lists them by time and number of changes; restoring first keeps your current work as a Checkpoint, so restoring can itself be undone. There are no backup or save buttons. Undo and redo cover all graph edits within a session. Deleting a node asks for confirmation and tells you how many edges go with it and how many facts nobody will know any more.
 
 ## Local AI
 
@@ -47,7 +49,7 @@ Any edge can be reversed with **Reverse direction** on its action bar. It swaps 
 - **VRAM-tiered models.** When a model loads, the app measures the free VRAM of the GPU you chose and picks the largest tier that fits a budget of the smaller of 4 GB and half of that free VRAM, so it can sit alongside other software. If no tier fits, AI features are unavailable.
 - **Installed for you.** The installer sets up the app. On first launch the app detects your GPU and offers to download the matching backend and models from this project's own release assets; if your free VRAM later calls for a different model, the AI panel offers that download too. Once downloaded, everything works offline (ADR 0011). You never have to find or install a model yourself.
 - **Apache-2.0 / MIT models only.** The project is Apache-2.0, and only equally permissive models are shipped.
-- **Secrets are opt-in.** Each node gets two embeddings, one with DM secrets and one without. The assistant searches the public one unless you tick "include secrets" for that conversation (off by default, clearly marked when on). Secret Nodes stay out of the public search, and the assistant does not see Known by lists yet.
+- **The assistant reads everything.** Each Node has one embedding over its whole text, secrets included, and the assistant is told who knows each fact.
 
 ### Models
 
