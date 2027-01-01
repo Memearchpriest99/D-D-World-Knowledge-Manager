@@ -541,7 +541,7 @@ fn the_system_message_opens_with_the_world_rules_and_the_timeline() {
          Timeline. The present date is 3 Highsun 412.\n\
          - The Drift (from the start until 1 Thaw 301). Before the coast had kings.\n\
          - The Crowned Age (from 1 Thaw 301 until 1 Thaw 401). Years count AK from its start and BK back from it.\n\
-         - The Quiet Years (from 1 Thaw 401 onward). Secret Era. DM Secret: The tide took the true king.\n\
+         - The Quiet Years (from 1 Thaw 401 onward). Secret Era. DM Secret (known to nobody in the World): The tide took the true king.\n\
          \n\
          You answer a Dungeon Master's questions"
     );
