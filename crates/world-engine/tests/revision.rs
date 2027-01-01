@@ -17,23 +17,23 @@ use world_engine::{
     notations_for_date, open_world, pinned_context, pinned_context_without_secret_texts,
     read_calendar, recent_worlds, record_recent_world, redo, remove_hop_button, rename_edge,
     rename_label, repeat_occurrences, repeat_occurrences_in_range, resolve_tiers,
-    restore_checkpoint, reverse_edge, save_calendar, save_eras, search_nodes, session_ai_request,
-    session_proposals, set_checkpoint_dir, set_edge_containment, set_node_dates, set_node_labels,
-    set_node_repeat, set_node_text, timeline_summary, tree_view, turn_off_calendar,
-    turn_on_calendar, unassign_label_from_tier, undo, update_node, world_revision, CalendarDate,
-    CalendarPreset, DateEntry, DatePrecision, EngineError, EraInput, EraStart, HopLimit,
-    NodeContent, NotationKind, RenameInput, RenameKind, Repeat, RestoreChats, TextField,
+    restore_checkpoint, reverse_edge, save_calendar, save_card, save_eras, search_nodes,
+    session_ai_request, session_proposals, set_checkpoint_dir, set_edge_containment,
+    set_node_dates, set_node_labels, set_node_repeat, set_node_text, timeline_summary, tree_view,
+    turn_off_calendar, turn_on_calendar, unassign_label_from_tier, undo, world_revision,
+    CalendarDate, CalendarPreset, CardContent, DateEntry, DatePrecision, EngineError, EraInput,
+    EraStart, HopLimit, NotationKind, RenameInput, RenameKind, Repeat, RestoreChats, TextField,
 };
 use world_engine::{
     delete_conversation, list_conversations, load_conversation, save_conversation,
-    ConversationKind, ConversationRecord, SecretContent,
+    ConversationKind, ConversationRecord, SecretEntry,
 };
 use world_engine::{edge_dates, edge_dates_of_node, set_edge_dates};
 use world_engine::{
     embedding_progress, keyword_search, semantic_search, stale_embeddings, store_embedding,
     EMBEDDING_DIMENSIONS,
 };
-use world_engine::{save_card, CardContent, KnownByContent, KnownByScope, SecretEntry};
+use world_engine::{KnownByContent, KnownByScope};
 
 /// A seeded World: two Nodes, one Edge between them, one custom Label placed in the City Tier.
 #[derive(Clone)]
@@ -115,14 +115,19 @@ fn fixture() -> Fixture {
     .unwrap();
     let a = create_node(&path, "Harasia").unwrap().id;
     let b = create_node(&path, "The Sapphire Empire").unwrap().id;
-    update_node(
+    save_card(
         &path,
         a,
-        NodeContent {
+        CardContent {
             title: "Harasia".into(),
-            secrets: vec![SecretContent {
+            secrets: vec![SecretEntry {
+                id: None,
                 text: "It is sinking.".into(),
-                ..Default::default()
+                known_by: KnownByContent {
+                    scope: KnownByScope::Nobody,
+                    being_hidden: false,
+                    knower_ids: vec![],
+                },
             }],
             ..Default::default()
         },
@@ -789,20 +794,6 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
-            name: "secret_texts",
-            kind: Reads,
-            run: |f| {
-                world_engine::secret_texts(&f.path, f.a).unwrap();
-            },
-        },
-        Command {
-            name: "node_known_by_count",
-            kind: Reads,
-            run: |f| {
-                world_engine::node_known_by_count(&f.path, f.a).unwrap();
-            },
-        },
-        Command {
             name: "facts_left_to_nobody",
             kind: Reads,
             run: |f| {
@@ -957,23 +948,6 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
-            name: "update_node",
-            kind: Writes,
-            run: |f| {
-                update_node(
-                    &f.path,
-                    f.a,
-                    NodeContent {
-                        title: "Harasia".into(),
-                        hook: "A changed hook".into(),
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .unwrap();
-            },
-        },
-        Command {
             name: "save_card",
             kind: Writes,
             run: |f| {
@@ -1088,13 +1062,6 @@ fn commands() -> Vec<Command> {
             },
         },
         Command {
-            name: "set_edge_audiences",
-            kind: Writes,
-            run: |f| {
-                world_engine::set_edge_audiences(&f.path, f.edge, &[f.a]).unwrap();
-            },
-        },
-        Command {
             name: "set_edge_known_by",
             kind: Writes,
             run: |f| {
@@ -1116,14 +1083,6 @@ fn commands() -> Vec<Command> {
                     knower_ids: vec![f.a],
                 };
                 world_engine::set_node_known_by(&f.path, f.cult, hidden_by_a).unwrap();
-            },
-        },
-        Command {
-            name: "accept_session_edge",
-            kind: Writes,
-            run: |f| {
-                world_engine::accept_session_edge(&f.path, f.b, f.a, "rules", Some("Harasia"))
-                    .unwrap();
             },
         },
         Command {
@@ -1150,13 +1109,6 @@ fn commands() -> Vec<Command> {
             kind: Reads,
             run: |f| {
                 world_engine::edge_known_by_of_node(&f.path, f.a).unwrap();
-            },
-        },
-        Command {
-            name: "edge_audiences_of_node",
-            kind: Reads,
-            run: |f| {
-                world_engine::edge_audiences_of_node(&f.path, f.a).unwrap();
             },
         },
         Command {

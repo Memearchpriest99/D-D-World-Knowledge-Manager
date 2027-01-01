@@ -6,8 +6,8 @@ use diagnostics::{install_global, LogConfig, Logger};
 use embeddings::{ask, save_chat, search, shared_embedding_model, ChatTurn, Conversation};
 use inference::{Ai, Cancel, FakeBackend, Priority};
 use world_engine::{
-    create_edge, create_node, create_world, parse_model_tiers, set_node_known_by, stale_embeddings,
-    store_embedding, update_node, KnownByContent, KnownByScope, NodeContent, SecretContent,
+    create_edge, create_node, create_world, parse_model_tiers, save_card, set_node_known_by,
+    stale_embeddings, store_embedding, CardContent, KnownByContent, KnownByScope, SecretEntry,
 };
 
 #[test]
@@ -20,16 +20,21 @@ fn a_secret_node_is_logged_by_id_and_count_only() {
     let duke = create_node(&world, "Duke Perrin").unwrap().id;
     let cult = create_node(&world, "The Quiet Hand").unwrap().id;
     let knower = create_node(&world, "Zorvath Kreel").unwrap().id;
-    let content = NodeContent {
+    let content = CardContent {
         title: "The Quiet Hand".into(),
         hook: "A cabal of poisoners.".into(),
-        secrets: vec![SecretContent {
+        secrets: vec![SecretEntry {
+            id: None,
             text: "It meets beneath Stonemere.".into(),
-            ..Default::default()
+            known_by: KnownByContent {
+                scope: KnownByScope::Nobody,
+                being_hidden: false,
+                knower_ids: vec![],
+            },
         }],
         ..Default::default()
     };
-    update_node(&world, cult, content, None).unwrap();
+    save_card(&world, cult, content, None).unwrap();
     let hidden = KnownByContent {
         scope: KnownByScope::Some,
         being_hidden: true,

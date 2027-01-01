@@ -13,10 +13,10 @@ use embeddings::{
 use inference::{Ai, Cancel, FakeBackend, Gpu, Priority};
 use tempfile::TempDir;
 use world_engine::{
-    create_edge, create_node, create_world, list_labels, parse_model_tiers, save_conversation,
-    set_node_known_by, set_node_labels, stale_embeddings, store_embedding, update_node,
-    ConversationKind, ConversationRecord, KnownByContent, KnownByScope, ModelTiers, NodeContent,
-    SecretContent,
+    create_edge, create_node, create_world, list_labels, parse_model_tiers, save_card,
+    save_conversation, set_node_known_by, set_node_labels, stale_embeddings, store_embedding,
+    CardContent, ConversationKind, ConversationRecord, KnownByContent, KnownByScope, ModelTiers,
+    SecretEntry,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -104,19 +104,24 @@ impl Rig {
 
     fn node(&self, title: &str, hook: &str, secret: Option<&str>) -> i64 {
         let id = create_node(&self.world, title).unwrap().id;
-        let content = NodeContent {
+        let content = CardContent {
             title: title.into(),
             hook: hook.into(),
             secrets: secret
-                .map(|text| SecretContent {
+                .map(|text| SecretEntry {
+                    id: None,
                     text: text.into(),
-                    ..Default::default()
+                    known_by: KnownByContent {
+                        scope: KnownByScope::Nobody,
+                        being_hidden: false,
+                        knower_ids: vec![],
+                    },
                 })
                 .into_iter()
                 .collect(),
             ..Default::default()
         };
-        update_node(&self.world, id, content, None).unwrap();
+        save_card(&self.world, id, content, None).unwrap();
         id
     }
 

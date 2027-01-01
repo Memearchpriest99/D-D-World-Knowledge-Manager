@@ -9,8 +9,8 @@ use inference::{
 use serde_json::json;
 use support::{gpu, rtx, Rig};
 use world_engine::{
-    create_node, create_world, list_labels, parse_model_tiers, set_node_labels, set_node_text,
-    update_node, NodeContent, TextField, WORLD_RULES_LABEL,
+    create_node, create_world, list_labels, parse_model_tiers, save_card, set_node_labels,
+    set_node_text, CardContent, TextField, WORLD_RULES_LABEL,
 };
 
 const HEADER: &str = "World Rules. These hold in this World";
@@ -26,10 +26,10 @@ fn world(rig: &Rig) -> (std::path::PathBuf, i64) {
         .unwrap()
         .id;
     let rule = create_node(&path, "No spellcasting").unwrap().id;
-    update_node(
+    save_card(
         &path,
         rule,
-        NodeContent {
+        CardContent {
             title: "No spellcasting".into(),
             hook: "Magic is not cast by anyone.".into(),
             ..Default::default()

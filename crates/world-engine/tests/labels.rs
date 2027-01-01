@@ -2,13 +2,13 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use support::links::{new_entry, nobody};
 use world_engine::CURRENT_SCHEMA_VERSION;
 
 use tempfile::tempdir;
 use world_engine::{
     create_label, create_node, create_world, get_node, list_labels, list_nodes,
-    list_nodes_with_label, open_world, set_node_labels, update_node, EngineError, NodeContent,
-    SecretContent,
+    list_nodes_with_label, open_world, save_card, set_node_labels, CardContent, EngineError,
 };
 
 const CORE_LABELS: [&str; 15] = [
@@ -138,16 +138,13 @@ fn labels_can_be_added_removed_and_swapped_freely_without_touching_the_card() {
     let dir = tempdir().unwrap();
     let path = new_world(dir.path());
     let id = create_node(&path, "Brackwater").unwrap().id;
-    let content = NodeContent {
+    let content = CardContent {
         title: "Brackwater".into(),
         hook: "A fishing town on a tidal river.".into(),
         traits: vec!["smells of brine".into()],
-        secrets: vec![SecretContent {
-            text: "The mayor is a lich.".into(),
-            ..Default::default()
-        }],
+        secrets: vec![new_entry("The mayor is a lich.", nobody())],
     };
-    update_node(&path, id, content.clone(), None).unwrap();
+    save_card(&path, id, content.clone(), None).unwrap();
     let town = label_id(&path, "Town/Village");
     let city = label_id(&path, "City");
     let person = label_id(&path, "Person");

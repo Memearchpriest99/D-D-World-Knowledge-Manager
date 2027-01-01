@@ -2,11 +2,15 @@
 //! changes in the same step as the text or the list it follows, and comes back exactly, with who knows it.
 mod support;
 
-use support::links::{assert_known_by, assert_public, cards, listed, secret, viewers, Cards};
-use support::{as_list, assert_sound, content, open, rows};
+use support::links::{
+    assert_known_by, assert_public, cards, entries, hidden_by, known_by, nobody, only, secret,
+    secret_to, viewers, Cards,
+};
+use support::{assert_sound, content, open, rows};
 use world_engine::{
     clear_undo_history, delete_node, history_labels, list_nodes, redo, rename_edge, reverse_edge,
-    set_edge_audiences, set_node_text, set_undo_clock, undo, update_node, NodeContent, TextField,
+    save_card, set_edge_known_by, set_node_text, set_undo_clock, undo, CardContent, KnownBy,
+    TextField,
 };
 
 /// The Duke reports to the Boar Guard (Silas knows), and pays the Guard for the Old Mill (Lady Ysra knows). The second
@@ -30,8 +34,8 @@ fn world() -> Cards {
     w
 }
 
-/// Every Edge with who sees it and who its badge lists.
-fn links(w: &Cards) -> Vec<(i64, Vec<i64>, Option<Vec<i64>>)> {
+/// Every Edge with who sees it and its Known by.
+fn links(w: &Cards) -> Vec<(i64, Vec<i64>, KnownBy)> {
     let ids: Vec<i64> = open(&w.path)
         .prepare("SELECT id FROM edges ORDER BY id")
         .unwrap()
@@ -40,7 +44,7 @@ fn links(w: &Cards) -> Vec<(i64, Vec<i64>, Option<Vec<i64>>)> {
         .map(|r| r.unwrap())
         .collect();
     ids.into_iter()
-        .map(|id| (id, viewers(&w.path, id), listed(&w.path, id)))
+        .map(|id| (id, viewers(&w.path, id), known_by(&w.path, id)))
         .collect()
 }
 
@@ -68,9 +72,9 @@ fn a_change_of_knowers_moves_the_link_in_the_same_step() {
     check(
         world(),
         |w| {
-            let mut list = as_list(&w.path, w.duke);
-            list[0].knower_ids = vec![w.duke];
-            list[1].knower_ids = vec![];
+            let mut list = entries(&w.path, w.duke);
+            list[0].known_by = hidden_by(&[w.duke]);
+            list[1].known_by = nobody();
             w.write(w.duke, "", list);
         },
         |w| {
@@ -85,7 +89,7 @@ fn moving_a_mention_into_public_text_is_one_step() {
     check(
         world(),
         |w| {
-            let mut list = as_list(&w.path, w.duke);
+            let mut list = entries(&w.path, w.duke);
             list[1].text = "He pays.".into();
             w.write(w.duke, &format!("Owns {}.", w.at(w.mill)), list);
         },
@@ -114,7 +118,7 @@ fn an_edge_that_becomes_secret_gets_its_own_audiences_back_on_undo() {
     let text = format!("Serves {}.", w.at(w.guard));
     w.write(w.duke, &text, vec![]);
     let link = w.link(w.duke, w.guard);
-    set_edge_audiences(&w.path, link, &[w.ysra, w.mill]).unwrap();
+    set_edge_known_by(&w.path, link, only(&[w.ysra, w.mill])).unwrap();
     clear_undo_history(&w.path);
     check(
         w,
@@ -131,7 +135,7 @@ fn an_edge_that_becomes_secret_gets_its_own_audiences_back_on_undo() {
 fn removing_a_secret_is_one_step_with_its_links() {
     check(
         world(),
-        |w| w.write(w.duke, "", as_list(&w.path, w.duke)[..1].to_vec()),
+        |w| w.write(w.duke, "", entries(&w.path, w.duke)[..1].to_vec()),
         |w| {
             assert_known_by(&w.path, w.link(w.duke, w.guard), &[w.silas]);
             assert!(w.edges(w.duke, w.mill).is_empty());
@@ -150,7 +154,7 @@ fn naming_another_node_in_the_same_save_is_undone_exactly() {
     check(
         world(),
         |w| {
-            let mut list = as_list(&w.path, w.duke);
+            let mut list = entries(&w.path, w.duke);
             list[1].text = format!("He pays {}.", w.at(w.silas));
             w.write(w.duke, "", list);
         },
@@ -167,7 +171,7 @@ fn swapping_a_secret_for_a_new_one_that_names_the_same_node_is_undone_exactly() 
     check(
         world(),
         |w| {
-            let mut list = as_list(&w.path, w.duke);
+            let mut list = entries(&w.path, w.duke);
             list[1] = secret(format!("He burned {}.", w.at(w.mill)), &[w.duke]);
             w.write(w.duke, "", list);
         },
@@ -214,11 +218,11 @@ fn renaming_the_named_node_is_undone_and_the_link_stays_known_by_the_same() {
     check(
         world(),
         |w| {
-            let content = NodeContent {
+            let content = CardContent {
                 title: "Wolf Guard".into(),
                 ..Default::default()
             };
-            update_node(&w.path, w.guard, content, None).unwrap();
+            save_card(&w.path, w.guard, content, None).unwrap();
         },
         |w| assert_known_by(&w.path, w.link(w.duke, w.guard), &[w.silas, w.ysra]),
     );
@@ -250,7 +254,7 @@ fn a_renamed_link_left_without_its_secret_gets_its_knowers_back_on_undo() {
     clear_undo_history(&w.path);
     check(
         w,
-        |w| w.write(w.duke, "", as_list(&w.path, w.duke)[..1].to_vec()),
+        |w| w.write(w.duke, "", entries(&w.path, w.duke)[..1].to_vec()),
         |w| assert_known_by(&w.path, link, &[]),
     );
 }
@@ -261,11 +265,11 @@ fn typing_a_mention_over_several_autosaves_is_one_step_with_its_link() {
         world(),
         |w| {
             let group = Some("node:5:secret:new-1");
-            let list = as_list(&w.path, w.duke);
+            let list = entries(&w.path, w.duke);
             let save = |text: String| {
                 let mut typed = list.clone();
                 let mut new = secret(text, &[w.silas]);
-                new.id = as_list(&w.path, w.duke).get(2).and_then(|s| s.id);
+                new.id = entries(&w.path, w.duke).get(2).and_then(|s| s.id);
                 typed.push(new);
                 w.write_in(w.duke, "", typed, group);
             };
@@ -284,7 +288,7 @@ fn typing_that_ends_where_it_began_leaves_no_step_on_a_card_with_secret_links() 
     // would get an Undo that does nothing.
     let w = world();
     let before = content(&w.path);
-    let list = as_list(&w.path, w.duke);
+    let list = entries(&w.path, w.duke);
     for hook in ["T", "Th", ""] {
         w.write_in(w.duke, hook, list.clone(), Some("node:5:hook"));
     }
@@ -301,7 +305,7 @@ fn retyping_a_mention_within_one_group_keeps_who_knows_the_link() {
             let group = Some("node:5:secret:2");
             let mill = w.at(w.mill);
             for text in ["He pays.".to_string(), format!("He pays for {mill}.")] {
-                let mut list = as_list(&w.path, w.duke);
+                let mut list = entries(&w.path, w.duke);
                 list[1].text = text;
                 w.write_in(w.duke, "", list, group);
             }
@@ -347,8 +351,8 @@ fn each_change_of_the_list_is_its_own_step() {
     let link = w.link(w.duke, w.mill);
     let steps = [vec![w.silas], vec![], vec![w.silas, w.duke]];
     for knowers in &steps {
-        let mut list = as_list(&w.path, w.duke);
-        list[1].knower_ids = knowers.clone();
+        let mut list = entries(&w.path, w.duke);
+        list[1].known_by = secret_to(&knowers);
         w.write(w.duke, "", list);
     }
     for knowers in [&steps[1], &steps[0], &vec![w.ysra]] {

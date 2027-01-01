@@ -10,13 +10,12 @@ use support::links::{
     assert_known, assert_public, cards, choice, entries, everyone, hidden_by, new_entry, nobody,
     only, secret, sent_back, viewers, Cards,
 };
-use support::{as_list, assert_sound, content, open};
+use support::{assert_sound, content, open};
 use world_engine::{
-    clear_undo_history, create_edge, create_node, delete_edge, delete_node, edge_audiences_of_node,
-    edge_known_by_of_node, get_edge, get_node, history_labels, list_unplaced, neighbourhood_page,
-    redo, rename_edge, reverse_edge, save_card, set_edge_known_by, set_undo_clock, tree_view, undo,
-    AudienceNode, EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel,
-    KnownByScope, Node,
+    clear_undo_history, create_edge, create_node, delete_edge, delete_node, edge_known_by_of_node,
+    get_edge, get_node, history_labels, list_unplaced, neighbourhood_page, redo, rename_edge,
+    reverse_edge, save_card, set_edge_known_by, set_undo_clock, tree_view, undo, AudienceNode,
+    EdgeFilter, EngineError, HopLimit, KnownBy, KnownByContent, KnownByLevel, KnownByScope, Node,
 };
 
 const LIE: &str = "He is a changeling.";
@@ -593,18 +592,6 @@ fn a_mention_in_public_text_still_takes_the_link_over_whatever_the_secret_says()
     }
 }
 
-#[test]
-fn the_older_list_has_no_entry_for_a_link_everyone_knows() {
-    let (w, link) = linked(|w| vec![everyone(), only(&[w.silas])]);
-    for end in [w.duke, w.guard] {
-        assert_eq!(edge_audiences_of_node(&w.path, end).unwrap(), []);
-    }
-    set(&w, 0, nobody());
-    let listed = edge_audiences_of_node(&w.path, w.duke).unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].edge_id, link);
-}
-
 // ---- setting it on the link itself -------------------------------------------------------------
 
 /// The refusal of a Known by set on this link, which must change nothing.
@@ -735,42 +722,6 @@ fn links_from_several_cards_each_name_their_own_and_one_without_a_secret_names_n
     assert_eq!(named(&w, w.guard, link), [] as [&str; 0]);
 
     let hook = format!("Beside {}.", w.at(w.guard));
-    w.write(w.mill, &hook, as_list(&w.path, w.mill));
+    w.write(w.mill, &hook, entries(&w.path, w.mill));
     assert_eq!(named(&w, w.guard, other), [] as [&str; 0], "public now");
-}
-
-// ---- the older way to say who knows a secret ---------------------------------------------------
-
-#[test]
-fn the_old_operation_says_nobody_with_an_empty_list_and_hidden_with_any_other() {
-    let (w, link) = linked(|_| vec![nobody()]);
-    let text = entries(&w.path, w.duke)[0].text.clone();
-    for before in [everyone(), only(&[w.silas]), nobody()] {
-        for (ids, expected) in [
-            (vec![], nobody()),
-            (vec![w.silas], hidden_by(&[w.silas])),
-            (vec![w.ysra, w.silas], hidden_by(&[w.silas, w.ysra])),
-        ] {
-            set(&w, 0, before.clone());
-            let mut list = as_list(&w.path, w.duke);
-            list[0].knower_ids = ids;
-
-            w.write(w.duke, "", list);
-
-            assert_eq!(sent_back(&the_only(&w)), expected);
-            assert_known(&w.path, link, &expected);
-        }
-    }
-    w.write(w.duke, "", vec![secret(text, &[w.ysra])]);
-    assert_eq!(sent_back(&the_only(&w)), hidden_by(&[w.ysra]), "a new one");
-}
-
-#[test]
-fn the_old_operation_with_what_the_card_already_has_records_no_step_and_keeps_redo() {
-    let w = duke(nobody());
-    for sent in [nobody(), hidden_by(&[w.silas])] {
-        set(&w, 0, sent.clone());
-        assert_no_step(&w, || w.write(w.duke, "", as_list(&w.path, w.duke)));
-        assert_eq!(sent_back(&the_only(&w)), sent);
-    }
 }

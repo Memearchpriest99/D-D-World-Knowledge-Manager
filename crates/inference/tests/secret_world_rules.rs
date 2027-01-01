@@ -6,9 +6,9 @@ mod support;
 use inference::{pinned_rules, suggest_session_proposals, SESSION_PROPOSAL_KIND};
 use support::{rtx, Rig};
 use world_engine::{
-    calendar_preset, create_node, create_world, list_labels, save_calendar, save_eras,
-    set_node_known_by, set_node_labels, set_node_text, update_node, CalendarPreset, EraInput,
-    KnownByContent, KnownByScope, NodeContent, NotationKind, SecretContent, TextField,
+    calendar_preset, create_node, create_world, list_labels, save_calendar, save_card, save_eras,
+    set_node_known_by, set_node_labels, set_node_text, CalendarPreset, CardContent, EraInput,
+    KnownByContent, KnownByScope, NotationKind, SecretEntry, TextField,
 };
 
 #[test]
@@ -28,17 +28,21 @@ fn a_session_prompt_pins_a_world_rule_that_is_a_secret_node_and_sends_no_secret_
     };
     let hidden = node("The Gods are dead", &["World Rules"]);
     let knower = node("Zorvath Kreel", &["Person"]);
-    let content = NodeContent {
+    let content = CardContent {
         title: "The Gods are dead".into(),
         hook: "No prayer has been answered since the Sundering.".into(),
         traits: vec!["Temples stand empty".into()],
-        secrets: vec![SecretContent {
+        secrets: vec![SecretEntry {
             id: None,
             text: "The Archon killed them.".into(),
-            knower_ids: vec![knower],
+            known_by: KnownByContent {
+                scope: KnownByScope::Some,
+                being_hidden: true,
+                knower_ids: vec![knower],
+            },
         }],
     };
-    update_node(&path, hidden, content, None).unwrap();
+    save_card(&path, hidden, content, None).unwrap();
     let hidden_by = KnownByContent {
         scope: KnownByScope::Some,
         being_hidden: true,

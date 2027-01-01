@@ -4,15 +4,15 @@
 mod support;
 
 use support::links::{
-    assert_known, cards, choice, everyone, hidden_by, known_by, listed, nobody, node_known_by,
-    only, secret, sent_back, Cards,
+    assert_known, cards, choice, everyone, hidden_by, known_by, nobody, node_known_by, only,
+    secret, sent_back, Cards,
 };
 use support::{assert_sound, content, stored_node_knowers, stored_node_known_by};
 use world_engine::{
     accept_session_edge_known_by, clear_undo_history, create_historical_event, create_node,
     delete_node, get_edge, get_node, history_labels, list_labels, list_nodes, list_stubs, redo,
-    set_node_known_by, set_node_labels, undo, update_node, Certainty, EngineError, KnownByContent,
-    KnownByScope, NodeContent, TimeState, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
+    save_card, set_node_known_by, set_node_labels, undo, CardContent, Certainty, EngineError,
+    KnownByContent, KnownByScope, TimeState, HISTORICAL_EVENT_LABEL, SESSION_LOG_LABEL,
 };
 
 fn set_labels(w: &Cards, node: i64, names: &[&str]) {
@@ -255,6 +255,10 @@ fn a_new_knower_whose_title_two_nodes_have_by_now_is_refused_and_not_guessed() {
         matches!(&refused, EngineError::AmbiguousAudience { node_ids, .. } if *node_ids == [w.ysra, twin]),
         "{refused:?}"
     );
+    let message = refused.to_string();
+    for id in [w.ysra, twin] {
+        assert!(message.contains(&format!("Node {id}")), "{message}");
+    }
     assert_eq!(content(&w.path), before);
 }
 
@@ -265,13 +269,13 @@ fn a_new_knower_whose_title_two_nodes_have_by_now_is_refused_and_not_guessed() {
 fn log(w: &Cards, known_by: KnownByContent) -> i64 {
     let log = create_node(&w.path, "The Night of Ash").unwrap().id;
     set_labels(w, log, &[SESSION_LOG_LABEL]);
-    let card = NodeContent {
+    let card = CardContent {
         title: "The Night of Ash".into(),
         hook: format!("{} burned.", w.at(w.mill)),
         traits: vec![format!("{} paid {}.", w.at(w.duke), w.at(w.guard))],
         secrets: vec![secret("The Duke lit the fire.", &[w.ysra])],
     };
-    update_node(&w.path, log, card, None).unwrap();
+    save_card(&w.path, log, card, None).unwrap();
     set_node_known_by(&w.path, log, known_by).unwrap();
     clear_undo_history(&w.path);
     log
@@ -324,7 +328,8 @@ fn the_edges_of_an_event_that_kept_its_known_by_are_ordinary_edges() {
     assert_eq!(ends, expected);
     for edge in &made.edges {
         assert!(!edge.secret, "{edge:?}");
-        assert_eq!(listed(&w.path, edge.id), None, "{edge:?}");
+        let known = known_by(&w.path, edge.id);
+        assert_eq!(sent_back(&known), everyone(), "{edge:?}");
     }
 }
 

@@ -4,14 +4,15 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use support::links::{new_entry, nobody};
 
 use support::use_temp_checkpoints;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     checkpoint_on_open, create_label, create_node, create_world, delete_node, embedding_progress,
-    history_labels, keyword_search, list_checkpoints, restore_checkpoint, semantic_search,
-    set_node_labels, stale_embeddings, store_embedding, undo, update_node, world_revision,
-    EmbeddingJob, EngineError, NodeContent, RestoreChats, SecretContent, EMBEDDING_DIMENSIONS,
+    history_labels, keyword_search, list_checkpoints, restore_checkpoint, save_card,
+    semantic_search, set_node_labels, stale_embeddings, store_embedding, undo, world_revision,
+    CardContent, EmbeddingJob, EngineError, RestoreChats, EMBEDDING_DIMENSIONS,
 };
 
 const MODEL: &str = "qwen3-embedding-0.6b-q5_k_m";
@@ -47,10 +48,10 @@ fn world() -> World {
 
 fn node(path: &Path, title: &str, hook: &str, traits: &[&str], secrets: &str) -> i64 {
     let id = create_node(path, title).unwrap().id;
-    update_node(
+    save_card(
         path,
         id,
-        NodeContent {
+        CardContent {
             title: title.into(),
             hook: hook.into(),
             traits: traits.iter().map(|t| t.to_string()).collect(),
@@ -58,10 +59,7 @@ fn node(path: &Path, title: &str, hook: &str, traits: &[&str], secrets: &str) ->
             secrets: if secrets.trim().is_empty() {
                 Vec::new()
             } else {
-                vec![SecretContent {
-                    text: secrets.into(),
-                    ..Default::default()
-                }]
+                vec![new_entry(secrets, nobody())]
             },
         },
         None,
@@ -171,10 +169,10 @@ fn stored_vectors_are_fresh_until_the_node_changes() {
     assert_eq!(embed_all(&w.path, MODEL), 1);
     assert!(stale_embeddings(&w.path, MODEL).unwrap().is_empty());
 
-    update_node(
+    save_card(
         &w.path,
         id,
-        NodeContent {
+        CardContent {
             title: "The Gilded Flagon".into(),
             hook: "A tavern by the docks".into(),
             ..Default::default()
@@ -192,16 +190,13 @@ fn a_secrets_edit_makes_the_vector_stale() {
     let id = node(&w.path, "Duke Arvel", "Ruler", &[], "");
     embed_all(&w.path, MODEL);
 
-    update_node(
+    save_card(
         &w.path,
         id,
-        NodeContent {
+        CardContent {
             title: "Duke Arvel".into(),
             hook: "Ruler".into(),
-            secrets: vec![SecretContent {
-                text: "A lich".into(),
-                ..Default::default()
-            }],
+            secrets: vec![new_entry("A lich", nobody())],
             ..Default::default()
         },
         None,
@@ -233,10 +228,10 @@ fn a_vector_for_content_that_changed_meanwhile_is_not_stored() {
     let w = world();
     let id = node(&w.path, "Harasia", "A city", &[], "");
     let job = job_for(&w.path, id);
-    update_node(
+    save_card(
         &w.path,
         id,
-        NodeContent {
+        CardContent {
             title: "Harasia".into(),
             hook: "A walled city".into(),
             ..Default::default()
@@ -418,10 +413,10 @@ fn undoing_an_edit_leaves_the_vector_stale_rather_than_restoring_it() {
     let w = world();
     let id = node(&w.path, "Harasia", "A city", &[], "");
     embed_all(&w.path, MODEL);
-    update_node(
+    save_card(
         &w.path,
         id,
-        NodeContent {
+        CardContent {
             title: "Harasia".into(),
             hook: "A walled city".into(),
             ..Default::default()
@@ -450,10 +445,10 @@ fn a_changed_node_is_not_found_by_its_old_text_before_the_refresh_runs() {
     embed_all(&w.path, MODEL);
 
     // The DM deletes the secret. The re-embed has not run yet.
-    update_node(
+    save_card(
         &w.path,
         duke,
-        NodeContent {
+        CardContent {
             title: "Duke Arvel".into(),
             hook: "Ruler of the river city".into(),
             ..Default::default()

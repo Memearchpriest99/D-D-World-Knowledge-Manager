@@ -8,8 +8,8 @@ use embeddings::{search, shared_embedding_model, FallbackReason, Progress, Refre
 use inference::{Ai, AiState, Cancel, FakeBackend, GenerateRequest, Gpu, Message};
 use tempfile::TempDir;
 use world_engine::{
-    create_node, create_world, embedding_progress, parse_model_tiers, stale_embeddings,
-    update_node, ModelTiers, NodeContent, SecretContent,
+    create_node, create_world, embedding_progress, parse_model_tiers, save_card, stale_embeddings,
+    CardContent, KnownByContent, KnownByScope, ModelTiers, SecretEntry,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -72,10 +72,10 @@ fn rig(devices: Vec<Gpu>, titles: &[&str]) -> Rig {
 }
 
 fn set_hook(world: &Path, id: i64, title: &str, hook: &str) {
-    update_node(
+    save_card(
         world,
         id,
-        NodeContent {
+        CardContent {
             title: title.into(),
             hook: hook.into(),
             ..Default::default()
@@ -309,16 +309,21 @@ fn before_anything_is_indexed_search_falls_back_to_keywords() {
 fn with_ai_and_an_index_search_is_by_meaning_and_finds_a_node_by_its_secret_and_its_public_text() {
     let rig = rig(vec![rtx()], &["Harasia"]);
     let duke = create_node(&rig.world, "Duke Arvel").unwrap().id;
-    let content = NodeContent {
+    let content = CardContent {
         title: "Duke Arvel".into(),
         hook: "Lord of the river lands.".into(),
-        secrets: vec![SecretContent {
+        secrets: vec![SecretEntry {
+            id: None,
             text: "He poisoned queen Ysolde.".into(),
-            ..Default::default()
+            known_by: KnownByContent {
+                scope: KnownByScope::Nobody,
+                being_hidden: false,
+                knower_ids: vec![],
+            },
         }],
         ..Default::default()
     };
-    update_node(&rig.world, duke, content, None).unwrap();
+    save_card(&rig.world, duke, content, None).unwrap();
     let (r, _) = refresher(&rig, &model());
     r.open(&rig.world);
     wait_for("the backfill", || fully_embedded(&r, 2));

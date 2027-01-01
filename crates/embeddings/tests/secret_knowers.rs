@@ -6,9 +6,9 @@ use diagnostics::{install_global, LogConfig, Logger};
 use embeddings::{ask, shared_embedding_model, AnswerKind, Conversation};
 use inference::{Ai, Cancel, FakeBackend, Priority};
 use world_engine::{
-    create_edge, create_node, create_world, list_labels, parse_model_tiers, set_edge_known_by,
-    set_node_known_by, set_node_labels, stale_embeddings, store_embedding, update_node,
-    KnownByContent, KnownByScope, NodeContent, SecretContent, WORLD_RULES_LABEL,
+    create_edge, create_node, create_world, list_labels, parse_model_tiers, save_card,
+    set_edge_known_by, set_node_known_by, set_node_labels, stale_embeddings, store_embedding,
+    CardContent, KnownByContent, KnownByScope, SecretEntry, WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list. The question shares no word with the name.
@@ -49,18 +49,22 @@ fn who_knows_a_fact_reaches_the_model_and_never_the_log() {
             ["Relics are bones.", "The gods sleep."],
         ),
     ] {
-        let secret = |text: &str| SecretContent {
+        let secret = |text: &str| SecretEntry {
             id: None,
             text: text.into(),
-            knower_ids: vec![KNOWER_ID],
+            known_by: KnownByContent {
+                scope: KnownByScope::Some,
+                being_hidden: true,
+                knower_ids: vec![KNOWER_ID],
+            },
         };
-        let content = NodeContent {
+        let content = CardContent {
             title: title.into(),
             hook: hook.into(),
             secrets: secrets.map(secret).to_vec(),
             ..Default::default()
         };
-        let saved = update_node(&world, id, content, None).unwrap();
+        let saved = save_card(&world, id, content, None).unwrap();
         let known_by = saved.secrets[1].known_by.as_ref().unwrap();
         assert_eq!(known_by.knowers[0].title, KNOWER);
     }

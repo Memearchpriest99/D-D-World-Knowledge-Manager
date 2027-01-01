@@ -12,11 +12,10 @@ use tempfile::{tempdir, TempDir};
 use world_engine::{
     calendar_preset, create_edge, create_node, create_world, delete_node, get_node, hidden_in_view,
     list_labels, list_nodes, list_unplaced, neighbourhood_page, neighbourhood_uncapped,
-    resolve_tiers, save_calendar, save_card, set_edge_audiences, set_edge_certainty,
-    set_edge_known_by, set_edge_time_state, set_node_dates, set_node_known_by, set_node_labels,
-    tree_view, undo, CalendarDate, CalendarPreset, CardContent, Certainty, DateEntry,
-    DatePrecision, EdgeFilter, EngineError, HopLimit, KnownByLevel, Neighbourhood, Node, TimeState,
-    TreeNode, NODE_CAP,
+    resolve_tiers, save_calendar, save_card, set_edge_certainty, set_edge_known_by,
+    set_edge_time_state, set_node_dates, set_node_known_by, set_node_labels, tree_view, undo,
+    CalendarDate, CalendarPreset, CardContent, Certainty, DateEntry, DatePrecision, EdgeFilter,
+    EngineError, HopLimit, KnownByLevel, Neighbourhood, Node, TimeState, TreeNode, NODE_CAP,
 };
 
 struct World {
@@ -207,7 +206,7 @@ fn scene() -> Scene {
     let trades = w.edge(aldric, market, "trades at");
     let serves = w.edge(cult, market, "meets at");
     let leads = w.edge(aldric, cult, "leads");
-    set_edge_audiences(&w.path, leads, &[aldric]).unwrap();
+    set_edge_known_by(&w.path, leads, only(&[aldric])).unwrap();
     let rules = w.edge(cult, harbour, "rules");
     Scene {
         w,
@@ -996,7 +995,7 @@ fn a_secret_node_its_audience_knows_is_shown_even_when_all_its_edges_are_hidden(
     let harbour = w.node("Harbour");
     let cult = w.secret_node("The Cult", &[], &[silas]);
     let rules = w.edge(cult, harbour, "rules");
-    set_edge_audiences(&w.path, rules, &[harbour]).unwrap();
+    set_edge_known_by(&w.path, rules, only(&[harbour])).unwrap();
     let view = as_seen_by(silas);
 
     assert_eq!(w.hidden(view), (vec![harbour], vec![rules]));
@@ -1020,7 +1019,7 @@ fn a_secret_node_nobody_on_its_list_is_shown_for_no_audience_at_all() {
     let harbour = w.node("Harbour");
     let cult = w.secret_node("The Cult", &[], &[]);
     let rules = w.edge(cult, harbour, "rules");
-    set_edge_audiences(&w.path, rules, &[harbour]).unwrap();
+    set_edge_known_by(&w.path, rules, only(&[harbour])).unwrap();
     let view = as_seen_by(silas);
 
     assert!(w.hidden(view).0.contains(&cult));

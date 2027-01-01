@@ -4,11 +4,12 @@ mod support;
 
 use std::path::PathBuf;
 
+use support::links::{hidden_by, secret_to};
 use support::{assert_sound, content, stored_secrets};
 use tempfile::{tempdir, TempDir};
 use world_engine::{
-    clear_undo_history, create_node, create_world, history_labels, redo, set_undo_clock, undo,
-    update_node, NodeContent, SecretContent,
+    clear_undo_history, create_node, create_world, history_labels, redo, save_card, set_undo_clock,
+    undo, CardContent, SecretEntry,
 };
 
 /// Duke Perrin with two secrets. The second is the newest in the World and mentions the Boar Guard.
@@ -23,25 +24,25 @@ struct World {
     second: i64,
 }
 
-fn entry(id: Option<i64>, text: &str, knower_ids: &[i64]) -> SecretContent {
-    SecretContent {
+fn entry(id: Option<i64>, text: &str, knower_ids: &[i64]) -> SecretEntry {
+    SecretEntry {
         id,
         text: text.into(),
-        knower_ids: knower_ids.to_vec(),
+        known_by: secret_to(knower_ids),
     }
 }
 
 impl World {
-    fn save(&self, title: &str, list: Vec<SecretContent>, group: Option<&str>) {
-        let content = NodeContent {
+    fn save(&self, title: &str, list: Vec<SecretEntry>, group: Option<&str>) {
+        let content = CardContent {
             title: title.into(),
             secrets: list,
             ..Default::default()
         };
-        update_node(&self.path, self.duke, content, group).unwrap();
+        save_card(&self.path, self.duke, content, group).unwrap();
     }
 
-    fn first(&self) -> SecretContent {
+    fn first(&self) -> SecretEntry {
         entry(Some(self.first), "He is a changeling.", &[self.silas])
     }
 
@@ -49,7 +50,7 @@ impl World {
         format!("He reports to @[Boar Guard](node:{}).", self.guard)
     }
 
-    fn second(&self) -> SecretContent {
+    fn second(&self) -> SecretEntry {
         entry(
             Some(self.second),
             &self.second_text(),
@@ -86,7 +87,7 @@ fn world() -> World {
         first: 0,
         second: 0,
     };
-    let list = [w.first(), w.second()].map(|s| SecretContent { id: None, ..s });
+    let list = [w.first(), w.second()].map(|s| SecretEntry { id: None, ..s });
     w.save("Duke Perrin", list.to_vec(), None);
     let stored = stored_secrets(&w.path, duke);
     (w.first, w.second) = (stored[0].id, stored[1].id);
@@ -136,8 +137,8 @@ fn a_save_that_changes_several_secrets_and_knowers_is_one_step() {
 #[test]
 fn a_change_of_knowers_alone_is_undone_exactly() {
     check(|w| {
-        let first = SecretContent {
-            knower_ids: vec![w.ysra, w.duke],
+        let first = SecretEntry {
+            known_by: hidden_by(&[w.ysra, w.duke]),
             ..w.first()
         };
         w.save("Duke Perrin", vec![first, w.second()], None);
@@ -191,7 +192,7 @@ fn clearing_a_secret_and_typing_again_is_one_step_that_brings_its_knowers_back()
 #[test]
 fn typing_in_two_secrets_is_two_steps() {
     let w = world();
-    let changed = SecretContent {
+    let changed = SecretEntry {
         text: "He is cursed.".into(),
         ..w.first()
     };
@@ -201,7 +202,7 @@ fn typing_in_two_secrets_is_two_steps() {
         Some("node:4:secret:1"),
     );
     let between = content(&w.path);
-    let owes = SecretContent {
+    let owes = SecretEntry {
         text: "He owes.".into(),
         ..w.second()
     };

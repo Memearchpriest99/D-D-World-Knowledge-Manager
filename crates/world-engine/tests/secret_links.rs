@@ -3,11 +3,14 @@
 //! These tests use no Edge.secret, so who knows an Edge is read from View as and from the list behind its badge.
 mod support;
 
-use support::links::{assert_known_by, assert_public, cards, listed, secret, viewers, Cards};
-use support::{as_list, open, rows};
+use support::links::{
+    assert_known_by, assert_public, cards, entries, hidden_by, known_by, only, secret, secret_to,
+    viewers, Cards,
+};
+use support::{open, rows};
 use world_engine::{
     create_edge, delete_node, edges_of_node, get_edge, get_node, rename_edge, reverse_edge,
-    set_edge_audiences, set_node_text, update_node, NodeContent, TextField,
+    save_card, set_edge_known_by, set_node_text, CardContent, KnownByLevel, TextField,
 };
 
 // ---- who knows the link ------------------------------------------------------------------------
@@ -43,7 +46,7 @@ fn two_secrets_that_name_one_node_make_one_link_known_by_whoever_knows_either() 
     let link = w.link(w.duke, w.guard);
     assert_known_by(&w.path, link, &[w.silas, w.ysra]);
 
-    let mut left = as_list(&w.path, w.duke);
+    let mut left = entries(&w.path, w.duke);
     left.remove(1);
     w.write(w.duke, "", left.clone());
     assert_eq!(w.link(w.duke, w.guard), link, "the link is kept");
@@ -70,8 +73,8 @@ fn the_link_follows_each_change_of_the_secrets_known_by_list() {
     let w = cards();
     let link = w.duke_reports(&[w.silas]);
     for knowers in [vec![w.silas, w.duke], vec![w.ysra], vec![], vec![w.silas]] {
-        let mut list = as_list(&w.path, w.duke);
-        list[0].knower_ids = knowers.clone();
+        let mut list = entries(&w.path, w.duke);
+        list[0].known_by = secret_to(&knowers);
         w.write(w.duke, "", list);
         assert_eq!(w.link(w.duke, w.guard), link);
         assert_known_by(&w.path, link, &knowers);
@@ -139,7 +142,7 @@ fn an_edge_that_becomes_secret_loses_the_audiences_it_had() {
     let text = format!("Serves {}.", w.at(w.guard));
     w.write(w.duke, &text, vec![]);
     let link = w.link(w.duke, w.guard);
-    set_edge_audiences(&w.path, link, &[w.ysra]).unwrap();
+    set_edge_known_by(&w.path, link, only(&[w.ysra])).unwrap();
 
     w.write(w.duke, "", vec![secret(&text, &[w.silas])]);
 
@@ -193,8 +196,8 @@ fn a_renamed_link_stays_secret_and_still_follows_the_known_by_list() {
     rename_edge(&w.path, link, "secretly serves").unwrap();
     assert_known_by(&w.path, link, &[w.silas]);
 
-    let mut list = as_list(&w.path, w.duke);
-    list[0].knower_ids = vec![w.ysra];
+    let mut list = entries(&w.path, w.duke);
+    list[0].known_by = hidden_by(&[w.ysra]);
     w.write(w.duke, "", list);
 
     assert_eq!(w.link(w.duke, w.guard), link, "no second Edge");
@@ -225,7 +228,7 @@ fn a_renamed_link_whose_secret_goes_stays_and_is_known_by_nobody() {
         let w = cards();
         let link = w.duke_reports(&[w.silas]);
         rename_edge(&w.path, link, "secretly serves").unwrap();
-        let mut list = as_list(&w.path, w.duke);
+        let mut list = entries(&w.path, w.duke);
         if removed {
             list.clear();
         } else {
@@ -238,7 +241,7 @@ fn a_renamed_link_whose_secret_goes_stays_and_is_known_by_nobody() {
         assert_known_by(&w.path, link, &[]);
 
         // A later save changes nothing, and a new secret that names the Node says again who knows the link.
-        w.write(w.duke, "Of the marches.", as_list(&w.path, w.duke));
+        w.write(w.duke, "Of the marches.", entries(&w.path, w.duke));
         assert_known_by(&w.path, link, &[]);
         assert_eq!(w.duke_reports(&[w.ysra]), link);
         assert_known_by(&w.path, link, &[w.ysra]);
@@ -255,7 +258,7 @@ fn a_reversed_link_stays_secret_with_the_same_knowers_after_either_card_is_saved
     // The Boar Guard is its source now, and nothing on that card says why the link is secret.
     w.write(w.guard, "Wears a tusk.", vec![]);
     assert_known_by(&w.path, link, &[w.silas]);
-    w.write(w.duke, "Of the marches.", as_list(&w.path, w.duke));
+    w.write(w.duke, "Of the marches.", entries(&w.path, w.duke));
     assert_known_by(&w.path, link, &[w.silas]);
 }
 
@@ -276,7 +279,7 @@ fn a_reversed_link_follows_its_holder_when_the_save_removes_the_secret_it_came_f
 
     // The secret goes and another that names the Boar Guard comes, in one save.
     let (w, link) = reversed();
-    assert_eq!(as_list(&w.path, w.duke).len(), 1);
+    assert_eq!(entries(&w.path, w.duke).len(), 1);
     let text = format!("He is the brother of {}.", w.at(w.guard));
     w.write(w.duke, "", vec![secret(text, &[w.ysra])]);
     assert_known_by(&w.path, link, &[w.ysra]);
@@ -328,7 +331,8 @@ fn a_link_without_a_secret_follows_whichever_end_names_the_other_next() {
             let (w, link) = left_over(reversed);
             let (saved, other) = ends(&w);
             w.write(saved, &format!("Fears {}.", w.at(other)), vec![]);
-            assert_eq!(listed(&w.path, link), None, "public text, {case}");
+            let level = known_by(&w.path, link).level;
+            assert_eq!(level, KnownByLevel::Public, "public text, {case}");
             assert_public(&w.path, link);
         }
     }
@@ -376,16 +380,16 @@ fn a_secret_beside_older_public_text_takes_the_link_only_once_that_text_goes() {
     w.write(w.guard, &hook, vec![secret(text, &[w.ysra])]);
     assert_left_alone();
 
-    let content = NodeContent {
+    let content = CardContent {
         title: "Wolf Guard".into(),
         hook: hook.clone(),
-        secrets: as_list(&w.path, w.guard),
+        secrets: entries(&w.path, w.guard),
         ..Default::default()
     };
-    update_node(&w.path, w.guard, content, None).unwrap();
+    save_card(&w.path, w.guard, content, None).unwrap();
     assert_left_alone();
 
-    w.write(w.guard, "", as_list(&w.path, w.guard));
+    w.write(w.guard, "", entries(&w.path, w.guard));
     assert_known_by(&w.path, link, &[w.ysra]);
     assert_eq!(row_count(), 1);
 }
@@ -400,8 +404,8 @@ fn two_nodes_whose_secrets_name_each_other_have_a_link_each_that_follows_its_own
     assert_known_by(&w.path, from_duke, &[w.silas]);
     assert_known_by(&w.path, from_guard, &[w.ysra]);
 
-    let mut list = as_list(&w.path, w.duke);
-    list[0].knower_ids = vec![w.mill];
+    let mut list = entries(&w.path, w.duke);
+    list[0].known_by = hidden_by(&[w.mill]);
     w.write(w.duke, "", list);
     assert_known_by(&w.path, from_duke, &[w.mill]);
     assert_known_by(&w.path, from_guard, &[w.ysra]);
@@ -419,12 +423,12 @@ fn renaming_the_named_node_or_the_holder_leaves_the_link_as_it_was() {
     let w = cards();
     let link = w.duke_reports(&[w.silas]);
     for (id, title) in [(w.guard, "Wolf Guard"), (w.duke, "Duke Perrin II")] {
-        let content = NodeContent {
+        let content = CardContent {
             title: title.into(),
-            secrets: as_list(&w.path, id),
+            secrets: entries(&w.path, id),
             ..Default::default()
         };
-        update_node(&w.path, id, content, None).unwrap();
+        save_card(&w.path, id, content, None).unwrap();
         assert_eq!(w.link(w.duke, w.guard), link);
         assert_known_by(&w.path, link, &[w.silas]);
     }

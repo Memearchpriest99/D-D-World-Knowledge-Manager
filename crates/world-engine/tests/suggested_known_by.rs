@@ -8,9 +8,9 @@ use support::links::{
     cards, everyone, hidden_by, known_by, nobody, node_known_by, only, sent_back, Cards,
 };
 use world_engine::{
-    create_node, delete_node, list_labels, list_nodes, session_ai_request, session_proposals,
-    set_node_known_by, set_node_labels, update_node, world_revision, AiPredicateSuggestion,
-    AiSessionReply, KnownBy, KnownByContent, KnownByLevel, NodeContent, SessionAiRequest,
+    create_node, delete_node, list_labels, list_nodes, save_card, session_ai_request,
+    session_proposals, set_node_known_by, set_node_labels, world_revision, AiPredicateSuggestion,
+    AiSessionReply, CardContent, KnownBy, KnownByContent, KnownByLevel, SessionAiRequest,
     SESSION_LOG_LABEL,
 };
 
@@ -20,12 +20,12 @@ fn log(w: &Cards, bullets: Vec<String>) -> i64 {
     let labels = list_labels(&w.path).unwrap();
     let label = labels.iter().find(|l| l.name == SESSION_LOG_LABEL).unwrap();
     set_node_labels(&w.path, log, &[label.id]).unwrap();
-    let card = NodeContent {
+    let card = CardContent {
         title: "Session 1".into(),
         traits: bullets,
         ..Default::default()
     };
-    update_node(&w.path, log, card, None).unwrap();
+    save_card(&w.path, log, card, None).unwrap();
     log
 }
 

@@ -10,9 +10,9 @@ use support::open;
 use tempfile::{tempdir, TempDir};
 use world_engine::{
     create_node, create_world, edges_of_node, get_node, keyword_search, list_labels,
-    pinned_context, pinned_context_without_secret_texts, rename_edge, session_ai_request,
-    set_node_known_by, set_node_labels, stale_embeddings, update_node, NodeContent, SecretContent,
-    SESSION_LOG_LABEL, WORLD_RULES_LABEL,
+    pinned_context, pinned_context_without_secret_texts, rename_edge, save_card,
+    session_ai_request, set_node_known_by, set_node_labels, stale_embeddings, CardContent,
+    SecretEntry, SESSION_LOG_LABEL, WORLD_RULES_LABEL,
 };
 
 /// A name and an id that can only come from a Known by list.
@@ -45,18 +45,18 @@ fn world() -> World {
         )
         .unwrap();
     set_label(&path, rule, WORLD_RULES_LABEL);
-    let secret = |text: &str| SecretContent {
+    let secret = |text: &str| SecretEntry {
         id: None,
         text: text.into(),
-        knower_ids: vec![KNOWER_ID],
+        known_by: hidden_by(&[KNOWER_ID]),
     };
-    let content = NodeContent {
+    let content = CardContent {
         title: "No spellcasting".into(),
         hook: "Magic is not cast.".into(),
         secrets: vec![secret(SECRET), secret("Relics are bones.")],
         ..Default::default()
     };
-    let saved = update_node(&path, rule, content, None).unwrap();
+    let saved = save_card(&path, rule, content, None).unwrap();
     let known_by = saved.secrets[1].known_by.as_ref().unwrap();
     assert_eq!(known_by.knowers[0].title, KNOWER);
     World {
@@ -123,7 +123,7 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
     let relic = create_node(&w.path, "Relic").unwrap().id;
     let session = create_node(&w.path, "Session 1").unwrap().id;
     set_label(&w.path, session, SESSION_LOG_LABEL);
-    let content = NodeContent {
+    let content = CardContent {
         title: "Session 1".into(),
         traits: vec![format!(
             "@[No spellcasting](node:{}) broke @[Relic](node:{relic}).",
@@ -131,7 +131,7 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
         )],
         ..Default::default()
     };
-    update_node(&w.path, session, content, None).unwrap();
+    save_card(&w.path, session, content, None).unwrap();
 
     let prompt = session_ai_request(&w.path, session)
         .unwrap()
@@ -151,28 +151,28 @@ fn a_session_prompt_has_no_secret_text_and_no_known_by_list() {
 #[test]
 fn session_ai_request_never_sends_secret_text_or_a_known_by_list() {
     let w = world();
-    let known = |text: String| SecretContent {
+    let known = |text: String| SecretEntry {
         id: None,
         text,
-        knower_ids: vec![KNOWER_ID],
+        known_by: hidden_by(&[KNOWER_ID]),
     };
     let relic = create_node(&w.path, "Relic").unwrap().id;
     let cult = create_node(&w.path, "The Cult").unwrap().id;
     set_node_known_by(&w.path, cult, hidden_by(&[KNOWER_ID])).unwrap();
-    let content = NodeContent {
+    let content = CardContent {
         title: "The Cult".into(),
         secrets: vec![known(format!(
             "It feeds the @[Relic](node:{relic}) with blood."
         ))],
         ..Default::default()
     };
-    update_node(&w.path, cult, content, None).unwrap();
+    save_card(&w.path, cult, content, None).unwrap();
     // A renamed secret link is one of the Cult's current Edges, so the prompt lists it.
     let link = edges_of_node(&w.path, cult).unwrap()[0].edge.id;
     assert!(rename_edge(&w.path, link, "secretly tends").unwrap().secret);
     let session = create_node(&w.path, "Session 1").unwrap().id;
     set_label(&w.path, session, SESSION_LOG_LABEL);
-    let content = NodeContent {
+    let content = CardContent {
         title: "Session 1".into(),
         traits: vec![format!(
             "@[The Cult](node:{cult}) broke @[No spellcasting](node:{}).",
@@ -181,7 +181,7 @@ fn session_ai_request_never_sends_secret_text_or_a_known_by_list() {
         secrets: vec![known(format!("The @[Relic](node:{relic}) was a forgery."))],
         ..Default::default()
     };
-    update_node(&w.path, session, content, None).unwrap();
+    save_card(&w.path, session, content, None).unwrap();
 
     let request = session_ai_request(&w.path, session)
         .unwrap()
