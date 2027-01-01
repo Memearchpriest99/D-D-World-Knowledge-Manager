@@ -391,14 +391,14 @@ fn an_answer_can_cite_whoever_the_lore_or_a_world_rule_names_as_knowing_it() {
 #[test]
 fn only_the_knowers_that_are_named_can_be_cited() {
     let rig = rig();
-    let ids: Vec<i64> = (0..10)
+    let ids: Vec<i64> = (0..12)
         .map(|n| create_node(&rig.world, &format!("Spy {n}")).unwrap().id)
         .collect();
     set_node_known_by(&rig.world, rig.duke, only(&ids)).unwrap();
 
     let lore = lore_context(&rig.world, &[rig.duke]).unwrap();
 
-    let named: Vec<String> = ids[..8]
+    let named: Vec<String> = ids[..10]
         .iter()
         .enumerate()
         .map(|(n, id)| format!("Spy {n} [{id}]"))
@@ -408,7 +408,7 @@ fn only_the_knowers_that_are_named_can_be_cited() {
     assert!(first.ends_with(&known), "{first}");
     let citable: Vec<i64> = lore.citable().iter().map(|c| c.id).collect();
     assert_eq!(citable[0], rig.duke);
-    assert_eq!(citable[1..], ids[..8]);
+    assert_eq!(citable[1..], ids[..10]);
 }
 
 // ---- the vectors ---------------------------------------------------------------------------------
