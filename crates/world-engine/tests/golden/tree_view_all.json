@@ -77,6 +77,7 @@
             "name": "Ruin"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
         "secrets": [
           {
@@ -132,6 +133,7 @@
             "name": "City"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
         "secrets": [],
         "stub": false,
@@ -170,6 +172,7 @@
             "name": "Dungeon/POI"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
         "secrets": [],
         "stub": false,
@@ -206,6 +209,7 @@
             "name": "Person"
           }
         ],
+        "level": "public",
         "over_trait_nudge": false,
         "secrets": [],
         "stub": false,
@@ -242,6 +246,7 @@
             "name": "City"
           }
         ],
+        "level": "public",
         "over_trait_nudge": true,
         "secrets": [],
         "stub": false,
