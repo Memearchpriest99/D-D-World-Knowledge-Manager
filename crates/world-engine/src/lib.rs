@@ -798,7 +798,7 @@ fn upgrade_1_to_2(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
 
 /// Adds Nodes and the full-text index over title, hook and traits.
 /// The index is an external-content FTS5 table kept in step by triggers, so
-/// every write in the same transaction updates it. DM Secrets are not indexed.
+/// every write in the same transaction updates it. Secrets are not indexed.
 fn upgrade_2_to_3(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
     tx.execute_batch(
         "CREATE TABLE nodes (
@@ -1227,7 +1227,7 @@ pub struct Node {
     /// The Labels on this Node, sorted by name.
     pub labels: Vec<Label>,
     pub traits: Vec<String>,
-    /// Every DM Secret of this Node in the DM's order, each with the Nodes that know it.
+    /// Every secret of this Node in the DM's order, each with the Nodes that know it.
     pub secrets: Vec<Secret>,
     /// True while the Node has a title and nothing else (no hook, no traits and no secret).
     pub stub: bool,

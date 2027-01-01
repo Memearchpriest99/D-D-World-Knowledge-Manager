@@ -116,10 +116,10 @@ pub fn estimate_tokens(text: &str) -> usize {
     ascii.div_ceil(ASCII_CHARS_PER_TOKEN) + other * NON_ASCII_TOKENS
 }
 
-/// The pinned text for the World's World Rules Nodes, within `budget_tokens`, with each rule's DM Secrets (ADR 0034).
+/// The pinned text for the World's World Rules Nodes, within `budget_tokens`, with each rule's secrets (ADR 0034).
 ///
 /// Rules are taken in a stable order: the order the DM created them (Node id; the World has no other
-/// ordering for Nodes). Each rule is one line of its public hook and traits, and its DM Secrets, each with who knows it
+/// ordering for Nodes). Each rule is one line of its public hook and traits, and its secrets, each with who knows it
 /// in words (`known_by_words`). Once a rule's
 /// line would go over the budget, it and every later rule are left out and named in `left_out`. A rule is pinned like
 /// any other whoever knows it, and is named in `left_out` when it does not fit.
@@ -127,7 +127,7 @@ pub fn pinned_context(path: &Path, budget_tokens: usize) -> Result<PinnedContext
     pinned_context_on(path, budget_tokens, true)
 }
 
-/// `pinned_context` without the text of any DM Secret, for a prompt with little space or one that must not carry
+/// `pinned_context` without the text of any secret, for a prompt with little space or one that must not carry
 /// secret text (ADR 0034, the Session Log). It hides nothing: a rule's title, hook and traits are all in it, and a
 /// rule is pinned like any other. The same rules, order and budget as `pinned_context`, but with no words of who
 /// knows a rule or a secret, and `knowers` is empty.

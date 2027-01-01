@@ -1,5 +1,5 @@
 //! Embeddings (ADR 0012): one vector per Node, kept in a derived table in the World file. The vector is
-//! built from the title, the Labels, the hook, the DM Secrets and the traits. It is tagged with the embedding
+//! built from the title, the Labels, the hook, the secrets and the traits. It is tagged with the embedding
 //! model that made it and a hash of the text it was made from, so a vector whose model or text no longer
 //! matches is stale.
 //!
@@ -308,7 +308,7 @@ pub fn semantic_search(
 
 /// The fallback when the embedding model is unavailable: Nodes whose title or hook contains any word of
 /// `query` (or a word starting with it), best first by full-text rank with titles weighted above hooks.
-/// Traits and DM Secrets are never searched, and every Node is searched, secret ones included (ADR 0034).
+/// Traits and secrets are never searched, and every Node is searched, secret ones included (ADR 0034).
 pub fn keyword_search(
     path: &Path,
     query: &str,

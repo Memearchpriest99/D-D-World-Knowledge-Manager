@@ -442,7 +442,7 @@ pub struct TimelineSummary {
 
 /// The timeline summary for the Lore Assistant's prompt (ADR 0031, ticket 13). Empty when the World has no calendar.
 /// The first line is the present date; then one line per Era in order, cut at the budget. Eras that do not fit are
-/// named by count, so the model knows the list is partial. A secret Era's DM Secret is always included (ADR 0034).
+/// named by count, so the model knows the list is partial. A secret Era's secret is always included (ADR 0034).
 pub fn timeline_summary(path: &Path, budget_tokens: usize) -> Result<TimelineSummary, EngineError> {
     let Some(calendar) = calendar::read_calendar(path)? else {
         return Ok(TimelineSummary {
@@ -486,7 +486,7 @@ fn not_shown(count: usize) -> String {
     format!("{count} later Eras are not shown.")
 }
 
-/// One Era as a line: its name, its date range, its hook, its Epoch labels and, for a secret Era, its DM Secret.
+/// One Era as a line: its name, its date range, its hook, its Epoch labels and, for a secret Era, its secret.
 fn era_line(calendar: &Calendar, eras: &[Era], index: usize) -> String {
     let era = &eras[index];
     let from = match era.start {
