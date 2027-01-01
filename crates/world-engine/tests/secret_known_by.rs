@@ -559,7 +559,7 @@ fn a_renamed_or_reversed_link_still_takes_its_known_by_from_its_secret() {
     let (w, link) = linked(|w| vec![only(&[w.silas])]);
     rename_edge(&w.path, link, "fears").unwrap();
     let reversed = reverse_edge(&w.path, link).unwrap();
-    assert_eq!(reversed.level, Some(KnownByLevel::LittleKnown));
+    assert_eq!(reversed.level, KnownByLevel::LittleKnown);
     for sent in [everyone(), nobody(), hidden_by(&[w.ysra])] {
         set(&w, 0, sent.clone());
         assert_known(&w.path, link, &sent);

@@ -334,8 +334,8 @@ fn the_level_of_a_node_does_not_change_the_level_of_its_edges() {
     for sent in [nobody(), hidden_by(&[w.silas]), only(&[w.silas])] {
         set(&w, w.guard, sent);
         let level = |id| get_edge(&w.path, id).unwrap().level;
-        assert_eq!(level(open_to_all), Some(KnownByLevel::Public));
-        assert_eq!(level(limited), Some(KnownByLevel::LittleKnown));
+        assert_eq!(level(open_to_all), KnownByLevel::Public);
+        assert_eq!(level(limited), KnownByLevel::LittleKnown);
     }
 
     set(&w, w.guard, everyone());

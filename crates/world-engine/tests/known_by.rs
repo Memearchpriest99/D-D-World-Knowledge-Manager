@@ -242,10 +242,10 @@ fn an_edge_carries_its_level_wherever_the_dm_reads_it() {
     ] {
         for id in [edge, inside] {
             set_edge_known_by(&w.path, id, sent.clone()).unwrap();
-            assert_eq!(get_edge(&w.path, id).unwrap().level, Some(level));
+            assert_eq!(get_edge(&w.path, id).unwrap().level, level);
         }
         let card = edges_of_node(&w.path, w.guard).unwrap();
-        assert!(card.iter().all(|e| e.edge.level == Some(level)), "{card:?}");
+        assert!(card.iter().all(|e| e.edge.level == level), "{card:?}");
         for (what, edges) in [
             (
                 "the graph",
@@ -254,11 +254,7 @@ fn an_edge_carries_its_level_wherever_the_dm_reads_it() {
             ("the Tree", tree_edges(&w.path, EdgeFilter::default())),
         ] {
             let drawn = edges.iter().find(|e| e.id == inside);
-            assert_eq!(
-                drawn.map(|e| e.level),
-                Some(Some(level)),
-                "{what} at {level:?}"
-            );
+            assert_eq!(drawn.map(|e| e.level), Some(level), "{what} at {level:?}");
         }
     }
 }
@@ -270,8 +266,8 @@ fn renaming_or_reversing_an_edge_keeps_its_known_by() {
         let known = set_edge_known_by(&w.path, edge, sent).unwrap();
         let renamed = rename_edge(&w.path, edge, "commands").unwrap();
         let reversed = reverse_edge(&w.path, edge).unwrap();
-        assert_eq!(renamed.level, Some(known.level));
-        assert_eq!(reversed.level, Some(known.level));
+        assert_eq!(renamed.level, known.level);
+        assert_eq!(reversed.level, known.level);
         assert_eq!(known_by(&w.path, edge), known);
     }
 }
@@ -419,6 +415,13 @@ fn an_edge_for_only_these_with_no_knower_left_in_the_file_is_hidden_from_every_a
         // A write by the engine moves the revision, so no answer comes from a graph read before the change.
         create_node(&w.path, "Fenwick").unwrap();
 
+        // The DM reads it as known to nobody, as a Node or a secret in that state. `known_by` checks the Edge's level too.
+        let known = known_by(&w.path, edge);
+        assert_eq!(
+            (known.scope, known.being_hidden),
+            (KnownByScope::Nobody, false)
+        );
+        assert_eq!(known.level, KnownByLevel::Unknown);
         assert_eq!(viewers(&w.path, edge), [] as [i64; 0]);
         for audience in [w.duke, w.guard, w.silas] {
             let filter = as_known_to(audience);
@@ -467,10 +470,7 @@ fn view_as_says_the_level_of_every_edge_it_shows() {
         }
         for (what, edges) in drawn(as_known_to(w.silas)) {
             assert!(edges.iter().any(|e| e.id == inside), "{what} draws it");
-            assert!(
-                edges.iter().all(|e| e.level == Some(level)),
-                "{what}: {edges:?}"
-            );
+            assert!(edges.iter().all(|e| e.level == level), "{what}: {edges:?}");
         }
     }
     // Nobody knows an Unknown Edge. It is drawn only when Ghosted asks for the DM's answer, which has its level.
@@ -483,7 +483,7 @@ fn view_as_says_the_level_of_every_edge_it_shows() {
     for (what, edges) in drawn(EdgeFilter::default()) {
         assert!(!edges.is_empty(), "{what}");
         assert!(
-            edges.iter().all(|e| e.level == Some(KnownByLevel::Unknown)),
+            edges.iter().all(|e| e.level == KnownByLevel::Unknown),
             "{what}: {edges:?}"
         );
     }
@@ -504,7 +504,7 @@ fn view_as_says_the_level_a_secret_link_has_from_its_secret() {
 
         let edges = graph_edges(&w.path, w.duke, as_known_to(w.silas));
         let seen: Vec<_> = edges.iter().map(|e| (e.id, e.level)).collect();
-        assert_eq!(seen, [(link, Some(level))]);
+        assert_eq!(seen, [(link, level)]);
     }
 }
 
@@ -528,7 +528,7 @@ fn a_secret_link_takes_its_known_by_from_its_secrets() {
     assert_eq!(known.level, KnownByLevel::Unknown);
     assert_eq!(
         get_edge(&w.path, link).unwrap().level,
-        Some(KnownByLevel::Unknown)
+        KnownByLevel::Unknown
     );
 }
 
