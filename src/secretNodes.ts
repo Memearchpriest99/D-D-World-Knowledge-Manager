@@ -42,7 +42,7 @@ export function nodesInView<T extends Pick<SecretNodeLike, "known_by">>(nodes: T
 }
 
 /** The secrets of a card an Audience knows. The card keeps every row; only the drawn rows are filtered. */
-export function secretsInView<T extends { knownBy: KnownBy }>(rows: T[], viewer: ViewAs): T[] {
+export function secretsInView<T extends { knownBy: Omit<KnownBy, "level"> }>(rows: T[], viewer: ViewAs): T[] {
   return viewer === null ? rows : rows.filter((r) => knownTo(r.knownBy, viewer));
 }
 

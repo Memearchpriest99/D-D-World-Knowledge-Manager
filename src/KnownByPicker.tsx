@@ -137,7 +137,7 @@ export function KnownByField({
 }: {
   subject: string;
   nodes: AudienceNode[];
-  knownBy: KnownBy;
+  knownBy: Omit<KnownBy, "level">;
   onSave: (content: KnownByContent) => Promise<boolean>;
   waits?: boolean;
 }) {

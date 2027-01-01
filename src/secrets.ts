@@ -24,8 +24,11 @@ export interface SecretRow {
   key: string;
   id: number | null;
   text: string;
-  knownBy: KnownBy;
+  knownBy: SecretKnownBy;
 }
+
+/** Who knows a secret on the card. The level is null until a save answers: only the engine says it. */
+export type SecretKnownBy = Omit<KnownBy, "level"> & { level: KnownByLevel | null };
 
 /** One entry of the list a save sends: its Known by is the choice, and the engine trims the text it stores. */
 export interface SecretEntry {
@@ -35,7 +38,7 @@ export interface SecretEntry {
 }
 
 /** The Known by of a new secret: nobody knows it until the DM widens it. */
-const NEW_KNOWN_BY: KnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: "unknown" };
+const NEW_KNOWN_BY: SecretKnownBy = { scope: "nobody", beingHidden: false, knowers: [], level: null };
 
 export const REMOVE_SECRET_WARNING = "Older Checkpoints keep this text.";
 
@@ -56,7 +59,7 @@ export function isBlank(text: string): boolean {
  */
 export function forgetMissingSecrets(rows: SecretRow[], held: SecretData[]): SecretRow[] {
   const ids = new Set(held.map((s) => s.id));
-  return rows.map((r) => (r.id !== null && !ids.has(r.id) ? { ...r, id: null } : r));
+  return rows.map((r) => (r.id !== null && !ids.has(r.id) ? { ...r, id: null, knownBy: { ...r.knownBy, level: null } } : r));
 }
 
 /**
@@ -91,19 +94,9 @@ export function editSecretText(rows: SecretRow[], key: string, text: string): Se
 }
 
 /**
- * The level a choice means, for a row no save has answered yet (a new row, or one whose text a save cleared). Only the
- * engine says a level for a saved secret; this is the same rule as the engine's, for the one row it has not seen.
- */
-function chosenLevel(content: KnownByContent): KnownByLevel {
-  if (content.scope === "everyone") return "public";
-  if (content.scope === "nobody") return "unknown";
-  return content.beingHidden ? "secret" : "littleKnown";
-}
-
-/**
- * The rows with one row's Known by set to this choice. The knowers are named from `nodes`, lowest id first. A saved row
- * keeps its level until a save answers, since only the engine says it; a row with no id takes the level of the choice.
- * Other rows are the same objects.
+ * The rows with one row's Known by set to this choice. The knowers are named from `nodes`, lowest id first. The row keeps
+ * its level: a saved row keeps the engine's until a save answers, and a row with no id has none (null). Other rows are
+ * the same objects.
  */
 export function setSecretKnownBy(
   rows: SecretRow[],
@@ -117,8 +110,10 @@ export function setSecretKnownBy(
     : [];
   return rows.map((r) => {
     if (r.key !== key) return r;
-    const level = r.id === null ? chosenLevel(content) : r.knownBy.level;
-    return { ...r, knownBy: { scope: content.scope, beingHidden: some && content.beingHidden, knowers, level } };
+    return {
+      ...r,
+      knownBy: { scope: content.scope, beingHidden: some && content.beingHidden, knowers, level: r.knownBy.level },
+    };
   });
 }
 
@@ -160,7 +155,7 @@ export function mergeSavedSecrets(now: SecretRow[], sent: SecretRow[], saved: Se
       const unchanged = sentRow !== undefined && sameKnownBy(r.knownBy, sentRow.knownBy);
       return { ...r, id: s.id, knownBy: unchanged ? s.knownBy : r.knownBy };
     }
-    if (sentByKey.has(r.key)) return { ...r, id: null };
+    if (sentByKey.has(r.key)) return { ...r, id: null, knownBy: { ...r.knownBy, level: null } };
     return r;
   });
 }
