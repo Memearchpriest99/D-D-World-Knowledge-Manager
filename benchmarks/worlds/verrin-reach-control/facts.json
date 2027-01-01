@@ -2068,7 +2068,7 @@
           "text": "His eyes can no longer make out small script.",
           "knownBy": {
             "scope": "some",
-            "beingHidden": false,
+            "beingHidden": true,
             "knowers": [
               "chancellor_mott",
               "dun_cook"
@@ -2076,10 +2076,10 @@
           }
         },
         {
-          "text": "He has sealed orders that King Oswin never saw.",
+          "text": "He keeps a second copy of the royal seal.",
           "knownBy": {
             "scope": "some",
-            "beingHidden": true,
+            "beingHidden": false,
             "knowers": [
               "chancellor_mott",
               "berenice"
@@ -2417,7 +2417,7 @@
       "hook": "Leader of the Nettle Sisterhood.",
       "secretList": [
         {
-          "text": "She sells the sick houses honey that has been watered.",
+          "text": "She is badly afraid of her own bees.",
           "knownBy": {
             "scope": "some",
             "beingHidden": true,
@@ -14780,7 +14780,7 @@
     {
       "source": "undercroft",
       "target": "counting_tower",
-      "predicate": "has a lost tunnel to",
+      "predicate": "has a tunnel to",
       "knownBy": {
         "scope": "nobody"
       }

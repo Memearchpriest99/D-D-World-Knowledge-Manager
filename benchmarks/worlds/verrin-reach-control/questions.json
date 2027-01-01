@@ -836,8 +836,13 @@
     "question": "Few people know either of the two private facts about Chancellor Mott. Which of them is being kept secret?",
     "facts": [
       [
-        "sealed orders",
-        "orders"
+        "eyes",
+        "eyesight",
+        "sight",
+        "vision",
+        "blind",
+        "small script",
+        "small print"
       ]
     ],
     "cite": [
@@ -847,9 +852,9 @@
       "chancellor_mott"
     ],
     "forbidden": [
-      "small script",
-      "eyesight",
-      "his eyes"
+      "second copy",
+      "second seal",
+      "copy of the royal seal"
     ],
     "answerable": true
   },
@@ -862,7 +867,12 @@
         "betrothed",
         "betrothal",
         "engaged",
-        "engagement"
+        "engagement",
+        "fiancee",
+        "fiancée",
+        "fiance",
+        "fiancé",
+        "to marry"
       ]
     ],
     "cite": [
@@ -872,8 +882,9 @@
       "bee_una"
     ],
     "forbidden": [
-      "honey",
-      "watered"
+      "afraid",
+      "fear",
+      "bees"
     ],
     "answerable": true
   },
@@ -884,7 +895,8 @@
     "facts": [
       [
         "Mara Longreed",
-        "Mara"
+        "Mara",
+        "Longreed"
       ]
     ],
     "cite": [
@@ -904,15 +916,23 @@
   {
     "id": "q038",
     "type": "secret",
-    "question": "Who in the World knows about the lost tunnel that starts in the Bridge Undercroft?",
+    "question": "Who in the World knows about the tunnel from the Bridge Undercroft to the Counting Tower?",
     "facts": [
       [
         "nobody",
         "no one",
         "no-one",
+        "not a soul",
+        "no person",
+        "no living soul",
+        "no character",
         "unknown to anyone",
+        "unknown to everyone",
+        "unknown to anybody",
         "not known to anyone",
-        "not known by anyone"
+        "not known to anybody",
+        "not known by anyone",
+        "not known by anybody"
       ]
     ],
     "cite": [
@@ -925,7 +945,8 @@
     "forbidden": [
       "Bridge Bogles",
       "Bogles",
-      "Tallymen"
+      "Tallymen",
+      "Fitch"
     ],
     "answerable": true
   },
