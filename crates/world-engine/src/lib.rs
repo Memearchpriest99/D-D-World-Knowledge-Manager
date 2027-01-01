@@ -1242,6 +1242,8 @@ pub struct Node {
     /// Who knows this Node, with its level (ADR 0034, amendment of 2026-12-30). `Some` in every answer to the DM, `None`
     /// in an answer for an Audience (View as), which never says who else knows a Node.
     pub known_by: Option<known_by::KnownBy>,
+    /// How widely the Node is known: the level of `known_by`, on its own so that View as can show it without the knowers.
+    pub level: KnownByLevel,
 }
 
 /// The editable fields of a Node. Title is required; the rest may be empty.
@@ -1601,6 +1603,8 @@ fn node_from_row(row: &rusqlite::Row) -> rusqlite::Result<Node> {
         over_trait_nudge,
         is_session_log: false,
         known_by: None,
+        // `secrets::attach` sets the level. Until then the Node never reads as Public.
+        level: KnownByLevel::Unknown,
     })
 }
 
@@ -1974,8 +1978,7 @@ pub struct Edge {
     pub containment: bool,
     /// True when the Edge comes from a secret and follows it: who knows it is the knowers of those secrets (ADR 0034).
     pub secret: bool,
-    /// How widely the Edge is known (ADR 0034). None in a View as, where it would tell the Audience who else knows
-    /// the Edge; the DM always has it.
+    /// How widely the Edge is known (ADR 0034). Every answer says it, View as included: a level names nobody.
     pub level: Option<KnownByLevel>,
 }
 
