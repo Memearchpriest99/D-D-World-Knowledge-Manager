@@ -582,7 +582,14 @@ fn secret_knowers_of_edges(
 /// they hide it; one without becomes Everyone. Then one search vector per Node: the public vectors are dropped and the
 /// full ones kept under their own Node, and the chats lose their read-secrets mark. Idempotent: each change is made only
 /// when its column or table still has the old shape, so a Node whose text did not change is not indexed again.
-pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+///
+/// Returns what the DM is told. `label_seen` is whether the DM ever saw the built-in Secret Label (the World was at
+/// version 17 or 18, or it had a Label of that name before). The Label's line is given only then.
+pub(crate) fn upgrade_18_to_19(
+    tx: &Transaction,
+    path: &Path,
+    label_seen: bool,
+) -> Result<Vec<String>, EngineError> {
     super::conversations::secure(tx, path)?;
     let has_column = |table: &str, name: &str| -> Result<bool, EngineError> {
         tx.query_row(
@@ -607,13 +614,17 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
         )
         .map_err(|e| classify(path, e))?;
     }
-    tx.execute_batch(
-        "UPDATE edges SET known_by_scope = 'some'
-         WHERE secret = 0 AND known_by_scope = 'everyone'
-           AND id IN (SELECT edge_id FROM edge_audiences);",
-    )
-    .map_err(|e| classify(path, e))?;
-    if !has_column("secrets", "known_by_scope")? {
+    let edges = tx
+        .execute(
+            "UPDATE edges SET known_by_scope = 'some'
+             WHERE secret = 0 AND known_by_scope = 'everyone'
+               AND id IN (SELECT edge_id FROM edge_audiences)",
+            [],
+        )
+        .map_err(|e| classify(path, e))?;
+    // Read before the column is added: only a column this run adds makes the secrets that nobody knows count as new.
+    let secrets_are_new = !has_column("secrets", "known_by_scope")?;
+    if secrets_are_new {
         tx.execute_batch(
             "ALTER TABLE secrets ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'nobody'
                  CHECK (known_by_scope IN ('everyone', 'some', 'nobody'));",
@@ -627,11 +638,25 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
         )
         .map_err(|e| classify(path, e))?;
     }
-    tx.execute_batch(
-        "UPDATE secrets SET known_by_scope = 'some', being_hidden = 1
-         WHERE known_by_scope = 'nobody' AND id IN (SELECT secret_id FROM secret_knowers);",
-    )
-    .map_err(|e| classify(path, e))?;
+    let secret_secrets = tx
+        .execute(
+            "UPDATE secrets SET known_by_scope = 'some', being_hidden = 1
+             WHERE known_by_scope = 'nobody' AND id IN (SELECT secret_id FROM secret_knowers)",
+            [],
+        )
+        .map_err(|e| classify(path, e))?;
+    let unknown_secrets = if secrets_are_new {
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM secrets WHERE known_by_scope = 'nobody'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| classify(path, e))?;
+        count as usize
+    } else {
+        0
+    };
     if !has_column("nodes", "known_by_scope")? {
         tx.execute_batch(
             "ALTER TABLE nodes ADD COLUMN known_by_scope TEXT NOT NULL DEFAULT 'everyone'
@@ -646,7 +671,7 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
         )
         .map_err(|e| classify(path, e))?;
     }
-    retire_secret_label(tx, path)?;
+    let retired = retire_secret_label(tx, path)?;
     if has_column("node_vectors", "kind")? {
         tx.execute_batch(
             "CREATE TABLE node_vectors_new (
@@ -666,15 +691,111 @@ pub(crate) fn upgrade_18_to_19(tx: &Transaction, path: &Path) -> Result<(), Engi
         tx.execute_batch("ALTER TABLE conversations DROP COLUMN read_secrets;")
             .map_err(|e| classify(path, e))?;
     }
-    Ok(())
+    let (secret_nodes, unknown_nodes) = retired.as_ref().map_or((0, 0), |r| (r.hidden, r.unknown));
+    let label = retired.filter(|_| label_seen).map(|r| r.kept);
+    Ok(known_by_notice(
+        &Tally {
+            edges,
+            secret_nodes,
+            secret_secrets,
+            unknown_nodes,
+            unknown_secrets,
+        },
+        label,
+    ))
+}
+
+/// What version 19 changed, counted for the DM's notice.
+struct Tally {
+    edges: usize,
+    secret_nodes: usize,
+    secret_secrets: usize,
+    unknown_nodes: usize,
+    unknown_secrets: usize,
+}
+
+/// The notice of version 19, in its order: Secret, Unknown, Little known, then the Label. A line that counts nothing is
+/// left out. `label` is `Some(kept)` when the DM saw the Label: `kept` is whether a Tier still uses it.
+fn known_by_notice(tally: &Tally, label: Option<bool>) -> Vec<String> {
+    let mut lines = Vec::new();
+    let secret = tally.secret_nodes + tally.secret_secrets;
+    if secret > 0 {
+        let (what, single) = items(tally.secret_nodes, tally.secret_secrets);
+        let (is, it) = if single {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        lines.push(format!(
+            "{what} {is} now Secret: those who know {it} are hiding {it}."
+        ));
+    }
+    let unknown = tally.unknown_nodes + tally.unknown_secrets;
+    if unknown > 0 {
+        let (what, single) = items(tally.unknown_nodes, tally.unknown_secrets);
+        let (is, it) = if single {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        lines.push(format!(
+            "{what} {is} now Unknown: nobody in the World knows {it}, so View as leaves {it} out."
+        ));
+    }
+    match tally.edges {
+        0 => {}
+        1 => lines.push(
+            "1 Edge is now Little known: only some know it, and nothing says that they hide it."
+                .to_string(),
+        ),
+        n => lines.push(format!(
+            "{n} Edges are now Little known: only some know them, and nothing says that they hide them."
+        )),
+    }
+    match label {
+        None => {}
+        Some(true) => lines.push(LABEL_KEPT.to_string()),
+        Some(false) => lines.push(LABEL_GONE.to_string()),
+    }
+    lines
+}
+
+const LABEL_GONE: &str =
+    "The Secret Label is gone. Who knows a Node is now set on its card, under Known by.";
+const LABEL_KEPT: &str = "The Secret Label stays as an ordinary Label, because a Tier uses it. Who knows a Node is now set on its card, under Known by.";
+
+/// The counted things in words, for example "1 Node and 2 secrets", and whether the total is exactly one (which picks
+/// "is" and "it" over "are" and "them").
+fn items(nodes: usize, secrets: usize) -> (String, bool) {
+    let mut parts = Vec::new();
+    if nodes > 0 {
+        parts.push(format!(
+            "{nodes} {}",
+            if nodes == 1 { "Node" } else { "Nodes" }
+        ));
+    }
+    if secrets > 0 {
+        parts.push(format!(
+            "{secrets} {}",
+            if secrets == 1 { "secret" } else { "secrets" }
+        ));
+    }
+    (parts.join(" and "), nodes + secrets == 1)
+}
+
+/// What retiring the built-in Secret Label changed: the Nodes it made Secret and Unknown, and whether a Tier kept it.
+struct RetiredLabel {
+    hidden: usize,
+    unknown: usize,
+    kept: bool,
 }
 
 /// Retires the built-in Secret Label (ADR 0034, amendment of 2026-12-30, known-by ticket 06). The Label's Nodes take the
 /// Known by its marks meant: Only these and hidden where a secret-marked Node has knowers, Nobody where it has none. Then
 /// a Label a height band uses stays on its Nodes as an ordinary one. Any other loses the Label, and a Node left with no
 /// Label gets `Unsorted`. Only a built-in Label is read, so a Label the DM named later is left alone, and a second run
-/// changes nothing.
-fn retire_secret_label(tx: &Transaction, path: &Path) -> Result<(), EngineError> {
+/// changes nothing. Returns `None` when there is no built-in Label.
+fn retire_secret_label(tx: &Transaction, path: &Path) -> Result<Option<RetiredLabel>, EngineError> {
     let label: Option<i64> = tx
         .query_row(
             "SELECT id FROM labels WHERE name = 'Secret' AND builtin = 1",
@@ -684,22 +805,24 @@ fn retire_secret_label(tx: &Transaction, path: &Path) -> Result<(), EngineError>
         .optional()
         .map_err(|e| classify(path, e))?;
     let Some(label) = label else {
-        return Ok(());
+        return Ok(None);
     };
-    tx.execute(
-        "UPDATE nodes SET known_by_scope = 'some', being_hidden = 1
-         WHERE id IN (SELECT node_id FROM node_labels WHERE label_id = ?1)
-           AND id IN (SELECT node_id FROM node_knowers)",
-        params![label],
-    )
-    .map_err(|e| classify(path, e))?;
-    tx.execute(
-        "UPDATE nodes SET known_by_scope = 'nobody'
-         WHERE id IN (SELECT node_id FROM node_labels WHERE label_id = ?1)
-           AND id NOT IN (SELECT node_id FROM node_knowers)",
-        params![label],
-    )
-    .map_err(|e| classify(path, e))?;
+    let hidden = tx
+        .execute(
+            "UPDATE nodes SET known_by_scope = 'some', being_hidden = 1
+             WHERE id IN (SELECT node_id FROM node_labels WHERE label_id = ?1)
+               AND id IN (SELECT node_id FROM node_knowers)",
+            params![label],
+        )
+        .map_err(|e| classify(path, e))?;
+    let unknown = tx
+        .execute(
+            "UPDATE nodes SET known_by_scope = 'nobody'
+             WHERE id IN (SELECT node_id FROM node_labels WHERE label_id = ?1)
+               AND id NOT IN (SELECT node_id FROM node_knowers)",
+            params![label],
+        )
+        .map_err(|e| classify(path, e))?;
     let in_a_tier: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM tier_labels WHERE label_id = ?1",
@@ -707,29 +830,34 @@ fn retire_secret_label(tx: &Transaction, path: &Path) -> Result<(), EngineError>
             |row| row.get(0),
         )
         .map_err(|e| classify(path, e))?;
-    if in_a_tier > 0 {
+    let kept = in_a_tier > 0;
+    if kept {
         tx.execute(
             "UPDATE labels SET builtin = 0 WHERE id = ?1",
             params![label],
         )
         .map_err(|e| classify(path, e))?;
-        return Ok(());
-    }
-    tx.execute(
-        "INSERT INTO node_labels (node_id, label_id)
-         SELECT nl.node_id, d.id FROM node_labels nl
-         JOIN labels d ON d.name = ?2 COLLATE NOCASE
-         WHERE nl.label_id = ?1
-           AND NOT EXISTS (SELECT 1 FROM node_labels o WHERE o.node_id = nl.node_id AND o.label_id <> ?1)",
-        params![label, DEFAULT_LABEL],
-    )
-    .map_err(|e| classify(path, e))?;
-    tx.execute(
-        "DELETE FROM node_labels WHERE label_id = ?1",
-        params![label],
-    )
-    .map_err(|e| classify(path, e))?;
-    tx.execute("DELETE FROM labels WHERE id = ?1", params![label])
+    } else {
+        tx.execute(
+            "INSERT INTO node_labels (node_id, label_id)
+             SELECT nl.node_id, d.id FROM node_labels nl
+             JOIN labels d ON d.name = ?2 COLLATE NOCASE
+             WHERE nl.label_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM node_labels o WHERE o.node_id = nl.node_id AND o.label_id <> ?1)",
+            params![label, DEFAULT_LABEL],
+        )
         .map_err(|e| classify(path, e))?;
-    Ok(())
+        tx.execute(
+            "DELETE FROM node_labels WHERE label_id = ?1",
+            params![label],
+        )
+        .map_err(|e| classify(path, e))?;
+        tx.execute("DELETE FROM labels WHERE id = ?1", params![label])
+            .map_err(|e| classify(path, e))?;
+    }
+    Ok(Some(RetiredLabel {
+        hidden,
+        unknown,
+        kept,
+    }))
 }

@@ -750,6 +750,8 @@ fn read_meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
 fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
     let mut version = from;
     let mut notes = Vec::new();
+    // The DM saw the built-in Secret Label from version 17 on, and before that only if it had a Label of that name.
+    let mut label_seen = from >= 17;
     while version < CURRENT_SCHEMA_VERSION {
         let mut conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|e| classify(path, e))?;
@@ -770,9 +772,9 @@ fn migrate(path: &Path, from: u32) -> Result<Vec<String>, EngineError> {
             13 => upgrade_13_to_14(&tx, path)?,
             14 => calendar::upgrade_14_to_15(&tx, path)?,
             15 => audiences::upgrade_15_to_16(&tx, path)?,
-            16 => notes.extend(secrets::upgrade_16_to_17(&tx, path)?),
+            16 => label_seen |= secrets::upgrade_16_to_17(&tx, path)?,
             17 => notes.extend(secrets::upgrade_17_to_18(&tx, path)?),
-            18 => known_by::upgrade_18_to_19(&tx, path)?,
+            18 => notes.extend(known_by::upgrade_18_to_19(&tx, path, label_seen)?),
             _ => return Err(EngineError::CorruptWorld(path.to_path_buf())),
         }
         version += 1;
