@@ -93,7 +93,7 @@ The question is: **would a DM asking the same questions get better answers from 
 - **The gate:** on both Model Tiers, the World Agent has more correct answers and fewer invented ones. Otherwise the swap is not worth making.
 - The pass bar (ADR 0038) stays the goal, not the gate.
 
-**It is run after search and citations are built** (DM, 2026-12-30), before the reading step and compaction, and passing it is enough to replace the Lore Assistant. The reading step and compaction must then not lower that score. The Lore Assistant it is compared with is the one after the secrets change of ADR 0034, with the same trained models.
+**It is run after search and citations are built** (DM, 2026-12-30), before the reading step and compaction, and passing it is enough to replace the Lore Assistant. The reading step and compaction must then not lower that score. The Lore Assistant it is compared with is the one after the secrets change of ADR 0034, with the same trained models. Its first score, on the 300-Node World, is in `docs/ai/lore-assistant-baseline.md`.
 
 **New abilities are scored apart,** because the Lore Assistant does not have them: "what does X know" questions and follow-ups, against the same pass bar as a goal. One rule is strict on both tiers: an answer that says X knows something the World says X does not blocks the release. That includes saying X knows that Y knows, when the World does not record it.
 
