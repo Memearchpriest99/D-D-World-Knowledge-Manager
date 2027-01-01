@@ -266,6 +266,25 @@ async function openEdgeBar(page: Page, mode: Mode, ends: readonly [string, strin
   return at;
 }
 
+/** How many times larger a wheel step is when it reaches the page than the test sent it: the display scale of Windows. The step
+ * that measures it is kept from the canvas. */
+async function wheelScale(page: Page): Promise<number> {
+  const got = page.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        const take = (e: WheelEvent) => {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          done(e.deltaY);
+        };
+        addEventListener("wheel", take, { capture: true, once: true, passive: false });
+      }),
+  );
+  await page.evaluate(() => undefined);
+  await page.mouse.wheel(0, 4);
+  return (await got) / 4;
+}
+
 /** The place on the drawing under a page point, in the drawing's own units, and where a place is on the page. */
 async function drawingAt(page: Page, mode: Mode) {
   const { zoom, pan } = (await readCanvas(page, mode))!;
@@ -329,10 +348,12 @@ test.describe("the Edge bar above a canvas at its smallest height", () => {
         await openMode(app, mode);
         await atRest(page);
         // Cytoscape measures the wheel on its first four steps and barely zooms on them. Small steps in and out take it
-        // past that and leave the zoom as it was, so the step under test is a large one.
+        // past that and leave the zoom as it was, so the step under test is a large one. A step reaches the page multiplied by
+        // the display scale of Windows, and from 5 up Cytoscape takes it for a notched wheel: the steps are divided by it.
         const box = (await stage(page).boundingBox())!;
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        for (const step of [3, -3, 3, -3, 3, -3]) await page.mouse.wheel(0, step);
+        const scale = await wheelScale(page);
+        for (const step of [3, -3, 3, -3, 3, -3]) await page.mouse.wheel(0, step / scale);
 
         const pointer = await openEdgeBar(page, mode, low);
         const overCanvas = await stage(page).evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), pointer);
@@ -341,7 +362,7 @@ test.describe("the Edge bar above a canvas at its smallest height", () => {
         // No mouse move before it: a move would tell the canvas where it now is.
         const before = await drawingAt(page, mode);
         const held = before.under(pointer);
-        await page.mouse.wheel(0, -100);
+        await page.mouse.wheel(0, -100 / scale);
         await atRest(page);
         const after = await drawingAt(page, mode);
         // Zooming in this far around a place one bar height off would move the drawing by half that height or more.
