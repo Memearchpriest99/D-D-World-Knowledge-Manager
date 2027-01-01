@@ -55,23 +55,23 @@ fn only_these_with_no_one_left_is_known_to_nobody() {
 }
 
 #[test]
-fn eight_knowers_are_named_and_the_rest_are_counted() {
-    let eight = "Hand 1 [41], Hand 2 [42], Hand 3 [43], Hand 4 [44], Hand 5 [45], Hand 6 [46], Hand 7 [47], Hand 8 [48]";
+fn ten_knowers_are_named_and_the_rest_are_counted() {
+    let ten = "Hand 1 [41], Hand 2 [42], Hand 3 [43], Hand 4 [44], Hand 5 [45], Hand 6 [46], Hand 7 [47], Hand 8 [48], Hand 9 [49], Hand 10 [50]";
     for (level, knowers, words) in [
         (
             KnownByLevel::LittleKnown,
-            8,
-            format!(" (known only to {eight})"),
+            10,
+            format!(" (known only to {ten})"),
         ),
         (
             KnownByLevel::LittleKnown,
-            9,
-            format!(" (known only to {eight} and 1 more)"),
+            11,
+            format!(" (known only to {ten} and 1 more)"),
         ),
         (
             KnownByLevel::Secret,
             40,
-            format!(" (secret, hidden by {eight} and 32 more)"),
+            format!(" (secret, hidden by {ten} and 30 more)"),
         ),
     ] {
         assert_eq!(known_by_words(&known_by(level, knowers)), words);
@@ -98,12 +98,12 @@ fn a_rule_that_many_know_still_fits_the_smallest_budget() {
 
     assert_eq!(pinned.ids(), [rule]);
     assert!(
-        pinned.text.ends_with(" and 52 more)"),
+        pinned.text.ends_with(" and 50 more)"),
         "a rule with no text ends with who knows it: {}",
         pinned.text
     );
     let named: Vec<i64> = pinned.knowers.iter().map(|k| k.id).collect();
-    assert_eq!(named, knowers[..8], "only the Nodes the text names");
+    assert_eq!(named, knowers[..10], "only the Nodes the text names");
 }
 
 #[test]

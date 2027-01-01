@@ -94,7 +94,7 @@ pub(crate) struct FactNode {
     /// The secrets, each with who knows it, in order.
     #[serde(default, rename = "secretList")]
     pub secret_list: Vec<FactSecret>,
-    /// The spellings that gave the DM Secrets away. Read no more (ADR 0034: every question is asked with secrets on), but
+    /// The spellings that gave the secrets away. Read no more (ADR 0034: every question is asked with secrets on), but
     /// still accepted, so that an older `facts.json` loads.
     #[serde(default)]
     #[allow(dead_code)]

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { KnownBy } from "../../src/knownBy.ts";
-import { publicMentionWarning } from "../../src/secretNodes.ts";
+import { publicMentionWarning, secretMentionWarning } from "../../src/secretNodes.ts";
 
 const silas = { id: 4, title: "Silas Quint" };
 const everyone: KnownBy = { scope: "everyone", beingHidden: false, knowers: [], level: "public" };
@@ -93,5 +93,34 @@ test("no warning is given during View as, not even to an Audience that knows the
 test("the card of a Node that is not Public gives no warning, since its text is not public either", () => {
   for (const known_by of [some(true), some(false), nobody]) {
     assert.equal(publicMentionWarning(toCult, { known_by }, nodes, null), null);
+  }
+});
+
+// ---- a secret that everyone knows ----
+
+test("a secret known to everyone is public text, so it gives the same warning as the hook", () => {
+  const told = (text: string) => secretMentionWarning({ text, knownBy: { scope: "everyone" } }, nodes, null);
+  assert.equal(told(`He serves ${toCult}.`), CULT_WARNING);
+  assert.equal(told(`${toCult} holds ${toRelic}.`), warning(`${toCult} holds ${toRelic}.`));
+  assert.equal(told(`He trades at ${mentionToken(market.id, market.title)}.`), null);
+  assert.equal(told("He serves The Cult."), null);
+});
+
+test("a secret that only some or nobody know gives no warning", () => {
+  for (const scope of ["some", "nobody"] as const) {
+    assert.equal(secretMentionWarning({ text: toCult, knownBy: { scope } }, nodes, null), null);
+  }
+});
+
+test("the warning follows the choice on screen, not the level a save has still to say", () => {
+  const unsaved = { ...everyone, level: null };
+  assert.equal(secretMentionWarning({ text: toCult, knownBy: unsaved }, nodes, null), CULT_WARNING);
+  const before = { ...everyone, level: "unknown" } as const;
+  assert.equal(secretMentionWarning({ text: toCult, knownBy: before }, nodes, null), CULT_WARNING);
+});
+
+test("a secret gives no warning during View as, as the hook gives none", () => {
+  for (const viewer of [market.id, cult.id, 0]) {
+    assert.equal(secretMentionWarning({ text: toCult, knownBy: everyone }, nodes, viewer), null);
   }
 });

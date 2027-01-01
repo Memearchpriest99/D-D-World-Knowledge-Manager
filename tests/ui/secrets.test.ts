@@ -37,8 +37,9 @@ function saved(id: number, position: number, text: string, knownBy = hiddenBy(si
   return { id, nodeId: 3, position, text, knownBy };
 }
 
+/** A row on the card. One the engine does not hold (no id) has no level, since only the engine says one. */
 function row(key: string, id: number | null, text: string, knownBy = hiddenBy(silas)): SecretRow {
-  return { key, id, text, knownBy };
+  return { key, id, text, knownBy: { ...knownBy, level: id === null ? null : knownBy.level } };
 }
 
 const changeling = row("12", 12, "He is a changeling.");
@@ -98,15 +99,24 @@ test("the level of a saved secret stays the engine's: a choice keeps the saved o
   assert.equal(merged[0].knownBy.level, "secret");
 });
 
-test("a row the engine does not hold shows the level chosen for it, since no save answers", () => {
+test("a row the engine does not hold has no level, whatever is chosen for it, until a save answers", () => {
   const blank = addSecretRow([changeling], 1);
-  const chosen = (content: KnownByContent) => setKnownBy(blank, "new-1", content)[1].knownBy;
-  assert.deepEqual(chosen({ scope: "everyone", beingHidden: false, knowerIds: [] }), everyone);
-  assert.deepEqual(chosen({ scope: "some", beingHidden: false, knowerIds: [4] }), only(silas));
-  assert.deepEqual(chosen(hidden(4)), hiddenBy(silas));
-  assert.deepEqual(chosen(toNobody), nobody);
-  // Also a row that a save took the id from, because its text was cleared.
-  assert.deepEqual(setKnownBy([row("12", null, "", only(silas))], "12", hidden(4)), [row("12", null, "", hiddenBy(silas))]);
+  for (const [content, knownBy] of [
+    [{ scope: "everyone", beingHidden: false, knowerIds: [] }, everyone],
+    [{ scope: "some", beingHidden: false, knowerIds: [4] }, only(silas)],
+    [hidden(4), hiddenBy(silas)],
+    [toNobody, nobody],
+  ] as [KnownByContent, KnownBy][]) {
+    const chosen = setKnownBy(blank, "new-1", content)[1];
+    assert.equal(chosen.knownBy.level, null);
+    assert.deepEqual(chosen, row("new-1", null, "", knownBy), "the choice itself is kept");
+  }
+});
+
+test("a secret that a save or an Undo takes away has no level any more", () => {
+  const cleared = { ...changeling, text: "" };
+  assert.equal(mergeSavedSecrets([cleared], [cleared], [])[0].knownBy.level, null);
+  assert.equal(forgetMissingSecrets([changeling], [])[0].knownBy.level, null);
 });
 
 test("the level of a new row is the engine's once its text is saved", () => {
@@ -178,7 +188,8 @@ test("text typed and knowers picked while a save runs are kept, and the next sav
 
   const merged = mergeSavedSecrets(now, sent, [saved(16, 0, "He")]);
 
-  assert.deepEqual(merged, [row("new-1", 16, "He is cursed. ", hiddenBy(silas, ysra))]);
+  // The answer is about the older choice, so the newer one has no level until the next save.
+  assert.deepEqual(merged, [{ ...now[0], id: 16 }]);
   // With the id, the next save updates the secret. Without it, the engine would store a second one.
   assert.deepEqual(secretContent(merged), [{ id: 16, text: "He is cursed. ", knownBy: hidden(4, 9) }]);
 });
@@ -306,6 +317,8 @@ test("a Node has the badge while it holds a saved secret, and its level alone do
 
 test("the badge, the filter and the legend say that they are about a secret text on the card, not about the level", () => {
   assert.equal(secretsModule.HAS_SECRETS_NOTE, "This card holds a secret text. The badge does not say who knows the Node.");
+  // The name of the badge on the card, which explains itself on focus as a Stub does.
+  assert.equal(secretsModule.HAS_SECRETS_QUESTION, "What does Has secrets mean?");
   assert.equal(secretsModule.SECRETS_FILTER_LABEL, "Only Nodes with a secret text on the card");
   assert.equal(secretsModule.HAS_SECRETS_LEGEND, "\"has secrets\" in brackets: the card holds a secret text");
 });

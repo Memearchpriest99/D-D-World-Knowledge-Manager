@@ -8,8 +8,8 @@ export interface EdgeStateFields {
   certainty: "canon" | "rumor";
   /** True for a secret link, which takes its level from its secrets (ADR 0034). Absent reads as an ordinary Edge. */
   secret?: boolean;
-  /** How widely the Edge is known, as the engine says it. Null, or absent, when the engine does not say (View as). */
-  level?: KnownByLevel | null;
+  /** How widely the Edge is known, as the engine says it, View as included. Absent reads as Public: no mark. */
+  level?: KnownByLevel;
 }
 
 // The class of each level that is not Public, for a canvas.

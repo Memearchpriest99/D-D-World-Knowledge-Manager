@@ -3,7 +3,7 @@
 //!
 //! The card saves the whole list (`write_list`), and the list is the whole truth. Rows are updated in place, never
 //! replaced, because a replaced row would take its knowers with it by cascade and break undo. The engine's readers that
-//! need only the texts (vectors, mentions, the Lore Assistant) use `texts_of` and `texts_of_many`.
+//! need only the texts (the search vectors) use `texts_of` and `texts_of_many`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -12,7 +12,8 @@ use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::known_by::{
-    level_of, scope_from_text, scope_text, KnownBy, KnownByContent, KnownByScope,
+    effective_known_by, scope_from_text, scope_text, validated_known_by, KnownBy, KnownByContent,
+    KnownByLevel, KnownByScope,
 };
 use crate::mentions::{mentioned_ids, parse_traits};
 use crate::{classify, require_node, EngineError, Node};
@@ -253,7 +254,7 @@ pub struct SecretEntry {
     pub known_by: KnownByContent,
 }
 
-/// What the Duke's card holds when saved as one: the Node's title, hook, traits and its whole list of secrets.
+/// What a card holds when saved as one: the Node's title, hook, traits and its whole list of secrets.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardContent {
@@ -263,35 +264,6 @@ pub struct CardContent {
     /// The whole list of secrets (see `write_list`). An empty list deletes every secret of the Node, so there is no
     /// default: a card without it is an error.
     pub secrets: Vec<SecretEntry>,
-}
-
-/// The Known by a secret has once the engine reads it. A scope of Some with no knowers is Nobody, and Everyone and Nobody
-/// never hide or name anyone: this is the value a stored row means, so a row with no knower rows reads as Nobody.
-pub(crate) fn effective_known_by(
-    scope: KnownByScope,
-    being_hidden: bool,
-    knowers: Vec<AudienceNode>,
-) -> KnownBy {
-    match scope {
-        KnownByScope::Some if !knowers.is_empty() => KnownBy {
-            scope,
-            being_hidden,
-            level: level_of(scope, being_hidden),
-            knowers,
-        },
-        KnownByScope::Everyone => KnownBy {
-            scope,
-            being_hidden: false,
-            knowers: Vec::new(),
-            level: level_of(scope, false),
-        },
-        _ => KnownBy {
-            scope: KnownByScope::Nobody,
-            being_hidden: false,
-            knowers: Vec::new(),
-            level: level_of(KnownByScope::Nobody, false),
-        },
-    }
 }
 
 /// The secrets of each of these Nodes, in the DM's order, without their knowers. The Known by of each is the stored scope
@@ -323,7 +295,8 @@ fn rows_of_many(
                         scope,
                         being_hidden,
                         knowers: Vec::new(),
-                        level: level_of(scope, being_hidden),
+                        // attach_knowers sets the level, which needs the knowers.
+                        level: KnownByLevel::Unknown,
                     }),
                 })
             })
@@ -710,30 +683,6 @@ pub(crate) fn write_list(
         }
     }
     Ok(())
-}
-
-/// Checks one secret's Known by before a write and returns what is stored: the scope, the flag, and the knowers sorted
-/// and each once. `Some` needs a knower, and each knower must be a Node.
-fn validated_known_by(
-    tx: &Transaction,
-    path: &Path,
-    known_by: &KnownByContent,
-) -> Result<(KnownByScope, bool, Vec<i64>), EngineError> {
-    match known_by.scope {
-        KnownByScope::Some => {
-            let mut ids = known_by.knower_ids.clone();
-            ids.sort_unstable();
-            ids.dedup();
-            if ids.is_empty() {
-                return Err(EngineError::NoKnowers);
-            }
-            for &knower in &ids {
-                require_node(tx, path, knower)?;
-            }
-            Ok((KnownByScope::Some, known_by.being_hidden, ids))
-        }
-        other => Ok((other, false, Vec::new())),
-    }
 }
 
 /// Makes the knowers of one secret exactly these Nodes, changing only the rows that differ.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import {
   findNodeName,
   knowsName,
@@ -46,6 +46,8 @@ export function KnownByChoice({
   waits?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  // One name per field: two fields with the same words must not share a radio group.
+  const group = useId();
   // Only Only these lists Nodes, and every row of a long log has this field, so the list is worked out on demand.
   const choices = content.scope === "some" ? pickerChoices(nodes, content.knowerIds, query) : [];
   const list = useRef<HTMLUListElement>(null);
@@ -72,7 +74,7 @@ export function KnownByChoice({
         <label key={scope}>
           <input
             type="radio"
-            name={`known-by ${subject}`}
+            name={group}
             aria-label={scopeName(scope, subject)}
             checked={content.scope === scope}
             onChange={() => onChange(withScope(content, scope))}
@@ -137,7 +139,7 @@ export function KnownByField({
 }: {
   subject: string;
   nodes: AudienceNode[];
-  knownBy: KnownBy;
+  knownBy: Omit<KnownBy, "level">;
   onSave: (content: KnownByContent) => Promise<boolean>;
   waits?: boolean;
 }) {

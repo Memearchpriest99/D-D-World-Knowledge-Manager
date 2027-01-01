@@ -61,7 +61,7 @@
       "specs": ["tree.e2e.ts", "structure.e2e.ts", "known-by.e2e.ts", "view-as.e2e.ts", "secrets.e2e.ts"] },
     { "why": "Vocabulary hints explain domain terms.",
       "paths": ["src/VocabHint.tsx", "src/vocabulary.ts", "tests/e2e/vocab.e2e.ts"],
-      "specs": ["vocab.e2e.ts"] },
+      "specs": ["vocab.e2e.ts", "secrets.e2e.ts"] },
     { "why": "The empty states of the World screen.",
       "paths": ["src/emptyStates.ts", "src/FirstStepPrompt.tsx", "tests/e2e/empty.e2e.ts"],
       "specs": ["empty.e2e.ts"] },

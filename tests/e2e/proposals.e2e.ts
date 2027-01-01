@@ -21,7 +21,7 @@ test.describe("Session Log proposals", () => {
     await expect(page.getByRole("button", { name: "Accept new Edge The Far Isles → Lord Mire" })).toHaveCount(0);
   });
 
-  test("each control on a proposal takes keyboard focus under its own name, and View as draws no proposals", { annotation: SOURCE }, async ({ app }) => {
+  test("each control on a proposal takes keyboard focus under its own name, View as draws no proposals, and two rows with the same words keep their own Known by", { annotation: SOURCE }, async ({ app }) => {
     const page = app.page;
     await openSeededWorld(app);
     await selectNode(page, "Session 12");
@@ -47,6 +47,31 @@ test.describe("Session Log proposals", () => {
     await audience.selectOption({ label: "DM (everything)" });
     await expect(proposals).toBeVisible();
     await expect(accept).toBeVisible();
+
+    // A second Node gets the title of the first, so two rows have the same words.
+    await page.locator("#new-node-title").fill("Rockfall");
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Create Node", exact: true }).click();
+    await selectNode(page, "Session 12");
+    // Not exact: the label wraps the text area, so Playwright reads the typed text as part of the label.
+    const traits = page.getByLabel(/^Traits \(one per line\)/);
+    await expect(traits).toHaveValue(/@\[Lord Mire\]/);
+    const bullets = await traits.inputValue();
+    const mire = bullets.match(/@\[Lord Mire\]\(node:\d+\)/)![0];
+    await traits.fill(`${bullets}\n${mire} rode to @Rockf`);
+    await page.getByRole("listbox", { name: "Mention suggestions" }).getByRole("button", { name: "Rockfall", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Accept new Edge Lord Mire → Rockfall", exact: true })).toBeVisible();
+    await selectNode(page, "Rockfall");
+    await page.locator("#index-card .card-title").fill("The Far Isles");
+    await selectNode(page, "Session 12");
+    const rows = page.locator("li.proposal-row").filter({ has: accept });
+    await expect(rows).toHaveCount(2);
+    const scope = (n: number, words: string) =>
+      rows.nth(n).getByRole("radio", { name: `${words}, Lord Mire → The Far Isles`, exact: true });
+    await expect(scope(0, "Everyone")).toBeChecked();
+    await expect(scope(1, "Everyone")).toBeChecked();
+    await scope(1, "Nobody").click();
+    await expect(scope(1, "Nobody")).toBeChecked();
+    await expect(scope(0, "Everyone")).toBeChecked();
   });
 
   test("a dismissed proposal stays dismissed after the Session Log is reopened",{ annotation: SOURCE }, async ({ app }) => {

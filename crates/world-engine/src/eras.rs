@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::calendar::{self, Calendar, CalendarDate};
 use crate::undo::write_world;
+use crate::world_rules::KNOWN_TO_NOBODY;
 use crate::{classify, connect, EngineError};
 
 /// Which notation of an Era leads: counted forward from its starting Epoch ("after") or back from the Epoch that
@@ -486,7 +487,7 @@ fn not_shown(count: usize) -> String {
     format!("{count} later Eras are not shown.")
 }
 
-/// One Era as a line: its name, its date range, its hook, its Epoch labels and, for a secret Era, its secret.
+/// One Era as a line: its name, its date range, its hook, its Epoch labels and its secret, noted as known to nobody.
 fn era_line(calendar: &Calendar, eras: &[Era], index: usize) -> String {
     let era = &eras[index];
     let from = match era.start {
@@ -511,7 +512,7 @@ fn era_line(calendar: &Calendar, eras: &[Era], index: usize) -> String {
         line.push_str(" Secret Era.");
     }
     if let Some(secret) = &era.dm_secret {
-        line.push_str(&format!(" DM Secret: {secret}."));
+        line.push_str(&format!(" DM Secret{KNOWN_TO_NOBODY}: {secret}."));
     }
     line
 }

@@ -6,6 +6,25 @@ import { vocabHintName, vocabularyHint, type VocabTerm } from "./vocabulary";
 
 // The trigger is a button named by its question ("What is a Hook?"), so a bare "?" is not its only name.
 export function VocabHint({ term, className, children }: { term: VocabTerm; className?: string; children: ReactNode }) {
+  return (
+    <Hint name={vocabHintName(term)} text={vocabularyHint(term)} className={className}>
+      {children}
+    </Hint>
+  );
+}
+
+/** A hint with its own name and text, such as a question about a badge. The same behaviour as a vocabulary hint. */
+export function Hint({
+  name,
+  text,
+  className,
+  children,
+}: {
+  name: string;
+  text: string;
+  className?: string;
+  children: ReactNode;
+}) {
   const id = useId();
   const [open, setOpen] = useState(false);
 
@@ -20,7 +39,7 @@ export function VocabHint({ term, className, children }: { term: VocabTerm; clas
     <span
       className={className ? `vocab-hint ${className}` : "vocab-hint"}
       role="button"
-      aria-label={vocabHintName(term)}
+      aria-label={name}
       tabIndex={0}
       aria-describedby={id}
       onMouseEnter={() => setOpen(true)}
@@ -31,7 +50,7 @@ export function VocabHint({ term, className, children }: { term: VocabTerm; clas
     >
       {children}
       <span role="tooltip" id={id} className="vocab-hint-bubble" hidden={!open}>
-        {vocabularyHint(term)}
+        {text}
       </span>
     </span>
   );

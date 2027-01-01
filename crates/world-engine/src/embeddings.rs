@@ -308,7 +308,7 @@ pub fn semantic_search(
 
 /// The fallback when the embedding model is unavailable: Nodes whose title or hook contains any word of
 /// `query` (or a word starting with it), best first by full-text rank with titles weighted above hooks.
-/// Traits and secrets are never searched, and every Node is searched, secret ones included (ADR 0034).
+/// Traits and secrets are never searched, and every Node is searched, whatever its level (ADR 0034).
 pub fn keyword_search(
     path: &Path,
     query: &str,

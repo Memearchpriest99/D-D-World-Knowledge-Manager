@@ -53,11 +53,9 @@ test("an Edge that is not Public has a class for its level, beside the past and 
   assert.deepEqual(edgeClasses(past).sort(), ["past", "rumor", "unknown"]);
 });
 
-test("an Edge whose level is not said has no mark", () => {
-  for (const level of [null, undefined]) {
-    assert.equal(edgeLabel("rules", { ...edge, level }), "rules");
-    assert.deepEqual(edgeClasses({ ...edge, level }), []);
-  }
+test("an Edge with no level given has no mark", () => {
+  assert.equal(edgeLabel("rules", edge), "rules");
+  assert.deepEqual(edgeClasses(edge), []);
 });
 
 // theme.ts reads its colours from the page, so its rules are read from the source. As in Cytoscape, the last rule that

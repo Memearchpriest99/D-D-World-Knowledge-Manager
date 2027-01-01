@@ -242,7 +242,7 @@ test("public text that mentions a Node that is not Public is saved with a warnin
   await page.getByRole("button", { name: /^Undo/ }).click();
   await expect(inHook).toHaveText(text);
 
-  // Without the mention it goes too. A trait is public text as well, and a secret is not.
+  // Without the mention it goes too. A trait is public text as well, and so is a secret that everyone knows.
   await hook.fill("A trader.");
   await expect(inHook).toHaveCount(0);
   await traits.fill("Owes @Mark");
@@ -255,7 +255,18 @@ test("public text that mentions a Node that is not Public is saved with a warnin
   await secret(page, 1).fill("He robs @Mark");
   await suggestions.getByRole("button", { name: "Market", exact: true }).click();
   await expect(secret(page, 1)).toHaveValue(/node:\d+/);
-  await expect(page.getByRole("note", { name: /^Nodes that are not Public, named in/ })).toHaveCount(0);
+  const notes = page.getByRole("note", { name: /^Nodes that are not Public, named in/ });
+  await expect(notes).toHaveCount(0);
+  await known(page, 1).scope("Everyone").click();
+  const inSecret = page.getByRole("note", { name: "Nodes that are not Public, named in secret 1", exact: true });
+  await expect(inSecret).toHaveText(text);
+  await viewAs.selectOption({ label: "Aldric" });
+  await expect(secret(page, 1)).toBeVisible();
+  await expect(notes).toHaveCount(0);
+  await viewAs.selectOption("");
+  await expect(inSecret).toHaveText(text);
+  await known(page, 1).scope("Nobody").click();
+  await expect(notes).toHaveCount(0);
 });
 
 /** The card's row for the Edge a mention made. */
@@ -412,23 +423,21 @@ test("a choice that is not saved yet outlives a save of the card, and one on a b
   await expect(known(page, 2).badge).toHaveText("[Little known]");
 
   await section(page).getByRole("button", { name: "Add Secret", exact: true }).click();
-  // While it is blank no save answers, so its badge is the level chosen for it.
-  await expect(known(page, 3).badge).toHaveText("[Unknown]");
+  // While it is blank no save answers, and only the engine says a level, so it has no badge.
+  await expect(summary(page, 3)).toHaveText(NOBODY);
+  await expect(known(page, 3).badge).toHaveCount(0);
   await known(page, 3).scope("Only these").click();
   await known(page, 3).knower("Market").click();
-  await expect(known(page, 3).badge).toHaveText("[Little known]");
   await known(page, 3).hiding.click();
-  await expect(known(page, 3).badge).toHaveText("[Secret]");
-  await known(page, 3).scope("Everyone").click();
-  await expect(known(page, 3).scope("Everyone")).toBeChecked();
+  await expect(summary(page, 3)).toHaveText("Known by Market. They are hiding it.");
   await expect(known(page, 3).badge).toHaveCount(0);
   await secret(page, 3).fill("He limps.");
-  await expect(known(page, 3).badge).toHaveCount(0);
+  await expect(known(page, 3).badge).toHaveText("[Secret]");
   await selectNode(page, "Market");
   await openSecrets(page, "Aldric");
   await expect(secret(page, 2)).toHaveValue("He gambles badly.");
   await expect(secret(page, 3)).toHaveValue("He limps.");
-  await expect(summary(page, 3)).toHaveText("Known to everyone.");
+  await expect(summary(page, 3)).toHaveText("Known by Market. They are hiding it.");
   await expect(known(page, 1).badge).toHaveText("[Secret]");
   await expect(known(page, 2).badge).toHaveText("[Little known]");
 });
@@ -536,9 +545,9 @@ test("View as shows a secret that everyone knows, with its link, and neither has
 
 const HAS_SECRETS_SOURCE = { type: "source", description: "src/secrets.ts" };
 
-/** The "Has secrets" badge of the open card. */
+/** The "Has secrets" badge of the open card, named by its question as every hint is. */
 function cardBadge(page: Page) {
-  return page.locator("#index-card").getByText("Has secrets", { exact: true });
+  return page.locator("#index-card").getByRole("button", { name: "What does Has secrets mean?", exact: true });
 }
 
 /** The "Has secrets" badges in the Nodes list. */
@@ -572,9 +581,20 @@ test("a Node with a secret has a badge and a filter finds it, until the last sec
   await marketWithASecret(app);
   await expect(listBadges(page)).toHaveCount(1);
   // The badge, the legend and the filter say that this is about the card's texts. The Node itself is Public.
-  for (const badge of [cardBadge(page), listBadges(page)]) {
-    await expect(badge).toHaveAttribute("title", "This card holds a secret text. The badge does not say who knows the Node.");
-  }
+  const note = "This card holds a secret text. The badge does not say who knows the Node.";
+  // On the card it explains itself on keyboard focus. In the list it is no tab stop, so a long list stays quick to pass.
+  const hint = cardBadge(page);
+  const bubble = hint.locator(".vocab-hint-bubble");
+  await expect(hint).toContainText("Has secrets");
+  await expect(bubble).toBeHidden();
+  await hint.focus();
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toHaveText(note);
+  await expect(hint).toHaveAccessibleDescription(note);
+  await page.keyboard.press("Escape");
+  await expect(bubble).toBeHidden();
+  await expect(listBadges(page)).toHaveAttribute("title", note);
+  await expect(listBadges(page)).not.toHaveAttribute("tabindex");
   await expect(page.getByRole("list", { name: "Legend" })).toContainText('"has secrets" in brackets: the card holds a secret text');
   await expect(items.filter({ has: page.getByText("Has secrets", { exact: true }) })).toContainText("Market");
   await selectNode(page, "Aldric");

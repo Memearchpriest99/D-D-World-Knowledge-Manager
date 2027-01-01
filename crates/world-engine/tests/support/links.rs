@@ -153,7 +153,7 @@ pub fn known_by(path: &Path, edge: i64) -> KnownBy {
     };
     let found = from(ends.source);
     assert_eq!(found, from(ends.target), "both ends say the same");
-    assert_eq!(Some(found.level), ends.level, "the Edge has the same level");
+    assert_eq!(found.level, ends.level, "the Edge has the same level");
     found
 }
 

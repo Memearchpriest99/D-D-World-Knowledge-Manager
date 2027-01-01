@@ -6,7 +6,7 @@ import { DeleteNode } from "./DeleteNode";
 import { MentionEditor } from "./Mentions";
 import { Stubs } from "./Stubs";
 import { NeedsDetailList } from "./NeedsDetailList";
-import { VocabHint } from "./VocabHint";
+import { Hint, VocabHint } from "./VocabHint";
 import { ChildCreator } from "./ChildCreator";
 import { tabStartsChild } from "./tabScope";
 import { autosaveGroup, selectionAfterReload, type CardText } from "./undo";
@@ -42,6 +42,7 @@ import {
   hiddenFromView,
   proposalsShown,
   publicMentionWarning,
+  secretMentionWarning,
   secretsInView,
   showsKnownBy,
 } from "./secretNodes";
@@ -51,6 +52,7 @@ import type { AudienceNode } from "./audiences";
 import {
   HAS_SECRETS,
   HAS_SECRETS_NOTE,
+  HAS_SECRETS_QUESTION,
   addSecretRow,
   badgedIds,
   editSecretText,
@@ -661,9 +663,9 @@ function NodeCard({
       <h2 className="card-heading">{title.trim() === "" ? "Untitled Node" : title}</h2>
       {levelChip && <span className="chip chip-level">{levelChip}</span>}
       {showsHasSecrets(node, viewAs) && (
-        <span className="chip chip-has-secrets" title={HAS_SECRETS_NOTE}>
+        <Hint name={HAS_SECRETS_QUESTION} text={HAS_SECRETS_NOTE} className="chip chip-has-secrets">
           {HAS_SECRETS}
-        </span>
+        </Hint>
       )}
       {status && <span role="status"> {status}</span>}
       {error && <p role="alert">{error}</p>}
@@ -728,6 +730,7 @@ function NodeCard({
         candidates={[node, ...others]}
         onText={(rowKey, value) => setSecrets((rows) => editSecretText(rows, rowKey, value))}
         onKnownBy={saveKnownBy}
+        warningOf={(row) => secretMentionWarning(row, allNodes, viewAs)}
         onAdd={() => {
           const n = ++newSecrets.current;
           setSecrets((rows) => addSecretRow(rows, n));

@@ -1,5 +1,5 @@
 //! The timeline summary for the Lore Assistant (ADR 0031, ticket 13): present only with a calendar, names the Eras,
-//! hooks, Epoch labels and date ranges and the present date, gives a secret Era's DM Secret,
+//! hooks, Epoch labels and date ranges and the present date, gives a secret Era's DM Secret as known to nobody,
 //! and stays inside its token budget. Every test drives the public engine API against a real temporary World file.
 
 use tempfile::tempdir;
@@ -129,7 +129,7 @@ fn the_summary_names_each_era_its_hook_its_epoch_labels_and_its_date_range() {
 }
 
 #[test]
-fn a_secret_era_is_given_with_its_dm_secret() {
+fn a_secret_era_is_given_with_its_dm_secret_which_nobody_is_recorded_as_knowing() {
     let (_dir, path) = world_with_calendar();
     let lost = EraInput {
         secret: true,
@@ -144,7 +144,7 @@ fn a_secret_era_is_given_with_its_dm_secret() {
     for part in [
         "- The Lost Century (",
         "A century nobody remembers.",
-        "Secret Era. DM Secret: The gods slept through it.",
+        "Secret Era. DM Secret (known to nobody in the World): The gods slept through it.",
     ] {
         assert!(text.contains(part), "no {part:?} in {text}");
     }
@@ -153,7 +153,12 @@ fn a_secret_era_is_given_with_its_dm_secret() {
 #[test]
 fn the_summary_stays_inside_its_token_budget_and_says_what_it_left_out() {
     let (_dir, path) = world_with_calendar();
-    let mut eras = vec![era("Founding", None)];
+    // The note on an Era's secret counts too.
+    let mut eras = vec![EraInput {
+        secret: true,
+        dm_secret: Some("No god was there".to_string()),
+        ..era("Founding", None)
+    }];
     for n in 0..40 {
         eras.push(EraInput {
             hook: Some(format!(
@@ -174,8 +179,8 @@ fn the_summary_stays_inside_its_token_budget_and_says_what_it_left_out() {
     assert_eq!(summary.tokens, estimate_tokens(&summary.text));
     assert_eq!(summary.budget_tokens, 120);
     assert!(
-        summary.text.contains("Founding"),
-        "the earliest Era is kept first"
+        summary.text.contains("Founding") && summary.text.contains("No god was there."),
+        "the earliest Era is kept first, with its secret"
     );
     assert!(
         summary.text.contains("not shown"),

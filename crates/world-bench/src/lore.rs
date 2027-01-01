@@ -14,7 +14,7 @@ pub(crate) struct LoreEntries {
     pub citable: Vec<i64>,
 }
 
-/// The entries for these Nodes, in the order given, with their DM Secrets.
+/// The entries for these Nodes, in the order given, with their secrets.
 ///
 /// The content and layout are those of `embeddings::lore_context` and its `to_text`: with no date the text is
 /// identical, the limit of CONTEXT_EDGES_PER_NODE included. Who knows each Node, secret and Edge is in the same words

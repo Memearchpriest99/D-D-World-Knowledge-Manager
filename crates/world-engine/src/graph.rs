@@ -379,8 +379,8 @@ struct Graph {
     node_ids: Vec<i64>,
     /// The dates the "as of" view reads; None when the World has no calendar.
     timeline: Option<Timeline>,
-    /// The Audience Nodes of each Edge that has any, by Edge id, lowest first (ADR 0028). An Edge absent here is
-    /// known to everyone. A secret link is always here, with the knowers of its secrets, empty when nobody knows it.
+    /// The knowers of each Edge that is not Public, by Edge id, lowest first (ADR 0034). An empty list is nobody. An Edge
+    /// absent here is known to everyone. A secret link has the knowers of its secrets.
     audiences: HashMap<i64, Vec<i64>>,
     /// The Edges known to nobody (ADR 0034). Not a secret link: one of those has its knowers in `audiences`.
     nobody: HashSet<i64>,
@@ -453,7 +453,7 @@ impl Graph {
         {
             let public_links: HashSet<i64> = edges
                 .iter()
-                .filter(|e| e.secret && e.level == Some(KnownByLevel::Public))
+                .filter(|e| e.secret && e.level == KnownByLevel::Public)
                 .map(|e| e.id)
                 .collect();
             for edge in edges
@@ -465,7 +465,7 @@ impl Graph {
             // An Edge that is not Public has its knowers listed too, so Only these with nobody picked is an empty list.
             for edge in edges
                 .iter()
-                .filter(|e| !e.secret && e.level != Some(KnownByLevel::Public))
+                .filter(|e| !e.secret && e.level != KnownByLevel::Public)
             {
                 audiences.entry(edge.id).or_default();
             }
@@ -521,7 +521,7 @@ impl Graph {
             edges.iter().flat_map(|e| [e.source, e.target]).collect();
         let nobody: HashSet<i64> = edges
             .iter()
-            .filter(|e| !e.secret && e.level == Some(KnownByLevel::Unknown))
+            .filter(|e| !e.secret && e.level == KnownByLevel::Unknown)
             .map(|e| e.id)
             .collect();
         Ok(Graph {

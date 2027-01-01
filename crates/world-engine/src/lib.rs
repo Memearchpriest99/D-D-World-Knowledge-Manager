@@ -1902,7 +1902,7 @@ pub struct Edge {
     /// True when the Edge comes from a secret and follows it: who knows it is the knowers of those secrets (ADR 0034).
     pub secret: bool,
     /// How widely the Edge is known (ADR 0034). Every answer says it, View as included: a level names nobody.
-    pub level: Option<KnownByLevel>,
+    pub level: KnownByLevel,
 }
 
 impl Edge {
@@ -2159,8 +2159,8 @@ pub fn edges_of_node(path: &Path, node_id: i64) -> Result<Vec<NodeEdge>, EngineE
                 } else {
                     EdgeDirection::Incoming
                 },
-                other_id: row.get(11)?,
-                other_title: row.get(12)?,
+                other_id: row.get(12)?,
+                other_title: row.get(13)?,
             })
         })
         .map_err(|e| classify(path, e))?;
@@ -2218,6 +2218,7 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
     })?;
     let being_hidden: bool = row.get(9)?;
     let link_level: String = row.get(10)?;
+    let has_knowers: bool = row.get(11)?;
     Ok(Edge {
         id: row.get(0)?,
         source: row.get(1)?,
@@ -2227,11 +2228,6 @@ pub(crate) fn edge_from_row(row: &rusqlite::Row) -> rusqlite::Result<Edge> {
         certainty,
         containment: row.get(6)?,
         secret,
-        level: Some(known_by::edge_level(
-            secret,
-            scope,
-            being_hidden,
-            &link_level,
-        )),
+        level: known_by::edge_level(secret, scope, being_hidden, &link_level, has_knowers),
     })
 }

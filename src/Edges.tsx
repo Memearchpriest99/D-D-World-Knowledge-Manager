@@ -33,8 +33,8 @@ export interface EdgeData {
   containment: boolean;
   /** True for a secret link, which follows its secret and has no picker (ADR 0034). */
   secret: boolean;
-  /** How widely the Edge is known (ADR 0034). Null during View as, where the engine does not say. */
-  level: KnownByLevel | null;
+  /** How widely the Edge is known (ADR 0034). The engine always says it, View as included: a level names nobody. */
+  level: KnownByLevel;
   direction: "outgoing" | "incoming";
   other_id: number;
   other_title: string;

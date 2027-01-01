@@ -42,7 +42,7 @@ export function nodesInView<T extends Pick<SecretNodeLike, "known_by">>(nodes: T
 }
 
 /** The secrets of a card an Audience knows. The card keeps every row; only the drawn rows are filtered. */
-export function secretsInView<T extends { knownBy: KnownBy }>(rows: T[], viewer: ViewAs): T[] {
+export function secretsInView<T extends { knownBy: Omit<KnownBy, "level"> }>(rows: T[], viewer: ViewAs): T[] {
   return viewer === null ? rows : rows.filter((r) => knownTo(r.knownBy, viewer));
 }
 
@@ -148,6 +148,11 @@ export function publicMentionWarning(
   viewer: ViewAs,
 ): string | null {
   if (viewer !== null || !isPublic(card.known_by)) return null;
+  return namesNotPublic(text, nodes);
+}
+
+/** The warning that a public text names a Node that is not Public, or null when it names none. */
+function namesNotPublic(text: string, nodes: Pick<SecretNodeLike, "id" | "title" | "known_by">[]): string | null {
   const titles = mentionedNodeIds(text)
     .map((id) => nodes.find((n) => n.id === id))
     .filter((n): n is Pick<SecretNodeLike, "id" | "title" | "known_by"> => n !== undefined && !isPublic(n.known_by))
@@ -157,4 +162,15 @@ export function publicMentionWarning(
     return `This text names a Node that is not Public: ${titles[0]}. Everyone who knows this text then knows the name.`;
   }
   return `This text names Nodes that are not Public: ${titles.join(", ")}. Everyone who knows this text then knows the names.`;
+}
+
+/** The same warning under a secret that everyone knows, which is public text. It follows the scope the DM chose, so it does
+ * not wait for a save. The secret's own Known by decides, not the card's. */
+export function secretMentionWarning(
+  row: { text: string; knownBy: Pick<KnownBy, "scope"> },
+  nodes: Pick<SecretNodeLike, "id" | "title" | "known_by">[],
+  viewer: ViewAs,
+): string | null {
+  if (viewer !== null || row.knownBy.scope !== "everyone") return null;
+  return namesNotPublic(row.text, nodes);
 }
