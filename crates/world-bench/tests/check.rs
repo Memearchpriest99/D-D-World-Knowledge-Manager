@@ -10,7 +10,8 @@ use tempfile::TempDir;
 use world_bench::{check, run, BenchError, Check, Mode, Models, RunPlan};
 use world_engine::{estimate_tokens, ModelTiers};
 
-/// ADR 0033's table: the counts of a World of 300, 700 and 1,500 Nodes.
+/// The counts of a World of 300, 700 and 1,500 Nodes: ADR 0033's table, with five more `secret` questions on the
+/// 300-Node World, about who knows a fact and whether they hide it (ADR 0034).
 const ADR_COUNTS: [(&str, usize, usize, usize); 9] = [
     ("direct", 3, 7, 15),
     ("relationship", 4, 9, 20),
@@ -18,7 +19,7 @@ const ADR_COUNTS: [(&str, usize, usize, usize); 9] = [
     ("time", 5, 12, 25),
     ("list", 3, 7, 15),
     ("rumor", 2, 5, 10),
-    ("secret", 3, 7, 15),
+    ("secret", 8, 7, 15),
     ("unanswerable", 4, 9, 20),
     ("membership", 4, 9, 20),
 ];
@@ -522,7 +523,7 @@ fn a_secret_question_marked_secrets_off_is_counted_but_not_checked() {
     // The skipped ones still count for the mix of types, so a World from before the change stays valid.
     assert_eq!(found.problems, []);
     assert_eq!(found.skipped, 2);
-    assert_eq!(found.questions.len(), 32);
+    assert_eq!(found.questions.len(), 37);
     let text = found.to_string();
     let top = "World case: no problems\nSkipped 2 secret questions marked as asked with secrets off.\n\ndirect-0 (direct)\n";
     assert!(text.starts_with(top), "{text}");

@@ -501,7 +501,7 @@ fn verrin_reach_skips_nothing_and_its_control_asks_the_same_questions() {
         .filter(|q| q.get("expect").is_none())
         .cloned()
         .collect();
-    assert_eq!(without_tasks.len(), 34);
+    assert_eq!(without_tasks.len(), 39);
     assert_eq!(
         world_file("verrin-reach-control", "questions.json"),
         json!(without_tasks)
