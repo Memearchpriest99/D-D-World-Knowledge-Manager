@@ -10,7 +10,7 @@ Three original Worlds of about 300, 700 and 1,500 Nodes, which no model has seen
 
 ## Questions
 
-Counts per World. Every World has the same mix.
+Counts per World. Every World has the same mix, except that the 300-Node World has five more secret questions (DM, 2027-01-01): they ask what is a secret and who knows it (ADR 0034).
 
 | Type | 300 | 700 | 1,500 |
 |---|---|---|---|
@@ -20,10 +20,10 @@ Counts per World. Every World has the same mix.
 | Time: past, current, "as of" a date | 5 | 12 | 25 |
 | Lists and counts | 3 | 7 | 15 |
 | Rumor or canon | 2 | 5 | 10 |
-| Secrets and Audiences | 3 | 7 | 15 |
+| Secrets and Audiences | 8 | 7 | 15 |
 | Unanswerable or false premise | 4 | 9 | 20 |
 | Mixed membership | 4 | 9 | 20 |
-| **Total** | **34** | **79** | **170** |
+| **Total** | **39** | **79** | **170** |
 
 **Mixed membership** asks about one group whose members also belong to another, such as members of a guild who also serve a kingdom. The model must not treat membership in one as membership in the other.
 
@@ -88,7 +88,7 @@ Added 2026-12-25, to see whether a model does better over several messages than 
 
 ## Pass bar
 
-Judged per model, on the Full mode, over all 283 questions of the three Worlds together (the control is reported beside them):
+Judged per model, on the Full mode, over all 288 questions of the three Worlds together (the control is reported beside them):
 
 - a DM_Score (ADR 0038) of at least 0.85,
 - at most 10% invented,
