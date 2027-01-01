@@ -79,7 +79,7 @@ export function graphStyle(): cytoscape.StylesheetStyle[] {
     // Above the label threshold, Predicates are hidden until a Node is hovered or the view is zoomed in.
     { selector: "edge.hide-label", style: { "text-opacity": 0, "text-background-opacity": 0 } },
     { selector: "edge.hide-label.show-label", style: { "text-opacity": 1, "text-background-opacity": 1 } },
-    // Secret links: a fine dash, with "(secret)" in the label (edgeState.ts) so the mark is not colour alone. Before past
+    // Edges at the Secret level: a fine dash, with "(secret)" in the label (edgeState.ts) so the mark is not colour alone. Before past
     // and rumor, so a rumored secret link stays dotted and a past one stays muted.
     { selector: "edge.secret", style: { "line-style": "dashed", "line-dash-pattern": [2, 4] } },
     // Edges known to some or to nobody (ADR 0034): a fine dash, with the level in brackets in the label. Also before past

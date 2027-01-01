@@ -17,7 +17,7 @@ export interface ListNode {
   title: string;
   hook: string;
   stub?: boolean;
-  /** The Node's saved DM Secrets, when the World's Nodes carry them (the filter reads them from there). */
+  /** The Node's saved secrets, when the World's Nodes carry them (the filter reads them from there). */
   secrets?: readonly unknown[];
   /** The Node's Known by, when the World's Nodes carry it (the level filter reads it from there). */
   known_by?: KnownBy | null;
@@ -44,7 +44,7 @@ export interface NodeListInput {
   nodes: ListNode[];
   /** The Label chip that is on, or null for all Nodes. */
   labelId: number | null;
-  /** The has secrets filter (ticket 08): only Nodes holding a saved DM Secret are listed. Read from `nodes`, since a search result does not carry its secrets. */
+  /** The has secrets filter (ticket 08): only Nodes holding a saved secret are listed. Read from `nodes`, since a search result does not carry its secrets. */
   secretsOnly?: boolean;
   /** The level filter (known-by ticket 07): only Nodes at this level are listed, or every level when null. Read from `nodes`, since a search result does not carry its level. */
   level?: KnownByLevel | null;

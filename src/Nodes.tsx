@@ -79,7 +79,7 @@ export interface NodeData {
   hook: string;
   labels: LabelData[];
   traits: string[];
-  // Every DM Secret of the Node, in order, with the Nodes that know it (ADR 0034).
+  // Every secret of the Node, in order, with the Nodes that know it (ADR 0034).
   secrets: SecretData[];
   stub: boolean;
   over_trait_nudge: boolean;
@@ -120,7 +120,7 @@ export function Nodes({
   const [labels, setLabels] = useState<LabelData[]>([]);
   // The Label chip that filters the list, or null for all Nodes.
   const [filterLabelId, setFilterLabelId] = useState<number | null>(null);
-  // The has secrets filter (ticket 08): only Nodes with a saved DM Secret are listed and drawn. Off during View as.
+  // The has secrets filter (ticket 08): only Nodes with a saved secret are listed and drawn. Off during View as.
   const [secretsOnly, setSecretsOnly] = useState(false);
   // The level filter (known-by ticket 07): only Nodes at this level are listed, or every level when null. Off during View as.
   const [level, setLevel] = useState<KnownByLevel | null>(null);
@@ -641,7 +641,7 @@ function NodeCard({
     };
   }, [hook]);
 
-  // Public text that names a secret Node is warned about, and saved as written (ADR 0034). Read from the live text.
+  // Public text that names a Node that is not Public is warned about, and saved as written (ADR 0034). Read from the live text.
   const allNodes = [node, ...others];
   const hookWarning = publicMentionWarning(hook, node, allNodes, viewAs);
   const traitsWarning = publicMentionWarning(traits, node, allNodes, viewAs);

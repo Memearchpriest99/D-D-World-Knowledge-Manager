@@ -96,7 +96,7 @@ export interface KnownByNode {
 export const EVENT_KNOWN_BY_NOTE =
   "On: the Event is known to those who know this Session Log, and hidden if the log is. Off: everyone knows the Event.";
 
-// The review's warning when a line of the Session Log names a secret Node. A secret log gives none.
+// The review's warning when a line of the Session Log names a Node that is not Public. A secret log gives none.
 export function sessionLogWarning(
   session: { known_by: KnownBy | null; traits: string[] },
   nodes: KnownByNode[],

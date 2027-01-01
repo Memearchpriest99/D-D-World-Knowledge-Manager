@@ -1,4 +1,4 @@
-// DM Secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
+// Secrets on the index card, each with who knows it (ADR 0034). Pure: no DOM, no Tauri. The engine decides what is
 // stored; this module holds the rows on screen, works out what a save sends, and merges what a save returns into the
 // rows the DM is still typing in.
 
@@ -170,7 +170,7 @@ export function removalNeedsWarning(row: SecretRow): boolean {
   return row.id !== null || !isBlank(row.text);
 }
 
-/** The badge a Node with at least one saved DM Secret shows. It is not a Label. */
+/** The badge a Node with at least one saved secret shows. It is not a Label. */
 export const HAS_SECRETS = "Has secrets";
 /** The badge's tooltip: the badge is about a secret text on the card, not about who knows the Node. */
 export const HAS_SECRETS_NOTE = "This card holds a secret text. The badge does not say who knows the Node.";
@@ -179,7 +179,7 @@ export const SECRETS_FILTER_LABEL = "Only Nodes with a secret text on the card";
 /** The legend line of the "has secrets" mark. */
 export const HAS_SECRETS_LEGEND = "\"has secrets\" in brackets: the card holds a secret text";
 
-/** Whether a Node holds at least one saved DM Secret. */
+/** Whether a Node holds at least one saved secret. */
 export function holdsSecrets(node: { secrets?: readonly unknown[] }): boolean {
   return (node.secrets?.length ?? 0) > 0;
 }

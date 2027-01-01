@@ -17,7 +17,7 @@ async function cardOrder(app: AppSession): Promise<string[]> {
     const card = document.getElementById("index-card");
     if (!card) return [];
     const items = card.querySelectorAll(".card-section-toggle, details.card-secrets > summary, #delete-node");
-    return [...items].map((el) => (el.textContent ?? "").replace(/Hidden at the table/, "").trim());
+    return [...items].map((el) => (el.textContent ?? "").trim());
   });
 }
 
@@ -31,12 +31,12 @@ test("the card is headed by the Node's title, with Edges, Labels, Secrets and De
   expect(await cardOrder(app)).toEqual(["Edges", "Labels", "Secrets", "Delete Node"]);
 });
 
-test("Secrets is collapsed by default and marked as hidden", async ({ app }) => {
+test("Secrets is collapsed by default and its heading has no mark", async ({ app }) => {
   await openSeededWorld(app);
   await selectNode(app.page, "Eldermarch");
   const secrets = app.page.locator("details.card-secrets");
   await expect(secrets).not.toHaveAttribute("open", "");
-  await expect(secrets.getByText("Hidden at the table")).toBeVisible();
+  await expect(secrets.locator("summary")).toHaveText("Secrets");
 });
 
 test("Edges and Labels fold and unfold, and keep their state when another Node is selected", async ({ app }) => {

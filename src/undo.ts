@@ -33,7 +33,7 @@ export function undoButtonText(verb: "Undo" | "Redo", label: string | null): str
   return label === null || label.trim() === "" ? verb : `${verb}: ${label}`;
 }
 
-// The text fields of a Node card that autosave. Secrets are the rows of the DM Secrets list and group by row.
+// The text fields of a Node card that autosave. Secrets are the rows of the secrets list and group by row.
 export type TextField = "title" | "hook" | "traits";
 
 export interface CardText {

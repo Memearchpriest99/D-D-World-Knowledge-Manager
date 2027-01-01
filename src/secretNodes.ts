@@ -1,4 +1,4 @@
-// Secret Nodes in the UI (ADR 0034, secrets-and-knowers ticket 04; known-by ticket 06). Pure: no DOM or Tauri, so node
+// Nodes that are not Public, in the UI (ADR 0034, secrets-and-knowers ticket 04; known-by ticket 06). Pure: no DOM or Tauri, so node
 // --test can pin it. The engine decides what an Audience may see, but the canvas, the card and the Timeline read unfiltered
 // lists, so they apply the same rule here: a Node is hidden from an Audience that does not know it. A Node whose Known by
 // is not said is hidden too, never taken as public. Filtering here changes what is drawn, never what is saved.
@@ -15,7 +15,7 @@ export interface SecretNodeLike {
 
 /**
  * A Node's title on a canvas: a Node that is not Public says its level in words, in the DM's view and in View as alike,
- * since a level names nobody. A Node with a DM Secret says "has secrets" (ticket 08), for the DM alone. Both marks can
+ * since a level names nobody. A Node with a secret says "has secrets" (ticket 08), for the DM alone. Both marks can
  * show together.
  */
 export function canvasTitle(node: { title: string; level: KnownByLevel; secrets?: readonly unknown[] }, viewer?: ViewAs): string {

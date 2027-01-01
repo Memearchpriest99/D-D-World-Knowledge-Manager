@@ -51,7 +51,7 @@ export interface EraPayload {
   dmSecret: string | null;
 }
 
-// Text left blank is sent as null, so the engine stores no hook or DM Secret.
+// Text left blank is sent as null, so the engine stores no hook or secret.
 function blankToNull(text: string): string | null {
   return text.trim() === "" ? null : text;
 }
